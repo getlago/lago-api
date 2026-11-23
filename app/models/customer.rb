@@ -222,6 +222,9 @@ class Customer < ApplicationRecord
 
   before_validation :normalize_x402_agent_address, on: :create
   before_save :ensure_slug
+  after_save :mark_shadow_copy_pending
+  after_commit :enqueue_shadow_copy
+  after_rollback :clear_shadow_copy_pending
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[id name firstname lastname legal_name external_id email]
@@ -440,6 +443,26 @@ class Customer < ApplicationRecord
   end
 
   private
+
+  # Collected on every save: a later save or a reload in the same transaction clears saved_changes.
+  def mark_shadow_copy_pending
+    @shadow_copy_pending ||= previously_new_record? ||
+      saved_changes.keys.intersect?(BillingEngineMigrations::CopyCustomerService::COPIED_COLUMNS)
+  end
+
+  def enqueue_shadow_copy
+    return unless @shadow_copy_pending
+
+    clear_shadow_copy_pending
+    migration = BillingEngineMigrations::Lookup.for_source(organization_id)
+    BillingEngineMigrations::CopyCustomerJob.perform_later(migration.id, id) if migration
+  rescue RedisClient::Error => e
+    Sentry.capture_exception(e, extra: {customer_id: id})
+  end
+
+  def clear_shadow_copy_pending
+    @shadow_copy_pending = false
+  end
 
   def ensure_slug
     return if slug.present?
