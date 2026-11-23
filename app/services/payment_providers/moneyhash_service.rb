@@ -5,6 +5,8 @@ module PaymentProviders
     Result = BaseResult[:moneyhash_provider, :signature_key]
 
     def create_or_update(**args)
+      return shadow_outbound_failure if shadow_outbound_refused?(args[:organization].id)
+
       # Moneyhash credentials never prove test mode. Refused before its API is called, and again on the locked organization.
       return refuse_unavailable_in_sandbox if args[:organization].sandbox?
 
