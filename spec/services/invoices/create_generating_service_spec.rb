@@ -225,6 +225,56 @@ RSpec.describe Invoices::CreateGeneratingService do
 
         expect(result.invoice.invoice_subscriptions.count).to eq(1)
       end
+
+      context "when connections are passed" do
+        subject(:create_service) do
+          described_class.new(customer:, invoice_type:, currency:, datetime:, connections: subscription.connection_routing)
+        end
+
+        let(:payment_connection) { create(:stripe_customer, customer:, is_default: true) }
+        let(:tax_connection) { create(:anrok_customer, customer:, is_default: true) }
+
+        before do
+          payment_connection
+          tax_connection
+        end
+
+        context "when the multi_connection flag is enabled" do
+          before { customer.organization.enable_feature_flag!(:multi_connection) }
+
+          it "snapshots them on the invoice" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_connections.reload).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: payment_connection.id),
+              have_attributes(category: "tax", integration_customer_id: tax_connection.id),
+              have_attributes(category: "accounting", integration_customer_id: nil),
+              have_attributes(category: "crm", integration_customer_id: nil)
+            ])
+          end
+        end
+
+        context "when the multi_connection flag is disabled" do
+          it "creates no connection" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_connections.count).to eq(0)
+          end
+        end
+      end
+    end
+
+    context "when no connections are passed" do
+      before { create(:stripe_customer, customer:, is_default: true) }
+
+      it "snapshots no connection" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_connections).to be_empty
+      end
     end
 
     context "when invoice type is subscription" do
