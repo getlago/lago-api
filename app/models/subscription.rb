@@ -92,7 +92,7 @@ class Subscription < ApplicationRecord
   validates :started_at, presence: true, if: -> { incomplete? }
 
   # A termination saves the row twice in one transaction, and after_commit only sees the last save.
-  after_save :copy_to_shadow_organization, if: :lifecycle_saved?
+  after_save :copy_to_shadow_organization_after_commit, if: :lifecycle_saved?
 
   # NOTE: SQL query to get subscription_at into customer timezone
   def self.subscription_at_in_timezone_sql
@@ -337,10 +337,16 @@ class Subscription < ApplicationRecord
     previously_new_record? || saved_change_to_status? || saved_change_to_terminated_at? || saved_change_to_ending_at?
   end
 
+  # The lookup may reload its snapshot from the database: after the commit, a failing reload cannot
+  # roll back or abort the V1 transaction.
+  def copy_to_shadow_organization_after_commit
+    AfterCommitEverywhere.after_commit { copy_to_shadow_organization }
+  end
+
   def copy_to_shadow_organization
     migration = BillingEngineMigrations::Lookup.for_source(organization_id)
     if migration&.plan_mapping&.key?(plan.code)
-      BillingEngineMigrations::CopySubscriptionJob.perform_after_commit(migration.id, self)
+      BillingEngineMigrations::CopySubscriptionJob.perform_later(migration.id, self)
     end
   end
 end
