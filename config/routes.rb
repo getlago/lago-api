@@ -98,9 +98,10 @@ Rails.application.routes.draw do
           end
         end
         draw(:plan_nested_api)
+        # Must stay before any /entitlements or /charges catch-all drawn in this block.
         scope module: :plans do
           resource :metadata, only: %i[create update destroy] do
-            delete ":key", action: :destroy_key, on: :member
+            delete ":key", action: :destroy_key, on: :member, constraints: {key: /[^\/]+/}
           end
         end
         # Without it, the fallback's greedy DELETE /plans/:code would destroy a plan coded "{code}/entitlements" through v1.
