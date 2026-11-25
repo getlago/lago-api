@@ -97,13 +97,25 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "application", action: "not_found")
   end
 
-  it "keeps charge and metadata paths ending in entitlements on their v1 controllers under /api/v2" do
+  it "keeps charge paths ending in entitlements on v1 and metadata paths on v2 under /api/v2" do
     {
-      [:delete, "/plans/foo/metadata/entitlements"] => {controller: "api/v1/plans/metadata", action: "destroy_key", plan_code: "foo", key: "entitlements"},
+      [:delete, "/plans/foo/metadata/entitlements"] => {controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key: "entitlements"},
       [:delete, "/plans/p/charges/x/entitlements"] => {controller: "api/v1/plans/charges", action: "destroy", plan_code: "p", code: "x/entitlements"}
     }.each do |(method, path), expected|
       expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(expected)
     end
+  end
+
+  it "routes plan metadata to v2 and keeps the v1 route on its controller, even for a code with a dot" do
+    [:post, :patch, :put, :delete].each do |method|
+      expect(Rails.application.routes.recognize_path("/api/v2/plans/foo.bar/metadata", method:))
+        .to include(controller: "api/v2/plans/metadata", plan_code: "foo.bar")
+      expect(Rails.application.routes.recognize_path("/api/v1/plans/foo.bar/metadata", method:))
+        .to include(controller: "api/v1/plans/metadata", plan_code: "foo.bar")
+    end
+
+    expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/metadata/crm_id", method: :delete))
+      .to include(controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key: "crm_id")
   end
 
   it "keeps customer-nested paths on their shared controllers" do
