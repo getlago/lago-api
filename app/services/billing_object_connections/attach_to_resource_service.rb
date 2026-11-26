@@ -4,8 +4,6 @@ module BillingObjectConnections
   class AttachToResourceService < BaseService
     Result = BaseResult[:billing_object_connections]
 
-    INHERIT_BEHAVIOR = "inherit"
-
     def initialize(resource:, params:)
       @resource = resource
       @params = params
@@ -53,12 +51,12 @@ module BillingObjectConnections
     def apply_choice(category, choice)
       behavior = choice[:behavior].to_s
 
-      if behavior == INHERIT_BEHAVIOR
+      if behavior == BillingObjectConnection::INHERIT_BEHAVIOR
         destroy_override(category)
       elsif behavior == BillingObjectConnection::BEHAVIORS[:skip]
         upsert_override(category, behavior: :skip, connection: nil)
       else
-        connection = resolve_connection(category, choice[:code])
+        connection = resolved_connections[category]
 
         if connection.nil?
           result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
@@ -67,6 +65,10 @@ module BillingObjectConnections
 
         upsert_override(category, behavior: :specific, connection:)
       end
+    end
+
+    def resolved_connections
+      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:).connections
     end
 
     def destroy_override(category)
@@ -88,18 +90,6 @@ module BillingObjectConnections
       end
 
       override.save!
-    end
-
-    # Both foreign keys are optional on the model and the category/column pairing lives only in
-    # ConnectionResolvable, so the mapping is mirrored here.
-    def resolve_connection(category, code)
-      return nil if code.blank? || customer.nil?
-
-      if payment?(category)
-        customer.payment_connection(code)
-      else
-        customer.integration_customers.find_by(category:, code:)
-      end
     end
 
     def payment?(category)
