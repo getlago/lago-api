@@ -12,7 +12,6 @@ RSpec.describe Contracts::PublishService do
 
   before do
     allow(Utils::ActivityLog).to receive(:produce)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
   end
 
   it "makes a draft whose start is ahead pending, which the clock then starts" do
@@ -21,7 +20,7 @@ RSpec.describe Contracts::PublishService do
     expect(result).to be_success
     expect(contract.reload).to be_pending
     expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything)
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published")
+    expect(Utils::ActivityLog).to have_produced("contract.published").with(contract).after_commit
 
     travel_to(started_at) { Contracts::ActivateAllPendingService.call }
     expect(Contracts::ActivateJob).to have_been_enqueued.with(contract)
@@ -31,7 +30,7 @@ RSpec.describe Contracts::PublishService do
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "records the publication" do
@@ -92,7 +91,7 @@ RSpec.describe Contracts::PublishService do
       expect(contract.reload).to be_active
       expect(BillingOperation.count).to eq(1)
       expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id).once
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published").once
+      expect(Utils::ActivityLog).to have_produced("contract.published").with(contract).after_commit.once
     end
 
     context "when the activation fails" do
@@ -121,7 +120,7 @@ RSpec.describe Contracts::PublishService do
         expect(result).to be_success
         expect(result.contract).to eq(contract)
         expect(contract.reload.status).to eq(status.to_s)
-        expect(Utils::ActivityLog).not_to have_received(:produce_after_commit)
+        expect(Utils::ActivityLog).not_to have_produced.after_commit
       end
     end
   end

@@ -25,13 +25,9 @@ RSpec.describe RateCards::DestroyService, :capture_kafka_messages do
 
   it "publishes rate_card.deleted on the discarded card without a snapshot" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.deleted", rate_card)
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      rate_card,
-      "rate_card.deleted",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("rate_card.deleted").with(rate_card).after_commit
     expect(rate_card.reload.rates).to be_empty
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card_rate.deleted", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("rate_card_rate.deleted")
   end
 
   context "when delivering deletion events", transaction: false do
@@ -87,11 +83,7 @@ RSpec.describe RateCards::DestroyService, :capture_kafka_messages do
     it "still schedules the pair for an unguarded direct service call" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.deleted", rate_card)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        rate_card,
-        "rate_card.deleted",
-        after_commit: true
-      )
+      expect(Utils::ActivityLog).to have_produced("rate_card.deleted").with(rate_card).after_commit
     end
   end
 

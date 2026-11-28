@@ -45,7 +45,7 @@ describe PlanWallets::UpdateService do
   it "logs the update" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(plan_wallet, "plan_wallet.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.updated").with(plan_wallet).after_commit
   end
 
   context "when the wallet template does not exist" do

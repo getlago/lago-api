@@ -18,7 +18,7 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
 
   before {
     create_default(:billable_metric)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_yield
+    allow(Utils::ActivityLog).to receive(:produce).and_yield
   }
 
   def activity_payload(owner, event_type)
@@ -49,22 +49,19 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
   it "publishes one owning plan_rate_card.updated pair for the replacement" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-      plan_rate_card,
-      "plan_rate_card.updated"
-    )
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
   end
 
   it "suppresses the owner pair when invoked as part of a larger write" do
     expect do
       described_class.call(plan_rate_card:, phases_params:, emit_events: false)
     end.not_to have_enqueued_job(SendWebhookJob)
-    expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "plan_rate_card.updated", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated").after_commit
   end
 
   context "when an outer transaction rolls back" do
     before do
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
     end
@@ -144,7 +141,7 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
         expect(RatePhase.count).to eq(existing_count)
         expect(result).not_to be_success
         expect(result.error.messages[:"rate_phases[0].rate_override.pricing_unit_conversion_rate"]).to include("value_is_mandatory")
-        expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "plan_rate_card.updated", any_args)
+        expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated").after_commit
       end
     end
   end
@@ -266,7 +263,7 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
       previous_intro
       previous_terminal
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "emits one owner update with complete ordered before/after phases" do

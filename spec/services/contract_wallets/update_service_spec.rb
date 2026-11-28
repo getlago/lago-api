@@ -39,7 +39,7 @@ describe ContractWallets::UpdateService do
   it "logs the update" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(contract_wallet, "contract_wallet.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet.updated").with(contract_wallet).after_commit
   end
 
   it "locks the contract without holding back the rows that reference it" do

@@ -97,7 +97,7 @@ RSpec.describe ::BaseService do
 
       result = service_class.call(subscription:)
 
-      expect(Utils::ActivityLog).to have_received(:produce).with(subscription, activity_loggable_action, after_commit:)
+      expect(Utils::ActivityLog).to have_produced(activity_loggable_action).with(subscription).after_commit(after_commit)
 
       expect(result).to be_success
       expect(result.subscription).to eq(subscription)
@@ -125,7 +125,7 @@ RSpec.describe ::BaseService do
     end
 
     context "when action does not match /updated/" do
-      let(:activity_loggable_action) { "subscription.created" }
+      let(:activity_loggable_action) { "subscription.started" }
 
       context "when after_commit is true" do
         let(:activity_loggable_after_commit) { true }

@@ -32,7 +32,7 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
   end
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
+    allow(Utils::ActivityLog).to receive(:produce)
     allow(Invoices::Payments::CreateService).to receive(:call_async)
   end
 
@@ -43,7 +43,7 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     expect(invoice.payment_status).to eq("pending")
     expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
     expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.once.with(invoice:, notify: false)
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).once.with(invoice, "invoice.created")
+    expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice).after_commit.once
     expect(Invoices::Payments::CreateService).to have_received(:call_async).once.with(invoice:)
   end
 
@@ -131,7 +131,7 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
       expect(invoice.payment_status).to eq("succeeded")
       expect(SendWebhookJob).not_to have_been_enqueued
       expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit)
+      expect(Utils::ActivityLog).not_to have_produced.after_commit
       expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
     end
   end
@@ -143,7 +143,7 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
       expect(result).to be_success
       expect(SendWebhookJob).not_to have_been_enqueued
       expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit)
+      expect(Utils::ActivityLog).not_to have_produced.after_commit
       expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
     end
   end
@@ -160,7 +160,7 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
       expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6))
       expect(SendWebhookJob).not_to have_been_enqueued
       expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit)
+      expect(Utils::ActivityLog).not_to have_produced.after_commit
     end
   end
 

@@ -36,11 +36,7 @@ RSpec.describe ContractRateCards::DestroyService do
       "contract_rate_card.deleted",
       contract_rate_card
     )
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract_rate_card,
-      "contract_rate_card.deleted",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.deleted").with(contract_rate_card).after_commit
     activity_call = activity_log_calls.sole
     expect(activity_call.fetch(:block)).to be_a(Proc)
     expect(activity_call.fetch(:kwargs)).to eq(after_commit: true)
