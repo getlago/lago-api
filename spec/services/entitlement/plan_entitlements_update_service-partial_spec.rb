@@ -239,7 +239,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -259,12 +259,8 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
         new_entitlement = plan.entitlements.find_by!(feature: new_feature)
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", new_entitlement)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          new_entitlement, "plan_entitlement.created", after_commit: true,
-          changes: {"values" => [nil, [{privilege_code: "max_gb", value: 100}]]},
-          activity_object: hash_including(lago_id: new_entitlement.id, values: [{privilege_code: "max_gb", value: 100}])
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(new_entitlement).after_commit.with_options(changes: {"values" => [nil, [{privilege_code: "max_gb", value: 100}]]}, activity_object: hash_including(lago_id: new_entitlement.id, values: [{privilege_code: "max_gb", value: 100}])).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when a value of a kept entitlement changes" do
@@ -274,14 +270,10 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
 
           expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.updated", entitlement)
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            entitlement, "plan_entitlement.updated", after_commit: true,
-            changes: {"values" => [[{privilege_code: "max", value: 10}], [{privilege_code: "max_admins", value: 5}, {privilege_code: "max", value: 10}]]},
-            activity_object: hash_including(
-              lago_id: entitlement.id,
-              values: [{privilege_code: "max_admins", value: 5}, {privilege_code: "max", value: 10}]
-            )
-          ).once
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "max", value: 10}], [{privilege_code: "max_admins", value: 5}, {privilege_code: "max", value: 10}]]}, activity_object: hash_including(
+            lago_id: entitlement.id,
+            values: [{privilege_code: "max_admins", value: 5}, {privilege_code: "max", value: 10}]
+          )).once
         end
       end
 
@@ -298,7 +290,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages).to eq(feature: ["value_already_exist"])
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -317,7 +309,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages).to eq(privilege: ["value_already_exist"])
           expect(entitlement.values.where(privilege: privilege2)).to be_empty
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 

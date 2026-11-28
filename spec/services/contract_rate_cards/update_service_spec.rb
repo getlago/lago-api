@@ -79,11 +79,7 @@ RSpec.describe ContractRateCards::UpdateService do
   it "publishes contract_rate_card.updated with the post-write hierarchy" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract_rate_card,
-      "contract_rate_card.updated",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
   end
 
   context "when the submitted units are unchanged" do
@@ -91,7 +87,7 @@ RSpec.describe ContractRateCards::UpdateService do
 
     it "publishes the update even when its serialized state is unchanged" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
-      expect(Utils::ActivityLog).to have_received(:produce).with(contract_rate_card, "contract_rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
     end
   end
 

@@ -81,14 +81,10 @@ RSpec.describe ContractRateCards::CreateService do
     end
 
     card = result.contract_rate_card
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      card,
-      "contract_rate_card.created",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.created").with(card).after_commit
     activity_call = activity_log_calls.find { |call| call[:args] == [card, "contract_rate_card.created"] }
     expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
   end
 
   context "when a billing_anchor_date is provided" do
@@ -123,12 +119,8 @@ RSpec.describe ContractRateCards::CreateService do
 
     it "emits only the owning card pair for nested phase creation" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.contract_rate_card,
-        "contract_rate_card.created",
-        after_commit: true
-      )
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.created").with(result.contract_rate_card).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
     end
   end
 

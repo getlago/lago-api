@@ -23,7 +23,7 @@ describe ContractWallets::DestroyService do
   it "logs the deletion" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(contract_wallet, "contract_wallet.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet.deleted").with(contract_wallet).after_commit
   end
 
   it "locks the contract without holding back the rows that reference it" do

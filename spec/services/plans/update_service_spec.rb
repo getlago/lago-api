@@ -319,7 +319,7 @@ RSpec.describe Plans::UpdateService do
         it "does not produce" do
           described_class.call(plan: child_plan, params: update_args)
 
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end

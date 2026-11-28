@@ -16,10 +16,11 @@ RSpec.describe Contracts::UpdateService do
   before do
     # Updated activity logging wraps the service call and must return its result.
     allow(Utils::ActivityLog).to receive(:produce) do |&block|
+      next unless block
+
       activity_log_results << block.call
       activity_log_results.last
     end
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
   end
 
   it "updates the editable authoring fields" do
@@ -39,11 +40,7 @@ RSpec.describe Contracts::UpdateService do
   it "publishes contract.updated after a successful update" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.updated", contract)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract,
-      "contract.updated",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
   end
 
   ["draft", "active", nil].each do |status|
@@ -83,7 +80,7 @@ RSpec.describe Contracts::UpdateService do
 
     it "publishes contract.updated after a no-op update" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.updated", contract)
-      expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
     end
   end
 
@@ -370,9 +367,9 @@ RSpec.describe Contracts::UpdateService do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
 
       expect(SendWebhookJob).to have_been_enqueued.with("contract.updated", contract)
-      expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract.updated", after_commit: true)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.deleted", any_args)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.created", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.deleted")
+      expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.created")
     end
 
     context "when the contract has a wallet from its previous plan" do
@@ -665,8 +662,8 @@ RSpec.describe Contracts::UpdateService do
 
         expect(SendWebhookJob).to have_been_enqueued.with("contract.updated", contract)
         expect(SendWebhookJob).to have_been_enqueued.with("contract.started", contract)
-        expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract.updated", after_commit: true)
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.started")
+        expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
+        expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit
       end
 
       context "when an active contract shares its external id" do
@@ -677,9 +674,9 @@ RSpec.describe Contracts::UpdateService do
           expect(result.error.messages[:external_id]).to eq(["active_contract_exists"])
           expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-15"))
           expect(inherited_card.reload.effective_date).to eq(Date.new(2026, 10, 15))
-          expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract.updated", after_commit: true)
+          expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
           expect(activity_log_results).to eq([result])
-          expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+          expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
         end
       end
     end

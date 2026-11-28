@@ -24,6 +24,7 @@ require:
   - ./dev/cops/no_expect_receive_on_job_cop.rb
   - ./dev/cops/v2_timestamp_format_cop.rb
   - ./dev/cops/service_new_call_cop.rb
+  - ./dev/cops/activity_log_have_produced_cop.rb
 
 inherit_gem:
   standard: config/base.yml
@@ -45,6 +46,10 @@ Lago/LagoPremiumAround:
     - "spec/**/*.rb"
 
 Lago/NoExpectReceiveOnJob:
+  Include:
+    - "spec/**/*.rb"
+
+Lago/ActivityLogHaveProduced:
   Include:
     - "spec/**/*.rb"
 

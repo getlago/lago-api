@@ -173,7 +173,7 @@ RSpec.describe ProductFilters::UpdateService do
     update_result = described_class.call(product_filter:, params: {name: "After"})
 
     expect(update_result).to be_success
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
   end
 
   it "enqueues a product_filter.updated webhook with the saved filter snapshot" do
@@ -186,7 +186,7 @@ RSpec.describe ProductFilters::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_filter.updated", product_filter)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
     end
   end
 
@@ -196,7 +196,7 @@ RSpec.describe ProductFilters::UpdateService do
     it "updates and publishes the filter event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_filter.updated", product_filter)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
     end
   end
 

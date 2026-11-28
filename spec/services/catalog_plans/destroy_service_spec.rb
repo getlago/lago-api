@@ -40,7 +40,7 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       expect(result).to be_success
       expect(plan_wallet.reload).to be_discarded
       expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(plan_wallet, "plan_wallet.deleted", anything)
+      expect(Utils::ActivityLog).not_to have_produced("plan_wallet.deleted").with(plan_wallet)
     end
   end
 
@@ -48,9 +48,9 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
     phase
 
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.deleted", catalog_plan)
-    expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan.deleted").with(catalog_plan).after_commit
     expect(SendWebhookJob).not_to have_been_enqueued.with("plan_rate_card.deleted", anything, anything)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.deleted", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.deleted")
     expect(catalog_plan.reload).to be_discarded
   end
 

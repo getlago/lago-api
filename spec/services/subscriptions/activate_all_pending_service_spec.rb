@@ -26,8 +26,7 @@ RSpec.describe Subscriptions::ActivateAllPendingService, clickhouse: true do
         .and change(Subscription.active, :count).by(3)
         .and have_enqueued_job(SendWebhookJob).exactly(3).times
         .and have_enqueued_job(BillSubscriptionJob).once
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(an_instance_of(Subscription), "subscription.started").exactly(3).times
+      expect(Utils::ActivityLog).to have_produced("subscription.started").with(an_instance_of(Subscription)).exactly(3).times
     end
 
     context "when plan is pay in advance has fixed charges" do

@@ -12,7 +12,7 @@ RSpec.describe RatePhases::DestroyService do
   let!(:terminal) { create(:rate_phase, plan_rate_card:, organization:, position: 3, billing_interval_cycle_count: nil) }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_yield
+    allow(Utils::ActivityLog).to receive(:produce).and_yield
     create_default(:plan)
     create_default(:billable_metric)
   }
@@ -41,10 +41,7 @@ RSpec.describe RatePhases::DestroyService do
     it "publishes one owning plan_rate_card.updated pair with the post-delete hierarchy" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-        plan_rate_card,
-        "plan_rate_card.updated"
-      )
+      expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
     end
 
     it "discards the phase's override with it" do
@@ -74,7 +71,7 @@ RSpec.describe RatePhases::DestroyService do
       expect(result.error.messages[:rate_phase]).to eq(["indefinite_phase_not_deletable"])
       expect(terminal.reload).not_to be_discarded
       expect(ramp.reload.billing_interval_cycle_count).to eq(6)
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated").after_commit
     end
   end
 
@@ -151,10 +148,7 @@ RSpec.describe RatePhases::DestroyService do
       contract_terminal
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
 
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-        contract_rate_card,
-        "contract_rate_card.updated"
-      )
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
     end
   end
 
@@ -167,7 +161,7 @@ RSpec.describe RatePhases::DestroyService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "emits one owner update with ordered phases" do
