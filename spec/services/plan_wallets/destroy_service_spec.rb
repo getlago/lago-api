@@ -21,7 +21,7 @@ describe PlanWallets::DestroyService do
   it "logs the deletion" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(plan_wallet, "plan_wallet.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.deleted").with(plan_wallet).after_commit
   end
 
   context "when its plan is being deleted" do
@@ -30,7 +30,7 @@ describe PlanWallets::DestroyService do
     it "soft deletes the wallet template without logging it" do
       expect(result).to be_success
       expect(result.plan_wallet).to be_discarded
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 

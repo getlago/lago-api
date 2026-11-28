@@ -28,6 +28,7 @@ require:
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
   - ./dev/cops/service_new_call_cop.rb
+  - ./dev/cops/activity_log_have_produced_cop.rb
 
 inherit_gem:
   standard: config/base.yml
@@ -59,6 +60,10 @@ GraphQL/GraphqlName:
     - "app/graphql/types/base_argument.rb"
     - "app/graphql/types/base_field.rb"
     - "app/graphql/types/fees/presentation_breakdown_builder.rb"
+
+Lago/ActivityLogHaveProduced:
+  Include:
+    - "spec/**/*.rb"
 
 Lago/V2TimestampFormat:
   Include:

@@ -13,21 +13,20 @@ RSpec.describe Contracts::ActivateService do
 
   before do
     allow(Utils::ActivityLog).to receive(:produce)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
   end
 
   it "activates a pending contract whose start has arrived" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
     expect(result).to be_success
     expect(contract.reload).to be_active
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.started")
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit
   end
 
   it "publishes started only once across repeated activation attempts" do
     expect { described_class.call(contract:, timestamp:) }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
 
     expect { described_class.call(contract:, timestamp:) }.not_to have_enqueued_job(SendWebhookJob)
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.started").once
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit.once
   end
 
   context "when the billing schedule is locked" do
@@ -491,7 +490,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -503,7 +502,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -515,7 +514,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_canceled
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -528,7 +527,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result.error.messages[:external_id]).to eq(["active_contract_exists"])
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 

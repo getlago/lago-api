@@ -14,7 +14,7 @@ RSpec.describe RatePhases::UpdateService do
   let(:params) { {name: "After", billing_interval_cycle_count: 6} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_yield
+    allow(Utils::ActivityLog).to receive(:produce).and_yield
     create_default(:billable_metric)
   }
 
@@ -38,10 +38,7 @@ RSpec.describe RatePhases::UpdateService do
   it "publishes one owning plan_rate_card.updated pair with the hierarchy diff" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-      plan_rate_card,
-      "plan_rate_card.updated"
-    )
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
   end
 
   it "locks the parent entry like the other sequence mutations" do
@@ -173,7 +170,7 @@ RSpec.describe RatePhases::UpdateService do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
         expect(result).to be_success
         expect(positions).to eq(%w[launch ramp forever])
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(plan_rate_card, "plan_rate_card.updated")
+        expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
       end
     end
 
@@ -319,10 +316,7 @@ RSpec.describe RatePhases::UpdateService do
       rate_phase
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
 
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-        contract_rate_card,
-        "contract_rate_card.updated"
-      )
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
     end
   end
 
@@ -334,7 +328,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "includes the ordered before/after phases and changed fields" do
@@ -358,7 +352,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "still emits the owner update with an empty diff" do
@@ -373,7 +367,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "does not emit an owner event" do
@@ -394,7 +388,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "links one phase diff to the contract rate card" do
@@ -417,7 +411,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "keeps the same override in both snapshots" do
@@ -439,7 +433,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "includes the previous override ID and a null after value" do
@@ -461,7 +455,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "records both override IDs and their pricing values" do
@@ -486,7 +480,7 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "retains the equal pricing values and exposes the replacement ID" do

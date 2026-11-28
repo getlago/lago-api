@@ -36,12 +36,12 @@ RSpec.describe Products::DestroyService, :capture_kafka_messages do
 
   it "produces an activity log" do
     result
-    expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product.deleted").with(product).after_commit
   end
 
   it "publishes product.deleted on the discarded product without webhook options" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product.deleted", product)
-    expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product.deleted").with(product).after_commit
   end
 
   it "delivers legacy serialization after deleting filters and rate cards", transaction: false do
@@ -98,7 +98,7 @@ RSpec.describe Products::DestroyService, :capture_kafka_messages do
     it "deletes and publishes the product event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product.deleted", product, any_args)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.deleted", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product.deleted").with(product).after_commit
     end
   end
 

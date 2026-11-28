@@ -30,13 +30,9 @@ RSpec.describe RateCardRates::DestroyService, :capture_kafka_messages do
 
     it "publishes rate_card_rate.deleted on the discarded rate without a snapshot" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.deleted", rate_card_rate)
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        rate_card_rate,
-        "rate_card_rate.deleted",
-        after_commit: true
-      )
+      expect(Utils::ActivityLog).to have_produced("rate_card_rate.deleted").with(rate_card_rate).after_commit
       expect(rate_card.rates).not_to include(rate_card_rate)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
     end
 
     context "when the catalog flag is disabled" do
@@ -45,12 +41,8 @@ RSpec.describe RateCardRates::DestroyService, :capture_kafka_messages do
       it "still schedules the pair for an unguarded direct service call" do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.deleted", rate_card_rate)
         expect(result).to be_success
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          rate_card_rate,
-          "rate_card_rate.deleted",
-          after_commit: true
-        )
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced("rate_card_rate.deleted").with(rate_card_rate).after_commit
+        expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
       end
     end
 

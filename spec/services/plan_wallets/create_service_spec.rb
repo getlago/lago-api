@@ -53,7 +53,7 @@ describe PlanWallets::CreateService do
   it "logs the creation" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(result.plan_wallet, "plan_wallet.created", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.created").with(result.plan_wallet).after_commit
   end
 
   context "with only the required fields" do

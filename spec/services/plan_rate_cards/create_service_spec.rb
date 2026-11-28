@@ -48,14 +48,10 @@ RSpec.describe PlanRateCards::CreateService do
     end
 
     card = result.plan_rate_card
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      card,
-      "plan_rate_card.created",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.created").with(card).after_commit
     activity_call = activity_log_calls.find { |call| call[:args] == [card, "plan_rate_card.created"] }
     expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
   end
 
   context "when the plan already prices the whole item" do
@@ -118,17 +114,13 @@ RSpec.describe PlanRateCards::CreateService do
     it "creates the entry with the provided phases instead of the default" do
       expect(result).to be_success
       expect(result.plan_rate_card.rate_phases.order(:position).pluck(:name)).to eq(%w[Launch Standard])
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
     end
 
     it "emits only the owning card pair for nested phase creation" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.plan_rate_card,
-        "plan_rate_card.created",
-        after_commit: true
-      )
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("plan_rate_card.created").with(result.plan_rate_card).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
     end
   end
 
