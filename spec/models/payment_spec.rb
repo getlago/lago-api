@@ -440,6 +440,20 @@ RSpec.describe Payment do
     end
   end
 
+  describe "invoice_number ransacker" do
+    let(:payable) { create(:invoice, number: "INV-RANSACK-001") }
+    let(:other_payment) { create(:payment, payable: create(:invoice, number: "INV-RANSACK-002")) }
+
+    before do
+      payment.save!
+      other_payment
+    end
+
+    it "finds payments by the number of their invoice" do
+      expect(described_class.ransack(invoice_number_cont: "RANSACK-001").result).to eq([payment])
+    end
+  end
+
   describe "#invoice_numbers" do
     context "when payable is an invoice" do
       let(:payable) { create(:invoice) }
