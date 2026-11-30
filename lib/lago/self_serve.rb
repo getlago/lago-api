@@ -54,6 +54,8 @@ module Lago
         disable_signup: ENV["LAGO_DISABLE_SIGNUP"],
         require_payment_method: ENV[REQUIRE_PAYMENT_METHOD_ENV_VAR],
         billing_accounts_key: ENV["LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY"],
+        clickhouse_enabled: ENV["LAGO_CLICKHOUSE_ENABLED"],
+        kafka_bootstrap_servers: ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"],
         local: Rails.env.local?
       )
         unless accepted_value?(value)
@@ -73,6 +75,7 @@ module Lago
         end
 
         validate_require_payment_method!(require_payment_method, enabled: enabled?(value:), key: billing_accounts_key)
+        validate_event_pipeline!(clickhouse_enabled, kafka_bootstrap_servers) if enabled?(value:) && !local
       end
 
       private
@@ -95,6 +98,16 @@ module Lago
         raise ArgumentError, "#{REQUIRE_PAYMENT_METHOD_ENV_VAR} needs #{ENV_VAR} to be true" unless enabled
         if billing_accounts_key(value: key).nil?
           raise ArgumentError, "#{REQUIRE_PAYMENT_METHOD_ENV_VAR} needs LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY to be set"
+        end
+      end
+
+      # Every self-serve organization uses the ClickHouse event store, which only Kafka feeds: without both, the API
+      # accepts events and stores them nowhere. Development and test may run without them.
+      def validate_event_pipeline!(clickhouse_enabled, kafka_bootstrap_servers)
+        if !ActiveModel::Type::Boolean.new.cast(clickhouse_enabled)
+          raise ArgumentError, "LAGO_CLICKHOUSE_ENABLED must be true when #{ENV_VAR} is true"
+        elsif kafka_bootstrap_servers.to_s.strip.empty?
+          raise ArgumentError, "LAGO_KAFKA_BOOTSTRAP_SERVERS must be set when #{ENV_VAR} is true"
         end
       end
 

@@ -80,17 +80,27 @@ RSpec.describe Organizations::CreateSelfServeService do
     end
   end
 
-  it "starts both organizations on billing v2, the ClickHouse event store and the self-serve premium integrations" do
-    settings = [result.organization, result.sandbox_organization]
-      .map(&:reload).map { [it.feature_flags, it.premium_integrations, it.clickhouse_events_store] }
+  context "with PostgreSQL as the default event store" do
+    around do |example|
+      previous_value = ENV["LAGO_DEFAULT_EVENT_STORE"]
+      ENV["LAGO_DEFAULT_EVENT_STORE"] = "postgres"
+      example.run
+    ensure
+      ENV["LAGO_DEFAULT_EVENT_STORE"] = previous_value
+    end
 
-    expect(settings).to eq([
-      [
-        %w[product_catalog],
-        %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics],
-        true
-      ]
-    ] * 2)
+    it "starts both organizations on billing v2, the ClickHouse event store and the self-serve premium integrations" do
+      settings = [result.organization, result.sandbox_organization]
+        .map(&:reload).map { [it.feature_flags, it.premium_integrations, it.clickhouse_events_store] }
+
+      expect(settings).to eq([
+        [
+          %w[product_catalog],
+          %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics],
+          true
+        ]
+      ] * 2)
+    end
   end
 
   context "with premium settings", :premium do

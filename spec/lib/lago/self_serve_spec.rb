@@ -110,7 +110,7 @@ RSpec.describe Lago::SelfServe do
     before do
       stub_const("ENV", ENV.to_h.except(
         "LAGO_DISABLE_SIGNUP", "LAGO_SELF_SERVE_REQUIRE_PAYMENT_METHOD", "LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY"
-      ))
+      ).merge("LAGO_CLICKHOUSE_ENABLED" => "true", "LAGO_KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092"))
     end
 
     it "accepts unset, empty, true and false" do
@@ -178,6 +178,37 @@ RSpec.describe Lago::SelfServe do
           expect { described_class.validate!(value: "true", front_url:, disable_signup:, local: false) }
             .to raise_error(ArgumentError, /LAGO_DISABLE_SIGNUP/)
         end
+      end
+    end
+
+    context "with the event pipeline self-serve organizations need" do
+      def validate(value: "true", clickhouse_enabled: "true", kafka_bootstrap_servers: "kafka:9092", local: false)
+        described_class.validate!(value:, front_url:, clickhouse_enabled:, kafka_bootstrap_servers:, local:)
+      end
+
+      it "accepts ClickHouse and Kafka" do
+        expect { validate }.not_to raise_error
+      end
+
+      it "refuses self-serve without ClickHouse" do
+        [nil, "", "false"].each do |clickhouse_enabled|
+          expect { validate(clickhouse_enabled:) }.to raise_error(ArgumentError, /LAGO_CLICKHOUSE_ENABLED must be true/)
+        end
+      end
+
+      it "refuses self-serve without Kafka" do
+        [nil, "", "  "].each do |kafka_bootstrap_servers|
+          expect { validate(kafka_bootstrap_servers:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_BOOTSTRAP_SERVERS must be set/)
+        end
+      end
+
+      it "ignores them while self-serve is off, as self-hosted does" do
+        expect { validate(value: nil, clickhouse_enabled: nil, kafka_bootstrap_servers: nil) }.not_to raise_error
+      end
+
+      it "ignores them in development and test" do
+        expect { validate(clickhouse_enabled: nil, kafka_bootstrap_servers: nil, local: true) }.not_to raise_error
       end
     end
 
