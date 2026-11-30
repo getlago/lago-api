@@ -130,7 +130,7 @@ RSpec.describe PaymentProviders::AdyenService do
     end
 
     context "with a sandbox organization" do
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
       it "refuses a live prefix" do
         result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")

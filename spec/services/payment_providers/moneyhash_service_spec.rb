@@ -80,7 +80,7 @@ RSpec.describe PaymentProviders::MoneyhashService do
       end
     end
     context "with a sandbox organization" do
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
       it "refuses it, as its test credentials cannot be told from live ones" do
         result = described_class.new.create_or_update(organization: sandbox, code: "test_code", name: "test_name", flow_id: "test_flow_id")

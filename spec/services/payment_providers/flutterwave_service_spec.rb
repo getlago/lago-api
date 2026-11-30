@@ -178,7 +178,7 @@ RSpec.describe PaymentProviders::FlutterwaveService do
     end
 
     context "with a sandbox organization" do
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
       it "accepts a test secret key" do
         result = flutterwave_service.create_or_update(**args.merge(organization: sandbox))

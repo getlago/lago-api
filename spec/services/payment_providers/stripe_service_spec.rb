@@ -219,7 +219,7 @@ RSpec.describe PaymentProviders::StripeService do
     end
 
     context "with a sandbox organization" do
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
       def connect(secret_key, code: "code_1")
         described_class.new(membership.user).create_or_update(organization_id: sandbox.id, secret_key:, code:, name:)

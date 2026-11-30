@@ -139,7 +139,7 @@ RSpec.describe PaymentProviders::CashfreeService do
     end
 
     context "with a sandbox organization" do
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
       before { allow(Rails.env).to receive(:production?).and_return(true) }
 
