@@ -709,38 +709,44 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
-        it "sends the lines with their tax code, the invoice tax and the marker, with numbers" do
-          sent_input = nil
-          allow(lago_client).to receive(:post_with_response)
-            .with(hash_including(action_name: "quickbooks-create-invoice"), headers) do |request, _headers|
-              sent_input = JSON.parse(request[:input].to_json)
-              nango_response(fixture("quickbooks_create_invoice_response.json"))
-            end
+        context "with the body sent to Nango" do
+          let(:sent_inputs) { [] }
 
-          service_call
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-invoice"), headers) do |request, _headers|
+                sent_inputs << request[:input]
+                nango_response(fixture("quickbooks_create_invoice_response.json"))
+              end
+          end
 
-          expect(sent_input).to eq(
-            "customerRef" => {"value" => integration_customer.external_customer_id},
-            "txnDate" => invoice.issuing_date.iso8601,
-            "dueDate" => invoice.payment_due_date.iso8601,
-            "docNumber" => "LAGO-202611-0001",
-            "currencyRef" => {"value" => "USD"},
-            "privateNote" => "Lago Invoice: #{invoice.id}",
-            "line" => [
-              {
-                "detailType" => "SalesItemLineDetail",
-                "amount" => 100,
-                "description" => "Subscription",
-                "salesItemLineDetail" => {
-                  "itemRef" => {"value" => "QB-SUB"},
-                  "qty" => 1,
-                  "unitPrice" => 100,
-                  "taxCodeRef" => {"value" => "TAX"}
+          it "sends the lines with their tax code, the invoice tax and the marker, with numbers" do
+            service_call
+
+            expect(sent_inputs.size).to eq(1)
+            expect(JSON.parse(sent_inputs.first.to_json)).to eq(
+              "customerRef" => {"value" => integration_customer.external_customer_id},
+              "txnDate" => invoice.issuing_date.iso8601,
+              "dueDate" => invoice.payment_due_date.iso8601,
+              "docNumber" => "LAGO-202611-0001",
+              "currencyRef" => {"value" => "USD"},
+              "privateNote" => "Lago Invoice: #{invoice.id}",
+              "line" => [
+                {
+                  "detailType" => "SalesItemLineDetail",
+                  "amount" => 100,
+                  "description" => "Subscription",
+                  "salesItemLineDetail" => {
+                    "itemRef" => {"value" => "QB-SUB"},
+                    "qty" => 1,
+                    "unitPrice" => 100,
+                    "taxCodeRef" => {"value" => "TAX"}
+                  }
                 }
-              }
-            ],
-            "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
-          )
+              ],
+              "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
+            )
+          end
         end
 
         it "throttles each of the two QuickBooks calls" do
@@ -759,6 +765,34 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             result = service_call
 
             expect_non_retryable_failure(result, "invoice_id_missing", "QuickBooks returned no invoice id")
+          end
+        end
+
+        context "when the response is not an object" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(create_request, headers).and_return(nango_response("null"))
+          end
+
+          it "fails without a link" do
+            result = service_call
+
+            expect_non_retryable_failure(result, "invoice_id_missing", "QuickBooks returned no invoice id")
+          end
+        end
+
+        context "when the id is a number" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(create_request, headers).and_return(nango_response({id: 145}.to_json))
+          end
+
+          it "records the id as a string" do
+            result = service_call
+
+            expect(result).to be_success
+            expect(result.external_id).to eq("145")
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
           end
         end
       end
