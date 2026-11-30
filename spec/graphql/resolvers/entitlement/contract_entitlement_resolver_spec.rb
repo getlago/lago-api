@@ -169,24 +169,24 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementResolver do
   context "when the feature code is unknown" do
     let(:feature_code) { "unknown" }
 
-    it "returns a not found error on the entitlement" do
-      expect_graphql_error(result: execution, message: "Resource not found", details: {entitlement: ["not_found"]})
+    it "returns a not found error on the feature" do
+      expect_graphql_error(result: execution, message: "Resource not found", details: {feature: ["not_found"]})
     end
   end
 
   context "when the feature is neither on the plan nor on the contract" do
     let(:feature_code) { create(:feature, organization:, code: "storage").code }
 
-    it "returns a not found error on the entitlement" do
-      expect_graphql_error(result: execution, message: "Resource not found", details: {entitlement: ["not_found"]})
+    it "returns a not found error on the feature" do
+      expect_graphql_error(result: execution, message: "Resource not found", details: {feature: ["not_found"]})
     end
   end
 
   context "when the plan feature is removed on the contract" do
     let(:feature_code) { "sso" }
 
-    it "returns a not found error on the entitlement" do
-      expect_graphql_error(result: execution, message: "Resource not found", details: {entitlement: ["not_found"]})
+    it "returns a not found error on the feature" do
+      expect_graphql_error(result: execution, message: "Resource not found", details: {feature: ["not_found"]})
     end
   end
 

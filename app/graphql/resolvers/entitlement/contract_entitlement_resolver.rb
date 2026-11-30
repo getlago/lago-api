@@ -22,7 +22,8 @@ module Resolvers
         # The effective list already leaves out unknown features and those removed on the contract.
         entitlement = ::Entitlement::SubscriptionEntitlement.for_contract(contract).find { it.code == feature_code }
 
-        entitlement || not_found_error(resource: "entitlement")
+        # Resource feature, as REST v2 answers on contract entitlements.
+        entitlement || not_found_error(resource: "feature")
       rescue ActiveRecord::RecordNotFound
         not_found_error(resource: "contract")
       end
