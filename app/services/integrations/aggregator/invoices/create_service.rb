@@ -67,7 +67,9 @@ module Integrations
           raise_if_quickbooks_rate_limited!(e)
 
           fault_messages = quickbooks_fault_messages(e)
-          return non_retryable_failure(QUICKBOOKS_FAULT_CODE, fault_messages.join(". ")) if fault_messages.any?
+          if fault_messages
+            return non_retryable_failure(QUICKBOOKS_FAULT_CODE, fault_messages.join(". ").presence || message(e))
+          end
 
           code = code(e)
           message = message(e)
@@ -166,13 +168,13 @@ module Integrations
         end
 
         # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses the invoice,
-        # such as a currency the customer does not use. Sending it again cannot succeed. Every other fault,
-        # such as a SystemFault, is left to the retry.
+        # such as a currency the customer does not use. Sending it again cannot succeed, even when the fault
+        # carries no message. Nil for every other fault, such as a SystemFault, which is left to the retry.
         def quickbooks_fault_messages(http_error)
-          return [] unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
+          return unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
 
           fault = quickbooks_fault(http_error)
-          return [] unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
+          return unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
 
           Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
         end

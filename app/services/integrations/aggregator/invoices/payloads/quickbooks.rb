@@ -9,7 +9,6 @@ module Integrations
           MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
-          PRE_TAX_LINE_KINDS = %w[fee coupon progressive_billing_credit].freeze
 
           # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and the
           # pre-tax lines, and drops the tax fields: create-invoice sends no tax, so the after-tax credits could
@@ -123,9 +122,9 @@ module Integrations
             @lines ||= fee_lines + credit_lines
           end
 
-          # Fees, coupons and usage already billed: the lines that come off before tax.
+          # The taxable lines (fees, coupons, usage already billed) are the ones that come off before tax.
           def pre_tax_lines
-            lines.select { |line| PRE_TAX_LINE_KINDS.include?(line["kind"]) }
+            lines.select { |line| line["tax_code"] == TAXABLE_LINE_CODE }
           end
 
           def tax_mapping

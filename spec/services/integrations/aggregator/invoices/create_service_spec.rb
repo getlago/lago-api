@@ -1086,20 +1086,20 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             end
 
             context "when no error carries a message or a detail" do
-              let(:error_code) { 400 }
+              let(:error_code) { 424 }
               let(:fault_errors) { [{code: "6000"}] }
 
-              it "fails with the Nango error code and message" do
-                expect_non_retryable_failure(service_call, "script_http_error", error_body)
+              it "fails without a retry, with the Nango message" do
+                expect_non_retryable_failure(service_call, "Validation error", error_body)
               end
             end
 
             context "when the error list is empty" do
-              let(:error_code) { 400 }
+              let(:error_code) { 424 }
               let(:fault_errors) { [] }
 
-              it "fails with the Nango error code and message" do
-                expect_non_retryable_failure(service_call, "script_http_error", error_body)
+              it "fails without a retry, with the Nango message" do
+                expect_non_retryable_failure(service_call, "Validation error", error_body)
               end
             end
           end
