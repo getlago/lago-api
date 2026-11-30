@@ -7,13 +7,17 @@ module BillingEngineMigrations
     REFRESH_INTERVAL = 60.seconds
     RETRY_INTERVAL = 5.seconds
 
-    Entry = Data.define(:id, :organization_id, :shadow_organization_id, :status, :plan_mapping, :events_copy_source) do
+    Entry = Data.define(:id, :organization_id, :shadow_organization_id, :status, :plan_mapping, :v2_read_endpoints, :events_copy_source) do
       def shadowing?
         status == BillingEngineMigration::STATUSES[:shadowing]
       end
 
       def paused?
         status == BillingEngineMigration::STATUSES[:paused]
+      end
+
+      def serves_v2_reads?(endpoint)
+        v2_read_endpoints.include?(endpoint)
       end
     end
 
@@ -86,7 +90,7 @@ module BillingEngineMigrations
       def load_snapshot
         entries = BillingEngineMigration
           .where.not(status: BillingEngineMigration::STATUSES[:aborted])
-          .pluck(:id, :organization_id, :shadow_organization_id, :status, :plan_mapping, :events_copy_source)
+          .pluck(:id, :organization_id, :shadow_organization_id, :status, :plan_mapping, :v2_read_endpoints, :events_copy_source)
           .map { |row| build_entry(*row) }
 
         Snapshot.new(
@@ -96,13 +100,14 @@ module BillingEngineMigrations
         )
       end
 
-      def build_entry(id, organization_id, shadow_organization_id, status, plan_mapping, events_copy_source)
+      def build_entry(id, organization_id, shadow_organization_id, status, plan_mapping, v2_read_endpoints, events_copy_source)
         Entry.new(
           id:,
           organization_id:,
           shadow_organization_id:,
           status:,
           plan_mapping: plan_mapping.each_value(&:freeze).freeze,
+          v2_read_endpoints: v2_read_endpoints.each(&:freeze).freeze,
           events_copy_source:
         )
       end

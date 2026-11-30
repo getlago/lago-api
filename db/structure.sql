@@ -3198,6 +3198,7 @@ CREATE TABLE public.billing_engine_migrations (
     plan_mapping jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
+    v2_read_endpoints character varying[] DEFAULT '{}'::character varying[] NOT NULL,
     events_copy_source public.billing_engine_migration_events_copy_source DEFAULT 'api'::public.billing_engine_migration_events_copy_source NOT NULL
 );
 
@@ -19386,6 +19387,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261123213837'),
 ('20261123201512'),
 ('20261123185222'),
+('20261123160012'),
 ('20261123142220'),
 ('20261123142148'),
 ('20261123142145'),

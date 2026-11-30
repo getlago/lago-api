@@ -3,6 +3,7 @@
 class BillingEngineMigration < ApplicationRecord
   STATUSES = {shadowing: "shadowing", paused: "paused", aborted: "aborted"}.freeze
   EVENTS_COPY_SOURCES = {api: "api", raw_topic: "raw_topic"}.freeze
+  NATIVE_V2_CONTROLLER_PREFIX = "api/v2/"
 
   enum :status, STATUSES, validate: true
   enum :events_copy_source, EVENTS_COPY_SOURCES, prefix: :events_copied_from, validate: true
@@ -13,11 +14,20 @@ class BillingEngineMigration < ApplicationRecord
   validate :validate_shadow_organization_differs_from_organization
   validate :validate_plan_mapping_is_valid
   validate :validate_organizations_not_in_another_migration
+  validate :validate_v2_read_endpoints_are_native, if: :v2_read_endpoints_changed?
   validate :validate_events_copy_source_switched_once_paused_everywhere, on: :update
   validate :validate_shadow_organization_on_clickhouse_events_store
 
   after_commit :expire_lookup
   after_rollback :expire_lookup
+
+  def self.v2_endpoint(controller_path)
+    controller_path.delete_prefix(NATIVE_V2_CONTROLLER_PREFIX) if controller_path&.start_with?(NATIVE_V2_CONTROLLER_PREFIX)
+  end
+
+  def self.native_v2_endpoints
+    Rails.application.routes.routes.filter_map { v2_endpoint(it.defaults[:controller]) }.uniq
+  end
 
   def shadow_organization_isolated?
     !WebhookEndpoint.exists?(organization_id: shadow_organization_id) &&
@@ -70,6 +80,10 @@ class BillingEngineMigration < ApplicationRecord
     errors.add(:shadow_organization, :value_already_exist) if other_migrations.exists?(organization_id: shadow_organization_id)
   end
 
+  def validate_v2_read_endpoints_are_native
+    errors.add(:v2_read_endpoints, :invalid) unless v2_read_endpoints.is_a?(Array) && (v2_read_endpoints - self.class.native_v2_endpoints).empty?
+  end
+
   def validate_plan_mapping_is_valid
     errors.add(:plan_mapping, :invalid) unless valid_plan_mapping?
   end
@@ -92,6 +106,7 @@ end
 #  events_copy_source     :enum             default("api"), not null
 #  plan_mapping           :jsonb            not null
 #  status                 :enum             default("shadowing"), not null
+#  v2_read_endpoints      :string           default([]), not null, is an Array
 #  created_at             :datetime         not null
 #  updated_at             :datetime         not null
 #  organization_id        :uuid             not null
