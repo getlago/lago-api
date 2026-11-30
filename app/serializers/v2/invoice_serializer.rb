@@ -7,13 +7,16 @@ module V2
     timestamps :payment_dispute_lost_at, :voided_at, :created_at, :updated_at
 
     # Webhooks and activity logs leave out the fees, so that their size does not grow with the
-    # invoice, and the customer: a consumer reads both through the API.
+    # invoice, except on a credit purchase invoice, which holds a single fee (`#webhook_includes`).
+    # They leave out the customer too: a consumer reads it through the API.
     expandable :fees, serializer: ::V2::FeeSerializer
     expandable :applied_taxes, serializer: ::V2::Invoices::AppliedTaxSerializer, webhooks: true
     expandable :customer, serializer: ::V2::CustomerSerializer
     expandable :contracts, serializer: ::V2::ContractSerializer, webhooks: true
     expandable :applied_invoice_custom_sections, serializer: ::V2::Invoices::AppliedInvoiceCustomSectionSerializer, webhooks: true
     expandable :error_details, serializer: ::V2::ErrorDetailSerializer, webhooks: true
+
+    def webhook_includes = model.credit_purchase? ? [:fees, *super] : super
 
     def serialize
       {
