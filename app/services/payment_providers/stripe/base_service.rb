@@ -19,15 +19,15 @@ module PaymentProviders
         payment_provider.secret_key
       end
 
-      def deliver_error_webhook(action:, error:)
+      def deliver_error_webhook(action:, message:, code:)
         SendWebhookJob.perform_later(
           "payment_provider.error",
           payment_provider,
           provider_error: {
             source: "stripe",
             action: action,
-            message: error.message,
-            code: error.code
+            message:,
+            code:
           }
         )
       end

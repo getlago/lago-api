@@ -31,12 +31,12 @@ module PaymentProviders
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError => e
-        deliver_error_webhook(action: "payment_provider.register_webhook", error: e)
+        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         result
       rescue ::Stripe::InvalidRequestError => e
         raise if e.message != "You have reached the maximum of 16 test webhook endpoints."
 
-        deliver_error_webhook(action: "payment_provider.register_webhook", error: e)
+        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         result
       end
 

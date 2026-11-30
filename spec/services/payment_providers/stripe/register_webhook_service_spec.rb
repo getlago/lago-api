@@ -119,13 +119,13 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
 
       it "keeps the connection in production" do
         expect(provider_service.call).to be_success
-        expect(payment_provider.reload.webhook_id).to be_present
+        expect(organization.payment_providers).to eq([payment_provider])
       end
 
       context "when the organization is a sandbox" do
         include_context "with mocked security logger"
 
-        let(:sandbox) { create(:organization, :sandbox) }
+        let_it_be(:sandbox) { create(:organization, :sandbox) }
         let(:payment_provider) { create(:stripe_provider, organization: sandbox, code: "stripe_sandbox") }
         let(:url) { "#{ENV["LAGO_API_URL"]}/webhooks/stripe/#{sandbox.id}?code=stripe_sandbox" }
         let(:webhook_endpoint_url) { %r{\Ahttps://api.stripe.com/v1/webhook_endpoints/we_} }

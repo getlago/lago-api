@@ -20,7 +20,8 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
 
   it "deletes the connection and its Stripe webhook endpoint" do
     expect(result).to be_success
-    expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id)).to be_discarded
+    expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id))
+      .to have_attributes(discarded?: true, webhook_id: nil)
     expect(customer.reload).to have_attributes(payment_provider: nil, payment_provider_code: nil)
     expect(a_request(:delete, webhook_endpoint_url)).to have_been_made.once
   end
@@ -40,7 +41,47 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
     )
   end
 
-  context "when Stripe refuses to delete the webhook endpoint" do
+  context "with an open Stripe checkout link" do
+    let(:invoice) { create(:invoice, customer:, organization:) }
+    let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+    let(:session_url) { "https://api.stripe.com/v1/checkout/sessions/cs_123" }
+
+    before do
+      payment_intent
+      stub_request(:get, session_url)
+        .to_return(status: 200, body: {id: "cs_123", object: "checkout.session", status: "open"}.to_json)
+      stub_request(:post, "#{session_url}/expire")
+        .to_return(status: 200, body: {id: "cs_123", object: "checkout.session", status: "expired"}.to_json)
+    end
+
+    it "expires it at Stripe, so no real card can pay it" do
+      expect(result).to be_success
+      expect(payment_intent.reload).to be_expired
+      expect(a_request(:post, "#{session_url}/expire")).to have_been_made.once
+    end
+  end
+
+  context "when an agent storefront uses the connection" do
+    before { create(:agent_storefront_integration, organization:, stripe_provider: payment_provider) }
+
+    it "deletes the connection all the same" do
+      expect(result).to be_success
+      expect(organization.payment_providers).to be_empty
+      expect(a_request(:delete, webhook_endpoint_url)).to have_been_made.once
+    end
+  end
+
+  context "when an earlier live event already disconnected it" do
+    before { payment_provider.discard! }
+
+    it "does nothing more" do
+      expect(result).to be_success
+      expect(SendWebhookJob).not_to have_been_enqueued
+      expect(a_request(:delete, webhook_endpoint_url)).not_to have_been_made
+    end
+  end
+
+  context "when Stripe refuses the key" do
     before do
       stub_request(:delete, webhook_endpoint_url)
         .to_return(status: 401, body: {error: {message: "Invalid API Key provided"}}.to_json)
@@ -49,6 +90,31 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
     it "still deletes the connection" do
       expect(result).to be_success
       expect(organization.payment_providers).to be_empty
+    end
+  end
+
+  context "when the webhook endpoint is already gone" do
+    before do
+      stub_request(:delete, webhook_endpoint_url)
+        .to_return(status: 404, body: {error: {message: "No such webhook endpoint", code: "resource_missing"}}.to_json)
+    end
+
+    it "still deletes the connection" do
+      expect(result).to be_success
+      expect(organization.payment_providers).to be_empty
+    end
+  end
+
+  context "when Stripe is unavailable" do
+    before do
+      stub_request(:delete, webhook_endpoint_url)
+        .to_return(status: 500, body: {error: {message: "Internal error"}}.to_json)
+    end
+
+    it "raises with the endpoint still to delete, once the connection is deleted" do
+      expect { result }.to raise_error(Stripe::APIError)
+      expect(organization.payment_providers).to be_empty
+      expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id).webhook_id).to eq("we_123")
     end
   end
 
