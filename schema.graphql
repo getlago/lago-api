@@ -12903,6 +12903,21 @@ type PlanEntitlement {
   privileges: [PlanEntitlementPrivilegeObject!]!
 }
 
+"""
+PlanEntitlementCollection type
+"""
+type PlanEntitlementCollection {
+  """
+  A collection of paginated PlanEntitlementCollection
+  """
+  collection: [PlanEntitlement!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
 type PlanEntitlementPrivilegeObject {
   code: String!
   config: PrivilegeConfigObject!
@@ -13558,6 +13573,11 @@ type Query {
     """
     id: ID!
   ): CatalogPlan
+
+  """
+  Query entitlements of a catalog plan
+  """
+  catalogPlanEntitlements(catalogPlanId: ID!): PlanEntitlementCollection!
 
   """
   Query catalog plans of an organization
