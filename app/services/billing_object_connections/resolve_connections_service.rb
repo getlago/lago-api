@@ -18,10 +18,26 @@ module BillingObjectConnections
       return result if connections.blank? || customer.nil?
 
       BillingObjectConnection::CATEGORIES.each_value do |category|
-        result.connections[category] = resolve_connection(category)
+        choice = connections[category.to_sym] || {}
+        connection = resolve_connection(category, choice)
+
+        if specific?(choice) && connection.nil?
+          result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
+          result.raise_if_error!
+        end
+
+        result.connections[category] = {
+          behavior: resolve_behavior(choice),
+          code: choice[:code],
+          connection:
+        }
       end
 
       result
+    rescue BaseService::FailedResult => e
+      # raise_if_error! unwinds the transaction on an unresolvable code; the failure is returned
+      # rather than propagated so `.call` keeps the BaseService contract.
+      e.result
     end
 
     private
@@ -30,20 +46,24 @@ module BillingObjectConnections
 
     # See ValidateService: GraphQL supplies an InputObject, REST a plain Hash.
     def connections
-      return @connections if defined?(@connections)
-
-      raw = params[:connections]
-      @connections = if raw.is_a?(Hash)
-        raw
+      @connections ||= if params[:connections].is_a?(Hash)
+        params[:connections]
+      elsif params[:connections].respond_to?(:to_hash)
+        params[:connections].to_hash
       else
-        raw.respond_to?(:to_hash) ? raw.to_hash : raw
+        params[:connections]
       end
     end
 
-    def resolve_connection(category)
-      choice = connections[category.to_sym]
+    def resolve_behavior(choice)
+      if choice[:code].present?
+        BillingObjectConnection::BEHAVIORS[:specific]
+      else
+        choice[:behavior] || BillingObjectConnection::INHERIT_BEHAVIOR
+      end
+    end
 
-      return if choice.blank?
+    def resolve_connection(category, choice)
       return unless specific?(choice)
       return if choice[:code].blank?
 
@@ -55,6 +75,8 @@ module BillingObjectConnections
     end
 
     def specific?(choice)
+      return false if choice.blank?
+
       behavior = choice[:behavior].to_s
       behavior.blank? || behavior == BillingObjectConnection::BEHAVIORS[:specific]
     end

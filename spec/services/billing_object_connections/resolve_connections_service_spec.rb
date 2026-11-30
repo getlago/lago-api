@@ -8,7 +8,14 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
   let_it_be(:organization) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let(:cache) { false }
-  let(:empty) { {"payment" => nil, "tax" => nil, "accounting" => nil, "crm" => nil} }
+  let(:default) do
+    {
+      "payment" => {behavior: "inherit", code: nil, connection: nil},
+      "tax" => {behavior: "inherit", code: nil, connection: nil},
+      "accounting" => {behavior: "inherit", code: nil, connection: nil},
+      "crm" => {behavior: "inherit", code: nil, connection: nil}
+    }
+  end
 
   let_it_be(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
   let_it_be(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
@@ -53,7 +60,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
           it "resolves the payment provider customer" do
             expect(result).to be_success
-            expect(result.connections).to eq(empty.merge("payment" => stripe_connection))
+            expect(result.connections).to eq(default.merge(
+              "payment" => {behavior: "specific", code: "stripe_us", connection: stripe_connection}
+            ))
           end
         end
 
@@ -63,7 +72,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { netsuite_connection }
 
           it "resolves the integration customer" do
-            expect(result.connections).to eq(empty.merge("accounting" => netsuite_connection))
+            expect(result.connections).to eq(default.merge(
+              "accounting" => {behavior: "specific", code: "netsuite_main", connection: netsuite_connection}
+            ))
           end
         end
 
@@ -73,7 +84,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { stripe_connection }
 
           it "resolves the connection" do
-            expect(result.connections).to eq(empty.merge("payment" => stripe_connection))
+            expect(result.connections).to eq(default.merge(
+              "payment" => {behavior: "specific", code: "stripe_us", connection: stripe_connection}
+            ))
           end
         end
 
@@ -82,7 +95,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
           it "resolves no connection for that category" do
             expect(result).to be_success
-            expect(result.connections).to eq(empty)
+            expect(result.connections).to eq(default.merge(
+              "tax" => {behavior: "skip", code: nil, connection: nil}
+            ))
           end
         end
 
@@ -91,9 +106,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
           before { stripe_connection }
 
-          it "does not resolve the customer default, which is left to the caller" do
+          it "does not resolve the customer default" do
             expect(result).to be_success
-            expect(result.connections).to eq(empty)
+            expect(result.connections).to eq(default)
           end
         end
 
@@ -103,8 +118,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { stripe_connection }
 
           it "resolves no connection" do
-            expect(result).to be_success
-            expect(result.connections).to eq(empty)
+            expect(result).not_to be_success
+            expect(result.error.messages[:connections]).to include("connection_not_found")
           end
         end
 
@@ -115,7 +130,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { create(:stripe_customer, customer: other_customer, code: "stripe_other") }
 
           it "resolves no connection" do
-            expect(result.connections).to eq(empty)
+            expect(result).not_to be_success
+            expect(result.error.messages[:connections]).to include("connection_not_found")
           end
         end
 
@@ -125,7 +141,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { netsuite_connection }
 
           it "resolves no connection" do
-            expect(result.connections).to eq(empty)
+            expect(result).not_to be_success
+            expect(result.error.messages[:connections]).to include("connection_not_found")
           end
         end
 
@@ -148,10 +165,10 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
           it "resolves only the categories given a code" do
             expect(result.connections).to eq(
-              "payment" => stripe_connection,
-              "tax" => nil,
-              "accounting" => netsuite_connection,
-              "crm" => nil
+              "payment" => {behavior: "specific", code: "stripe_us", connection: stripe_connection},
+              "tax" => {behavior: "skip", code: nil, connection: nil},
+              "accounting" => {behavior: "specific", code: "netsuite_main", connection: netsuite_connection},
+              "crm" => {behavior: "inherit", code: nil, connection: nil}
             )
           end
         end
