@@ -3,6 +3,8 @@
 module Mutations
   module PaymentMethods
     class GenerateCheckoutUrl < BaseMutation
+      graphql_name "GenerateCheckoutUrl"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

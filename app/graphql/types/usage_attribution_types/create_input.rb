@@ -3,6 +3,8 @@
 module Types
   module UsageAttributionTypes
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create usage attribution type input arguments"
 
       argument :attribution_keys, [String], required: true

@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class StripeInput < BaseInputObject
+      graphql_name "StripeInput"
+
       description "Stripe input arguments"
 
       argument :code, String, required: true

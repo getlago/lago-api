@@ -3,6 +3,8 @@
 module Mutations
   module Invoices
     class GeneratePaymentUrl < BaseMutation
+      graphql_name "GeneratePaymentUrl"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

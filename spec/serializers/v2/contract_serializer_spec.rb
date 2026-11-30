@@ -112,6 +112,30 @@ RSpec.describe V2::ContractSerializer do
     end
   end
 
+  context "with the applied_rate_cards expansion of filtered cards" do
+    let(:options) { {includes: %i[applied_rate_cards]} }
+    let(:product) { create(:product, organization:) }
+
+    before do
+      3.times do
+        rate_card = create(:rate_card, organization:, product:, product_filter: create(:product_filter, organization:, product:))
+        create(:contract_rate_card, organization:, contract:, rate_card:)
+      end
+    end
+
+    it "loads the products and filters once for all the cards, which the contract webhooks render too" do
+      queries = Hash.new(0)
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, event|
+        %w[products product_filters].each { |table| queries[table] += 1 if event[:sql].include?(%(FROM "#{table}")) }
+      end
+
+      expect(payload[:applied_rate_cards].count { it[:product_filter_code] }).to eq(3)
+      expect(queries).to eq("products" => 1, "product_filters" => 1)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+  end
+
   context "with the plan expansion" do
     let(:options) { {includes: %i[plan]} }
 

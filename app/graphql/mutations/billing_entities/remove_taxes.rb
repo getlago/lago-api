@@ -3,6 +3,8 @@
 module Mutations
   module BillingEntities
     class RemoveTaxes < ::Mutations::BaseMutation
+      graphql_name "RemoveTaxes"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

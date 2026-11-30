@@ -103,7 +103,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
@@ -304,6 +304,34 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           )
           expect(result.invoice).to have_attributes(taxes_amount_cents: 350, total_amount_cents: 3_350)
           expect(result.invoice.applied_taxes.count).to eq(2)
+        end
+
+        context "with the last billing of a terminated contract" do
+          let(:contract) { create(:contract, :terminated, organization:, customer:) }
+          let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card) }
+
+          before do
+            invoice.update!(invoice_type: :contract)
+            contract_rate_card.update!(next_billing_at: nil)
+            create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
+              action_type: "close_metered_arrears", processed_at: Time.current)
+            create(:contract_recurring_aggregation_snapshot, organization:, contract:, product: usage_product)
+          end
+
+          it "deletes the contract's recurring snapshots once the invoice is finalized" do
+            expect(pull_taxes_service.call.invoice).to be_finalized
+            expect(ContractRecurringAggregationSnapshot.where(contract:)).to be_empty
+          end
+
+          context "when the invoice is a draft" do
+            before { invoice.update!(status: :draft) }
+
+            it "keeps them for its refreshes" do
+              pull_taxes_service.call
+
+              expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+            end
+          end
         end
 
         context "when the invoice is a draft" do

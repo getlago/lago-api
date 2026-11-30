@@ -3,6 +3,8 @@
 module Types
   module RatePhases
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update a single phase, addressed by its code within the entry"
 
       argument :code, String, required: true
