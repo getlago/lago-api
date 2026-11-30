@@ -84,7 +84,13 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "invoice") unless invoice
 
-          ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:, find_first:)
+          # NOTE: find_first only drives the NetSuite reconcile, so QuickBooks jobs are enqueued without it
+          # and every QuickBooks enqueue carries the arguments its lock key is built from.
+          if integration && provider == "quickbooks"
+            ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:)
+          else
+            ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:, find_first:)
+          end
 
           result.invoice_id = invoice.id
           result

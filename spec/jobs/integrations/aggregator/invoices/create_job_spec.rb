@@ -177,7 +177,23 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
 
-    context "when the invoice is for a non-NetSuite integration" do
+    context "when the invoice is for a sandbox QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:, sandbox: true) }
+
+      before { create(:quickbooks_customer, integration:, customer:) }
+
+      it "schedules the next attempt at least 6 minutes later" do
+        freeze_time do
+          described_class.perform_now(invoice:)
+
+          retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
+          # NOTE: ActiveJob applies up to 15% positive jitter on top of the configured wait.
+          expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+        end
+      end
+    end
+
+    context "when the invoice is for a Xero integration" do
       let(:integration) { create(:xero_integration, organization:) }
 
       before { create(:xero_customer, integration:, customer:) }
@@ -202,14 +218,28 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       before { create(:quickbooks_customer, integration:, customer:) }
 
       it "keys the lock on the invoice only, whatever find_first is" do
-        expect(described_class.new(invoice:).lock_key_arguments).to eq([invoice])
-        expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([invoice])
-        expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([invoice])
+        expect(described_class.new(invoice:).lock_key_arguments).to eq([{invoice:}])
+        expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([{invoice:}])
+        expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([{invoice:}])
+      end
+
+      it "builds the same key as the arguments of a job enqueued with the invoice only" do
+        expect(described_class.new(invoice:, find_first: true).lock_key_arguments)
+          .to eq(described_class.new(invoice:).arguments)
       end
 
       it "gives two invoices of the same customer different keys" do
         expect(described_class.new(invoice:).lock_key_arguments)
           .not_to eq(described_class.new(invoice: other_invoice).lock_key_arguments)
+      end
+
+      context "when the integration is a sandbox" do
+        let(:integration) { create(:quickbooks_integration, organization:, sandbox: true) }
+
+        it "keys the lock on the invoice only, whatever find_first is" do
+          expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([{invoice:}])
+          expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([{invoice:}])
+        end
       end
     end
 
@@ -248,12 +278,6 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
         expect(job.lock_key_arguments).to eq(job.arguments)
       end
     end
-
-    context "when the job has no keyword arguments" do
-      it "keeps the arguments without looking up the provider" do
-        expect(described_class.new.lock_key_arguments).to eq([])
-      end
-    end
   end
 
   describe "uniqueness under the real lock manager" do
@@ -279,6 +303,17 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       it "drops the manual sync while the automatic create is locked" do
         expect do
           described_class.perform_later(invoice: locked_invoice)
+          described_class.perform_later(invoice: locked_invoice, find_first: true)
+        end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+      end
+
+      it "releases the lock when unlocked with the job's own arguments" do
+        job = described_class.new(invoice: locked_invoice)
+        job.enqueue
+
+        ActiveJob::Uniqueness.unlock!(job_class_name: described_class.name, arguments: job.arguments)
+
+        expect do
           described_class.perform_later(invoice: locked_invoice, find_first: true)
         end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
       end

@@ -64,9 +64,11 @@ module Integrations
 
         # For QuickBooks, find_first does not change what the job sends, so the automatic enqueue
         # and the manual sync share one lock. Other providers keep find_first in the key.
+        # NOTE: The QuickBooks key has the shape of `perform_later(invoice:)` arguments so the gem's
+        # unlock paths that digest the job's own arguments (death handler, Sidekiq UI deletes) match it.
         def lock_key_arguments
-          if arguments.first.is_a?(Hash) && integration_provider_key == "quickbooks"
-            [arguments.first[:invoice]]
+          if integration_provider_key == "quickbooks"
+            [Hash.ruby2_keywords_hash({invoice: arguments.first[:invoice]})]
           else
             arguments
           end

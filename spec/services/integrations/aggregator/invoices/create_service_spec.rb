@@ -326,6 +326,27 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             .with(invoice:, find_first: true)
         end
       end
+
+      context "with a QuickBooks customer" do
+        let(:integration) { create(:quickbooks_integration, organization:) }
+        let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+
+        it "enqueues the job without find_first" do
+          expect { service_call_async }
+            .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+            .with(invoice:)
+        end
+
+        context "when find_first: true is passed" do
+          subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+          it "enqueues the job without find_first" do
+            expect { service_call_async }
+              .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+              .with(invoice:)
+          end
+        end
+      end
     end
 
     context "when invoice does not exist" do
