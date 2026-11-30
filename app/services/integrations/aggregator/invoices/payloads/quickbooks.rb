@@ -5,13 +5,10 @@ module Integrations
     module Invoices
       module Payloads
         class Quickbooks < BasePayload
-          # When true, credit notes are sent as a negative line on the credit_note mapping
-          # and the expected total is the invoice total. When false, they are left out of the lines
-          # and the expected total is the invoice total before credit notes.
-          CREDIT_NOTE_LINE = false
           MAX_CURRENCY_DECIMALS = 2
           MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
+          NON_TAXABLE_LINE_CODE = "NON"
 
           # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and lines,
           # and drops the tax fields: the full invoice is sent right after with update_body.
@@ -40,7 +37,8 @@ module Integrations
           end
 
           # The full QuickBooks invoice sent to the Nango update-invoice action. QuickBooks replaces the invoice with
-          # it, so it carries every field: taxable lines, the invoice tax on the tax mapping and the Lago marker.
+          # it, so it carries every field: the tax flag of each line, the invoice tax on the tax mapping and the
+          # Lago marker.
           def update_body(id:, sync_token:)
             check_invoice!
 
@@ -62,7 +60,7 @@ module Integrations
                     "ItemRef" => {"value" => line["item_id"]},
                     "Qty" => line["quantity"],
                     "UnitPrice" => money(line["unit_amount_cents"]),
-                    "TaxCodeRef" => {"value" => TAXABLE_LINE_CODE}
+                    "TaxCodeRef" => {"value" => line["tax_code"]}
                   }
                 }
               end,
@@ -78,6 +76,11 @@ module Integrations
             "Lago Invoice: #{invoice.id}"
           end
 
+          # The sum of the lines in currency units, which is the TotalAmt of the invoice create-invoice leaves.
+          def pre_tax_total
+            BigDecimal(lines.sum { |line| line["amount_cents"] }) / currency.subunit_to_unit
+          end
+
           private
 
           # Refuses the invoice before anything is sent, in this order: currency, number, mappings,
@@ -90,7 +93,7 @@ module Integrations
             tax_code_error = tax_mapping.tax_code_error
             raise failure(tax_code_error) if tax_code_error
 
-            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != expected_total_amount_cents
+            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != invoice.total_amount_cents
               raise failure("amount_mismatch")
             end
           end
@@ -111,14 +114,6 @@ module Integrations
 
           def tax_mapping
             @tax_mapping ||= tax_item || raise(invalid_mapping_failure)
-          end
-
-          def expected_total_amount_cents
-            if CREDIT_NOTE_LINE
-              invoice.total_amount_cents
-            else
-              invoice.total_amount_cents + invoice.credit_notes_amount_cents
-            end
           end
 
           def currency
@@ -172,25 +167,23 @@ module Integrations
               "description" => description,
               "quantity" => quantity,
               "unit_amount_cents" => unit_amount_cents,
-              "amount_cents" => fee.amount_cents
+              "amount_cents" => fee.amount_cents,
+              "tax_code" => TAXABLE_LINE_CODE
             }
           end
 
+          # Usage already billed and coupons come off before tax, so they stay taxable. Prepaid credits and
+          # credit notes come off after tax and are not taxable sales.
           def credit_lines
-            credits = [
-              credit_line("Usage already billed", invoice.progressive_billing_credit_amount_cents) { credit_item },
-              credit_line("Coupons", invoice.coupons_amount_cents) { coupon_item },
-              credit_line("Prepaid credit", invoice.prepaid_credit_amount_cents) { credit_item }
-            ]
-
-            if CREDIT_NOTE_LINE
-              credits << credit_line("Credit note", invoice.credit_notes_amount_cents) { credit_note_item }
-            end
-
-            credits.compact
+            [
+              credit_line("Usage already billed", invoice.progressive_billing_credit_amount_cents, TAXABLE_LINE_CODE) { credit_item },
+              credit_line("Coupons", invoice.coupons_amount_cents, TAXABLE_LINE_CODE) { coupon_item },
+              credit_line("Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item },
+              credit_line("Credit notes", invoice.credit_notes_amount_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
+            ].compact
           end
 
-          def credit_line(description, amount_cents)
+          def credit_line(description, amount_cents, tax_code)
             return unless amount_cents.positive?
 
             mapping = yield
@@ -203,7 +196,8 @@ module Integrations
               "description" => description,
               "quantity" => "1",
               "unit_amount_cents" => -amount_cents,
-              "amount_cents" => -amount_cents
+              "amount_cents" => -amount_cents,
+              "tax_code" => tax_code
             }
           end
 
