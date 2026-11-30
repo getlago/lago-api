@@ -12,5 +12,6 @@ RSpec.describe Types::IntegrationItems::Object do
     expect(subject).to have_field(:integration_id).of_type("ID!")
     expect(subject).to have_field(:item_type).of_type("IntegrationItemTypeEnum!")
     expect(subject).to have_field(:external_name).of_type("String")
+    expect(subject).to have_field(:tax_rate).of_type("Float")
   end
 end
