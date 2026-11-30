@@ -7,9 +7,7 @@ module Charges
       :grouped_by, :aggregator, :aggregations, :aggregation, :total_aggregated_units, :current_usage_units,
       :full_units_number, :precise_total_amount_cents, :custom_aggregation, :options, keyword_init: true
     ) do
-      alias_method :billable_units, :aggregation
-
-      def closing_units = nil
+      include ChargeModels::AggregationResult
     end
 
     def initialize(units:, charge:, charge_filter: nil)

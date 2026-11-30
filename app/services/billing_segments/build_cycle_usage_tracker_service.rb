@@ -14,10 +14,9 @@ module BillingSegments
       result.cycle_usage_tracker = EMPTY_CYCLE_USAGE_TRACKER
       return result if segments.empty?
 
-      first = segments.first
-      card = first.contract_rate_card
+      card = segments.first.contract_rate_card
       rate_card = card.rate_card
-      return result unless first.organization.product_catalog_enabled? && rate_card.product.metered? && rate_card.arrears?
+      return result unless rate_card.product.metered? && rate_card.arrears?
 
       metric = rate_card.product.billable_metric
       if metric.weighted_sum_agg? && !metric.recurring? && card.billing_scope_cycle?

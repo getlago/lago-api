@@ -887,6 +887,19 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
         expect(segment_fees(invoice)).to eq([["old", 15, 1500], ["new", 16, 3200]]) # 31 × 15/31 at $1, then 31 × 16/31 at $2.
         expect(invoice.total_amount_cents).to eq(1500 + 3200)
       end
+
+      context "when the product catalog flag is disabled after the switch" do
+        let(:new_price) { old_price }
+
+        it "still invoices the full 31 days of weighted usage" do
+          expect(usage_cents(switch + 1.day)).to eq([1500, 100]) # 15 old-rate days and one new-rate day, both at $1/day.
+          travel_to(switch + 1.day) { organization.disable_feature_flag!(:product_catalog) }
+
+          invoice = bill
+          expect(segment_fees(invoice)).to eq([["old", 15, 1500], ["new", 16, 1600]]) # 31 × 15/31 and 31 × 16/31 at $1.
+          expect(invoice.total_amount_cents).to eq(3100)
+        end
+      end
     end
 
     context "with non-recurring weighted variation and metric rounding" do
