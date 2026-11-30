@@ -61,12 +61,19 @@ RSpec.describe Invoice do
       expect(described_class.find(invoice.id).customer).to eq(invoice.customer)
     end
 
-    it "returns the customer payments, last updated first" do
-      older_payment = create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 2.days.ago)
-      newer_payment = create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 1.day.ago)
-      create(:payment)
+    describe "customer_payments" do
+      let(:older_payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 2.days.ago) }
+      let(:newer_payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 1.day.ago) }
 
-      expect(invoice.customer_payments).to eq([newer_payment, older_payment])
+      before do
+        older_payment
+        newer_payment
+        create(:payment)
+      end
+
+      it "returns the invoice payments, last updated first" do
+        expect(invoice.customer_payments).to eq([newer_payment, older_payment])
+      end
     end
   end
 
