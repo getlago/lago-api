@@ -87,6 +87,42 @@ RSpec.describe Resolvers::FeeResolver do
     end
   end
 
+  context "with a credit purchase fee" do
+    let(:invoice) { create(:invoice, :credit_purchase, organization:) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:) }
+    let(:fee) { create(:credit_purchase_fee, invoice:, wallet_transaction:, invoice_display_name: nil) }
+
+    let(:query) do
+      <<~GQL
+        query($feeId: ID!) {
+          fee(id: $feeId) {
+            id
+            feeType
+            itemCode
+            itemName
+            itemType
+            invoiceName
+            invoiceDisplayName
+            walletTransaction { id }
+          }
+        }
+      GQL
+    end
+
+    it "returns the fee named after its type" do
+      expect(result["data"]["fee"]).to eq(
+        "id" => fee.id,
+        "feeType" => "credit_purchase",
+        "itemCode" => "credit_purchase",
+        "itemName" => "credit_purchase",
+        "itemType" => "credit_purchase",
+        "invoiceName" => "credit_purchase",
+        "invoiceDisplayName" => "credit_purchase",
+        "walletTransaction" => nil
+      )
+    end
+  end
+
   context "when the fee belongs to another organization" do
     let(:other_organization) { create(:organization) }
     let(:fee) { create(:charge_fee, organization: other_organization) }
