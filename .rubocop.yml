@@ -504,6 +504,7 @@ Layout/ClassStructure:
       - validates_associated
     scopes:
       - default_scope
+      - ransacker
       - scope
     callbacks:
       - after_commit
@@ -512,15 +513,20 @@ Layout/ClassStructure:
       - after_destroy
       - after_destroy_commit
       - after_discard
+      - after_find
       - after_initialize
+      - after_rollback
       - after_save
       - after_save_commit
+      - after_touch
       - after_update
       - after_update_commit
       - after_validation
       - around_create
+      - around_destroy
       - around_save
       - around_update
+      - before_commit
       - before_create
       - before_destroy
       - before_discard
