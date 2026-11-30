@@ -6,7 +6,7 @@ module Invoices
   # Runs only when the organization has the multi_connection flag.
   #
   # - invoice: the invoice being generated.
-  # - connections: one ConnectionResolvable::Routing per category, as returned by ConnectionResolvable#connection_routing.
+  # - connections: {category => connection}
   #   Each one gets a row; a nil connection_id (skipped) is stored as a row with no connection.
   #   When nil, nothing is recorded.
   class SnapshotConnectionsService < BaseService
@@ -35,27 +35,19 @@ module Invoices
     attr_reader :invoice, :connections
 
     def invoice_connections
-      connections.map do |routing|
+      connections.map do |category, connection|
         {
           invoice_id: invoice.id,
           organization_id: invoice.organization_id,
-          category: routing.category,
-          payment_provider_customer_id: payment_provider_customer_id(routing),
-          integration_customer_id: integration_customer_id(routing)
+          category:,
+          payment_provider_customer_id: (connection&.id if payment?(category)),
+          integration_customer_id: (connection&.id unless payment?(category))
         }
       end
     end
 
-    def payment_provider_customer_id(routing)
-      routing.connection_id if payment_provider?(routing)
-    end
-
-    def integration_customer_id(routing)
-      routing.connection_id unless payment_provider?(routing)
-    end
-
-    def payment_provider?(routing)
-      routing.category == InvoiceConnection::CATEGORIES[:payment]
+    def payment?(category)
+      category == BillingObjectConnection::CATEGORIES[:payment]
     end
   end
 end
