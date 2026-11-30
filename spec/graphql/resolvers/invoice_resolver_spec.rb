@@ -537,6 +537,7 @@ RSpec.describe Resolvers::InvoiceResolver do
             creditableAmountCents
             offsettableAmountCents
             refundableAmountCents
+            fees { creditableAmountCents offsettableAmountCents }
           }
         }
       GQL
@@ -557,7 +558,8 @@ RSpec.describe Resolvers::InvoiceResolver do
         "availableToCreditAmountCents" => "0",
         "creditableAmountCents" => "0",
         "offsettableAmountCents" => "0",
-        "refundableAmountCents" => "0"
+        "refundableAmountCents" => "0",
+        "fees" => [{"creditableAmountCents" => "0", "offsettableAmountCents" => "0"}]
       )
     end
   end
