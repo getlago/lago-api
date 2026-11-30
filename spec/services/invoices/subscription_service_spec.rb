@@ -431,6 +431,40 @@ RSpec.describe Invoices::SubscriptionService do
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the subscription connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id),
+            have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+          ])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     context "when retrying an existing generating invoice" do
       let(:subscription) do
         create(

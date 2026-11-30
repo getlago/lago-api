@@ -18,6 +18,10 @@ class InvoiceConnection < ApplicationRecord
   belongs_to :integration_customer,
     optional: true,
     class_name: "IntegrationCustomers::BaseCustomer"
+
+  def connection
+    payment? ? payment_provider_customer : integration_customer
+  end
 end
 
 # == Schema Information
