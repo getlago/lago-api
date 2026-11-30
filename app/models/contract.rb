@@ -35,6 +35,8 @@ class Contract < ApplicationRecord
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees
+  has_many :entitlements, class_name: "Entitlement::Entitlement"
+  has_many :entitlement_removals, class_name: "Entitlement::SubscriptionFeatureRemoval"
   has_many :invoices, -> { distinct }, through: :fees
   has_many :applied_invoice_custom_sections,
     class_name: "Contract::AppliedInvoiceCustomSection",
@@ -64,6 +66,10 @@ class Contract < ApplicationRecord
   # unique index is per status), so a pending replacement can coexist with the
   # active contract. Terminated and canceled siblings are history.
   scope :live, -> { where(status: LIVE_STATUSES) }
+
+  # A canceled contract never took effect and has no fees, so it no longer freezes the
+  # plan, rate cards or product filters it was built from. A draft still does.
+  scope :not_canceled, -> { where.not(status: :canceled) }
 
   # Pending contracts whose start has arrived, compared as an instant: the rule
   # creation uses to choose pending or active. A start given as a date is the

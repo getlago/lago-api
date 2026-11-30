@@ -33,6 +33,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:wallets).class_name("CatalogWallet")
       expect(contract).to have_many(:daily_usages)
       expect(contract).to have_many(:fees)
+      expect(contract).to have_many(:entitlements).class_name("Entitlement::Entitlement")
+      expect(contract).to have_many(:entitlement_removals).class_name("Entitlement::SubscriptionFeatureRemoval")
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
@@ -446,6 +448,19 @@ RSpec.describe Contract do
         create(:contract, :canceled)
 
         expect(described_class.live).to match_array([draft, pending, active])
+      end
+    end
+
+    describe ".not_canceled" do
+      let(:kept) { %i[draft pending active terminated].map { create(:contract, status: it) } }
+
+      before do
+        kept
+        create(:contract, :canceled)
+      end
+
+      it "returns every contract but a canceled one" do
+        expect(described_class.not_canceled).to match_array(kept)
       end
     end
 
