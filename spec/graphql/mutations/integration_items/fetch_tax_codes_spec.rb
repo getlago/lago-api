@@ -122,6 +122,21 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
     end
   end
 
+  context "when the tax codes service is throttled" do
+    before do
+      allow(Integrations::Aggregator::TaxCodesService).to receive(:call).with(integration:)
+        .and_raise(BaseService::NextWindowThrottlingError.new(provider_name: :quickbooks))
+    end
+
+    it "returns a too many requests error" do
+      result = fetch_tax_codes
+
+      expect(result["data"]).to be_nil
+      expect_graphql_error(result:, message: "too_many_provider_requests")
+      expect(result["errors"].first["extensions"]).to include("status" => 429, "code" => "too_many_provider_requests")
+    end
+  end
+
   context "with a Xero integration" do
     let(:integration) { create(:xero_integration, organization:) }
 

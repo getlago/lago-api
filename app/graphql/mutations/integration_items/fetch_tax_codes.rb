@@ -22,6 +22,8 @@ module Mutations
         result = ::Integrations::Aggregator::TaxCodesService.call(integration:)
 
         result.success? ? result.tax_codes : result_error(result)
+      rescue ::BaseService::NextWindowThrottlingError, ::BaseService::ThrottlingError
+        execution_error(error: "Too Many Requests", status: 429, code: "too_many_provider_requests")
       end
     end
   end
