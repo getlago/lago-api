@@ -2,6 +2,8 @@
 
 module Entitlement
   class FeatureDestroyService < BaseService
+    include Concerns::ContractRemovalsConcern
+
     Result = BaseResult[:feature]
 
     def initialize(feature:)
@@ -26,6 +28,7 @@ module Entitlement
 
         feature.entitlement_values.discard_all!
         feature.entitlements.discard_all!
+        discard_contract_removals
         feature.privileges.discard_all!
         feature.discard!
       end
@@ -48,5 +51,15 @@ module Entitlement
     private
 
     attr_reader :feature
+
+    def discard_contract_removals
+      now = Time.current
+      removals = contract_removals(feature.organization_id)
+
+      removals
+        .where(entitlement_feature_id: feature.id)
+        .or(removals.where(entitlement_privilege_id: feature.privileges.select(:id)))
+        .update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
+    end
   end
 end
