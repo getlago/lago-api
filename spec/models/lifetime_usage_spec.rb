@@ -10,6 +10,8 @@ RSpec.describe LifetimeUsage do
   let_it_be(:customer) { create_default(:customer) }
 
   it { is_expected.to belong_to(:organization) }
+  # The monetized amounts read the currency of the subscription plan, so a nil subscription cannot be validated.
+  it { is_expected.to belong_to(:subscription).without_validating_presence }
 
   describe "default scope" do
     let!(:deleted_lifetime_usage) { create(:lifetime_usage, :deleted) }
