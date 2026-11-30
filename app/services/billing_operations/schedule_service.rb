@@ -24,7 +24,7 @@ module BillingOperations
             .find_in_batches do |cards|
               previous = BillingOperation.latest_periodic_by_card(cards, organization_id: customer.organization_id, through: timestamp)
               cards.each { |card| scheduled_operations.concat(schedule_card(card, previous[card.id])) }
-          end
+            end
         end
       end
       result.billing_operations = scheduled_operations

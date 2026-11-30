@@ -17,9 +17,9 @@ RSpec.describe Billing::RateCards::Schedule do
   let(:timing) { :arrears }
   let(:ends_at) { nil }
   let(:termination_billing_at) { nil }
-  let(:terms) { Billing::Terms.new(timing:, prorated:, billing_scope:, due_on_coverage_end:) }
+  let(:terms) { Billing::Terms.new(timing:, prorated:, billing_scope:, regroups_paid_fees:) }
   let(:billing_scope) { "segment" }
-  let(:due_on_coverage_end) { false }
+  let(:regroups_paid_fees) { false }
 
   # The two shapes the schedule reads. A rate carries the cadence and the date it takes
   # effect; an override pins the cadence for one phase and wins over the rate, which is how
@@ -188,7 +188,7 @@ RSpec.describe Billing::RateCards::Schedule do
 
     context "when advance fees are regrouped" do
       let(:timing) { :advance }
-      let(:due_on_coverage_end) { true }
+      let(:regroups_paid_fees) { true }
 
       it "bills all slices at the cycle end" do
         obligation = schedule.obligation_at(Time.utc(2022, 2, 10))
@@ -782,13 +782,13 @@ RSpec.describe Billing::RateCards::Schedule do
     end
   end
 
-  describe "obligations due when coverage ends" do
+  describe "obligations when paid fees are regrouped" do
     subject(:schedule) do
       described_class.new(anchor_date:, phases:, rates:, terms:, timezone:, starts_at:)
     end
 
     let(:timing) { :advance }
-    let(:due_on_coverage_end) { true }
+    let(:regroups_paid_fees) { true }
     let(:rates) { [card_rate(Time.utc(2021, 1, 1)), card_rate(Time.utc(2022, 2, 15))] }
 
     it "stores the end of each slice as its periodic billing instant" do
@@ -805,8 +805,8 @@ RSpec.describe Billing::RateCards::Schedule do
         .to eq(Time.utc(2022, 2, 15))
     end
 
-    context "when slices fall due as the terms say" do
-      let(:due_on_coverage_end) { false }
+    context "when paid fees are not regrouped" do
+      let(:regroups_paid_fees) { false }
 
       it "selects the slice opening at the cut" do
         expect(schedule.obligation_at(Time.utc(2022, 2, 15)).segments.sole.started_at).to eq(Time.utc(2022, 2, 15))

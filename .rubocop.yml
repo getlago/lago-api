@@ -23,6 +23,7 @@ require:
   - ./dev/cops/stub_perform_all_later_cop.rb
   - ./dev/cops/no_expect_receive_on_job_cop.rb
   - ./dev/cops/v2_timestamp_format_cop.rb
+  - ./dev/cops/model_settings_after_constants_cop.rb
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
   - ./dev/cops/service_new_call_cop.rb
@@ -61,6 +62,38 @@ GraphQL/GraphqlName:
 Lago/V2TimestampFormat:
   Include:
     - "app/serializers/v2/**/*.rb"
+
+Lago/ModelSettingsAfterConstants:
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Models not reordered yet.
+    - "app/models/invoice.rb"
+    - "app/models/invoice/applied_tax.rb"
+    - "app/models/invoice_custom_section.rb"
+    - "app/models/legacy_billing_segment.rb"
+    - "app/models/organization.rb"
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan/applied_tax.rb"
+    - "app/models/product.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card/applied_tax.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/x402/connection.rb"
 
 Lago/ValidateMethodPrefix:
   Include:
@@ -311,3 +344,194 @@ ThreadSafety/NewThread:
 ThreadSafety/DirChdir:
   Exclude:
     - "spec/**/*"
+
+# Declarative macros stay grouped at the top of a model, in this order.
+# Settings such as `self.table_name =` come right after the constants (cop `Lago/ModelSettingsAfterConstants`).
+# Calls without a category are not checked.
+Layout/ClassStructure:
+  Enabled: true
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Its constants call `new`, so they come after `initialize`.
+    - "app/models/usage_filters.rb"
+    # Models not reordered yet.
+    - "app/models/invoice.rb"
+    - "app/models/invoice/applied_tax.rb"
+    - "app/models/invoice_connection.rb"
+    - "app/models/invoice_custom_section.rb"
+    - "app/models/invoice_settlement.rb"
+    - "app/models/invoice_subscription.rb"
+    - "app/models/legacy_billing_segment.rb"
+    - "app/models/lifetime_usage.rb"
+    - "app/models/membership.rb"
+    - "app/models/membership_role.rb"
+    - "app/models/metadata/customer_metadata.rb"
+    - "app/models/metadata/invoice_metadata.rb"
+    - "app/models/order.rb"
+    - "app/models/order_form.rb"
+    - "app/models/organization.rb"
+    - "app/models/payment.rb"
+    - "app/models/payment_intent.rb"
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_provider_customers/stripe_customer.rb"
+    - "app/models/payment_providers/adyen_provider.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/payment_providers/cashfree_provider.rb"
+    - "app/models/payment_providers/flutterwave_provider.rb"
+    - "app/models/payment_providers/gocardless_provider.rb"
+    - "app/models/payment_providers/moneyhash_provider.rb"
+    - "app/models/payment_providers/stripe_provider.rb"
+    - "app/models/payment_receipt.rb"
+    - "app/models/payment_request.rb"
+    - "app/models/pending_signup_token.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan_rate_card.rb"
+    - "app/models/product.rb"
+    - "app/models/product_category.rb"
+    - "app/models/product_filter.rb"
+    - "app/models/product_filter_value.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/quote.rb"
+    - "app/models/quote_version.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/rate_phase.rb"
+    - "app/models/recurring_transaction_rule.rb"
+    - "app/models/refund.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/subscription/fixed_charge_units_override.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/catalog_wallet_triggered_alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/usage_threshold.rb"
+    - "app/models/user.rb"
+    - "app/models/wallet.rb"
+    - "app/models/wallet_transaction.rb"
+    - "app/models/webhook.rb"
+    - "app/models/webhook_endpoint.rb"
+    - "app/models/webhook_endpoint_signing_key.rb"
+    - "app/models/x402/connection.rb"
+    - "app/models/x402/settlement.rb"
+    - "app/models/x402/sign_in_nonce.rb"
+  Categories:
+    module_inclusion:
+      - include
+      - prepend
+      - extend
+    enums:
+      - enum
+    associations:
+      - belongs_to
+      - has_one
+      - has_many
+      - has_and_belongs_to_many
+      - has_one_attached
+      - has_many_attached
+      - accepts_nested_attributes_for
+    attribute_types:
+      - attribute
+    attributes:
+      - alias_attribute
+      - attr_readonly
+      - encrypts
+      - expiring_document_urls
+      - has_secure_password
+      - monetize
+      - normalizes
+      - sanitize_null_bytes
+      - secrets_accessors
+      - sequenced
+      - serialize
+      - settings_accessors
+      - store
+      - store_accessor
+    validations:
+      - validate
+      - validates
+      - validates_with
+      - validates_absence_of
+      - validates_acceptance_of
+      - validates_associated
+      - validates_comparison_of
+      - validates_confirmation_of
+      - validates_exclusion_of
+      - validates_format_of
+      - validates_inclusion_of
+      - validates_length_of
+      - validates_numericality_of
+      - validates_presence_of
+      - validates_size_of
+      - validates_uniqueness_of
+    scopes:
+      - default_scope
+      - ransacker
+      - scope
+    callbacks:
+      - after_commit
+      - after_create
+      - after_create_commit
+      - after_destroy
+      - after_destroy_commit
+      - after_discard
+      - after_find
+      - after_initialize
+      - after_rollback
+      - after_save
+      - after_save_commit
+      - after_touch
+      - after_undiscard
+      - after_update
+      - after_update_commit
+      - after_validation
+      - around_create
+      - around_destroy
+      - around_save
+      - around_update
+      - before_commit
+      - before_create
+      - before_destroy
+      - before_discard
+      - before_save
+      - before_undiscard
+      - before_update
+      - before_validation
+    # A macro below `private` or `protected` reads like a private method: the keywords come after every macro.
+    protected:
+      - protected
+    private:
+      - private
+    # A private delegation uses `private: true`, so it stays with the other macros.
+    delegations:
+      - delegate
+    aggregations:
+      - preloadable_aggregation
+      - preloadable_associated_aggregation
+  ExpectedOrder:
+    - module_inclusion
+    - constants
+    - attribute_types
+    - enums
+    - attributes
+    - associations
+    - delegations
+    - scopes
+    - aggregations
+    - validations
+    - callbacks
+    - public_class_methods
+    - class_singleton
+    - initializer
+    - public_methods
+    - protected
+    - protected_methods
+    - private
+    - private_methods

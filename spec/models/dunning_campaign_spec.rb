@@ -59,6 +59,12 @@ RSpec.describe DunningCampaign do
       expect(record2).not_to be_valid
       expect(record2.errors[:code]).to include("value_already_exist")
     end
+
+    it "skips the uniqueness of code for a discarded record" do
+      create(:dunning_campaign, code:, organization:)
+
+      expect(build(:dunning_campaign, code:, organization:, deleted_at: Time.current)).to be_valid
+    end
   end
 
   describe "default scope" do

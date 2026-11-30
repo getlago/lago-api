@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe "Override the entitlements of a contract through API v2" do
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+
+  before do
+    create_or_update_customer({external_id: "cust", currency: "USD"})
+
+    create_feature("seats", [{code: "max", value_type: "integer"}, {code: "admins", value_type: "integer"}])
+    create_feature("sso", [{code: "domains", value_type: "string"}])
+    create_feature("storage", [{code: "tier", value_type: "select", config: {select_options: %w[small large]}}])
+
+    api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Pro", code: "pro", currency: "USD"}}) }
+    api_call do
+      post_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 10, admins: 2}, sso: {domains: "a.com"}}})
+    end
+
+    api_call do
+      post_with_token(organization, "/api/v2/contracts", {contract: {
+        external_id: "ctr", code: "default", external_customer_id: "cust", plan_code: "pro", started_at: Time.current.iso8601
+      }})
+    end
+  end
+
+  def create_feature(code, privileges)
+    api_call { post_with_token(organization, "/api/v1/features", {feature: {code:, name: code.titleize, privileges:}}) }
+  end
+
+  def update_contract_entitlements(entitlements, **)
+    api_call(**) { patch_with_token(organization, "/api/v2/contracts/ctr/entitlements", {entitlements:}) }
+  end
+
+  def remove_contract_feature(code)
+    api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}") }
+  end
+
+  def remove_contract_privilege(code, privilege_code)
+    api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}/privileges/#{privilege_code}") }
+  end
+
+  # Each effective entitlement of the contract: {feature => [feature source, {privilege => [value, plan value, source]}]}.
+  def contract_entitlements
+    json = api_call { get_with_token(organization, "/api/v2/contracts/ctr/entitlements") }
+
+    json[:entitlements].to_h do |entitlement|
+      privileges = entitlement[:values].to_h { [it[:privilege_code], [it[:value], it[:plan_value], it[:source]]] }
+      [entitlement[:feature_code], [entitlement[:source], privileges]]
+    end
+  end
+
+  # The values of the catalog plan itself, which no contract write may change.
+  def plan_values
+    json = api_call { get_with_token(organization, "/api/v2/plans/pro/entitlements") }
+
+    json[:plan_entitlements].to_h do |entitlement|
+      [entitlement[:feature_code], entitlement[:values].to_h { [it[:privilege_code], it[:value]] }]
+    end
+  end
+
+  it "overrides, removes and restores plan entitlements, and adds contract-only ones" do
+    plan_only = {"seats" => {"max" => 10, "admins" => 2}, "sso" => {"domains" => "a.com"}}
+
+    # The contract starts with the catalog plan entitlements.
+    expect(contract_entitlements).to eq(
+      "seats" => ["plan", {"max" => [10, 10, "plan"], "admins" => [2, 2, "plan"]}],
+      "sso" => ["plan", {"domains" => ["a.com", "a.com", "plan"]}]
+    )
+
+    # Override one privilege: the other keeps the plan value.
+    update_contract_entitlements({seats: {max: 50}})
+    expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [50, 10, "contract"], "admins" => [2, 2, "plan"]}])
+
+    # Set the override back to the plan value: the override is dropped.
+    update_contract_entitlements({seats: {max: 10}})
+    expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [2, 2, "plan"]}])
+    expect(Entitlement::Entitlement.where(contract: Contract.find_by!(external_id: "ctr"))).to be_empty
+
+    # A null privilege value is refused and changes nothing.
+    update_contract_entitlements({seats: {max: nil}}, raise_on_error: false, perform_jobs: false)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [2, 2, "plan"]}])
+
+    # Remove one privilege of a plan feature, then the whole other feature.
+    remove_contract_privilege("seats", "admins")
+    remove_contract_feature("sso")
+    expect(contract_entitlements).to eq("seats" => ["plan", {"max" => [10, 10, "plan"]}])
+
+    # Writing a removed privilege or feature again brings it back.
+    update_contract_entitlements({seats: {admins: 5}, sso: {domains: "b.com"}})
+    expect(contract_entitlements).to eq(
+      "seats" => ["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"]}],
+      "sso" => ["plan", {"domains" => ["b.com", "a.com", "contract"]}]
+    )
+
+    # A privilege added to the feature later has no value until the contract sets one.
+    api_call { post_with_token(organization, "/api/v2/features/seats/privileges", {privilege: {code: "viewers", value_type: "integer"}}) }
+    expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"]}])
+
+    update_contract_entitlements({seats: {viewers: 3}})
+    expect(contract_entitlements["seats"]).to eq(
+      ["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"], "viewers" => [3, nil, "contract"]}]
+    )
+
+    # A feature the plan does not grant is added to the contract only.
+    update_contract_entitlements({storage: {tier: "large"}})
+    expect(contract_entitlements["storage"]).to eq(["contract", {"tier" => ["large", nil, "contract"]}])
+
+    # A later plan change reaches the values the contract does not override.
+    api_call { patch_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 20, admins: 4}}}) }
+    expect(contract_entitlements["seats"]).to eq(
+      ["plan", {"max" => [20, 20, "plan"], "admins" => [5, 4, "contract"], "viewers" => [3, nil, "contract"]}]
+    )
+
+    # Removing a contract-only feature deletes it, and the catalog plan never changed through the contract.
+    remove_contract_feature("storage")
+    expect(contract_entitlements.keys).to match_array(%w[seats sso])
+    expect(plan_values).to eq(plan_only.merge("seats" => {"max" => 20, "admins" => 4}))
+  end
+end

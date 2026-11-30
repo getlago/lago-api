@@ -57,11 +57,6 @@ module Entitlement
 
         result.single_validation_failure!(field: :base, error_code: "contract_not_editable").raise_if_error!
       end
-
-      # Locks the subscription or the contract whose entitlements override its plan's.
-      def lock_override_owner!(owner)
-        owner.is_a?(Contract) ? lock_contract!(owner) : lock_subscription!(owner)
-      end
     end
   end
 end

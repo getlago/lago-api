@@ -128,6 +128,7 @@ RSpec.describe BillingOperations::ProcessService do
     )
     expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
     expect(contract_rate_card.billing_operations.pending).to be_empty
+    expect(result.has_more_operations).to be(false)
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
     expect(contract_rate_card.fees.count).to eq(1)
   end
@@ -349,6 +350,7 @@ RSpec.describe BillingOperations::ProcessService do
       expect(operation.reload.processed_at).to eq(timestamp)
       expect(later_operation.reload.processed_at).to be_nil
       expect(contract_rate_card.billing_operations.count).to eq(2)
+      expect(result.has_more_operations).to be(true)
     end
 
     context "with invoice consolidation" do
@@ -376,7 +378,10 @@ RSpec.describe BillingOperations::ProcessService do
     it "processes one persisted obligation per card per call without skipping intervening cycles" do
       expect(result.invoices.sole.total_amount_cents).to eq(3100)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
-      expect(described_class.call!(customer:, timestamp:).invoices.sole.total_amount_cents).to eq(3100)
+      expect(result.has_more_operations).to be(true)
+      continuation = described_class.call!(customer:, timestamp:)
+      expect(continuation.invoices.sole.total_amount_cents).to eq(3100)
+      expect(continuation.has_more_operations).to be(false)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 4, 1))
       expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:target_cycle_started_at))
         .to eq([Time.utc(2026, 1, 1), Time.utc(2026, 2, 1)])
@@ -527,6 +532,7 @@ RSpec.describe BillingOperations::ProcessService do
 
     it "skips a pending operation cancelled after the snapshot" do
       expect(result.invoices).to be_empty
+      expect(result.has_more_operations).to be(false)
       expect(operation.reload).to have_attributes(processed_at: nil, cancelled_at: timestamp)
       expect(contract_rate_card.fees).to be_empty
       expect(BillingOperation.count).to eq(1)
@@ -537,6 +543,7 @@ RSpec.describe BillingOperations::ProcessService do
 
       it "does not process the already completed operation again" do
         expect(result.invoices).to be_empty
+        expect(result.has_more_operations).to be(false)
         expect(operation.reload.processed_at).to eq(timestamp)
         expect(contract_rate_card.fees).to be_empty
         expect(BillingOperation.count).to eq(1)
@@ -549,6 +556,7 @@ RSpec.describe BillingOperations::ProcessService do
 
       it "skips the operation whose billing date no longer matches the snapshot" do
         expect(result.invoices).to be_empty
+        expect(result.has_more_operations).to be(false)
         expect(operation.reload).to have_attributes(processed_at: nil, billing_at: cursor + 12.hours)
         expect(contract_rate_card.fees).to be_empty
         expect(BillingOperation.count).to eq(1)

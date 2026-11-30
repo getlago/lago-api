@@ -118,6 +118,92 @@ RSpec.describe Integrations::Aggregator::BaseService do
     end
   end
 
+  describe "#raise_if_quickbooks_rate_limited!" do
+    subject(:raise_if_rate_limited) { service.send(:raise_if_quickbooks_rate_limited!, http_error) }
+
+    let(:service) { described_class.new(integration:) }
+    let(:integration) { create(:quickbooks_integration) }
+    let(:http_error) { LagoHttpClient::HttpError.new(error_code, error_body, nil) }
+    let(:error_code) { 429 }
+    let(:error_body) { "Too Many Requests" }
+
+    before { allow(Throttling).to receive(:limits).and_return({}) }
+
+    context "when QuickBooks answers with a 429" do
+      it "raises the next window throttling error" do
+        expect { raise_if_rate_limited }
+          .to raise_error(BaseService::NextWindowThrottlingError) { |error| expect(error.provider_name).to eq(:quickbooks) }
+      end
+    end
+
+    context "when the body contains ThrottleExceeded" do
+      let(:error_code) { 500 }
+      let(:error_body) { {error: {payload: {message: "ThrottleExceeded"}}}.to_json }
+
+      it "raises the next window throttling error" do
+        expect { raise_if_rate_limited }
+          .to raise_error(BaseService::NextWindowThrottlingError) { |error| expect(error.provider_name).to eq(:quickbooks) }
+      end
+    end
+
+    context "when the error is not a rate limit" do
+      let(:error_code) { 400 }
+      let(:error_body) { {error: {payload: {message: "Invalid request"}}}.to_json }
+
+      it "does not raise" do
+        expect { raise_if_rate_limited }.not_to raise_error
+      end
+    end
+
+    context "when the integration is not QuickBooks" do
+      let(:integration) { create(:xero_integration) }
+
+      it "does not raise" do
+        expect { raise_if_rate_limited }.not_to raise_error
+      end
+    end
+  end
+
+  describe "#quickbooks_fault" do
+    subject(:fault) { described_class.new(integration:).send(:quickbooks_fault, http_error) }
+
+    let(:integration) { create(:quickbooks_integration) }
+    let(:http_error) { LagoHttpClient::HttpError.new(424, error_body, nil) }
+    let(:validation_fault) { {"Error" => [{"Message" => "Invalid"}], "type" => "ValidationFault"} }
+
+    context "when the Fault is inside an array element" do
+      let(:error_body) { {error: {payload: [{other: 1}, {Fault: validation_fault}]}}.to_json }
+
+      it "returns that Fault" do
+        expect(fault).to eq(validation_fault)
+      end
+    end
+
+    context "when the body holds no Fault" do
+      let(:error_body) { {error: {message: "Bad request"}}.to_json }
+
+      it "returns nil" do
+        expect(fault).to be_nil
+      end
+    end
+
+    context "when the body is not JSON" do
+      let(:error_body) { "Bad gateway" }
+
+      it "returns nil" do
+        expect(fault).to be_nil
+      end
+    end
+
+    context "when a Fault is not a hash" do
+      let(:error_body) { {Fault: "text", error: {payload: {Fault: validation_fault}}}.to_json }
+
+      it "skips it and returns the next Fault" do
+        expect(fault).to eq(validation_fault)
+      end
+    end
+  end
+
   describe "#trigger_action" do
     let(:service) do
       Class.new(described_class) do
@@ -144,6 +230,16 @@ RSpec.describe Integrations::Aggregator::BaseService do
       service.send(:trigger_action, {foo: "bar"})
 
       expect(Sentry).to have_received(:set_tags).with(nango_action: "netsuite-create-invoice")
+    end
+
+    context "with an action name override" do
+      it "tags and posts that action name" do
+        service.send(:trigger_action, {foo: "bar"}, action_name: "query-entities")
+
+        expect(Sentry).to have_received(:set_tags).with(nango_action: "query-entities")
+        expect(lago_client).to have_received(:post_with_response)
+          .with({action_name: "query-entities", input: {foo: "bar"}}, anything)
+      end
     end
   end
 

@@ -48,10 +48,11 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
     anchor if has_anchor
   end
 
-  it "fills the daily gap through the cutoff without moving the clock" do
+  it "fills the daily gap through the inclusive cutoff without moving the clock" do
     expect { result }.not_to change { contract_rate_card.reload.next_billing_at }
     expect(result.billing_operations.map(&:billing_at)).to eq((2..19).map { Time.utc(2026, 11, it) })
     expect(anchor.reload).to have_attributes(billing_at: anchor_at, target_cycle_started_at: started_at)
+    expect(contract_rate_card.billing_operations.where("billing_at > ?", boundary)).to be_empty
     expect(result.billing_operations.map(&:reason).uniq).to eq(["periodic_continuation"])
   end
 
@@ -78,8 +79,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
         coverage_started_at: started_at, coverage_ended_at: anchor_at)
     end
 
-    it "fills renewals through the cutoff" do
-      expect(result.billing_operations.map(&:billing_at)).to eq((2..19).map { Time.utc(2026, 11, it) })
+    it "fills renewals through the cutoff and targets the cycle each renewal opens" do
+      expected_dates = (2..19).map { Time.utc(2026, 11, it) }
+      expect(result.billing_operations.map(&:billing_at)).to eq(expected_dates)
+      expect(result.billing_operations.map(&:target_cycle_started_at)).to eq(expected_dates)
       expect(result.billing_operations.map(&:action_type).uniq).to eq(["renew_fixed_advance"])
     end
   end
@@ -124,6 +127,12 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
 
     it "starts with the first natural obligation" do
       expect(result.billing_operations.map(&:billing_at)).to eq((1..19).map { Time.utc(2026, 11, it) })
+    end
+
+    it "looks up the previous operation only once when none exists" do
+      queries = capture_sql { result }
+
+      expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(1)
     end
   end
 
@@ -189,9 +198,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
         billing_at: Time.utc(2026, 11, 22), target_cycle_started_at: Time.utc(2026, 11, 21))
     end
 
-    it "uses the current operation as the anchor without duplicating it" do
+    it "resumes from the operation at the cutoff without duplicating either operation" do
       expect(result.billing_operations).to be_empty
-      expect(contract_rate_card.billing_operations.where(billing_at: boundary).count).to eq(1)
+      expect(contract_rate_card.billing_operations.where(billing_at: boundary..).order(:billing_at).pluck(:billing_at))
+        .to eq([boundary, Time.utc(2026, 11, 22)])
     end
   end
 
@@ -273,8 +283,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
         billing_interval_count: 1, billing_interval_unit: "month")
     end
 
-    it "creates both segment closes through the cycle close" do
-      expect(result.billing_operations.map(&:billing_at)).to eq([Time.utc(2026, 11, 15), Time.utc(2026, 12, 1)])
+    it "backfills both segment closes with the same target cycle" do
+      expect(result.billing_operations.map { [it.billing_at, it.target_cycle_started_at] }).to eq(
+        [[Time.utc(2026, 11, 15), started_at], [boundary, started_at]]
+      )
     end
 
     context "when only the later fixed advance segment is pending" do
@@ -413,7 +425,15 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
       let(:billing_scope) { "cycle" }
 
       it "creates only the cycle close" do
-        expect(result.billing_operations.map(&:billing_at)).to eq([Time.utc(2026, 12, 1)])
+        expect(result.billing_operations.sole).to have_attributes(billing_at: boundary, target_cycle_started_at: started_at)
+      end
+
+      context "when the cutoff is before the cycle close" do
+        let(:timestamp) { Time.utc(2026, 11, 15) }
+
+        it "does not invent a segment obligation" do
+          expect(result.billing_operations).to be_empty
+        end
       end
     end
 
@@ -423,8 +443,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
       let(:contract) { create(:contract, :terminated, organization:, customer:, started_at:, ended_at:, terminated_at:) }
       let(:boundary) { terminated_at }
 
-      it "fills the closes through termination" do
-        expect(result.billing_operations.map(&:billing_at)).to eq([Time.utc(2026, 11, 15), terminated_at])
+      it "fills the final close at termination without changing the target cycle" do
+        expect(result.billing_operations.map { [it.billing_at, it.target_cycle_started_at] }).to eq(
+          [[Time.utc(2026, 11, 15), started_at], [terminated_at, started_at]]
+        )
       end
 
       context "when the cutoff falls between the natural end and termination" do
@@ -440,7 +462,7 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
         let(:timestamp) { Time.utc(2026, 11, 22) }
 
         it "keeps the first natural close before the cutoff" do
-          expect(result.billing_operations.map(&:billing_at)).to eq([ended_at])
+          expect(result.billing_operations.sole).to have_attributes(billing_at: ended_at, target_cycle_started_at: started_at)
         end
       end
     end
