@@ -1,103 +1,202 @@
 {
   "records": [
     {
-      "id": "10",
-      "name": "Lago Tax",
-      "active": true,
-      "total_rate": "0",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-1"
+      "Id": "10",
+      "Name": "Lago Tax",
+      "Description": "Lago Tax",
+      "Active": true,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      },
+      "SalesTaxRateList": {
+        "TaxRateDetail": [
+          {
+            "TaxRateRef": {
+              "value": "1",
+              "name": "Lago Zero"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          }
+        ]
       }
     },
     {
-      "id": "11",
-      "name": "Zero Rated",
-      "active": true,
-      "total_rate": "0.0",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-2"
+      "Id": "11",
+      "Name": "Zero Rated",
+      "Description": "Zero Rated",
+      "Active": true,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      },
+      "SalesTaxRateList": {
+        "TaxRateDetail": [
+          {
+            "TaxRateRef": {
+              "value": "1",
+              "name": "Lago Zero"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          },
+          {
+            "TaxRateRef": {
+              "value": "2",
+              "name": "Exempt"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          }
+        ]
       }
     },
     {
-      "id": "12",
-      "name": "NY City",
-      "active": true,
-      "total_rate": "8.375",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-3"
+      "Id": "12",
+      "Name": "NY City",
+      "Description": "NY City",
+      "Active": true,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      },
+      "SalesTaxRateList": {
+        "TaxRateDetail": [
+          {
+            "TaxRateRef": {
+              "value": "3",
+              "name": "NY State"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          },
+          {
+            "TaxRateRef": {
+              "value": "4",
+              "name": "NYC"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          }
+        ]
       }
     },
     {
-      "id": "13",
-      "name": "TAX",
-      "active": true,
-      "total_rate": null,
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-4"
+      "Id": "13",
+      "Name": "TAX",
+      "Description": "TAX",
+      "Active": true,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
       }
     },
     {
-      "id": "14",
-      "name": "Broken Rate",
-      "active": true,
-      "total_rate": "abc",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-5"
+      "Id": "14",
+      "Name": "Broken Rate",
+      "Description": "Broken Rate",
+      "Active": true,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      },
+      "SalesTaxRateList": {
+        "TaxRateDetail": [
+          {
+            "TaxRateRef": {
+              "value": "3",
+              "name": "NY State"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          },
+          {
+            "TaxRateRef": {
+              "value": "99",
+              "name": "Deleted Rate"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          }
+        ]
       }
     },
     {
-      "id": "15",
-      "name": "Old Code",
-      "active": false,
-      "total_rate": "0",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": null,
-        "pruned_at": null,
-        "cursor": "cursor-6"
-      }
-    },
-    {
-      "id": "16",
-      "name": "Removed Code",
-      "active": true,
-      "total_rate": "0",
-      "_nango_metadata": {
-        "first_seen_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_modified_at": "2026-01-01T00:00:00.000000+00:00",
-        "last_action": "ADDED",
-        "deleted_at": "2026-01-02T00:00:00.000000+00:00",
-        "pruned_at": null,
-        "cursor": "cursor-7"
+      "Id": "15",
+      "Name": "Old Code",
+      "Description": "Old Code",
+      "Active": false,
+      "Hidden": false,
+      "Taxable": true,
+      "TaxGroup": true,
+      "PurchaseTaxRateList": {
+        "TaxRateDetail": []
+      },
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      },
+      "SalesTaxRateList": {
+        "TaxRateDetail": [
+          {
+            "TaxRateRef": {
+              "value": "1",
+              "name": "Lago Zero"
+            },
+            "TaxTypeApplicable": "TaxOnAmount",
+            "TaxOrder": 0
+          }
+        ]
       }
     }
-  ],
-  "next_cursor": null
+  ]
 }
