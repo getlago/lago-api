@@ -80,15 +80,37 @@ RSpec.describe Organizations::CreateSelfServeService do
     end
   end
 
-  context "with premium settings", :premium do
-    let(:feature_flag) { FeatureFlag::DEFINITION.keys.first }
-    let(:options) { {timezone: "Europe/Paris", premium_integrations: ["okta"], feature_flags: [feature_flag]} }
+  it "starts both organizations on billing v2, the ClickHouse event store and the self-serve premium integrations" do
+    settings = [result.organization, result.sandbox_organization]
+      .map(&:reload).map { [it.feature_flags, it.premium_integrations, it.clickhouse_events_store] }
 
-    it "gives the sandbox the same settings" do
+    expect(settings).to eq([
+      [
+        %w[product_catalog],
+        %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics],
+        true
+      ]
+    ] * 2)
+  end
+
+  context "with premium settings", :premium do
+    let(:options) do
+      {timezone: "Europe/Paris", premium_integrations: %w[okta api_permissions],
+       feature_flags: %w[order_forms product_catalog]}
+    end
+
+    it "adds them to the self-serve defaults, on the sandbox too" do
       settings = [result.organization, result.sandbox_organization]
         .map(&:reload).map { [it.timezone, it.default_currency, it.premium_integrations, it.feature_flags] }
 
-      expect(settings).to eq([["Europe/Paris", "USD", ["okta"], [feature_flag]]] * 2)
+      expect(settings).to eq([
+        [
+          "Europe/Paris",
+          "USD",
+          %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta],
+          %w[product_catalog order_forms]
+        ]
+      ] * 2)
     end
   end
 

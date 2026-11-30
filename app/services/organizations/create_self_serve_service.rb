@@ -10,6 +10,10 @@ module Organizations
     SANDBOX_SLUG_SUFFIX = "-sandbox"
     # 32 characters of the production slug plus the suffix fill the 40-character slug cap.
     SANDBOX_SLUG_BASE_LENGTH = 32
+    # Every pair starts on billing v2, the ClickHouse event store and the premium integrations of the self-serve
+    # plan, on top of what an admin passes.
+    FEATURE_FLAGS = %w[product_catalog].freeze
+    PREMIUM_INTEGRATIONS = %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics].freeze
 
     def initialize(name:, document_numbering: "per_organization", timezone: nil, premium_integrations: [], feature_flags: [],
       allow_links_in_name: false, activation_status: Organization::ACTIVATION_STATUSES[:active])
@@ -63,8 +67,8 @@ module Organizations
       :activation_status
 
     def shared_attributes
-      {document_numbering:, timezone:, premium_integrations: Array(premium_integrations),
-       feature_flags: Array(feature_flags), self_serve: true}
+      {document_numbering:, timezone:, premium_integrations: (PREMIUM_INTEGRATIONS + Array(premium_integrations)).uniq,
+       feature_flags: (FEATURE_FLAGS + Array(feature_flags)).uniq, clickhouse_events_store: true, self_serve: true}
     end
 
     # A taken slug gets a short random suffix. A concurrent writer of the same slug hits the unique index, which

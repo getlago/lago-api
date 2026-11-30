@@ -66,8 +66,8 @@ RSpec.describe Organizations::CreateWithInviteService do
       sandbox = result.sandbox_organization
 
       expect([production, sandbox].map { [it.name, it.environment, it.document_numbering, it.feature_flags] }).to eq([
-        ["Hooli", "production", "per_customer", ["order_forms"]],
-        ["Hooli Sandbox", "sandbox", "per_customer", ["order_forms"]]
+        ["Hooli", "production", "per_customer", %w[product_catalog order_forms]],
+        ["Hooli Sandbox", "sandbox", "per_customer", %w[product_catalog order_forms]]
       ])
       expect(sandbox.production_organization_id).to eq(production.id)
       expect(Invite.pluck(:organization_id, :email)).to eq([[production.id, "owner@hooli.test"]])
