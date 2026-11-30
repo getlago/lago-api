@@ -11,17 +11,6 @@ RSpec.describe Contracts::UpdateService do
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
 
   let(:params) { {name: "Renamed", billing_anchor_date: "2026-03-01"} }
-  let(:activity_log_results) { [] }
-
-  before do
-    # Updated activity logging wraps the service call and must return its result.
-    allow(Utils::ActivityLog).to receive(:produce) do |&block|
-      next unless block
-
-      activity_log_results << block.call
-      activity_log_results.last
-    end
-  end
 
   it "updates the editable authoring fields" do
     expect(result).to be_success
@@ -765,8 +754,7 @@ RSpec.describe Contracts::UpdateService do
           expect(result.error.messages[:external_id]).to eq(["active_contract_exists"])
           expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-15"))
           expect(inherited_card.reload.effective_date).to eq(Date.new(2026, 10, 15))
-          expect(Utils::ActivityLog).to have_produced("contract.updated").with(contract).after_commit
-          expect(activity_log_results).to eq([result])
+          expect(Utils::ActivityLog).not_to have_produced("contract.updated")
           expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
         end
       end

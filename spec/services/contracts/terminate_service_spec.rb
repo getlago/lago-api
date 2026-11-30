@@ -10,8 +10,6 @@ RSpec.describe Contracts::TerminateService do
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce) }
-
   # Bills as the hourly clock does: due operations are persisted first, then processed.
   def bill(timestamp)
     BillingOperations::ScheduleService.call!(customer:, timestamp:)

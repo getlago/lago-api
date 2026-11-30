@@ -12,8 +12,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
   let(:rate_override) { create(:rate_override, organization:) }
   let(:phase) { create(:rate_phase, organization:, plan_rate_card:, position: 1, rate_override:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce) }
-
   it "soft deletes the catalog plan" do
     expect(result).to be_success
     expect(result.catalog_plan).to be_discarded
@@ -57,7 +55,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
   it "delivers legacy webhook and activity payloads after the plan is discarded", transaction: false do
     create(:webhook_endpoint, organization:)
     phase
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     allow(Utils::ActivityLog).to receive(:available?).and_return(true)
 
     perform_enqueued_jobs(only: SendWebhookJob) { result }
@@ -209,7 +206,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
 
   context "when the surrounding transaction rolls back" do
     before do
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
     end
 

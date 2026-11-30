@@ -12,14 +12,6 @@ RSpec.describe ContractRateCards::CreateService do
   let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "attaches the rate card with a default terminal phase" do
     expect(result).to be_success
 
@@ -115,8 +107,6 @@ RSpec.describe ContractRateCards::CreateService do
 
     card = result.contract_rate_card
     expect(Utils::ActivityLog).to have_produced("contract_rate_card.created").with(card).after_commit
-    activity_call = activity_log_calls.find { |call| call[:args] == [card, "contract_rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
     expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
   end
 

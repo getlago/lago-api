@@ -18,10 +18,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     }
   end
 
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-  end
-
   it "creates an active contract on the plan and materializes its rate cards" do
     rate_card = create(:rate_card, organization:)
     plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
@@ -264,8 +260,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     customer
     catalog_plan
     allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
 
     result
 
@@ -278,8 +272,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   context "when the surrounding transaction rolls back" do
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "delivers neither created nor started", transaction: false do

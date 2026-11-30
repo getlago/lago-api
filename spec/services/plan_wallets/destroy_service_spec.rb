@@ -10,8 +10,6 @@ describe PlanWallets::DestroyService do
 
   let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the wallet template" do
     expect(result).to be_success
     expect(result.plan_wallet).to be_discarded

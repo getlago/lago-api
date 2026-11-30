@@ -11,10 +11,6 @@ RSpec.describe Contracts::ActivateService do
   let(:contract) { create(:contract, :pending, organization:, customer:, started_at:) }
   let(:timestamp) { started_at }
 
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-  end
-
   it "activates a pending contract whose start has arrived" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
     expect(result).to be_success

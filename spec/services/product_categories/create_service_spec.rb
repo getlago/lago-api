@@ -15,8 +15,6 @@ RSpec.describe ProductCategories::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates a product_category" do
     expect { result }.to change(ProductCategory, :count).by(1)
 

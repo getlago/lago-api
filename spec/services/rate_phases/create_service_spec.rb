@@ -12,7 +12,6 @@ RSpec.describe RatePhases::CreateService do
   let(:params) { {code: "trial", position: 1, billing_interval_cycle_count: 6, name: "Trial period"} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_yield
     create_default(:billable_metric)
   }
 
@@ -220,7 +219,6 @@ RSpec.describe RatePhases::CreateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "emits one owner update with the ordered phase changes" do

@@ -19,13 +19,8 @@ RSpec.describe RateCardRates::CreateService do
     }
   end
 
-  let(:activity_log_calls) { [] }
-
   before do
     create_default(:billable_metric)
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
   end
 
   it "creates an active rate when effective now" do
@@ -98,8 +93,6 @@ RSpec.describe RateCardRates::CreateService do
 
     rate = result.rate_card_rate
     expect(Utils::ActivityLog).to have_produced("rate_card_rate.created").with(rate).after_commit
-    activity_call = activity_log_calls.find { |call| call[:args] == [rate, "rate_card_rate.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
     expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
   end
 

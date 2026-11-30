@@ -18,7 +18,6 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
 
   before {
     create_default(:billable_metric)
-    allow(Utils::ActivityLog).to receive(:produce).and_yield
   }
 
   def activity_payload(owner, event_type)
@@ -61,8 +60,6 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
 
   context "when an outer transaction rolls back" do
     before do
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
     end
 
@@ -263,7 +260,6 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
       previous_intro
       previous_terminal
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "emits one owner update with complete ordered before/after phases" do
