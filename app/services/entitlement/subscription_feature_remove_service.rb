@@ -1,15 +1,12 @@
 # frozen_string_literal: true
 
 module Entitlement
-  # Removes a feature from a subscription or a contract (the override owner).
+  # Removes a feature from a subscription.
   class SubscriptionFeatureRemoveService < BaseService
     include Concerns::OwnerLockConcern
     include Concerns::OverrideOwnerConcern
-    include Concerns::ContractEntitlementEventsConcern
-    include Concerns::ContractRemovalsConcern
 
-    # entitlement: for a contract, the feature as it applied to the contract before the removal.
-    Result = BaseResult[:feature_code, :entitlement]
+    Result = BaseResult[:feature_code]
 
     def initialize(owner:, feature_code:)
       @owner = owner
@@ -17,31 +14,24 @@ module Entitlement
       super
     end
 
-    # The subscription event only: a contract logs contract_entitlement.deleted.
     activity_loggable(
       action: "subscription.updated",
-      record: -> { subscription },
-      condition: -> { subscription.present? }
+      record: -> { owner },
+      condition: -> { owner.present? }
     )
 
     def call
       return result.not_found_failure!(resource: "subscription") unless owner
-      # A contract checks its status first, so a contract that cannot be edited refuses any feature code.
-      return result.not_found_failure!(resource: "feature") unless contract || feature
+      return result.not_found_failure!(resource: "feature") unless feature
 
       ActiveRecord::Base.transaction do
-        lock_override_owner!(owner)
-        if contract
-          lock_feature_for_contract_removal!(feature)
-          find_contract_entitlement!
-        end
+        lock_subscription!(owner)
         delete_subscription_entitlement_if_exists
         delete_privilege_removals_if_exists
         add_feature_removal_if_feature_is_in_plan
-        send_contract_entitlement_deleted_events if contract
       end
 
-      SendWebhookJob.perform_after_commit("subscription.updated", subscription) if subscription
+      SendWebhookJob.perform_after_commit("subscription.updated", owner)
 
       result.feature_code = feature_code
       result
@@ -53,27 +43,6 @@ module Entitlement
 
     attr_reader :owner, :feature_code
     delegate :organization, to: :owner
-
-    def subscription
-      owner if owner.is_a?(Subscription)
-    end
-
-    def contract
-      owner if owner.is_a?(Contract)
-    end
-
-    # Read under the contract lock, so that of two concurrent removals the second one finds nothing.
-    # A feature that does not apply to the contract (never granted or already removed) is not found.
-    def find_contract_entitlement!
-      result.entitlement = SubscriptionEntitlement.for_contract_feature(contract, feature)
-      result.not_found_failure!(resource: "feature").raise_if_error! unless result.entitlement
-    end
-
-    def send_contract_entitlement_deleted_events
-      return unless render_contract_entitlement_events?(contract)
-
-      send_contract_entitlement_events(contract, [[render_contract_entitlement(result.entitlement), nil]])
-    end
 
     def feature
       @feature ||= organization.features.find_by(code: feature_code)
@@ -91,12 +60,11 @@ module Entitlement
     end
 
     def add_feature_removal_if_feature_is_in_plan
-      return unless owner_plan_entitlements(owner).where(entitlement_feature_id: feature.id).exists?
+      return unless subscription_plan_entitlements(owner).where(entitlement_feature_id: feature.id).exists?
 
-      owner_key = override_owner_key(owner)
       SubscriptionFeatureRemoval.insert_all( # rubocop:disable Rails/SkipsModelValidations
-        [{organization_id: organization.id, "#{owner_key}_id": owner.id, entitlement_feature_id: feature.id}],
-        unique_by: :"idx_unique_feature_removal_per_#{owner_key}"
+        [{organization_id: organization.id, subscription_id: owner.id, entitlement_feature_id: feature.id}],
+        unique_by: :idx_unique_feature_removal_per_subscription
       )
     end
   end

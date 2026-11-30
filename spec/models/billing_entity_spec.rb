@@ -7,6 +7,35 @@ RSpec.describe BillingEntity do
 
   it_behaves_like "paper_trail traceable"
 
+  describe "enums" do
+    it do
+      expect(billing_entity).to define_enum_for(:document_numbering)
+        .backed_by_column_of_type(:enum)
+        .with_values(per_customer: "per_customer", per_billing_entity: "per_billing_entity")
+      expect(billing_entity).to define_enum_for(:subscription_invoice_issuing_date_anchor)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(current_period_end: "current_period_end", next_period_start: "next_period_start")
+        .with_prefix
+      expect(billing_entity).to define_enum_for(:subscription_invoice_issuing_date_adjustment)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(keep_anchor: "keep_anchor", align_with_finalization_date: "align_with_finalization_date")
+        .with_prefix
+    end
+  end
+
+  describe ".discard_column" do
+    it { expect(described_class.discard_column).to eq(:deleted_at) }
+  end
+
+  describe "normalizations" do
+    it "sanitizes email on assignment" do
+      billing_entity = described_class.new(email: " billing@some\u200Bthing\u2013other.com ")
+      expect(billing_entity.email).to eq("billing@something-other.com")
+    end
+  end
+
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to belong_to(:applied_dunning_campaign).class_name("DunningCampaign").optional }
 

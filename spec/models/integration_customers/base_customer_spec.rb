@@ -11,9 +11,12 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   let(:organization) { customer.organization }
   let(:external_customer_id) { "123" }
 
-  it { is_expected.to belong_to(:integration) }
+  it { is_expected.to belong_to(:integration).class_name("Integrations::BaseIntegration") }
   it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:organization) }
+  it { is_expected.to have_many(:billing_object_connections).with_foreign_key(:integration_customer_id).dependent(:destroy) }
+
+  it { expect(described_class.table_name).to eq("integration_customers") }
 
   describe "enums" do
     it do

@@ -107,6 +107,41 @@ RSpec.describe Mutations::IntegrationCollectionMappings::Create do
         .to be_a(IntegrationCollectionMappings::QuickbooksCollectionMapping)
         .and have_attributes(id: result["id"])
     end
+
+    context "with a tax mapping" do
+      let(:mapping_type) { "tax" }
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate:) }
+      let(:tax_rate) { "0" }
+      let(:external_id) { tax_code.external_id }
+
+      it "creates the mapping on a 0% tax code" do
+        result = create_integration_collection_mapping(input:)
+
+        expect(result).to include("mappingType" => "tax", "externalId" => tax_code.external_id)
+      end
+
+      context "when the tax code has a non-zero rate" do
+        let(:tax_rate) { "8.0" }
+
+        it "returns a validation error" do
+          result = create_integration_collection_mapping(input:, raw: true)
+
+          expect_unprocessable_entity(result, details: {externalId: ["tax_rate_must_be_zero"]})
+          expect(integration.integration_collection_mappings).to be_empty
+        end
+      end
+
+      context "when the id is not a stored tax code" do
+        let(:external_id) { "unknown-id" }
+
+        it "returns a validation error" do
+          result = create_integration_collection_mapping(input:, raw: true)
+
+          expect_unprocessable_entity(result, details: {externalId: ["tax_code_not_found"]})
+          expect(integration.integration_collection_mappings).to be_empty
+        end
+      end
+    end
   end
 
   context "with currencies" do

@@ -1115,6 +1115,85 @@ RSpec.describe BillingOperations::ProcessService do
       end
     end
 
+    context "with a terminated contract" do
+      let(:contract) do
+        create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1), status: :terminated, terminated_at: Time.utc(2026, 2, 28))
+      end
+      let(:other_contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
+      let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
+
+      before do
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)))
+        other_contract_snapshot
+      end
+
+      it "bills its last close without a snapshot and deletes the earlier ones" do
+        operation
+
+        invoice = described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1)).invoices.sole
+
+        expect(invoice).to be_finalized
+        expect(invoice.fees.sole.units).to eq(5) # 3 from January + 2 from February, recurring
+        expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
+      end
+
+      context "when an earlier run left its last invoice generating" do
+        let(:generating_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, status: :generating) }
+
+        before do
+          contract_rate_card.update!(next_billing_at: nil)
+          operation.update!(processed_at: Time.utc(2026, 3, 1), invoice: generating_invoice)
+        end
+
+        it "deletes the snapshots once the retry finalizes it" do
+          described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1, 1))
+
+          expect(generating_invoice.reload).to be_finalized
+          expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
+        end
+      end
+
+      context "with a period closed late, before the final close" do
+        let(:contract) do
+          create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1), status: :terminated, terminated_at: Time.utc(2026, 3, 15))
+        end
+        let(:final_operation) do
+          create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
+            billing_at: Time.utc(2026, 3, 15), target_cycle_started_at: Time.utc(2026, 3, 1))
+        end
+
+        it "writes the snapshot of that period and keeps them for the final close" do
+          operation
+          final_operation
+
+          described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1))
+
+          expect(snapshots.pluck(:to_datetime)).to eq([
+            BillingSegment.inclusive_end(Time.utc(2026, 2, 1)),
+            BillingSegment.inclusive_end(Time.utc(2026, 3, 1))
+          ])
+        end
+      end
+
+      context "with a grace period" do
+        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+
+        it "keeps the snapshots for the draft, and deletes them once it is finalized" do
+          operation
+
+          invoice = described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1)).invoices.sole
+
+          expect(invoice).to be_draft
+          expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
+
+          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+
+          expect(invoice.reload).to be_finalized
+          expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
+        end
+      end
+    end
+
     context "with an advance rate card" do
       let(:rate_card) { create(:rate_card, :advance, organization:, product:, currency: "USD", display_on_invoice: true) }
       let(:operation) do

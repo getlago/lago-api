@@ -640,7 +640,16 @@ module Fees
       # A progressive billing invoice stops mid-period, its units do not close the period
       # Only the subscription and the one following it read its snapshots: the invoice deletes them instead
       !invoice&.progressive_billing? && snapshot_eligible?(selected_metered_item) &&
-        !subscription&.ended_without_next_subscription?
+        !subscription&.ended_without_next_subscription? && !final_contract_close?(selected_metered_item)
+    end
+
+    # Nothing reads the snapshot of a terminated contract's final close. An earlier period closed late
+    # still writes its own, which the next close reads (DeleteTerminatedContractService deletes them all).
+    def final_contract_close?(selected_metered_item)
+      contract = billing_context.contract
+
+      contract.present? && contract.terminated? &&
+        selected_metered_item.boundaries.charges_to_datetime >= BillingSegment.inclusive_end(contract.billing_ends_at)
     end
 
     def snapshot_eligible?(selected_metered_item)
