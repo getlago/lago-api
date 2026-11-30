@@ -43,8 +43,9 @@ RSpec.describe Admin::CreateOrganizationService do
         sandbox = result.sandbox_organization
         expect(production).to have_attributes(name: "Hooli Inc", self_serve: true, environment: "production")
         expect(sandbox).to have_attributes(name: "Hooli Inc Sandbox", environment: "sandbox",
-          production_organization_id: production.id, premium_integrations: match_array(%w[okta netsuite]),
-          feature_flags: ["order_forms"])
+          production_organization_id: production.id,
+          premium_integrations: %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta netsuite],
+          feature_flags: %w[product_catalog order_forms])
       end
 
       it "copies the settings to the sandbox once" do
