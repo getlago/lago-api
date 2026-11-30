@@ -4,6 +4,8 @@ module Types
   module UsageMonitoring
     module ContractAlerts
       class CreateInput < BaseInputObject
+        graphql_name "CreateInput"
+
         argument :alert_type, Types::UsageMonitoring::ContractAlerts::AlertTypeEnum, required: true
         argument :contract_id, ID, required: true
 

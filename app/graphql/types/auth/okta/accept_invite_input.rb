@@ -4,6 +4,8 @@ module Types
   module Auth
     module Okta
       class AcceptInviteInput < BaseInputObject
+        graphql_name "AcceptInviteInput"
+
         description "Accept Invite with Okta Oauth input arguments"
 
         argument :code, String, required: true

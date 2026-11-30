@@ -69,7 +69,7 @@ module Api
         )
 
         if result.success?
-          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, :rate_card, :terms))
+          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, {rate_card: [:product, :product_filter]}, :terms))
         else
           render_error_response(result)
         end

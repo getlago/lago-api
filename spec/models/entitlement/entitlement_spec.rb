@@ -55,6 +55,44 @@ RSpec.describe Entitlement::Entitlement do
     end
   end
 
+  describe "#ordered_kept_values" do
+    let(:organization) { create(:organization) }
+    let(:feature) { create(:feature, organization:) }
+    let(:entitlement) { create(:entitlement, :catalog_plan, organization:, feature:) }
+    let(:created_at) { Time.zone.parse("2026-09-04T10:00:00Z") }
+    let(:older_privilege) { create(:privilege, organization:, feature:, created_at: created_at - 1.day) }
+    let(:higher_id_privilege) { create(:privilege, organization:, feature:, id: "00000000-0000-0000-0000-000000000002", created_at:) }
+    let(:lower_id_privilege) { create(:privilege, organization:, feature:, id: "00000000-0000-0000-0000-000000000001", created_at:) }
+    let(:discarded_privilege) { create(:privilege, organization:, feature:, created_at: created_at + 1.day) }
+
+    # Values are written in the reverse of the expected order, so that the order does not follow insertion.
+    let(:older_value) { create(:entitlement_value, organization:, entitlement:, privilege: older_privilege, created_at: created_at - 3.days) }
+    let(:higher_id_value) { create(:entitlement_value, organization:, entitlement:, privilege: higher_id_privilege, created_at: created_at - 2.days) }
+    let(:lower_id_value) { create(:entitlement_value, organization:, entitlement:, privilege: lower_id_privilege, created_at: created_at - 1.day) }
+    let(:discarded_privilege_value) { create(:entitlement_value, organization:, entitlement:, privilege: discarded_privilege) }
+
+    before do
+      older_value
+      higher_id_value
+      lower_id_value
+      discarded_privilege_value
+      discarded_privilege.discard!
+    end
+
+    it "returns the kept values, newest privilege first, then by privilege id" do
+      expect(entitlement.reload.ordered_kept_values).to eq([lower_id_value, higher_id_value, older_value])
+    end
+
+    it "sorts a preloaded association without querying it again" do
+      preloaded = described_class.preload(values: :privilege).find(entitlement.id)
+
+      ordered = nil
+
+      expect(capture_sql { ordered = preloaded.ordered_kept_values }).to be_empty
+      expect(ordered).to eq([lower_id_value, higher_id_value, older_value])
+    end
+  end
+
   describe "validations" do
     describe "exactly_one_parent_present validation" do
       let_it_be(:organization) { create_default(:organization) }

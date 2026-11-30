@@ -2,6 +2,8 @@
 
 module Types
   class PermissionsType < Types::BaseObject
+    graphql_name "Permissions"
+
     description "Permissions Type"
 
     # NOTE: GraphQL field names cannot contain colons, so we convert them to underscores
