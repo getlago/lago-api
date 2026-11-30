@@ -37,9 +37,10 @@ module Contracts
     # An external id may contain ":" or "|", while an organization id or a bucket never does.
     def flag_refreshed(value)
       organization_id, external_contract_id = value.rpartition("|").first.split(":", 2)
-      return if organization_id.blank? || external_contract_id.blank?
 
-      Contracts::FlagRefreshedJob.perform_later(organization_id, external_contract_id)
+      if organization_id.present? && external_contract_id.present?
+        Contracts::FlagRefreshedJob.perform_later(organization_id, external_contract_id)
+      end
     end
 
     def redis_client
