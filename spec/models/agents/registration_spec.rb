@@ -5,6 +5,10 @@ require "rails_helper"
 RSpec.describe Agents::Registration do
   subject(:registration) { build(:agent_registration) }
 
+  describe ".table_name" do
+    it { expect(described_class.table_name).to eq("agent_registrations") }
+  end
+
   describe "enums" do
     it do
       expect(registration).to define_enum_for(:status)
@@ -20,6 +24,7 @@ RSpec.describe Agents::Registration do
       expect(registration).to belong_to(:storefront)
         .class_name("Integrations::AgentStorefrontIntegration")
         .with_foreign_key(:integration_id)
+      expect(registration).to have_many(:claims).class_name("Agents::Claim").dependent(:delete_all)
     end
   end
 
