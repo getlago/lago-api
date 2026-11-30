@@ -132,7 +132,7 @@ RSpec.describe "API v2 routing parity" do
     {
       [:patch, "charges"] => "api/v1/plans/charges",
       [:patch, "fixed_charges"] => "api/v1/plans/fixed_charges",
-      [:delete, "entitlements"] => "api/v1/plans/entitlements"
+      [:delete, "entitlements"] => "api/v2/plans/entitlements"
     }.each do |(method, resource), controller|
       expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/#{resource}/metadata", method:))
         .to include(controller:, plan_code: "foo", code: "metadata")
