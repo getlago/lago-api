@@ -53,25 +53,4 @@ RSpec.describe BillingOperations::Schedule::PlannedOperation do
       end
     end
   end
-
-  describe "#due_by?" do
-    subject(:plan) { described_class.new(obligation:, billing_at:) }
-
-    it "is due at the inclusive cutoff without an upper bound" do
-      expect(plan.due_by?(billing_at)).to be(true)
-      expect(plan.due_by?(billing_at, before: nil)).to be(true)
-    end
-
-    it "is not due before its billing date" do
-      expect(plan.due_by?(billing_at - 1.second)).to be(false)
-    end
-
-    it "excludes the upper bound itself" do
-      expect(plan.due_by?(billing_at, before: billing_at)).to be(false)
-    end
-
-    it "is due before the upper bound when at the cutoff" do
-      expect(plan.due_by?(billing_at, before: billing_at + 1.second)).to be(true)
-    end
-  end
 end

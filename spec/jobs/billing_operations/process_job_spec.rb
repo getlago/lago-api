@@ -1,0 +1,119 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe BillingOperations::ProcessJob, job: true do
+  subject(:perform_job) { described_class.perform_now(customer.id) }
+
+  let(:organization) { create(:organization, webhook_url: nil) }
+  let(:customer) { create(:customer, organization:, timezone: "UTC") }
+  let(:started_at) { Time.utc(2026, 1, 1) }
+  let(:timestamp) { Time.utc(2026, 4, 1) }
+  let(:contract) { create(:contract, organization:, customer:, started_at:) }
+  let(:product) { create(:product, :fixed, organization:) }
+  let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears", currency: "USD", proration: true) }
+  let(:effective_from) { started_at }
+  let(:contract_rate_card) do
+    create(:contract_rate_card, organization:, contract:, rate_card:, units: 1,
+      effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: Time.utc(2026, 2, 1))
+  end
+  let(:operations) do
+    (1..3).map do |month|
+      create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "close_fixed_arrears", billing_at: Time.utc(2026, month + 1, 1),
+        target_cycle_started_at: Time.utc(2026, month, 1))
+    end
+  end
+
+  around { |example| travel_to(timestamp) { example.run } }
+
+  before do
+    create(:rate_card_rate, organization:, rate_card:, effective_from:, rate_properties: {"amount" => "31"})
+    operations
+  end
+
+  it_behaves_like "a unique job" do
+    let(:job_args) { [customer.id] }
+
+    before { described_class.unlock! }
+    after { described_class.unlock! }
+  end
+
+  it "queues one continuation and drains the backlog without another clock tick" do
+    expect { perform_job }.to have_enqueued_job(described_class).with(customer.id).once
+    expect(operations.map { it.reload.processed_at }).to eq([timestamp, nil, nil])
+
+    perform_all_enqueued_jobs(only: [described_class])
+
+    expect(operations.map { it.reload.processed_at }).to eq([timestamp, timestamp, timestamp])
+    expect(operations.map { it.invoice.total_amount_cents }).to eq([3100, 3100, 3100])
+    expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 5, 1))
+    expect(enqueued_jobs(only: [described_class])).to be_empty
+
+    expect { described_class.perform_now(customer.id) }.not_to change { customer.invoices.count }
+    expect(enqueued_jobs(only: [described_class])).to be_empty
+  end
+
+  context "when the first operation completes without an invoice" do
+    let(:effective_from) { Time.utc(2026, 2, 15) }
+
+    it "continues after empty coverage rather than using invoice creation as progress" do
+      expect { perform_job }.to have_enqueued_job(described_class).with(customer.id).once
+      expect(operations.first.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+      expect(customer.invoices).to be_empty
+
+      perform_all_enqueued_jobs(only: [described_class])
+
+      expect(operations.map { it.reload.processed_at }).to eq([timestamp, timestamp, timestamp])
+      expect(operations.drop(1).map { it.invoice.total_amount_cents }).to eq([1550, 3100]) # $31 * 14/28 days, then a full month.
+      expect(enqueued_jobs(only: [described_class])).to be_empty
+    end
+  end
+
+  context "when operations are not due" do
+    let(:timestamp) { Time.utc(2026, 1, 31) }
+
+    it "does not queue a continuation without progress" do
+      expect { perform_job }.not_to have_enqueued_job(described_class)
+      expect(operations.map { it.reload.processed_at }).to eq([nil, nil, nil])
+    end
+  end
+
+  context "when only unsupported reconciliation remains" do
+    let(:operations) do
+      [create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "reconcile_advance_coverage", reason: "rate_change", billing_at: timestamp,
+        target_cycle_started_at: started_at)]
+    end
+
+    it "does not repeatedly dispatch work the processor excludes" do
+      expect { perform_job }.not_to have_enqueued_job(described_class)
+      expect(operations.sole.reload.processed_at).to be_nil
+    end
+  end
+
+  context "when the card is discarded" do
+    before { contract_rate_card.discard! }
+
+    it "does not queue a continuation for excluded work" do
+      expect { perform_job }.not_to have_enqueued_job(described_class)
+      expect(operations.map { it.reload.processed_at }).to eq([nil, nil, nil])
+    end
+  end
+
+  context "when processing fails" do
+    let(:failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_bill") }
+
+    before do
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!)
+        .and_raise(BaseService::FailedResult.new(failure, "cannot bill"))
+    end
+
+    it "leaves the failed operation pending without an immediate retry loop" do
+      expect { perform_job }.to raise_error(BaseService::FailedResult)
+      expect(enqueued_jobs(only: [described_class])).to be_empty
+      expect(operations.map { it.reload.processed_at }).to eq([nil, nil, nil])
+      expect(customer.invoices).to be_empty
+    end
+  end
+end

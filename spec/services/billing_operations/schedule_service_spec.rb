@@ -234,6 +234,37 @@ RSpec.describe BillingOperations::ScheduleService do
       expect(described_class.call!(customer:, timestamp:).billing_operations).to be_empty
     end
 
+    it "does not reload the preloaded card and contract to create each operation" do
+      queries = capture_sql { result }
+
+      expect(result.billing_operations.size).to eq(18)
+      expect(queries.grep(/SELECT .*FROM "(contract_rate_cards|contracts)" WHERE "\1"\."id" = .* LIMIT/).size).to eq(0)
+    end
+
+    context "with more than 100 overdue obligations across multiple cards" do
+      let(:timestamp) { cursor + 104.days }
+      let(:other_started_at) { timestamp - 5.days }
+      let(:other_start_date) { other_started_at.in_time_zone(timezone).to_date }
+      let(:other_cursor) { other_started_at + 1.day }
+      let(:other_contract) { create(:contract, organization:, customer:, started_at: other_started_at) }
+      let(:other_card) do
+        create(:contract_rate_card, organization:, contract: other_contract, rate_card:, next_billing_at: other_cursor,
+          effective_date: other_start_date, billing_anchor_date: other_start_date)
+      end
+
+      before { other_card }
+
+      it "creates every due obligation in one call without advancing either cursor" do
+        expected_dates = (0..104).map { cursor + it.days }
+        expect(result.billing_operations.size).to eq(110)
+        expect(result.billing_operations.group_by(&:contract_rate_card_id).transform_values { it.map(&:billing_at) })
+          .to eq({contract_rate_card.id => expected_dates, other_card.id => expected_dates.last(5)})
+        expect(described_class.call!(customer:, timestamp:).billing_operations).to be_empty
+        expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+        expect(other_card.reload.next_billing_at).to eq(other_cursor)
+      end
+    end
+
     context "when the anchor is pending" do
       let(:anchor_processed_at) { nil }
 
@@ -249,7 +280,9 @@ RSpec.describe BillingOperations::ScheduleService do
       let(:anchor_cycle) { anchor_at }
 
       it "persists all missing renewals through the cutoff" do
-        expect(result.billing_operations.map(&:billing_at)).to eq((2..19).map { Time.utc(2026, 11, it) })
+        expected_dates = (2..19).map { Time.utc(2026, 11, it) }
+        expect(result.billing_operations.map(&:billing_at)).to eq(expected_dates)
+        expect(result.billing_operations.map(&:target_cycle_started_at)).to eq(expected_dates)
         expect(result.billing_operations.map(&:action_type).uniq).to eq(["renew_fixed_advance"])
       end
     end
@@ -303,15 +336,19 @@ RSpec.describe BillingOperations::ScheduleService do
     let(:timestamp) { Time.utc(2026, 11, 6) }
 
     it "fills all remaining due closes even without a future obligation" do
-      expect(result.billing_operations.map(&:billing_at)).to eq(
-        [Time.utc(2026, 11, 2), Time.utc(2026, 11, 3), Time.utc(2026, 11, 5)]
+      expect(result.billing_operations.map { [it.billing_at, it.target_cycle_started_at] }).to eq(
+        [
+          [Time.utc(2026, 11, 2), Time.utc(2026, 11, 1)],
+          [Time.utc(2026, 11, 3), Time.utc(2026, 11, 2)],
+          [Time.utc(2026, 11, 5), Time.utc(2026, 11, 3)]
+        ]
       )
       expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
       expect(described_class.call!(customer:, timestamp:).billing_operations).to be_empty
     end
   end
 
-  context "with an activation already matching the planned operation" do
+  context "with an activation already matching the due operation" do
     let(:pending_activation) do
       create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_fixed_arrears",
         reason: "contract_activation", billing_at: cursor, target_cycle_started_at: Time.utc(2026, 1, 1))
@@ -380,10 +417,10 @@ RSpec.describe BillingOperations::ScheduleService do
     end
   end
 
-  context "when the next planned operation is after the timestamp" do
+  context "when the next obligation is after the timestamp" do
     let(:rate_effective_from) { Time.utc(2026, 2, 15) }
 
-    it "does not persist a future plan, and moves the cursor to it" do
+    it "moves the cursor to the future obligation without persisting an operation" do
       expect(result.billing_operations).to be_empty
       expect(contract_rate_card.billing_operations).to be_empty
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))

@@ -11,10 +11,6 @@ module BillingOperations
       end
 
       def cycle_started_at = obligation.cycle.started_at
-
-      def due_by?(timestamp, before: nil)
-        billing_at <= timestamp && (before.nil? || billing_at < before)
-      end
     end
   end
 end

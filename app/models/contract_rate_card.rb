@@ -25,7 +25,7 @@ class ContractRateCard < ApplicationRecord
 
   has_many :rate_phases, -> { order(:position) }
   has_many :terms, -> { order(:effective_date, :created_at, :id) }, class_name: "ContractRateCardTerm", inverse_of: :contract_rate_card
-  has_many :billing_operations
+  has_many :billing_operations, inverse_of: :contract_rate_card
   has_many :daily_usages
   has_many :fees
 
