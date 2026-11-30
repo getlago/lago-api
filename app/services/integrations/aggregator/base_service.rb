@@ -185,7 +185,8 @@ module Integrations
         Rails.logger.warn("#{label} #{details.to_json}")
       end
 
-      def trigger_action(input)
+      # NOTE: A service that chains several actions passes the name of each one.
+      def trigger_action(input, action_name: self.action_name)
         # NOTE: Every action shares the same URI, so errors are tagged with the action name to tell them apart
         Sentry.set_tags(nango_action: action_name) if defined?(Sentry)
 

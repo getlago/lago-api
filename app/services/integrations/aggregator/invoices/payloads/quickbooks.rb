@@ -11,27 +11,71 @@ module Integrations
           CREDIT_NOTE_LINE = false
           MAX_CURRENCY_DECIMALS = 2
           MAX_DOCUMENT_NUMBER_LENGTH = 21
+          TAXABLE_LINE_CODE = "TAX"
 
-          def body
+          # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and lines,
+          # and drops the tax fields: the full invoice is sent right after with update_body.
+          def create_body
             check_invoice!
 
             {
-              "lago_id" => invoice.id,
-              "number" => invoice.number,
-              "issuing_date" => invoice.issuing_date.strftime("%Y-%m-%d"),
-              "payment_due_date" => invoice.payment_due_date.strftime("%Y-%m-%d"),
-              "currency" => invoice.currency,
-              "currency_decimals" => currency_decimals,
-              "external_contact_id" => integration_customer.external_customer_id,
-              "reference" => invoice.purchase_order_number,
-              "lines" => lines,
-              "tax" => {
-                "tax_code_id" => tax_mapping.external_id,
-                "amount_cents" => invoice.taxes_amount_cents
-              },
-              "credit_note_credits_amount_cents" => invoice.credit_notes_amount_cents,
-              "expected_total_amount_cents" => expected_total_amount_cents
+              "customerRef" => {"value" => integration_customer.external_customer_id},
+              "txnDate" => txn_date,
+              "dueDate" => due_date,
+              "docNumber" => invoice.number,
+              "currencyRef" => {"value" => invoice.currency},
+              "line" => lines.map do |line|
+                {
+                  "detailType" => "SalesItemLineDetail",
+                  "amount" => money(line["amount_cents"]),
+                  "description" => line["description"],
+                  "salesItemLineDetail" => {
+                    "itemRef" => {"value" => line["item_id"]},
+                    "qty" => line["quantity"],
+                    "unitPrice" => money(line["unit_amount_cents"])
+                  }
+                }
+              end
             }
+          end
+
+          # The full QuickBooks invoice sent to the Nango update-invoice action. QuickBooks replaces the invoice with
+          # it, so it carries every field: taxable lines, the invoice tax on the tax mapping and the Lago marker.
+          def update_body(id:, sync_token:)
+            check_invoice!
+
+            {
+              "Id" => id,
+              "SyncToken" => sync_token,
+              "CustomerRef" => {"value" => integration_customer.external_customer_id},
+              "DocNumber" => invoice.number,
+              "TxnDate" => txn_date,
+              "DueDate" => due_date,
+              "CurrencyRef" => {"value" => invoice.currency},
+              "PrivateNote" => private_note,
+              "Line" => lines.map do |line|
+                {
+                  "DetailType" => "SalesItemLineDetail",
+                  "Amount" => money(line["amount_cents"]),
+                  "Description" => line["description"],
+                  "SalesItemLineDetail" => {
+                    "ItemRef" => {"value" => line["item_id"]},
+                    "Qty" => line["quantity"],
+                    "UnitPrice" => money(line["unit_amount_cents"]),
+                    "TaxCodeRef" => {"value" => TAXABLE_LINE_CODE}
+                  }
+                }
+              end,
+              "TxnTaxDetail" => {
+                "TxnTaxCodeRef" => {"value" => tax_mapping.external_id},
+                "TotalTax" => money(invoice.taxes_amount_cents)
+              }
+            }
+          end
+
+          # Marks a QuickBooks invoice as the one of this Lago invoice.
+          def private_note
+            "Lago Invoice: #{invoice.id}"
           end
 
           private
@@ -85,6 +129,23 @@ module Integrations
             currency.exponent
           end
 
+          def txn_date
+            invoice.issuing_date.strftime("%Y-%m-%d")
+          end
+
+          def due_date
+            invoice.payment_due_date.strftime("%Y-%m-%d")
+          end
+
+          # Integer cents as a decimal string with currency_decimals digits, never through a Float: 10007 is "100.07".
+          def money(amount_cents)
+            units, subunits = amount_cents.abs.divmod(currency.subunit_to_unit)
+            sign = amount_cents.negative? ? "-" : ""
+            return "#{sign}#{units}" if currency_decimals.zero?
+
+            "#{sign}#{units}.#{subunits.to_s.rjust(currency_decimals, "0")}"
+          end
+
           def fee_lines
             fees.map { |fee| fee_line(fee) }
           end
@@ -107,31 +168,29 @@ module Integrations
             end
 
             {
-              "kind" => "fee",
               "item_id" => mapped_item["external_id"],
               "description" => description,
               "quantity" => quantity,
               "unit_amount_cents" => unit_amount_cents,
-              "amount_cents" => fee.amount_cents,
-              "taxable" => true
+              "amount_cents" => fee.amount_cents
             }
           end
 
           def credit_lines
             credits = [
-              credit_line("progressive_billing_credit", "Usage already billed", invoice.progressive_billing_credit_amount_cents) { credit_item },
-              credit_line("coupon", "Coupons", invoice.coupons_amount_cents) { coupon_item },
-              credit_line("prepaid_credit", "Prepaid credit", invoice.prepaid_credit_amount_cents) { credit_item }
+              credit_line("Usage already billed", invoice.progressive_billing_credit_amount_cents) { credit_item },
+              credit_line("Coupons", invoice.coupons_amount_cents) { coupon_item },
+              credit_line("Prepaid credit", invoice.prepaid_credit_amount_cents) { credit_item }
             ]
 
             if CREDIT_NOTE_LINE
-              credits << credit_line("credit_note", "Credit note", invoice.credit_notes_amount_cents) { credit_note_item }
+              credits << credit_line("Credit note", invoice.credit_notes_amount_cents) { credit_note_item }
             end
 
             credits.compact
           end
 
-          def credit_line(kind, description, amount_cents)
+          def credit_line(description, amount_cents)
             return unless amount_cents.positive?
 
             mapping = yield
@@ -140,13 +199,11 @@ module Integrations
             end
 
             {
-              "kind" => kind,
               "item_id" => mapping.external_id,
               "description" => description,
               "quantity" => "1",
               "unit_amount_cents" => -amount_cents,
-              "amount_cents" => -amount_cents,
-              "taxable" => true
+              "amount_cents" => -amount_cents
             }
           end
 

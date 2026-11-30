@@ -7,6 +7,11 @@ module Integrations
         Result = BaseResult[:invoice_id, :external_id]
 
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
+        QUICKBOOKS_QUERY_ACTION = "query-entities"
+        QUICKBOOKS_UPDATE_ACTION = "update-invoice"
+        QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN = "0"
+        QUICKBOOKS_FAULT_CODE = "validation_error"
+        QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
 
         def initialize(invoice:, find_first: false)
           @find_first = find_first
@@ -20,7 +25,7 @@ module Integrations
           when "xero"
             "xero-create-invoice"
           when "quickbooks"
-            "quickbooks-create-invoice"
+            "create-invoice"
           end
         end
 
@@ -30,9 +35,9 @@ module Integrations
           return result unless invoice.finalized?
           return result if invoice.product_catalog?
           return result if payload.integration_invoice
+          return sync_to_quickbooks if provider == "quickbooks"
 
           throttle!(:anrok, :netsuite, :xero)
-          throttle!(:quickbooks)
 
           response = trigger_action(payload.body)
           body = JSON.parse(response.body)
@@ -50,21 +55,19 @@ module Integrations
 
           Rails.logger.info "Creating integration resource with external ID: #{result.external_id}"
 
-          IntegrationResource.create!(
-            organization_id: integration.organization_id,
-            integration:,
-            external_id: result.external_id,
-            syncable_id: invoice.id,
-            syncable_type: "Invoice",
-            resource_type: :invoice
-          )
+          create_integration_resource
 
           Rails.logger.info "Integration resource created. external ID: #{result.external_id}, invoice ID: #{invoice.id}"
 
           result
         rescue LagoHttpClient::HttpError => e
           raise RequestLimitError.new(e) if request_limit_error?(e)
+
+          log_nango_failure(QUICKBOOKS_FAILURE_LOG, e, status: e.error_code) if provider == "quickbooks"
           raise_if_quickbooks_rate_limited!(e)
+
+          fault_messages = quickbooks_fault_messages(e)
+          return non_retryable_failure(QUICKBOOKS_FAULT_CODE, fault_messages.join(". ")) if fault_messages.any?
 
           code = code(e)
           message = message(e)
@@ -75,8 +78,7 @@ module Integrations
 
           result.non_retryable_failure!(code:, message:)
         rescue Integrations::Aggregator::BasePayload::Failure => e
-          deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
-          result.non_retryable_failure!(code: e.code, message: e.code.humanize)
+          non_retryable_failure(e.code, e.code.humanize)
         end
 
         def call_async
@@ -92,33 +94,124 @@ module Integrations
 
         attr_reader :find_first
 
+        def payload
+          @payload ||= super
+        end
+
+        # QuickBooks invoices go through the default Nango actions: an invoice already holding the number is looked
+        # up, create-invoice posts a new one without its tax fields, then update-invoice sends the full invoice.
+        # The link is stored after the update only, so a failed update is retried from the lookup.
+        def sync_to_quickbooks
+          create_body = payload.create_body
+
+          existing = find_quickbooks_invoice
+          return result if result.failure?
+
+          if existing
+            id = existing["Id"].to_s
+            sync_token = existing["SyncToken"].to_s
+          else
+            id = create_quickbooks_invoice(create_body)
+            return result if result.failure?
+
+            sync_token = QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN
+          end
+
+          throttle!(:quickbooks)
+          trigger_action(payload.update_body(id:, sync_token:), action_name: QUICKBOOKS_UPDATE_ACTION)
+
+          result.external_id = id
+          create_integration_resource
+
+          result
+        end
+
+        # Returns the QuickBooks invoice of this Lago invoice: the one marked with its private note, or one without
+        # a note on the same customer, which create-invoice left before an update that did not succeed.
+        # Any other invoice holding the number is a conflict.
+        def find_quickbooks_invoice
+          throttle!(:quickbooks)
+
+          body = JSON.parse(trigger_action({query: quickbooks_invoice_query}, action_name: QUICKBOOKS_QUERY_ACTION).body)
+          records = body["records"] if body.is_a?(Hash)
+          return non_retryable_failure("invoice_lookup_failed", "QuickBooks invoice lookup failed") unless records.is_a?(Array)
+
+          records = records.grep(Hash)
+          own = records.find { |record| record["PrivateNote"] == payload.private_note }
+          own ||= records.find do |record|
+            record["PrivateNote"].blank? && record.dig("CustomerRef", "value").to_s == integration_customer.external_customer_id
+          end
+          return own if own
+          return if records.empty?
+
+          non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
+        end
+
+        # QuickBooks query strings are quoted with single quotes, escaped with a backslash.
+        def quickbooks_invoice_query
+          number = invoice.number.gsub(/['\\]/) { |char| "\\#{char}" }
+
+          "SELECT Id, SyncToken, PrivateNote, CustomerRef FROM Invoice WHERE DocNumber = '#{number}'"
+        end
+
+        def create_quickbooks_invoice(body)
+          throttle!(:quickbooks)
+
+          response = JSON.parse(trigger_action(body).body)
+          id = response["id"] if response.is_a?(Hash)
+          return id.to_s if id.present?
+
+          non_retryable_failure("invoice_id_missing", "QuickBooks returned no invoice id")
+          nil
+        end
+
+        def non_retryable_failure(code, message)
+          deliver_error_webhook(customer:, code:, message:)
+          result.non_retryable_failure!(code:, message:)
+        end
+
+        # The messages of the QuickBooks Fault that Nango returns when QuickBooks refuses the invoice,
+        # such as a currency the customer does not use. Sending it again cannot succeed.
+        def quickbooks_fault_messages(http_error)
+          return [] unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
+
+          errors = quickbooks_fault(http_error.json_message)&.dig("Error")
+          Array(errors).filter_map { |error| error["Message"].presence if error.is_a?(Hash) }
+        end
+
+        def quickbooks_fault(node)
+          case node
+          when Hash
+            return node["Fault"] if node["Fault"].is_a?(Hash)
+
+            node.each_value.lazy.filter_map { |value| quickbooks_fault(value) }.first
+          when Array
+            node.lazy.filter_map { |value| quickbooks_fault(value) }.first
+          end
+        end
+
+        def create_integration_resource
+          IntegrationResource.create!(
+            organization_id: integration.organization_id,
+            integration:,
+            external_id: result.external_id,
+            syncable_id: invoice.id,
+            syncable_type: "Invoice",
+            resource_type: :invoice
+          )
+        end
+
         def process_hash_result(body)
           external_id = body["succeededInvoices"]&.first.try(:[], "id")
 
           if external_id
             result.external_id = external_id
-          elsif quickbooks_currency_mismatch?(body)
-            currency_mismatch_failure(body["failedInvoices"].first)
           else
             message = body["failedInvoices"].first["validation_errors"].map { |error| error["Message"] }.join(". ")
             code = "Validation error"
 
             deliver_error_webhook(customer:, code:, message:)
           end
-        end
-
-        # QuickBooks refuses an invoice whose currency differs from its customer's. Sending it again cannot succeed.
-        def quickbooks_currency_mismatch?(body)
-          provider == "quickbooks" && body["failedInvoices"].first["code"] == "currency_mismatch"
-        end
-
-        def currency_mismatch_failure(failed_invoice)
-          code = "currency_mismatch"
-          messages = Array(failed_invoice["validation_errors"]).map { |error| error["Message"] }
-          message = messages.any? ? messages.join(". ") : code.humanize
-
-          deliver_error_webhook(customer:, code:, message:)
-          result.non_retryable_failure!(code:, message:)
         end
 
         def process_string_result(body)

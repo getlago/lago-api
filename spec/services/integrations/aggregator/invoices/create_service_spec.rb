@@ -599,7 +599,6 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
     context "with a QuickBooks customer" do
       let(:integration) { create(:quickbooks_integration, organization:) }
       let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
-      let(:action_name) { "quickbooks-create-invoice" }
       let(:headers) do
         {
           "Connection-Id" => "quickbooks-test-connection",
@@ -607,9 +606,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           "Provider-Config-Key" => "quickbooks"
         }
       end
-      let(:params) do
-        Integrations::Aggregator::Invoices::Payloads::Factory.new_instance(integration_customer:, invoice:).body
-      end
+      let(:payload) { Integrations::Aggregator::Invoices::Payloads::Factory.new_instance(integration_customer:, invoice:) }
       let(:integration_collection_mapping1) do
         tax_code
         create(:quickbooks_collection_mapping, integration:, mapping_type: :tax, settings: {external_id: "TAX-0"})
@@ -645,13 +642,35 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       let(:minimum_commitment_fee) { nil }
       let(:charge_fee) { nil }
       let(:limiter) { instance_double(Throttling::Base) }
-      let(:response) { instance_double(Net::HTTPOK) }
-      let(:body) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices/quickbooks_success_hash_response.json")) }
+
+      let(:query) { "SELECT Id, SyncToken, PrivateNote, CustomerRef FROM Invoice WHERE DocNumber = 'LAGO-202611-0001'" }
+      let(:query_request) { {action_name: "query-entities", input: {query:}} }
+      let(:create_request) { {action_name: "create-invoice", input: payload.create_body} }
+      let(:update_request) { {action_name: "update-invoice", input: payload.update_body(id: "145", sync_token: sync_token)} }
+      let(:sync_token) { "0" }
+      let(:records) { [] }
 
       before do
         allow(Throttling).to receive(:for).and_call_original
         allow(Throttling).to receive(:for).with(:quickbooks).and_return(limiter)
         allow(limiter).to receive(:check).and_return(true)
+
+        allow(lago_client).to receive(:post_with_response)
+          .with(hash_including(action_name: "query-entities"), headers).and_return(nango_response({records:}.to_json))
+        allow(lago_client).to receive(:post_with_response)
+          .with(hash_including(action_name: "create-invoice"), headers)
+          .and_return(nango_response(fixture("quickbooks_create_invoice_response.json")))
+        allow(lago_client).to receive(:post_with_response)
+          .with(hash_including(action_name: "update-invoice"), headers)
+          .and_return(nango_response(fixture("quickbooks_update_invoice_response.json")))
+      end
+
+      def fixture(name)
+        File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices", name))
+      end
+
+      def nango_response(body)
+        instance_double(Net::HTTPOK, body:)
       end
 
       def expect_error_webhook(code, message)
@@ -664,19 +683,24 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         ).exactly(:once)
       end
 
-      context "when QuickBooks creates the invoice" do
-        before do
-          allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
-          allow(response).to receive(:body).and_return(body)
-        end
+      def expect_non_retryable_failure(result, code, message)
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NonRetryableFailure)
+        expect(result.error.code).to eq(code)
+        expect(result.error.error_message).to eq(message)
+        expect_error_webhook(code, message)
+        expect(IntegrationResource.where(syncable_id: invoice.id)).to be_empty
+      end
 
-        it "posts the payload to quickbooks-create-invoice and records the integration resource" do
+      context "when no QuickBooks invoice holds the number" do
+        it "looks it up, creates it, sends the full invoice, then records the link" do
           result = nil
 
           expect { result = service_call }.to change(IntegrationResource, :count).by(1)
 
-          expect(params).to be_a(Hash)
-          expect(lago_client).to have_received(:post_with_response).with({action_name: "quickbooks-create-invoice", input: params}, headers).once
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).ordered
+          expect(lago_client).to have_received(:post_with_response).with(create_request, headers).ordered
+          expect(lago_client).to have_received(:post_with_response).with(update_request, headers).ordered
           expect(result).to be_success
           expect(result.external_id).to eq("145")
 
@@ -690,29 +714,130 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
-        it "throttles QuickBooks calls" do
+        it "sends the marker, the taxable lines and the invoice tax in the update" do
           service_call
 
-          expect(limiter).to have_received(:check).once
+          expect(update_request[:input]).to include(
+            "Id" => "145",
+            "SyncToken" => "0",
+            "PrivateNote" => "Lago Invoice: #{invoice.id}",
+            "TxnTaxDetail" => {"TxnTaxCodeRef" => {"value" => "TAX-0"}, "TotalTax" => "0.00"}
+          )
+          expect(update_request[:input]["Line"].map { |line| line.dig("SalesItemLineDetail", "TaxCodeRef") })
+            .to all(eq("value" => "TAX"))
         end
 
-        it_behaves_like "throttles!", :quickbooks
+        it "throttles each of the three QuickBooks calls" do
+          service_call
 
-        context "when the throttle budget is spent" do
-          before { allow(limiter).to receive(:check).and_return(false) }
+          expect(limiter).to have_received(:check).exactly(3).times
+        end
 
-          it "raises NextWindowThrottlingError without calling Nango" do
-            expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
-            expect(lago_client).not_to have_received(:post_with_response)
+        context "when create-invoice returns no id" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(create_request, headers).and_return(nango_response({}.to_json))
+          end
+
+          it "fails without an update" do
+            result = service_call
+
+            expect_non_retryable_failure(result, "invoice_id_missing", "QuickBooks returned no invoice id")
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
           end
         end
       end
 
-      context "when the invoice is a product catalog invoice" do
-        before do
-          invoice.update!(invoice_type: :contract)
-          allow(lago_client).to receive(:post_with_response)
+      context "when the QuickBooks invoice of this Lago invoice exists" do
+        let(:sync_token) { "2" }
+        let(:records) do
+          [{"Id" => "145", "SyncToken" => "2", "PrivateNote" => "Lago Invoice: #{invoice.id}", "CustomerRef" => {"value" => "other"}}]
         end
+
+        it "only sends the update with its SyncToken" do
+          result = nil
+
+          expect { result = service_call }.to change(IntegrationResource, :count).by(1)
+
+          expect(result.external_id).to eq("145")
+          expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-invoice"), anything)
+          expect(lago_client).to have_received(:post_with_response).with(update_request, headers).once
+        end
+      end
+
+      context "when another QuickBooks invoice holds the number" do
+        let(:records) do
+          [{"Id" => "99", "SyncToken" => "0", "PrivateNote" => "Imported", "CustomerRef" => {"value" => integration_customer.external_customer_id}}]
+        end
+
+        it "fails with number_conflict and creates nothing" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "number_conflict", "Another QuickBooks invoice already holds the number LAGO-202611-0001")
+          expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-invoice"), anything)
+          expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
+        end
+
+        context "when it has no note and another customer" do
+          let(:records) { [{"Id" => "99", "SyncToken" => "0", "CustomerRef" => {"value" => "other"}}] }
+
+          it "fails with number_conflict" do
+            expect(service_call.error.code).to eq("number_conflict")
+          end
+        end
+      end
+
+      context "when the number holds a quote and a backslash" do
+        let(:number) { "LAGO-O'B\\1" }
+        let(:query) { "SELECT Id, SyncToken, PrivateNote, CustomerRef FROM Invoice WHERE DocNumber = 'LAGO-O\\'B\\\\1'" }
+
+        it "escapes them in the lookup query" do
+          expect(service_call).to be_success
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+        end
+      end
+
+      context "when the lookup returns no records list" do
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .with(query_request, headers).and_return(nango_response({}.to_json))
+        end
+
+        it "fails without creating anything" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "invoice_lookup_failed", "QuickBooks invoice lookup failed")
+          expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-invoice"), anything)
+        end
+      end
+
+      context "when the update fails after the create, then the job retries" do
+        let(:http_error) { LagoHttpClient::HttpError.new(500, {error: {message: "Internal error"}}.to_json, nil) }
+
+        it "leaves the invoice unsynced, then finds the created invoice and only sends the update" do
+          allow(lago_client).to receive(:post_with_response).with(update_request, headers).and_raise(http_error)
+
+          expect { described_class.call(invoice:) }.to raise_error(http_error)
+          expect(IntegrationResource.where(syncable_id: invoice.id)).to be_empty
+
+          created = {"Id" => "145", "SyncToken" => "0", "CustomerRef" => {"value" => integration_customer.external_customer_id}}
+          allow(lago_client).to receive(:post_with_response)
+            .with(query_request, headers).and_return(nango_response({records: [created]}.to_json))
+          allow(lago_client).to receive(:post_with_response)
+            .with(update_request, headers).and_return(nango_response(fixture("quickbooks_update_invoice_response.json")))
+
+          result = described_class.call(invoice:)
+
+          expect(result).to be_success
+          expect(result.external_id).to eq("145")
+          expect(IntegrationResource.where(syncable_id: invoice.id).pluck(:external_id)).to eq(["145"])
+          expect(lago_client).to have_received(:post_with_response).with(create_request, headers).once
+          expect(lago_client).to have_received(:post_with_response).with(update_request, headers).twice
+        end
+      end
+
+      context "when the invoice is a product catalog invoice" do
+        before { invoice.update!(invoice_type: :contract) }
 
         it "does not send it" do
           expect(service_call).to be_success
@@ -721,10 +846,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       end
 
       context "when the invoice is already synced" do
-        before do
-          create(:integration_resource, integration:, syncable: invoice)
-          allow(lago_client).to receive(:post_with_response)
-        end
+        before { create(:integration_resource, integration:, syncable: invoice) }
 
         it "does not send it" do
           expect { service_call }.not_to change(IntegrationResource, :count)
@@ -732,19 +854,22 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
-      context "when the invoice fails a send check" do
-        before { allow(lago_client).to receive(:post_with_response) }
+      context "when the throttle budget is spent" do
+        before { allow(limiter).to receive(:check).and_return(false) }
 
+        it "raises NextWindowThrottlingError without calling Nango" do
+          expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "when the invoice fails a send check" do
         shared_examples "a refused QuickBooks invoice" do |code|
           it "refuses it with #{code} before any Nango call" do
             result = service_call
 
             expect(lago_client).not_to have_received(:post_with_response)
-            expect(result).not_to be_success
-            expect(result.error).to be_a(BaseService::NonRetryableFailure)
-            expect(result.error.code).to eq(code)
-            expect_error_webhook(code, code.humanize)
-            expect(IntegrationResource.where(syncable_id: invoice.id)).to be_empty
+            expect_non_retryable_failure(result, code, code.humanize)
           end
         end
 
@@ -782,92 +907,82 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
-      context "when QuickBooks refuses the invoice" do
-        before do
-          allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
-          allow(response).to receive(:body).and_return(body)
-        end
-
-        context "with a currency mismatch" do
-          let(:body) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices/quickbooks_currency_mismatch_response.json")) }
-
-          it "returns a non-retryable failure with one webhook and no integration resource" do
-            result = nil
-
-            expect { result = service_call }.not_to change(IntegrationResource, :count)
-
-            expect(result).not_to be_success
-            expect(result.error).to be_a(BaseService::NonRetryableFailure)
-            expect(result.error.code).to eq("currency_mismatch")
-            expect(result.error.error_message).to eq("Invoice currency EUR differs from QuickBooks customer currency USD")
-            expect(result.external_id).to be_nil
-            expect_error_webhook("currency_mismatch", "Invoice currency EUR differs from QuickBooks customer currency USD")
-          end
-        end
-
-        context "with a currency mismatch without validation errors" do
-          let(:body) { {"succeededInvoices" => [], "failedInvoices" => [{"code" => "currency_mismatch"}]}.to_json }
-
-          it "uses the humanized code as message" do
-            result = service_call
-
-            expect(result.error.code).to eq("currency_mismatch")
-            expect(result.error.error_message).to eq("Currency mismatch")
-            expect_error_webhook("currency_mismatch", "Currency mismatch")
-          end
-        end
-
-        context "with another failed invoice code" do
-          let(:body) do
-            {
-              "succeededInvoices" => [],
-              "failedInvoices" => [{"code" => "duplicate_number", "validation_errors" => [{"Message" => "Duplicate Document Number"}]}]
-            }.to_json
-          end
-
-          it "keeps the validation error path" do
-            result = nil
-
-            expect { result = service_call }.not_to change(IntegrationResource, :count)
-
-            expect(result).to be_success
-            expect_error_webhook("Validation error", "Duplicate Document Number")
-          end
-        end
-      end
-
-      context "when the Nango call fails" do
+      context "when a Nango call fails" do
         let(:http_error) { LagoHttpClient::HttpError.new(error_code, error_body, nil) }
 
-        before do
-          allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_raise(http_error)
+        shared_examples "a QuickBooks rate limit" do |action|
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: action), headers).and_raise(http_error)
+          end
+
+          it "raises NextWindowThrottlingError on #{action} without a webhook or a link" do
+            expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+            expect(SendWebhookJob).not_to have_been_enqueued
+            expect(IntegrationResource.where(syncable_id: invoice.id)).to be_empty
+          end
         end
 
         context "when QuickBooks answers 429" do
           let(:error_code) { 429 }
           let(:error_body) { {error: {message: "Too Many Requests"}}.to_json }
 
-          it "raises NextWindowThrottlingError without a webhook" do
-            expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
-            expect(SendWebhookJob).not_to have_been_enqueued
-          end
+          it_behaves_like "a QuickBooks rate limit", "query-entities"
+          it_behaves_like "a QuickBooks rate limit", "create-invoice"
+          it_behaves_like "a QuickBooks rate limit", "update-invoice"
         end
 
         context "when the action fails with ThrottleExceeded" do
           let(:error_code) { 500 }
           let(:error_body) do
-            {error: {payload: {Error: [{Message: "message=ThrottleExceeded; errorCode=003001; statusCode=429"}]}}}.to_json
+            {error: {payload: {Fault: {Error: [{Message: "message=ThrottleExceeded; errorCode=003001; statusCode=429"}], type: "ThrottlingFault"}}}}.to_json
           end
 
-          it "raises NextWindowThrottlingError without a webhook" do
-            expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
-            expect(SendWebhookJob).not_to have_been_enqueued
+          it_behaves_like "a QuickBooks rate limit", "update-invoice"
+        end
+
+        context "when QuickBooks refuses the invoice with a validation fault" do
+          let(:error_code) { 424 }
+          let(:error_body) { fixture("quickbooks_fault_response.json") }
+
+          before do
+            allow(lago_client).to receive(:post_with_response).with(create_request, headers).and_raise(http_error)
+          end
+
+          it "fails without a retry, with the Fault message" do
+            result = service_call
+
+            expect_non_retryable_failure(
+              result,
+              "validation_error",
+              "A business validation error has occurred while processing your request"
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
           end
         end
 
-        context "when it is a client error" do
+        context "when it is a server error" do
+          let(:error_code) { 502 }
+          let(:error_body) { {error: {message: "Bad gateway"}}.to_json }
+
+          before do
+            allow(lago_client).to receive(:post_with_response).with(create_request, headers).and_raise(http_error)
+          end
+
+          it "raises it for a retry with a webhook" do
+            expect { service_call }.to raise_error(http_error)
+            expect(SendWebhookJob).to have_been_enqueued.exactly(:once)
+            expect(IntegrationResource.where(syncable_id: invoice.id)).to be_empty
+          end
+        end
+
+        context "when it is a client error without a fault" do
           let(:error_code) { 400 }
           let(:error_body) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/error_response.json")) }
+
+          before do
+            allow(lago_client).to receive(:post_with_response).with(query_request, headers).and_raise(http_error)
+          end
 
           it "returns a non-retryable failure with a webhook" do
             result = service_call
