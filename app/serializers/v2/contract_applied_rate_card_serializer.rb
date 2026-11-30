@@ -9,6 +9,9 @@ module V2
         lago_id: model.id,
         external_contract_id: model.contract.external_id,
         rate_card_code: model.rate_card.code,
+        # Each filter of a product is its own card: these tell a contract's cards apart.
+        product_code: model.rate_card.product.code,
+        product_filter_code: model.rate_card.product_filter&.code,
         units: model.terms.first&.units,
         effective_date: format_date(model.effective_date),
         billing_anchor_date: format_date(model.billing_anchor_date),
