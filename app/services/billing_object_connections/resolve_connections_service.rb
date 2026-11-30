@@ -17,16 +17,15 @@ module BillingObjectConnections
       return result unless params.key?(:connections)
       return result if connections.blank? || customer.nil?
 
-      BillingObjectConnection::CATEGORIES.each_value do |category|
-        choice = connections[category.to_sym] || {}
-        connection = resolve_connection(category, choice)
+      connections.each do |category, choice|
+        connection = resolve_connection(category.to_s, choice)
 
         if specific?(choice) && connection.nil?
           result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
           result.raise_if_error!
         end
 
-        result.connections[category] = {
+        result.connections[category.to_s] = {
           behavior: resolve_behavior(choice),
           code: choice[:code],
           connection:
