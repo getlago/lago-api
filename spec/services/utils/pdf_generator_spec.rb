@@ -136,6 +136,15 @@ RSpec.describe Utils::PdfGenerator do
       end
     end
 
+    context "when the document has no organization" do
+      let(:document) { Struct.new(:number, :organization).new("DOC-001", nil) }
+      let(:template) { "documents/footer" }
+
+      it "refuses to render it" do
+        expect { html }.to raise_error(ArgumentError, "PDF context has no organization")
+      end
+    end
+
     context "when a sandbox document has no notice of its own" do
       let(:document) { Struct.new(:number, :organization).new("DOC-001", create(:organization, :sandbox)) }
       let(:template) { "documents/footer" }

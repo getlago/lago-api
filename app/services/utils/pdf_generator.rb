@@ -71,8 +71,10 @@ module Utils
     end
 
     # The watermark follows the organization of the document when the PDF is rendered, for every template.
+    # A document without one fails rather than risk a sandbox PDF without its watermark.
     def sandbox?
-      context.try(:organization)&.sandbox? || false
+      organization = context.organization || raise(ArgumentError, "PDF context has no organization")
+      organization.sandbox?
     end
 
     def render_sandbox_watermark
