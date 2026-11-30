@@ -50,10 +50,8 @@ module V2
       model.advance_charges? ? "advance_fees" : model.invoice_type
     end
 
-    # Product fees only: an invoice of another type that holds one is a catalog invoice too,
-    # and its legacy fees are not v2 fees.
     def fees
-      model.fees.product.preload(::V2::FeeSerializer::PRELOADS).order(:created_at, :id)
+      model.catalog_fees.preload(::V2::FeeSerializer::PRELOADS).order(:created_at, :id)
     end
 
     def applied_taxes

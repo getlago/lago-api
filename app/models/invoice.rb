@@ -109,6 +109,7 @@ class Invoice < ApplicationRecord
 
   has_many :fees
   has_many :contract_fees, -> { where.not(contract_id: nil) }, class_name: "Fee"
+  has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
   has_many :credits
   has_many :wallet_transactions
   has_many :invoice_subscriptions
