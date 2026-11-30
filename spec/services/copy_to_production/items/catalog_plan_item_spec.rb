@@ -161,4 +161,22 @@ RSpec.describe CopyToProduction::Items::CatalogPlanItem do
       end
     end
   end
+
+  describe "#copy!" do
+    let(:copy) { item.copy!(plan, {}) }
+
+    context "with metadata" do
+      before { create(:item_metadata, organization: sandbox, owner: plan, value: {"crm_id" => "1"}) }
+
+      it "copies the metadata to production" do
+        expect(copy.metadata).to have_attributes(organization_id: production.id, value: {"crm_id" => "1"})
+      end
+    end
+
+    context "without metadata" do
+      it "creates the plan without metadata" do
+        expect(copy.metadata).to be_nil
+      end
+    end
+  end
 end
