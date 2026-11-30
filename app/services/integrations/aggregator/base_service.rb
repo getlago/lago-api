@@ -280,6 +280,11 @@ module Integrations
         http_error.error_code.to_i == 429 || QUICKBOOKS_RATE_LIMITED_PATTERN.match?(http_error.error_body.to_s)
       end
 
+      # A QuickBooks rate limit waits for the next window instead of failing the job.
+      def raise_if_quickbooks_rate_limited!(http_error)
+        raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
+      end
+
       def bad_gateway_error?(http_error)
         http_error.error_code.to_s == "502" ||
           http_error.error_body.include?(BAD_GATEWAY_ERROR)

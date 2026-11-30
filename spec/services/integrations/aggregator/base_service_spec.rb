@@ -118,6 +118,52 @@ RSpec.describe Integrations::Aggregator::BaseService do
     end
   end
 
+  describe "#raise_if_quickbooks_rate_limited!" do
+    subject(:raise_if_rate_limited) { service.send(:raise_if_quickbooks_rate_limited!, http_error) }
+
+    let(:service) { described_class.new(integration:) }
+    let(:integration) { create(:quickbooks_integration) }
+    let(:http_error) { LagoHttpClient::HttpError.new(error_code, error_body, nil) }
+    let(:error_code) { 429 }
+    let(:error_body) { "Too Many Requests" }
+
+    before { allow(Throttling).to receive(:limits).and_return({}) }
+
+    context "when QuickBooks answers with a 429" do
+      it "raises the next window throttling error" do
+        expect { raise_if_rate_limited }
+          .to raise_error(BaseService::NextWindowThrottlingError) { |error| expect(error.provider_name).to eq(:quickbooks) }
+      end
+    end
+
+    context "when the body contains ThrottleExceeded" do
+      let(:error_code) { 500 }
+      let(:error_body) { {error: {payload: {message: "ThrottleExceeded"}}}.to_json }
+
+      it "raises the next window throttling error" do
+        expect { raise_if_rate_limited }
+          .to raise_error(BaseService::NextWindowThrottlingError) { |error| expect(error.provider_name).to eq(:quickbooks) }
+      end
+    end
+
+    context "when the error is not a rate limit" do
+      let(:error_code) { 400 }
+      let(:error_body) { {error: {payload: {message: "Invalid request"}}}.to_json }
+
+      it "does not raise" do
+        expect { raise_if_rate_limited }.not_to raise_error
+      end
+    end
+
+    context "when the integration is not QuickBooks" do
+      let(:integration) { create(:xero_integration) }
+
+      it "does not raise" do
+        expect { raise_if_rate_limited }.not_to raise_error
+      end
+    end
+  end
+
   describe "#trigger_action" do
     let(:service) do
       Class.new(described_class) do
