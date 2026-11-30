@@ -9,7 +9,7 @@ RSpec.describe Types::Entitlement::ContractEntitlementObject do
     expect(subject.graphql_name).to eq("ContractEntitlement")
     expect(subject).to have_field(:code).of_type("String!")
     expect(subject).to have_field(:description).of_type("String")
-    expect(subject).to have_field(:name).of_type("String!")
+    expect(subject).to have_field(:name).of_type("String")
     expect(subject).to have_field(:privileges).of_type("[ContractEntitlementPrivilege!]!")
     expect(subject).to have_field(:source).of_type("ContractEntitlementSourceEnum!")
   end

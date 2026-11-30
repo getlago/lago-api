@@ -157,6 +157,53 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
       .to eq([%w[admins plan], %w[max contract]])
   end
 
+  context "when the query asks for the collection metadata" do
+    let(:query) do
+      <<~GQL
+        query($contractId: ID!) {
+          contractEntitlements(contractId: $contractId) {
+            collection { code }
+            metadata { currentPage totalCount totalPages limitValue }
+          }
+        }
+      GQL
+    end
+
+    it "returns the whole list as one page" do
+      expect(execution["errors"]).to be_nil
+      expect(execution["data"]["contractEntitlements"]["metadata"]).to eq(
+        "currentPage" => 1,
+        "totalCount" => 3,
+        "totalPages" => 1,
+        "limitValue" => 3
+      )
+    end
+
+    context "when the contract has no entitlement" do
+      let(:contract_id) { create(:contract, organization:, customer:).id }
+
+      it "returns an empty page" do
+        expect(execution["errors"]).to be_nil
+        expect(execution["data"]["contractEntitlements"]["collection"]).to eq([])
+        expect(execution["data"]["contractEntitlements"]["metadata"]).to include("currentPage" => 1, "totalCount" => 0)
+      end
+    end
+  end
+
+  context "when a feature of the contract has no name" do
+    let(:unnamed) { create(:feature, organization:, code: "unnamed", name: nil) }
+
+    before { create(:entitlement, :contract, organization:, contract:, feature: unnamed) }
+
+    it "returns it with a null name, next to the named features" do
+      collection = execution["data"]["contractEntitlements"]["collection"]
+
+      expect(execution["errors"]).to be_nil
+      expect(collection.map { [it["code"], it["name"]] })
+        .to eq([["unnamed", nil], %w[storage Storage], %w[api API], %w[seats Seats]])
+    end
+  end
+
   context "when another contract of the same customer has its own entitlements" do
     let(:other_feature) { create(:feature, organization:, code: "other", name: "Other") }
 

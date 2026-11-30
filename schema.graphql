@@ -2304,7 +2304,7 @@ type ContractCurrentUsageTotal {
 type ContractEntitlement {
   code: String!
   description: String
-  name: String!
+  name: String
   privileges: [ContractEntitlementPrivilege!]!
   source: ContractEntitlementSourceEnum!
 }

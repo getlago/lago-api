@@ -18,7 +18,10 @@ module Resolvers
       def resolve(contract_id:)
         contract = current_organization.contracts.find(contract_id)
 
-        ::Entitlement::SubscriptionEntitlement.for_contract(contract)
+        entitlements = ::Entitlement::SubscriptionEntitlement.for_contract(contract).to_a
+
+        # One page holding the whole list, so the collection metadata answers.
+        Kaminari.paginate_array(entitlements).page(1).per([entitlements.size, 1].max)
       rescue ActiveRecord::RecordNotFound
         not_found_error(resource: "contract")
       end

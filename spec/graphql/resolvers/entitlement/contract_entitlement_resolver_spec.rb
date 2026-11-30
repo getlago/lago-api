@@ -166,6 +166,20 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementResolver do
     end
   end
 
+  context "when the feature has no name" do
+    let(:feature_code) { "unnamed" }
+
+    before do
+      unnamed = create(:feature, organization:, code: "unnamed", name: nil)
+      create(:entitlement, :contract, organization:, contract:, feature: unnamed)
+    end
+
+    it "returns it with a null name" do
+      expect(execution["errors"]).to be_nil
+      expect(execution["data"]["contractEntitlement"]).to include("code" => "unnamed", "name" => nil, "source" => "contract")
+    end
+  end
+
   context "when the feature code is unknown" do
     let(:feature_code) { "unknown" }
 
