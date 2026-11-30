@@ -453,15 +453,17 @@ class Customer < ApplicationRecord
   end
 
   def connections_for(category)
-    if category == BillingObjectConnection::CATEGORIES[:payment]
+    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
       payment_provider_customers.to_a
     else
-      integration_customers.select { it.category == category }
+      integration_customers.select { it.category == category.to_s }
     end
   end
 
   def connection_snapshot
-    BillingObjectConnections::ResolveConnectionSnapshotService.call(customer: self).connection_snapshot
+    BillingObjectConnection::CATEGORIES.values.index_with do |category|
+      default_connection(category)
+    end
   end
 
   def address_changed?
