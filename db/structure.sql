@@ -6711,7 +6711,8 @@ CREATE TABLE public.integration_items (
     external_name character varying,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    organization_id uuid NOT NULL
+    organization_id uuid NOT NULL,
+    tax_rate numeric
 );
 
 
@@ -19266,6 +19267,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130102733'),
 ('20261130053741'),
 ('20261126155955'),
 ('20261125113444'),
