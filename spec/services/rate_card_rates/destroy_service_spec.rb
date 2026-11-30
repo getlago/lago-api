@@ -8,8 +8,6 @@ RSpec.describe RateCardRates::DestroyService, :capture_kafka_messages do
   let_it_be(:organization, refind: true) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:rate_card) { create(:rate_card, organization:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   before_all do
     create_default(:billable_metric)
   end

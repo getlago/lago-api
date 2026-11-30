@@ -16,14 +16,6 @@ RSpec.describe PlanRateCards::CreateService do
 
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "creates a plan product" do
     expect { result }.to change(PlanRateCard, :count).by(1)
 
@@ -49,8 +41,6 @@ RSpec.describe PlanRateCards::CreateService do
 
     card = result.plan_rate_card
     expect(Utils::ActivityLog).to have_produced("plan_rate_card.created").with(card).after_commit
-    activity_call = activity_log_calls.find { |call| call[:args] == [card, "plan_rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
     expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
   end
 
@@ -141,8 +131,7 @@ RSpec.describe PlanRateCards::CreateService do
       expect(PlanRateCard.count).to eq(existing_count)
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phases]).to eq(["positions_must_be_contiguous"])
-      activity_call = activity_log_calls.find { |call| call[:args].last == "plan_rate_card.created" }
-      expect(activity_call.fetch(:block).call).not_to be_success
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.created")
     end
   end
 

@@ -15,7 +15,6 @@ RSpec.describe ProductCategories::DestroyService, :capture_kafka_messages do
   let(:rate) { create(:rate_card_rate, organization:, rate_card:) }
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     next if product_category.nil?
 
     fixed_product

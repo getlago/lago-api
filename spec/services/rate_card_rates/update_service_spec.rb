@@ -9,7 +9,6 @@ RSpec.describe RateCardRates::UpdateService do
   let(:rate_card) { create(:rate_card, organization:) }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     create_default(:billable_metric)
   }
 

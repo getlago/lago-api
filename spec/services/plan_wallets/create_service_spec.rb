@@ -26,8 +26,6 @@ describe PlanWallets::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates the wallet template with its taxes, scope and metadata" do
     expect { result }.to change(catalog_plan.wallets, :count).by(1)
 

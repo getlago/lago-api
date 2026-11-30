@@ -65,7 +65,6 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
         # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
         organization.enable_feature_flag!(:entitlement_events)
         other_value
-        allow(Utils::ActivityLog).to receive(:produce).and_call_original
       end
 
       context "without the entitlement_events flag" do

@@ -9,7 +9,6 @@ RSpec.describe Products::DestroyService, :capture_kafka_messages do
   let(:product) { create(:product, :with_filters, organization:) }
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     next if product.nil?
 
     filter = product.filters.first

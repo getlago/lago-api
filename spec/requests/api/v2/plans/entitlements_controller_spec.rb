@@ -18,7 +18,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     before do
       privilege
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     include_examples "requires API permission", "plan", "write"
@@ -543,7 +542,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       provider
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end
@@ -1324,7 +1322,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end
@@ -1587,7 +1584,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       value
       kept_value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end

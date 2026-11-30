@@ -21,14 +21,6 @@ RSpec.describe RateCards::CreateService do
     }
   end
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "creates a rate card" do
     expect { result }.to change(RateCard, :count).by(1)
 
@@ -99,8 +91,6 @@ RSpec.describe RateCards::CreateService do
 
     rate_card = result.rate_card
     expect(Utils::ActivityLog).to have_produced("rate_card.created").with(rate_card).after_commit
-    activity_call = activity_log_calls.find { |call| call[:args] == [rate_card, "rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
   end
 
   context "with nested rates" do

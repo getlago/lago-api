@@ -24,7 +24,6 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
   end
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce)
     allow(Invoices::Payments::CreateService).to receive(:call_async)
   end
 

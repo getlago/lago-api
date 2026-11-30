@@ -11,8 +11,6 @@ RSpec.describe ContractRateCards::UpdateService do
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5) }
   let(:params) { {units: "20"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "replaces all unit rows while the contract is pending" do
     expect(result).to be_success
     expect(result.contract_rate_card.reload.terms.map { |unit| [unit.units, unit.effective_date] }).to eq([[20, contract_rate_card.effective_date]])

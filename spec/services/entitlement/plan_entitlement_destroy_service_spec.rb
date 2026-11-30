@@ -54,7 +54,6 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
         # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
         organization.enable_feature_flag!(:entitlement_events)
         other_value
-        allow(Utils::ActivityLog).to receive(:produce).and_call_original
       end
 
       context "without the entitlement_events flag" do
@@ -212,7 +211,6 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
 
         it "answers success to the first of two concurrent deletes and not found to the second, with one event" do
           organization.enable_feature_flag!(:entitlement_events)
-          allow(Utils::ActivityLog).to receive(:produce).and_call_original
           holder = hold_plan_lock(catalog_plan.id, model: CatalogPlan)
           locked.pop
 

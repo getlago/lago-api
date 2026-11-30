@@ -12,8 +12,6 @@ describe ContractWallets::DestroyService do
   let(:contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents:) }
   let(:balance_cents) { 0 }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the wallet" do
     expect(result).to be_success
     expect(result.contract_wallet).to be_discarded

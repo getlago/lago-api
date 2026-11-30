@@ -8,8 +8,6 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:product_filter) { create(:product_filter, :with_values, organization:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the filter and its values" do
     value_ids = product_filter.values.ids
     expect(result).to be_success
