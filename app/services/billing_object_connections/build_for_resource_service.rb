@@ -12,9 +12,9 @@ module BillingObjectConnections
 
     def call
       return result unless params.key?(:connections)
-      return result if connections.blank?
+      return result if resolved_connections.blank?
 
-      connections.each do |category, choice|
+      resolved_connections.each do |category, choice|
         next if choice.blank?
 
         apply_choice(category.to_s, choice)
@@ -22,22 +22,22 @@ module BillingObjectConnections
 
       result.billing_object_connections = resource.billing_object_connections
       result
+    rescue BaseService::FailedResult => e
+      # raise_if_error! unwinds the transaction on an unresolvable code; the failure is returned
+      # rather than propagated so `.call` keeps the BaseService contract.
+      e.result
     end
 
     private
 
     attr_reader :resource, :params
 
-    # See ValidateService: GraphQL supplies an InputObject, REST a plain Hash.
-    def connections
-      raw = params[:connections]
-      return raw if raw.is_a?(Hash)
-
-      raw.respond_to?(:to_hash) ? raw.to_hash : raw
-    end
-
     def customer
       resource.customer
+    end
+
+    def resolved_connections
+      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:).connections
     end
 
     def apply_choice(category, choice)
@@ -46,19 +46,8 @@ module BillingObjectConnections
       if behavior == BillingObjectConnection::BEHAVIORS[:skip]
         build_override(category, behavior: :skip, connection: nil)
       elsif behavior != BillingObjectConnection::INHERIT_BEHAVIOR
-        connection = resolved_connections[category]
-
-        if connection.nil?
-          result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
-          result.raise_if_error!
-        end
-
-        build_override(category, behavior: :specific, connection:)
+        build_override(category, behavior: :specific, connection: choice[:connection])
       end
-    end
-
-    def resolved_connections
-      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:).connections
     end
 
     def build_override(category, behavior:, connection:)
