@@ -25,7 +25,7 @@ module Invoices
       return result unless invoice.organization.feature_flag_enabled?(:multi_connection)
       return result unless connections
 
-      InvoiceConnection.insert_all(invoice_connections)
+      InvoiceConnection.insert_all(invoice_connections) # rubocop:disable Rails/SkipsModelValidations
 
       result
     end
