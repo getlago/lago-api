@@ -5,7 +5,9 @@ require "rails_helper"
 RSpec.describe V2::RateCardUsageSerializer do
   subject(:payload) { described_class.new(usage).serialize }
 
-  let(:usage) { RateCardUsage.new(contract_rate_card:, obligation:, rate_phase:, segments: usage_segments) }
+  let(:usage) do
+    RateCardUsage.new(contract_rate_card:, obligation:, rate_phase:, segments: usage_segments, timestamp: Time.utc(2027, 2, 15))
+  end
   let(:usage_segments) do
     segments.zip(segment_fees).map do |segment, fees|
       RateCardUsageSegment.new(

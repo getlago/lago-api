@@ -49,9 +49,17 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     )
   end
 
-  it "builds a schedule when rates are available" do
-    expect(result).to be_success
-    expect(result.schedule).to be_a(Billing::RateCards::Schedule)
+  context "with a recurring metric" do
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+
+    it "builds a schedule whose obligations have the rate card's recurring metric" do
+      expect(result).to be_success
+      expect(result.schedule).to be_a(Billing::RateCards::Schedule)
+      expect(result.schedule.obligation_at(Time.utc(2026, 1, 15)))
+        .to have_attributes(billable_metric: be(billable_metric), recurring?: true)
+    end
   end
 
   context "with multiple rates in the first cycle" do

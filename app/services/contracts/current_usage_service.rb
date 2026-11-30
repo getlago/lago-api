@@ -70,12 +70,12 @@ module Contracts
       return if cards.empty?
 
       ActiveRecord::Associations::Preloader.new(records: cards, associations: [{rate_card: :rates}, {rate_phases: :rate_override}]).call
-      recurring_candidates = cards.select do |card|
+      metered_cards = cards.select do |card|
         rate_card = card.rate_card
-        rate_card.rates.any? && rate_card.advance? && rate_card.display_on_invoice? && rate_card.product.metered?
+        rate_card.rates.any? && rate_card.product.metered?
       end
-      if recurring_candidates.any?
-        ActiveRecord::Associations::Preloader.new(records: recurring_candidates, associations: {rate_card: {product: :billable_metric}}).call
+      if metered_cards.any?
+        ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {rate_card: {product: :billable_metric}}).call
       end
     end
 
@@ -173,11 +173,13 @@ module Contracts
       segments = billing_segments.map do |billing_segment|
         RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation.cycle_coverage_window))
       end
+
       RateCardUsage.new(
         contract_rate_card: card,
         obligation:,
         rate_phase: card.rate_phases.find { |phase| phase.code == obligation.cycle.phase.code },
-        segments:
+        segments:,
+        timestamp:
       )
     end
 

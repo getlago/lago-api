@@ -14,7 +14,7 @@ module BillingOperations
     end
 
     def call
-      contract.applied_rate_cards.with_discarded.includes(:rate_card, contract: :customer).find_each do |contract_rate_card|
+      contract.applied_rate_cards.with_discarded.includes(rate_card: {product: :billable_metric}, contract: :customer).find_each do |contract_rate_card|
         renewal_cancelled = cancel_pending_operations!(contract_rate_card)
         next if contract_rate_card.discarded?
 

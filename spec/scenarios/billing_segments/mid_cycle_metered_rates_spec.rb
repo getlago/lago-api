@@ -62,6 +62,14 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     end
   end
 
+  def daily_usage(usage_date)
+    travel_to((usage_date + 1.day).in_time_zone(customer.applicable_timezone) + 5.minutes) do
+      DailyUsages::ComputeContractJob.perform_now(contract, timestamp: Time.current)
+      contract.daily_usages.where(usage_date:).sole.usage.fetch("charges_usage").sole
+        .slice("units", "total_aggregated_units", "events_count", "amount_cents")
+    end
+  end
+
   def bill
     travel_to(close) do
       expect(customer.invoices).to be_empty
@@ -321,11 +329,17 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   context "with maximum aggregation" do
     let(:aggregation_type) { :max_agg }
 
-    it "retains the first segment's maximum when the next event is smaller" do
+    it "carries the higher maximum and adds both segment quantities in reports" do
       event(start, 10)
       add_rate
       event(switch, 3)
+
       expect(usage_cents(switch + 1.day)).to eq([1000, 2000])
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "20.0", events_count: 2, amount_cents: 1000 + 2000)
+      expect(daily_usage(switch.to_date + 1.day))
+        .to eq("units" => "20.0", "total_aggregated_units" => "20.0", "events_count" => 2, "amount_cents" => 1000 + 2000)
+
       invoice = bill
       expect(segment_fees(invoice)).to eq([["old", 10, 1000], ["new", 10, 2000]])
       expect(invoice.fees.order(Arel.sql("properties->>'from_datetime'")).pluck(:events_count)).to eq([1, 1])
@@ -501,6 +515,8 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     end
 
     it "weights the accumulated units for the days served at each price" do
+      usage_cents(close - 1.second)
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count)).to eq(units: "62.0", events_count: 2)
       expect(segment_fees(bill).map(&:last)).to eq([15 * 100, 32 * 200]) # 31 × 15/31, then 62 × 16/31.
     end
 
@@ -530,11 +546,17 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   context "with latest aggregation" do
     let(:aggregation_type) { :latest_agg }
 
-    it "retains the latest timestamped value through an eventless segment" do
+    it "carries the latest timestamped value without new events and adds both segment quantities in reports" do
       event(start + 2.days, 7)
       add_rate
       event(start, 10, received_at: switch + 1.day)
+
       expect(usage_cents(switch + 2.days)).to eq([700, 1400])
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "14.0", events_count: 2, amount_cents: 700 + 1400)
+      expect(daily_usage(switch.to_date + 2.days))
+        .to eq("units" => "14.0", "total_aggregated_units" => "14.0", "events_count" => 2, "amount_cents" => 700 + 1400)
+
       invoice = bill
       expect(segment_fees(invoice)).to eq([["old", 7, 700], ["new", 7, 1400]])
       expect(invoice.fees.order(Arel.sql("properties->>'from_datetime'")).pluck(:events_count)).to eq([2, 0])
@@ -639,6 +661,29 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
 
         include_examples "prices the segment's closing value"
       end
+    end
+  end
+
+  context "with non-recurring Unique Count" do
+    let(:aggregation_type) { :unique_count_agg }
+
+    it "counts distinct identifiers separately under each rate and adds both segment counts in reports" do
+      event(start, "A", operation_type: "add")
+      event(start + 1.day, "B", operation_type: "add")
+      add_rate
+      event(switch, "A", operation_type: "add")
+      event(switch + 1.hour, "C", operation_type: "add")
+
+      # A and B cost $1 each under the old rate; A and C cost $2 each under the new rate.
+      expect(usage_cents(switch + 1.day)).to eq([2 * 100, 2 * 200])
+      usage = json.fetch(:current_usage).fetch(:rate_cards).sole
+      expect(usage.fetch(:segments).pluck(:units)).to eq(%w[2.0 2.0])
+      expect(usage.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "4.0", events_count: 2 + 2, amount_cents: 2 * 100 + 2 * 200)
+      expect(daily_usage(switch.to_date + 1.day))
+        .to eq("units" => "4.0", "total_aggregated_units" => "4.0", "events_count" => 2 + 2, "amount_cents" => 2 * 100 + 2 * 200)
+
+      expect(segment_fees(bill)).to eq([["old", 2, 2 * 100], ["new", 2, 2 * 200]])
     end
   end
 

@@ -20,13 +20,18 @@ RSpec.describe UsageMonitoring::ContractUsageUnitsAlert do
   end
 
   describe "#card_value" do
+    let(:fees) { [Fee.new(units: BigDecimal("3.5"), amount_cents: 120_00), Fee.new(units: 2, amount_cents: 80_00)] }
+    let(:timestamp) { Time.utc(2027, 2, 1) }
+    let(:segment) { Billing::Segments::Segment.new(started_at: timestamp, ended_at: timestamp + 1.month, rate: nil) }
+    let(:obligation) { Billing::Obligation.new(cycle: nil, segments: [segment], billing_at: nil, terms: nil) }
+    let(:billing_segment) { BillingSegment.new(started_at: segment.started_at, ended_at: BillingSegment.inclusive_end(segment.ended_at)) }
     let(:card_usage) do
       RateCardUsage.new(
         contract_rate_card: build_stubbed(:contract_rate_card),
-        obligation: nil,
+        obligation:,
         rate_phase: nil,
-        segments: [RateCardUsageSegment.new(billing_segment: BillingSegment.new,
-          fees: [Fee.new(units: BigDecimal("3.5"), amount_cents: 120_00), Fee.new(units: 2, amount_cents: 80_00)])]
+        segments: [RateCardUsageSegment.new(billing_segment:, fees:)],
+        timestamp:
       )
     end
 

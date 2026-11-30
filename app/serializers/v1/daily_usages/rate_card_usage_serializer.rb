@@ -29,8 +29,9 @@ module V1
       delegate :product, :product_filter, to: :rate_card
 
       def charge_usage
+        fees = model.fees
         {
-          **usage_data(model.fees),
+          **usage_data(fees, units: model.units, events_count: model.events_count, total_aggregated_units: model.total_aggregated_units),
           amount_currency: rate_card.currency,
           contract_rate_card: {lago_id: contract_rate_card.id},
           rate_card: {
@@ -49,7 +50,7 @@ module V1
           },
           # A card prices a single filter of its product, named above, so it has no filter breakdown.
           filters: [],
-          grouped_usage:
+          grouped_usage: grouped_usage(fees)
         }
       end
 
@@ -60,19 +61,20 @@ module V1
         {lago_id: product_filter.id, code: product_filter.code, values: product_filter.to_h}
       end
 
-      def grouped_usage
-        return [] unless model.fees.any? { |fee| fee.grouped_by.present? }
+      def grouped_usage(fees)
+        return [] unless fees.any? { |fee| fee.grouped_by.present? }
 
-        model.fees.group_by(&:grouped_by).map do |grouped_by, fees|
-          {**usage_data(fees), grouped_by:, filters: []}
+        quantities = model.grouped_quantities
+        fees.group_by(&:grouped_by).map do |grouped_by, group_fees|
+          {**usage_data(group_fees, **quantities.fetch(grouped_by)), grouped_by:, filters: []}
         end
       end
 
-      def usage_data(fees)
+      def usage_data(fees, units:, events_count:, total_aggregated_units:)
         {
-          units: fees.sum { |fee| BigDecimal(fee.units) }.to_s,
-          total_aggregated_units: fees.sum { |fee| BigDecimal(fee.total_aggregated_units || 0) }.to_s,
-          events_count: fees.sum { |fee| fee.events_count.to_i },
+          units: units.to_s,
+          total_aggregated_units: total_aggregated_units.to_s,
+          events_count:,
           amount_cents: fees.sum(&:amount_cents),
           pricing_unit_details: pricing_unit_details(fees)
         }
