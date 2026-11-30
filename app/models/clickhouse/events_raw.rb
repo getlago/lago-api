@@ -5,6 +5,8 @@ module Clickhouse
     self.table_name = "events_raw"
     self.primary_key = nil
 
+    delegate :customer, :customer_id, to: :subscription, allow_nil: true, private: true
+
     def id
       "#{organization_id}-#{external_subscription_id}-#{transaction_id}-#{ingested_at.to_i}"
     end
@@ -41,8 +43,6 @@ module Clickhouse
     end
 
     private
-
-    delegate :customer, :customer_id, to: :subscription, allow_nil: true
   end
 end
 
