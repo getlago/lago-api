@@ -2,6 +2,8 @@
 
 module Types
   class ObfuscatedStringType < GraphQL::Schema::Scalar
+    graphql_name "ObfuscatedString"
+
     PREFIX = "#{"•" * 8}…"
 
     def self.coerce_result(value, _ctx)

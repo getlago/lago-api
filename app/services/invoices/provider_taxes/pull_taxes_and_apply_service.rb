@@ -60,6 +60,7 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
           customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
 
@@ -130,7 +131,7 @@ module Invoices
       end
 
       def create_credit_note_credit
-        credit_result = Credits::CreditNoteService.new(invoice:).call
+        credit_result = Credits::CreditNoteService.call(invoice:)
         credit_result.raise_if_error!
 
         invoice.total_amount_cents -= credit_result.credits.sum(&:amount_cents) if credit_result.credits

@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update input arguments"
 
       argument :code, String, required: false

@@ -28,6 +28,15 @@ RSpec.describe Contracts::TerminateService do
     end
   end
 
+  context "with recurring snapshots and nothing left to bill" do
+    before { create(:contract_recurring_aggregation_snapshot, organization:, contract:) }
+
+    it "deletes them" do
+      expect(result).to be_success
+      expect(ContractRecurringAggregationSnapshot.where(contract:)).to be_empty
+    end
+  end
+
   # Started Aug 1 and terminated Aug 21 at 14:00, both in the customer's time: the termination
   # day is served, so a prorating card pays 21 of August's 31 days.
   context "when the contract has rate cards" do
@@ -130,6 +139,17 @@ RSpec.describe Contracts::TerminateService do
 
       expect(arrears_card.reload.next_billing_at).to eq(Time.find_zone("America/New_York").parse("2026-09-01 00:00:00"))
       expect(operations_of(arrears_card)).to be_empty
+    end
+
+    context "with recurring snapshots" do
+      before { create(:contract_recurring_aggregation_snapshot, organization:, contract:) }
+
+      it "keeps them for the final closes" do
+        travel_to(terminated_at) { result }
+
+        expect(result).to be_success
+        expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+      end
     end
 
     context "when a card has no price yet" do

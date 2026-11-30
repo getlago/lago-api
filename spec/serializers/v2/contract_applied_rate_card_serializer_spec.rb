@@ -7,7 +7,9 @@ RSpec.describe V2::ContractAppliedRateCardSerializer do
 
   let(:organization) { contract.organization }
   let(:contract) { create(:contract, external_id: "contract_001") }
-  let(:rate_card) { create(:rate_card, organization:, code: "seats") }
+  let(:product) { create(:product, organization:, code: "platform") }
+  let(:product_filter) { nil }
+  let(:rate_card) { create(:rate_card, organization:, code: "seats", product:, product_filter:) }
   let(:deleted_at) { nil }
   let(:next_billing_at) { Time.zone.parse("2026-10-15T00:00:00Z") }
   let(:contract_rate_card) do
@@ -33,6 +35,8 @@ RSpec.describe V2::ContractAppliedRateCardSerializer do
       lago_id: contract_rate_card.id,
       external_contract_id: "contract_001",
       rate_card_code: "seats",
+      product_code: "platform",
+      product_filter_code: nil,
       units: BigDecimal("12.3456789012345678901"),
       effective_date: "2026-10-01",
       billing_anchor_date: "2026-10-15",
@@ -46,6 +50,14 @@ RSpec.describe V2::ContractAppliedRateCardSerializer do
 
   it "serializes the applied rate card, with a null deletion timestamp" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when the card prices a product filter" do
+    let(:product_filter) { create(:product_filter, organization:, product:, code: "eu") }
+
+    it "renders the filter's code" do
+      expect(payload).to eq(flat_payload.merge(product_filter_code: "eu"))
+    end
   end
 
   context "when multiple units rows exist" do

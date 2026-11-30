@@ -3,6 +3,8 @@
 module Mutations
   module BillingEntities
     class ApplyTaxes < ::Mutations::BaseMutation
+      graphql_name "ApplyTaxes"
+
       include AuthenticableApiUser
       include RequiredOrganization
 
