@@ -6,10 +6,11 @@ module Integrations
       class CreateJob < ApplicationJob
         include ConcurrencyThrottlable
 
-        # NOTE: NetSuite waits longer to avoid racing in-flight Nango calls; others use polynomial backoff.
-        # 6 minutes covers Nango's 5-minute upstream NetSuite action timeout with a safety margin.
+        # NOTE: NetSuite and QuickBooks wait longer to avoid racing in-flight Nango calls; others use
+        # polynomial backoff. 6 minutes covers Nango's 5-minute upstream action timeout with a safety margin.
         DELAY_BY_PROVIDER_KEY = {
-          "netsuite" => 6.minutes
+          "netsuite" => 6.minutes,
+          "quickbooks" => 6.minutes
         }.freeze
 
         queue_as "integrations"
@@ -59,6 +60,16 @@ module Integrations
           end
 
           Integrations::Aggregator::Invoices::CreateService.call!(invoice:)
+        end
+
+        # For QuickBooks, find_first does not change what the job sends, so the automatic enqueue
+        # and the manual sync share one lock. Other providers keep find_first in the key.
+        def lock_key_arguments
+          if arguments.first.is_a?(Hash) && integration_provider_key == "quickbooks"
+            [arguments.first[:invoice]]
+          else
+            arguments
+          end
         end
 
         private

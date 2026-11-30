@@ -161,6 +161,22 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
 
+    context "when the invoice is for a QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+
+      before { create(:quickbooks_customer, integration:, customer:) }
+
+      it "schedules the next attempt at least 6 minutes later" do
+        freeze_time do
+          described_class.perform_now(invoice:)
+
+          retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
+          # NOTE: ActiveJob applies up to 15% positive jitter on top of the configured wait.
+          expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+        end
+      end
+    end
+
     context "when the invoice is for a non-NetSuite integration" do
       let(:integration) { create(:xero_integration, organization:) }
 
@@ -174,6 +190,125 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
           # NOTE: First polynomial retry is ~3s (1**4 + 2) plus up to 15% jitter; well under a minute.
           expect(retry_at).to be < 1.minute.from_now.to_f
         end
+      end
+    end
+  end
+
+  describe "#lock_key_arguments" do
+    context "when the invoice is for a QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:other_invoice) { create(:invoice, customer:, organization:) }
+
+      before { create(:quickbooks_customer, integration:, customer:) }
+
+      it "keys the lock on the invoice only, whatever find_first is" do
+        expect(described_class.new(invoice:).lock_key_arguments).to eq([invoice])
+        expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([invoice])
+        expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([invoice])
+      end
+
+      it "gives two invoices of the same customer different keys" do
+        expect(described_class.new(invoice:).lock_key_arguments)
+          .not_to eq(described_class.new(invoice: other_invoice).lock_key_arguments)
+      end
+    end
+
+    context "when the invoice is for a NetSuite integration" do
+      let(:integration) { create(:netsuite_integration, organization:) }
+
+      before { create(:netsuite_customer, integration:, customer:) }
+
+      it "keeps find_first in the key" do
+        job = described_class.new(invoice:, find_first: true)
+
+        expect(job.lock_key_arguments).to eq(job.arguments)
+        expect(described_class.new(invoice:).lock_key_arguments)
+          .not_to eq(described_class.new(invoice:, find_first: true).lock_key_arguments)
+      end
+    end
+
+    context "when the invoice is for a Xero integration" do
+      let(:integration) { create(:xero_integration, organization:) }
+
+      before { create(:xero_customer, integration:, customer:) }
+
+      it "keeps find_first in the key" do
+        job = described_class.new(invoice:, find_first: true)
+
+        expect(job.lock_key_arguments).to eq(job.arguments)
+        expect(described_class.new(invoice:).lock_key_arguments)
+          .not_to eq(described_class.new(invoice:, find_first: true).lock_key_arguments)
+      end
+    end
+
+    context "when the customer has no accounting integration" do
+      it "keeps the full arguments" do
+        job = described_class.new(invoice:, find_first: true)
+
+        expect(job.lock_key_arguments).to eq(job.arguments)
+      end
+    end
+
+    context "when the first argument is not a keyword hash" do
+      it "keeps the full arguments" do
+        job = described_class.new(invoice)
+
+        expect(job.lock_key_arguments).to eq([invoice])
+      end
+    end
+  end
+
+  describe "uniqueness under the real lock manager" do
+    let(:locked_invoice) { create(:invoice, customer:, organization:) }
+
+    around do |example|
+      # The suite runs in test_mode!, where locks are no-ops. Redis is shared and the lock
+      # TTL is long, so every lock taken here is released before test mode is restored.
+      ActiveJob::Uniqueness.reset_manager!
+      begin
+        example.run
+      ensure
+        ActiveJob::Uniqueness.unlock!(job_class_name: described_class.name)
+        ActiveJob::Uniqueness.test_mode!
+      end
+    end
+
+    context "when the invoice is for a QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+
+      before { create(:quickbooks_customer, integration:, customer:) }
+
+      it "drops the manual sync while the automatic create is locked" do
+        expect do
+          described_class.perform_later(invoice: locked_invoice)
+          described_class.perform_later(invoice: locked_invoice, find_first: true)
+        end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+      end
+    end
+
+    context "when the invoice is for a NetSuite integration" do
+      let(:integration) { create(:netsuite_integration, organization:) }
+
+      before { create(:netsuite_customer, integration:, customer:) }
+
+      it "enqueues both jobs" do
+        expect do
+          described_class.perform_later(invoice: locked_invoice)
+          described_class.perform_later(invoice: locked_invoice, find_first: true)
+        end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
+      end
+    end
+
+    context "when the invoice is for a Xero integration" do
+      let(:integration) { create(:xero_integration, organization:) }
+
+      before { create(:xero_customer, integration:, customer:) }
+
+      it "enqueues both jobs" do
+        expect do
+          described_class.perform_later(invoice: locked_invoice)
+          described_class.perform_later(invoice: locked_invoice, find_first: true)
+        end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
       end
     end
   end
