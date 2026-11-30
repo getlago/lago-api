@@ -6,7 +6,7 @@ class Fee < ApplicationRecord
   include PreloadableAggregations
 
   # TODO: Deprecate add_on type in the near future
-  FEE_TYPES = %i[charge add_on subscription credit commitment fixed_charge product].freeze
+  FEE_TYPES = %i[charge add_on subscription credit commitment fixed_charge product credit_purchase].freeze
   PAYMENT_STATUS = %i[pending succeeded failed refunded].freeze
 
   self.discard_column = :deleted_at
