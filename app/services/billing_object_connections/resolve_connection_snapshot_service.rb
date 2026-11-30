@@ -20,29 +20,29 @@ module BillingObjectConnections
 
     attr_reader :customer, :params
 
+    def resolved_connections
+      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:, cache: true).connections
+    end
+
     def resolve_snapshot
       BillingObjectConnection::CATEGORIES.values.each_with_object({}) do |category, snapshot|
-        snapshot[category] = resolved_connections[category] || customer.default_connection(category)
+        choice = resolved_connections[category]
+
+        snapshot[category] = resolve_choice(category, choice)
       end
     end
 
-    def connection(category)
+    def resolve_choice(category, choice)
+      return customer.default_connection(category) if choice.nil?
 
-      if behavior == BillingObjectConnection::BEHAVIORS[:skip]
-        build_override(category, behavior: :skip, connection: nil)
-      elsif behavior != BillingObjectConnection::INHERIT_BEHAVIOR
-        connection = resolved_connections[category]
-
-        if connection.nil?
-          result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
-          result.raise_if_error!
-        end
-
-        build_override(category, behavior: :specific, connection:)
-    end
-
-    def resolved_connections
-      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:, cache: true).connections
+      case choice[:behavior].to_s
+      when BillingObjectConnection::BEHAVIORS[:specific]
+        choice[:connection]
+      when BillingObjectConnection::BEHAVIORS[:skip]
+        nil
+      else
+        customer.default_connection(category)
+      end
     end
   end
 end

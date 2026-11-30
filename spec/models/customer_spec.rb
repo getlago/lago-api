@@ -1717,6 +1717,7 @@ RSpec.describe Customer do
     let_it_be(:customer) { create(:customer) }
     let_it_be(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
     let(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+
     let_it_be(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
     let_it_be(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main") }
 
