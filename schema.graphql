@@ -2302,6 +2302,44 @@ type ContractCurrentUsageTotal {
   totalAmountCents: BigInt!
 }
 
+type ContractEntitlement {
+  code: String!
+  description: String
+  name: String
+  privileges: [ContractEntitlementPrivilege!]!
+  source: ContractEntitlementSourceEnum!
+}
+
+"""
+ContractEntitlementCollection type
+"""
+type ContractEntitlementCollection {
+  """
+  A collection of paginated ContractEntitlementCollection
+  """
+  collection: [ContractEntitlement!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+type ContractEntitlementPrivilege {
+  code: String!
+  config: PrivilegeConfigObject!
+  name: String
+  planValue: String
+  source: ContractEntitlementSourceEnum!
+  value: String
+  valueType: PrivilegeValueTypeEnum!
+}
+
+enum ContractEntitlementSourceEnum {
+  contract
+  plan
+}
+
 enum ContractStatusEnum {
   active
   canceled
@@ -7963,6 +8001,7 @@ enum FeeTypesEnum {
   charge
   commitment
   credit
+  credit_purchase
   fixed_charge
   product
   subscription
@@ -8916,6 +8955,7 @@ enum InvoiceTypeEnum {
   advance_charges
   contract
   credit
+  credit_purchase
   one_off
   progressive_billing
   subscription
@@ -13668,6 +13708,16 @@ type Query {
   Query a contract's total computed usage for the current billing period, unfiltered
   """
   contractCurrentUsageTotal(contractId: ID!): ContractCurrentUsageTotal!
+
+  """
+  Retrieve the effective entitlement of a feature on a contract
+  """
+  contractEntitlement(contractId: ID!, featureCode: String!): ContractEntitlement!
+
+  """
+  Query the effective entitlements of a contract
+  """
+  contractEntitlements(contractId: ID!): ContractEntitlementCollection!
 
   """
   Query a contract's computed usage for the current billing period, paginated

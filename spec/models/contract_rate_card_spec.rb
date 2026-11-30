@@ -116,6 +116,7 @@ RSpec.describe ContractRateCard do
 
   describe "validations" do
     it { is_expected.to validate_presence_of(:billing_anchor_date) }
+    it { is_expected.to validate_presence_of(:next_billing_at).on(:create) }
     it { is_expected.to validate_presence_of(:effective_date) }
 
     describe "active uniqueness per (contract, rate_card)" do
@@ -142,6 +143,18 @@ RSpec.describe ContractRateCard do
         replacement.valid?
         expect(replacement.errors.where(:rate_card_id, :taken)).not_to be_present
       end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_card) { create(:contract_rate_card) }
+
+    before { discarded_card.discard! }
+
+    it "hides discarded cards behind the default scope" do
+      expect(discarded_card.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_card)
+      expect(described_class.with_discarded).to include(discarded_card)
     end
   end
 
