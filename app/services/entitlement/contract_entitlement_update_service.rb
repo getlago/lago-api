@@ -21,7 +21,7 @@ module Entitlement
       return result.not_found_failure!(resource: "contract") unless contract
 
       ActiveRecord::Base.transaction do
-        lock_override_owner!(contract)
+        lock_contract!(contract)
         # NOTE: Without entitlement_events, the write logs and sends nothing.
         events = entitlements_params.present? && render_contract_entitlement_events?(contract)
         if events
@@ -59,7 +59,7 @@ module Entitlement
         .index_by(&:code)
       feature_ids = features_by_code.values.map(&:id)
 
-      plan_entitlements_by_feature_id = owner_plan_entitlements(contract)
+      plan_entitlements_by_feature_id = contract_plan_entitlements(contract)
         .where(entitlement_feature_id: feature_ids)
         .includes(values: :privilege)
         .index_by(&:entitlement_feature_id)
@@ -74,14 +74,12 @@ module Entitlement
         feature = features_by_code[feature_code] || not_found_at!(path, "feature")
         refuse_non_map!(path, privilege_params)
 
-        SubscriptionEntitlementCoreUpdateService.call!(
-          owner: contract,
-          plan: contract.catalog_plan,
+        ContractEntitlementCoreUpdateService.call!(
+          contract:,
           feature:,
           privilege_params:,
           plan_entitlement: plan_entitlements_by_feature_id[feature.id],
           sub_entitlement: contract_entitlements_by_feature_id[feature.id],
-          partial: true,
           path:
         )
       end
