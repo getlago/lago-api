@@ -68,7 +68,6 @@ Lago/ModelSettingsAfterConstants:
     - "app/models/**/*.rb"
   Exclude:
     # Models not reordered yet.
-    - "app/models/organization.rb"
     - "app/models/payment_method.rb"
     - "app/models/payment_provider_customers/base_customer.rb"
     - "app/models/payment_providers/base_provider.rb"
@@ -352,13 +351,6 @@ Layout/ClassStructure:
     # Its constants call `new`, so they come after `initialize`.
     - "app/models/usage_filters.rb"
     # Models not reordered yet.
-    - "app/models/membership.rb"
-    - "app/models/membership_role.rb"
-    - "app/models/metadata/customer_metadata.rb"
-    - "app/models/metadata/invoice_metadata.rb"
-    - "app/models/order.rb"
-    - "app/models/order_form.rb"
-    - "app/models/organization.rb"
     - "app/models/payment.rb"
     - "app/models/payment_intent.rb"
     - "app/models/payment_method.rb"

@@ -18,6 +18,28 @@ RSpec.describe Organization do
         .with_values(production: "production", sandbox: "sandbox")
       expect(subject).to define_enum_for(:activation_status).backed_by_column_of_type(:enum).validating.with_prefix
         .with_values(pending_payment_method: "pending_payment_method", active: "active")
+      expect(subject).to define_enum_for(:document_numbering).validating
+        .with_values(per_customer: 0, per_organization: 1)
+    end
+  end
+
+  it "ignores the dropped columns" do
+    expect(described_class.ignored_columns).to include("clickhouse_aggregation", "pre_filter_events", "clickhouse_deduplication_enabled")
+  end
+
+  it "lists the integrations" do
+    expect(described_class::NON_PREMIUM_INTEGRATIONS).to eq(%w[anrok])
+    expect(described_class::INTEGRATIONS).to eq(%w[anrok] + described_class::PREMIUM_INTEGRATIONS)
+  end
+
+  it "keeps the security logs for 90 days" do
+    expect(described_class::SECURITY_LOGS_RETENTION_DAYS).to eq(90)
+  end
+
+  describe "normalizations" do
+    it "sanitizes email on assignment" do
+      organization.email = " hello@some\u200Bthing\u2013other.com "
+      expect(organization.email).to eq("hello@something-other.com")
     end
   end
 
