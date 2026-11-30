@@ -6,6 +6,12 @@ module Utils
 
     include ActiveSupport::NumberHelper
 
+    SANDBOX_NOTICES = {
+      "Invoice" => "invoice",
+      "CreditNote" => "credit_note",
+      "PaymentReceipt" => "payment_receipt"
+    }.freeze
+
     def initialize(template:, context:, footer: "documents/footer", margin_bottom: "0.6")
       @template = template
       @context = context
@@ -21,7 +27,14 @@ module Utils
     end
 
     def render_html
-      Slim::Template.new(template_file).render(context)
+      html = Slim::Template.new(template_file).render(context)
+
+      if sandbox?
+        body_end = html.rindex("</body>") || html.length
+        html.dup.insert(body_end, render_sandbox_watermark)
+      else
+        html
+      end
     end
 
     private
@@ -55,6 +68,18 @@ module Utils
       )
 
       response.body.force_encoding("UTF-8")
+    end
+
+    # The watermark follows the organization of the document when the PDF is rendered, for every template.
+    def sandbox?
+      context.try(:organization)&.sandbox? || false
+    end
+
+    def render_sandbox_watermark
+      notice_key = SANDBOX_NOTICES.fetch(context.class.name, "document")
+      notice = I18n.t("document.sandbox_watermark.not_valid.#{notice_key}")
+
+      SlimHelper.render("templates/_sandbox_watermark", context, notice:)
     end
 
     def render_footer
