@@ -19,8 +19,6 @@ module Mutations
         integration = current_organization.integrations.find_by(id: args[:integration_id])
         return not_found_error(resource: "integration") unless integration.is_a?(::Integrations::QuickbooksIntegration)
 
-        ::Integrations::Aggregator::SyncService.call(integration:, options: {only_tax_codes: true})
-
         result = ::Integrations::Aggregator::TaxCodesService.call(integration:)
 
         result.success? ? result.tax_codes : result_error(result)

@@ -43,14 +43,18 @@ module Integrations
           return records if cursor.blank?
         end
 
+        fetch_limit_failure(error_field:, fetched: records.size, max_items: MAX_REQUESTS * LIMIT)
+      end
+
+      def fetch_limit_failure(error_field:, fetched:, max_items:)
         Rails.logger.warn(
           "QuickBooks #{error_field.to_s.humanize(capitalize: false)} over the fetch limit " \
-          "#{{integration_id: integration.id, fetched: records.size}.to_json}"
+          "#{{integration_id: integration.id, fetched:}.to_json}"
         )
         result.single_validation_failure!(
           field: error_field,
           error_code: "too_many_#{error_field}",
-          meta: {max_items: MAX_REQUESTS * LIMIT}
+          meta: {max_items:}
         )
       end
 

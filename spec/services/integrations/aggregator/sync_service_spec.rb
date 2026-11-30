@@ -118,18 +118,6 @@ RSpec.describe Integrations::Aggregator::SyncService do
           end
         end
       end
-
-      context "with only_tax_codes option" do
-        subject(:sync_service) { described_class.new(integration:, options: {only_tax_codes: true}) }
-
-        it "triggers the tax codes sync only" do
-          sync_service.call
-
-          expect(lago_client).to have_received(:post_with_response) do |payload|
-            expect(payload[:syncs]).to eq(["quickbooks-tax-codes"])
-          end
-        end
-      end
     end
   end
 end

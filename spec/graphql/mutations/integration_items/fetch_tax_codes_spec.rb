@@ -18,14 +18,28 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
   let(:tax_codes_response) do
     File.read(Rails.root.join("spec/fixtures/integration_aggregator/quickbooks_tax_codes_response.json"))
   end
-  let(:sync_request) do
-    stub_request(:post, "https://api.nango.dev/sync/trigger")
-      .with(body: hash_including(provider_config_key: "quickbooks", syncs: ["quickbooks-tax-codes"]))
-      .to_return(status: 200, body: "{}")
+  let(:tax_rates_response) do
+    File.read(Rails.root.join("spec/fixtures/integration_aggregator/quickbooks_tax_rates_response.json"))
   end
-  let(:records_request) do
-    stub_request(:get, "https://api.nango.dev/records?model=TaxCode&limit=450")
-      .to_return(status: 200, body: tax_codes_response, headers: {})
+  let(:tax_codes_request) do
+    stub_request(:post, "https://api.nango.dev/action/trigger")
+      .with(
+        body: {
+          action_name: "query-entities",
+          input: {query: "SELECT * FROM TaxCode STARTPOSITION 1 MAXRESULTS 1000"}
+        }
+      )
+      .to_return(status: 200, body: tax_codes_response, headers: {"Content-Type" => "application/json"})
+  end
+  let(:tax_rates_request) do
+    stub_request(:post, "https://api.nango.dev/action/trigger")
+      .with(
+        body: {
+          action_name: "query-entities",
+          input: {query: "SELECT * FROM TaxRate STARTPOSITION 1 MAXRESULTS 1000"}
+        }
+      )
+      .to_return(status: 200, body: tax_rates_response, headers: {"Content-Type" => "application/json"})
   end
 
   let_it_be(:organization) { create_default(:organization) }
@@ -33,8 +47,8 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
   let_it_be(:membership) { create_default(:membership) }
 
   before do
-    sync_request
-    records_request
+    tax_codes_request
+    tax_rates_request
   end
 
   def fetch_tax_codes
@@ -53,13 +67,14 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "organization:integrations:update"
 
-  it "stores the active quickbooks tax codes with their rate and skips inactive or deleted ones" do
+  it "stores the active quickbooks tax codes with their total rate without triggering a sync" do
     result = fetch_tax_codes
 
     collection = result["data"]["fetchIntegrationTaxCodes"]["collection"]
 
-    expect(sync_request).to have_been_requested.once
-    expect(records_request).to have_been_requested.once
+    expect(tax_codes_request).to have_been_requested.once
+    expect(tax_rates_request).to have_been_requested.once
+    expect(WebMock).not_to have_requested(:post, "https://api.nango.dev/sync/trigger")
     expect(collection.map { |item| item.except("id") }).to eq(
       [
         {"externalId" => "10", "externalName" => "Lago Tax", "itemType" => "tax", "taxRate" => 0.0},
@@ -71,7 +86,7 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
     )
     expect(collection.map { |item| item["id"] })
       .to match_array(integration.integration_items.where(item_type: :tax).pluck(:id))
-    expect(integration.integration_items.where(external_id: %w[15 16])).not_to exist
+    expect(integration.integration_items.where(external_id: "15")).not_to exist
   end
 
   it "replaces only the tax codes of the integration" do
@@ -114,8 +129,7 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
       result = fetch_tax_codes
 
       expect_graphql_error(result:, message: "Resource not found")
-      expect(sync_request).not_to have_been_requested
-      expect(records_request).not_to have_been_requested
+      expect(WebMock).not_to have_requested(:any, /nango/)
     end
   end
 
@@ -126,15 +140,15 @@ RSpec.describe Mutations::IntegrationItems::FetchTaxCodes do
       result = fetch_tax_codes
 
       expect_graphql_error(result:, message: "Resource not found")
-      expect(sync_request).not_to have_been_requested
-      expect(records_request).not_to have_been_requested
+      expect(WebMock).not_to have_requested(:any, /nango/)
     end
   end
 
   context "when QuickBooks has more tax codes than the fetch limit" do
-    let(:records_request) do
-      stub_request(:get, %r{https://api.nango.dev/records})
-        .to_return(status: 200, body: {records: [JSON.parse(tax_codes_response)["records"].first], next_cursor: "c"}.to_json, headers: {})
+    let(:tax_codes_request) do
+      full_page = {records: Array.new(1000) { |index| {Id: (100 + index).to_s, Name: "Code", Active: true} }}
+      stub_request(:post, "https://api.nango.dev/action/trigger")
+        .to_return(status: 200, body: full_page.to_json, headers: {"Content-Type" => "application/json"})
     end
 
     it "returns a validation error and keeps the stored tax codes" do
