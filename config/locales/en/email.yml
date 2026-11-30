@@ -82,6 +82,8 @@ en:
         total_amount_due: The total amount due is %{amount}.
     powered_by: Powered by
     questions: Questions? Contact us at
+    sandbox:
+      redirected_notice: This email would have been sent to %{recipients}
     signup:
       account_exists:
         subject: You already have a Lago account

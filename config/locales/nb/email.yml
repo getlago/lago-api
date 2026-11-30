@@ -38,3 +38,5 @@ nb:
         total_amount_due: Totalbeløpet som forfaller er %{amount}.
     powered_by: Fakturering drevet av
     questions: Har du spørsmål? Kontakt oss på
+    sandbox:
+      redirected_notice: Denne e-posten ville blitt sendt til %{recipients}

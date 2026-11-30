@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class DocumentMailer < ApplicationMailer
+  include CustomerFacingMailer
+
   def loggable?
     true
   end
@@ -14,5 +16,11 @@ class DocumentMailer < ApplicationMailer
   end
 
   def document
+  end
+
+  private
+
+  def email_organization
+    document&.organization
   end
 end

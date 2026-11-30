@@ -38,3 +38,5 @@ fr:
         total_amount_due: Le montant total dû est de %{amount}.
     powered_by: Généré par
     questions: Questions? Contactez nous à
+    sandbox:
+      redirected_notice: Cet e-mail aurait été envoyé à %{recipients}

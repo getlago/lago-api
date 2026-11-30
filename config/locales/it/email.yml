@@ -38,3 +38,5 @@ it:
         total_amount_due: L'importo totale dovuto è di %{amount}.
     powered_by: Elaborato da
     questions: Domande? Contattaci all'indirizzo
+    sandbox:
+      redirected_notice: Questa email sarebbe stata inviata a %{recipients}
