@@ -19,9 +19,9 @@ RSpec.describe "migrations:delete_terminated_contracts_recurring_snapshots" do #
     create(:contract, :terminated, organization: other_organization, customer: create(:customer, organization: other_organization))
   end
 
-  let!(:billing_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: billing_contract, product:) }
-  let!(:active_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: active_contract, product:) }
-  let!(:other_finished_snapshot) do
+  let(:billing_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: billing_contract, product:) }
+  let(:active_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: active_contract, product:) }
+  let(:other_finished_snapshot) do
     create(:contract_recurring_aggregation_snapshot, organization: other_organization, contract: other_finished_contract,
       product: create(:product, organization: other_organization))
   end
@@ -31,6 +31,9 @@ RSpec.describe "migrations:delete_terminated_contracts_recurring_snapshots" do #
     Rake::Task.define_task(:environment)
     task.reenable
 
+    billing_snapshot
+    active_snapshot
+    other_finished_snapshot
     create(:contract_recurring_aggregation_snapshot, organization:, contract: finished_contract, product:, to_datetime: 2.months.ago)
     create(:contract_recurring_aggregation_snapshot, organization:, contract: finished_contract, product:, to_datetime: 1.month.ago)
     # Its final close is still pending

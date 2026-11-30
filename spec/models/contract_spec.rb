@@ -365,6 +365,14 @@ RSpec.describe Contract do
       expect(contract.billing_finished?).to be(false)
     end
 
+    it "ignores the pending operations of another contract of the customer" do
+      other_contract = create(:contract, organization: contract.organization, customer: contract.customer)
+      create(:billing_operation, organization: contract.organization, customer: contract.customer,
+        contract_rate_card: create(:contract_rate_card, organization: contract.organization, contract: other_contract))
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
     it "ignores a pending operation that is never processed" do
       create_operation(action_type: "reconcile_advance_coverage")
 

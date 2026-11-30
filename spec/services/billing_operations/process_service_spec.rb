@@ -1153,19 +1153,25 @@ RSpec.describe BillingOperations::ProcessService do
         end
       end
 
-      context "with an obligation still pending" do
-        let(:later_operation) do
+      context "with a period closed late, before the final close" do
+        let(:contract) do
+          create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1), status: :terminated, terminated_at: Time.utc(2026, 3, 15))
+        end
+        let(:final_operation) do
           create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
-            billing_at: Time.utc(2026, 4, 1), target_cycle_started_at: Time.utc(2026, 3, 1))
+            billing_at: Time.utc(2026, 3, 15), target_cycle_started_at: Time.utc(2026, 3, 1))
         end
 
-        it "keeps the earlier snapshot for it, without writing one" do
+        it "writes the snapshot of that period and keeps them for the final close" do
           operation
-          later_operation
+          final_operation
 
           described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1))
 
-          expect(snapshots.count).to eq(1)
+          expect(snapshots.pluck(:to_datetime)).to eq([
+            BillingSegment.inclusive_end(Time.utc(2026, 2, 1)),
+            BillingSegment.inclusive_end(Time.utc(2026, 3, 1))
+          ])
         end
       end
 
@@ -1178,7 +1184,7 @@ RSpec.describe BillingOperations::ProcessService do
           invoice = described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1)).invoices.sole
 
           expect(invoice).to be_draft
-          expect(snapshots.count).to eq(1)
+          expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
           Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
 

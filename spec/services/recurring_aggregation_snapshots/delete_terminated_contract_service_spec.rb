@@ -11,9 +11,10 @@ RSpec.describe RecurringAggregationSnapshots::DeleteTerminatedContractService do
   let(:product) { create(:product, organization:) }
   let(:other_contract) { create(:contract, organization:, customer:) }
 
-  let!(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
+  let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
 
   before do
+    other_contract_snapshot
     create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: 2.months.ago)
     create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: 1.month.ago)
   end

@@ -119,9 +119,8 @@ class Contract < ApplicationRecord
 
     operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
     # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
-    return false if operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).exists?
-
-    !operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).exists?
+    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+      operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
   # Rate cards are authored while draft or pending only: once the agreement is
