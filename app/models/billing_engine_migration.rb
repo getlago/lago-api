@@ -5,17 +5,16 @@ class BillingEngineMigration < ApplicationRecord
   EVENTS_COPY_SOURCES = {api: "api", raw_topic: "raw_topic"}.freeze
 
   enum :status, STATUSES, validate: true
+  enum :events_copy_source, EVENTS_COPY_SOURCES, prefix: :events_copied_from, validate: true
 
   belongs_to :organization
   belongs_to :shadow_organization, class_name: "Organization"
 
-  enum :events_copy_source, EVENTS_COPY_SOURCES, prefix: :events_copied_from, validate: true
-
   validate :validate_shadow_organization_differs_from_organization
   validate :validate_plan_mapping_is_valid
   validate :validate_organizations_not_in_another_migration
-  validate :events_copy_source_switched_once_paused_everywhere, on: :update
-  validate :raw_topic_copies_readable_by_shadow_organization
+  validate :validate_events_copy_source_switched_once_paused_everywhere, on: :update
+  validate :validate_raw_topic_copies_readable_by_shadow_organization
 
   after_commit :expire_lookup
   after_rollback :expire_lookup
@@ -47,7 +46,7 @@ class BillingEngineMigration < ApplicationRecord
 
   # Processes see a change up to a minute late: once every process sees the pause, none still copies
   # from the old source while another copies from the new one.
-  def events_copy_source_switched_once_paused_everywhere
+  def validate_events_copy_source_switched_once_paused_everywhere
     errors.add(:events_copy_source, :invalid) if events_copy_source_changed? && !paused_everywhere?
   end
 
@@ -57,7 +56,7 @@ class BillingEngineMigration < ApplicationRecord
 
   # Copies from the raw topic only reach ClickHouse, and an organization on the PostgreSQL store reads its usage
   # from PostgreSQL.
-  def raw_topic_copies_readable_by_shadow_organization
+  def validate_raw_topic_copies_readable_by_shadow_organization
     return unless events_copied_from_raw_topic?
     return unless events_copy_source_changed? || shadow_organization_id_changed?
     return if shadow_organization.nil? || shadow_organization.clickhouse_events_store?
