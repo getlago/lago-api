@@ -1137,6 +1137,22 @@ RSpec.describe BillingOperations::ProcessService do
         expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
       end
 
+      context "when an earlier run left its last invoice generating" do
+        let(:generating_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, status: :generating) }
+
+        before do
+          contract_rate_card.update!(next_billing_at: nil)
+          operation.update!(processed_at: Time.utc(2026, 3, 1), invoice: generating_invoice)
+        end
+
+        it "deletes the snapshots once the retry finalizes it" do
+          described_class.call!(customer:, timestamp: Time.utc(2026, 3, 1, 1))
+
+          expect(generating_invoice.reload).to be_finalized
+          expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
+        end
+      end
+
       context "with an obligation still pending" do
         let(:later_operation) do
           create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",

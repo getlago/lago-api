@@ -365,17 +365,36 @@ RSpec.describe Contract do
       expect(contract.billing_finished?).to be(false)
     end
 
-    it "is false while an operation of a discarded rate card is pending" do
-      create_operation
-      contract_rate_card.discard!
+    it "ignores a pending operation that is never processed" do
+      create_operation(action_type: "reconcile_advance_coverage")
 
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    it "is false while a draft or generating invoice can still be computed again" do
+      draft_operation = create_operation(processed_at: Time.current, invoice: create(:invoice, :draft, customer: contract.customer))
+      expect(contract.billing_finished?).to be(false)
+
+      draft_operation.invoice.update!(status: :generating)
       expect(contract.billing_finished?).to be(false)
     end
 
-    it "is false while an invoice can still be computed again" do
-      create_operation(processed_at: Time.current, invoice: create(:invoice, :draft, customer: contract.customer))
+    context "when a priced card still has an obligation on its clock" do
+      before { create(:rate_card_rate, organization: contract.organization, rate_card: contract_rate_card.rate_card) }
 
-      expect(contract.billing_finished?).to be(false)
+      it "is false until the obligation is billed" do
+        contract_rate_card.update!(next_billing_at: Time.current)
+        expect(contract.billing_finished?).to be(false)
+
+        contract_rate_card.update!(next_billing_at: nil)
+        expect(contract.billing_finished?).to be(true)
+      end
+    end
+
+    it "ignores the clock of a card with no price" do
+      contract_rate_card.update!(next_billing_at: Time.current)
+
+      expect(contract.billing_finished?).to be(true)
     end
 
     context "when the contract is active" do

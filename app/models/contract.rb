@@ -114,9 +114,12 @@ class Contract < ApplicationRecord
   # (a generating one, or a draft that refreshes before it is finalized).
   def billing_finished?
     return false unless terminated?
+    # The card's clock holds its next obligation until BillingOperations::ScheduleService persists it
+    return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
 
-    operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.with_discarded.select(:id))
-    return false if operations.pending.exists?
+    operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
+    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
+    return false if operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).exists?
 
     !operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).exists?
   end

@@ -20,8 +20,8 @@ module BillingOperations
         rescue BaseService::FailedResult => error
           @first_error ||= error
         end
-        finalize_generating_invoices
-        delete_terminated_contract_snapshots(operations)
+        finalized_invoices = finalize_generating_invoices
+        delete_terminated_contract_snapshots(operations, finalized_invoices)
         result.invoices.each(&:reload)
       end
       raise @first_error if @first_error
@@ -251,7 +251,7 @@ module BillingOperations
         .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
 
       customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids)
-        .order(:issuing_date, :id).each do |invoice|
+        .order(:issuing_date, :id).to_a.each do |invoice|
         if invoice.advance_charges?
           Invoices::FinalizeAndPublishAdvanceChargesService.call!(invoice:)
         elsif invoice.contract?
@@ -260,8 +260,15 @@ module BillingOperations
       end
     end
 
-    def delete_terminated_contract_snapshots(operations)
-      operations.map { it.contract_rate_card.contract }.uniq.select(&:terminated?).each do |contract|
+    # A retry finalizes the invoices of operations that an earlier run completed
+    def delete_terminated_contract_snapshots(operations, finalized_invoices)
+      finalized_card_ids = BillingOperation.where(organization_id: customer.organization_id, invoice_id: finalized_invoices.map(&:id))
+        .pluck(:contract_rate_card_id)
+      contract_ids = ContractRateCard.with_discarded
+        .where(organization_id: customer.organization_id, id: operations.map(&:contract_rate_card_id) + finalized_card_ids)
+        .select(:contract_id)
+
+      customer.contracts.terminated.where(organization_id: customer.organization_id, id: contract_ids).find_each do |contract|
         RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
       end
     end
