@@ -24,6 +24,7 @@ RSpec.describe IntegrationItem do
       expect(zero_rate.reload.tax_rate).to eq(0)
       expect(zero_rate.tax_rate).to be_a(BigDecimal)
       expect(rated.reload.tax_rate).to eq(BigDecimal("8.375"))
+      expect(create(:integration_item, item_type: :tax, tax_rate: "0.000001").reload.tax_rate).to eq(BigDecimal("0.000001"))
       expect(create(:integration_item).reload.tax_rate).to be_nil
     end
   end

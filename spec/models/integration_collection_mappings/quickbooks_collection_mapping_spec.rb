@@ -51,7 +51,7 @@ RSpec.describe IntegrationCollectionMappings::QuickbooksCollectionMapping do
       end
     end
 
-    [nil, "8.0", "0.01"].each do |rate|
+    [nil, "8.0", "0.01", "0.000001"].each do |rate|
       context "with a stored tax code whose tax_rate is #{rate.inspect}" do
         let(:tax_rate) { rate }
 
