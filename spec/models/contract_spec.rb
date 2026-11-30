@@ -22,6 +22,19 @@ RSpec.describe Contract do
     end
   end
 
+  describe "BILLABLE_STATUSES" do
+    it "holds only the active status" do
+      expect(described_class::BILLABLE_STATUSES).to eq(%w[active])
+    end
+  end
+
+  describe "ignored columns" do
+    it "ignores the dropped billing_time column" do
+      expect(described_class.ignored_columns).to include("billing_time")
+      expect(described_class.column_names).not_to include("billing_time")
+    end
+  end
+
   describe "associations" do
     it do
       expect(contract).to belong_to(:organization)
