@@ -3,6 +3,8 @@
 module Types
   module Signups
     class ConfirmSignupEmailInput < BaseInputObject
+      graphql_name "ConfirmSignupEmailInput"
+
       description "Confirm a self-serve signup link"
 
       # Nullable, so a missing token answers captcha_failed instead of a schema error (see GuardsSignupAttempts).

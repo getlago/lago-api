@@ -8,7 +8,7 @@ RSpec.describe Webhooks::ContractRateCards::DeletedService do
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, organization:, customer:, external_id: "contract-123") }
-  let(:rate_card) { create(:rate_card, organization:, code: "api_usage") }
+  let(:rate_card) { create(:rate_card, organization:, code: "api_usage", product: create(:product, organization:, code: "api")) }
   let(:contract_rate_card) do
     create(
       :contract_rate_card,
@@ -39,6 +39,8 @@ RSpec.describe Webhooks::ContractRateCards::DeletedService do
           "lago_id" => contract_rate_card.id,
           "external_contract_id" => "contract-123",
           "rate_card_code" => "api_usage",
+          "product_code" => "api",
+          "product_filter_code" => nil,
           "units" => "2.5",
           "effective_date" => "2026-01-02",
           "billing_anchor_date" => "2026-01-03",

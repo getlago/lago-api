@@ -66,6 +66,8 @@ module Contracts
       if termination_result.billing_operations.any? { it.due_for_processing?(timestamp: Time.current) }
         BillingOperations::ProcessJob.perform_after_commit(contract.customer_id)
       end
+      # Nothing left to bill reads the snapshots; otherwise the last close deletes them
+      RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
     end
 
     # A contract wallet's alerts end with the contract

@@ -2,6 +2,8 @@
 
 module Types
   class MutationType < Types::BaseObject
+    graphql_name "Mutation"
+
     field :login_user, mutation: Mutations::LoginUser
     field :register_user, mutation: Mutations::RegisterUser
 
@@ -91,6 +93,8 @@ module Types
     field :update_coupon, mutation: Mutations::Coupons::Update
 
     field :mark_order_form_as_signed, mutation: Mutations::OrderForms::MarkAsSigned
+
+    field :copy_to_production, mutation: Mutations::CopyToProduction::Copy
 
     field :create_add_on, mutation: Mutations::AddOns::Create
     field :create_applied_coupon, mutation: Mutations::AppliedCoupons::Create
@@ -267,6 +271,7 @@ module Types
 
     field :create_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Create
     field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
+    field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update

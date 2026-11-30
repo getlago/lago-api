@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class VoidInvoiceInput < Types::BaseInputObject
+      graphql_name "VoidInvoiceInput"
+
       description "Void Invoice input arguments"
       argument :id, ID, required: true
 

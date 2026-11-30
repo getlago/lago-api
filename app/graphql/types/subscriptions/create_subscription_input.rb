@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class CreateSubscriptionInput < BaseInputObject
+      graphql_name "CreateSubscriptionInput"
+
       description "Create Subscription input arguments"
 
       argument :ending_at, GraphQL::Types::ISO8601DateTime, required: false
