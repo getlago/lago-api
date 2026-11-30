@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe ErrorDetail do
+  it { expect(described_class).to be_soft_deletable }
+
   it { is_expected.to belong_to(:owner) }
   it { is_expected.to belong_to(:organization) }
 

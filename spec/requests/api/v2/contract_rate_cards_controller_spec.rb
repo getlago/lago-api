@@ -57,6 +57,19 @@ RSpec.describe Api::V2::ContractRateCardsController do
       end
     end
 
+    context "with an explicitly null billing scope" do
+      let(:create_params) { super().merge(billing_scope: nil) }
+
+      it "uses cycle billing and keeps the supplied units" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:applied_rate_card][:billing_scope]).to eq("cycle")
+        expect(contract.applied_rate_cards.sole).to have_attributes(billing_scope: "cycle")
+        expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(10)
+      end
+    end
+
     context "when the contract does not exist" do
       let(:external_id) { "unknown" }
 
@@ -296,14 +309,17 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(json[:applied_rate_card][:billing_scope]).to eq("segment")
     end
 
-    context "when clearing the scope" do
-      let(:update_params) { {billing_scope: nil} }
+    context "with an explicitly null billing scope" do
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, units: 1, billing_scope: "segment") }
+      let(:update_params) { {billing_scope: nil, units: "42"} }
 
-      it "rejects the edit and keeps the current scope" do
+      it "keeps segment billing and updates the supplied units" do
         subject
-        expect(response).to have_http_status(:unprocessable_content)
-        expect(json[:details]).to eq([{field: "billing_scope", code: "value_is_invalid", meta: {}}])
-        expect(contract_rate_card.reload.billing_scope).to eq("cycle")
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:applied_rate_card][:billing_scope]).to eq("segment")
+        expect(contract_rate_card.reload.billing_scope).to eq("segment")
+        expect(contract_rate_card.terms.sole.units).to eq(42)
       end
     end
   end

@@ -59,11 +59,6 @@ module Integrations
           process_quickbooks_result(JSON.parse(trigger_action(body).body))
         end
 
-        # A QuickBooks rate limit waits for the next window instead of failing the job.
-        def raise_if_quickbooks_rate_limited!(http_error)
-          raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
-        end
-
         def webhook_code
           case provider
           when "hubspot"

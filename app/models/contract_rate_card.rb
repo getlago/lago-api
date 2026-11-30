@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
 class ContractRateCard < ApplicationRecord
+  include PaperTrailTraceable
+  include Discard::Model
+
   BILLING_SCOPES = {cycle: "cycle", segment: "segment"}.freeze
 
   TERMINATION_BILLING_ACTIONS = BillingOperation::ACTION_TYPES.values_at(
     :close_fixed_arrears, :close_metered_arrears, :regroup_paid_fees
   ).freeze
-
-  include PaperTrailTraceable
-  include Discard::Model
 
   self.discard_column = :deleted_at
   # The contract end date is the only end of a card; drop once released.
@@ -28,12 +28,6 @@ class ContractRateCard < ApplicationRecord
   has_many :billing_operations, inverse_of: :contract_rate_card
   has_many :daily_usages
   has_many :fees
-
-  validates :billing_anchor_date, presence: true
-  # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
-  validates :next_billing_at, presence: true, on: :create
-  validates :effective_date, presence: true
-  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
 
   default_scope -> { kept }
 
@@ -60,6 +54,12 @@ class ContractRateCard < ApplicationRecord
       .where(contracts: {status: %w[active terminated], started_at: ..timestamp})
       .where(customers: {deleted_at: nil})
   }
+
+  validates :billing_anchor_date, presence: true
+  # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
+  validates :next_billing_at, presence: true, on: :create
+  validates :effective_date, presence: true
+  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
 
   def effective_date_in_customer_timezone
     effective_date.in_time_zone(contract.customer.applicable_timezone)

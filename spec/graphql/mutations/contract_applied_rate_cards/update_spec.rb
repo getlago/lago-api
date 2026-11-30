@@ -56,6 +56,20 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
     end
   end
 
+  context "when billingScope is explicitly null" do
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5, billing_scope: "segment") }
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "keeps segment billing and updates the supplied units" do
+      response = execution["data"]["updateContractAppliedRateCard"]
+
+      expect(response["billingScope"]).to eq("segment")
+      expect(response["units"]).to eq(20.0)
+      expect(contract_rate_card.reload.billing_scope).to eq("segment")
+      expect(contract_rate_card.terms.sole.units).to eq(20)
+    end
+  end
+
   context "when the anchor is cleared" do
     let(:input) { {id: contract_rate_card.id, billingAnchorDate: nil} }
 

@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 module Billing
-  class Terms < Data.define(:timing, :prorated, :billing_scope, :due_on_coverage_end)
+  class Terms < Data.define(:timing, :prorated, :billing_scope, :regroups_paid_fees)
     TIMINGS = %i[advance arrears].freeze
 
-    def initialize(timing:, prorated:, billing_scope: ContractRateCard::BILLING_SCOPES.fetch(:cycle), due_on_coverage_end: false)
+    def initialize(timing:, prorated:, billing_scope: ContractRateCard::BILLING_SCOPES.fetch(:cycle), regroups_paid_fees: false)
       timing = timing.to_sym if timing.respond_to?(:to_sym)
       billing_scope = ContractRateCard::BILLING_SCOPES.fetch(billing_scope, billing_scope)
 
@@ -13,8 +13,8 @@ module Billing
       unless ContractRateCard::BILLING_SCOPES.value?(billing_scope)
         raise ArgumentError, "unknown billing scope #{billing_scope.inspect}"
       end
-      unless [true, false].include?(due_on_coverage_end)
-        raise ArgumentError, "due_on_coverage_end must be true or false, got #{due_on_coverage_end.inspect}"
+      unless [true, false].include?(regroups_paid_fees)
+        raise ArgumentError, "regroups_paid_fees must be true or false, got #{regroups_paid_fees.inspect}"
       end
 
       super
@@ -25,9 +25,8 @@ module Billing
     end
 
     # Grouping moves the obligation, not the slice-based pricing anchor below.
-    def obligation_billing_at_for(cycle:, segments:)
-      window = cycle_scope? ? cycle : segments.sole
-      if due_on_coverage_end || timing == :arrears
+    def obligation_billing_at_for(window:, segments:)
+      if regroups_paid_fees || timing == :arrears
         window.ended_at
       else
         segments.first.started_at
