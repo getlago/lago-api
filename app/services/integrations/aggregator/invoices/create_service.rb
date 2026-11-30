@@ -7,8 +7,6 @@ module Integrations
         Result = BaseResult[:invoice_id, :external_id]
 
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
-        QUICKBOOKS_UPDATE_ACTION = "update-invoice"
-        QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN = "0"
         QUICKBOOKS_FAULT_CODE = "Validation error"
         QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
@@ -25,7 +23,7 @@ module Integrations
           when "xero"
             "xero-create-invoice"
           when "quickbooks"
-            "create-invoice"
+            "quickbooks-create-invoice"
           end
         end
 
@@ -100,37 +98,24 @@ module Integrations
           @payload ||= super
         end
 
-        # QuickBooks invoices go through the default Nango actions: an invoice already holding the number is looked
-        # up, create-invoice posts a new one without its tax fields, then update-invoice sends the full invoice.
-        # The link is stored after the update only, so a failed update is retried from the lookup.
+        # An invoice already holding the number is looked up first: the one marked with the Lago note is linked,
+        # any other is a conflict. Otherwise quickbooks-create-invoice creates the invoice with its tax in one call.
         def sync_to_quickbooks
-          create_body = payload.create_body
+          body = payload.body
 
           existing = find_quickbooks_invoice
           return result if result.failure?
 
-          if existing
-            id = existing["Id"].to_s
-            sync_token = existing["SyncToken"].to_s
-          else
-            id = create_quickbooks_invoice(create_body)
-            return result if result.failure?
+          result.external_id = existing ? existing["Id"].to_s : create_quickbooks_invoice(body)
+          return result if result.failure?
 
-            sync_token = QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN
-          end
-
-          throttle!(:quickbooks)
-          trigger_action(payload.update_body(id:, sync_token:), action_name: QUICKBOOKS_UPDATE_ACTION)
-
-          result.external_id = id
           create_integration_resource
 
           result
         end
 
-        # Returns the QuickBooks invoice of this Lago invoice: the one marked with its private note, or one without
-        # a note that create-invoice left before an update that did not succeed, on the same customer and date and
-        # with the pre-tax total of the lines. Any other invoice holding the number is a conflict.
+        # Returns the QuickBooks invoice marked with the note of this Lago invoice, nil when no invoice holds the
+        # number. Any other invoice holding the number is a conflict.
         def find_quickbooks_invoice
           throttle!(:quickbooks)
 
@@ -139,7 +124,6 @@ module Integrations
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == payload.private_note }
-          own ||= records.find { |record| payload.created_invoice?(record) }
           return own if own
           return if records.empty?
 
@@ -147,8 +131,7 @@ module Integrations
         end
 
         def quickbooks_invoice_query
-          "SELECT Id, SyncToken, PrivateNote, CustomerRef, TxnDate, TotalAmt FROM Invoice " \
-            "WHERE DocNumber = #{quickbooks_quote(invoice.number)}"
+          "SELECT Id, PrivateNote FROM Invoice WHERE DocNumber = #{quickbooks_quote(invoice.number)}"
         end
 
         def create_quickbooks_invoice(body)

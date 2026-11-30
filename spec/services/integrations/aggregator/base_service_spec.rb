@@ -234,11 +234,11 @@ RSpec.describe Integrations::Aggregator::BaseService do
 
     context "with an action name override" do
       it "tags and posts that action name" do
-        service.send(:trigger_action, {foo: "bar"}, action_name: "update-invoice")
+        service.send(:trigger_action, {foo: "bar"}, action_name: "query-entities")
 
-        expect(Sentry).to have_received(:set_tags).with(nango_action: "update-invoice")
+        expect(Sentry).to have_received(:set_tags).with(nango_action: "query-entities")
         expect(lago_client).to have_received(:post_with_response)
-          .with({action_name: "update-invoice", input: {foo: "bar"}}, anything)
+          .with({action_name: "query-entities", input: {foo: "bar"}}, anything)
       end
     end
   end

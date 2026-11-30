@@ -10,10 +10,9 @@ module Integrations
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
 
-          # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and the
-          # pre-tax lines, and drops the tax fields: create-invoice sends no tax, so the after-tax credits could
-          # take its total below zero. The full invoice is sent right after with update_body.
-          def create_body
+          # The input of the Nango quickbooks-create-invoice action, which creates the invoice with its tax in one
+          # call: every line with its tax flag, the invoice tax on the tax mapping and the Lago marker.
+          def body
             check_invoice!
 
             {
@@ -22,7 +21,8 @@ module Integrations
               "dueDate" => due_date,
               "docNumber" => invoice.number,
               "currencyRef" => {"value" => invoice.currency},
-              "line" => pre_tax_lines.map do |line|
+              "privateNote" => private_note,
+              "line" => lines.map do |line|
                 {
                   "detailType" => "SalesItemLineDetail",
                   "amount" => money(line["amount_cents"]),
@@ -30,44 +30,14 @@ module Integrations
                   "salesItemLineDetail" => {
                     "itemRef" => {"value" => line["item_id"]},
                     "qty" => line["quantity"],
-                    "unitPrice" => money(line["unit_amount_cents"])
-                  }
-                }
-              end
-            }
-          end
-
-          # The full QuickBooks invoice sent to the Nango update-invoice action. QuickBooks replaces the invoice with
-          # it, so it carries every field: the tax flag of each line, the invoice tax on the tax mapping and the
-          # Lago marker.
-          def update_body(id:, sync_token:)
-            check_invoice!
-
-            {
-              "Id" => id,
-              "SyncToken" => sync_token,
-              "CustomerRef" => {"value" => integration_customer.external_customer_id},
-              "DocNumber" => invoice.number,
-              "TxnDate" => txn_date,
-              "DueDate" => due_date,
-              "CurrencyRef" => {"value" => invoice.currency},
-              "PrivateNote" => private_note,
-              "Line" => lines.map do |line|
-                {
-                  "DetailType" => "SalesItemLineDetail",
-                  "Amount" => money(line["amount_cents"]),
-                  "Description" => line["description"],
-                  "SalesItemLineDetail" => {
-                    "ItemRef" => {"value" => line["item_id"]},
-                    "Qty" => line["quantity"],
-                    "UnitPrice" => money(line["unit_amount_cents"]),
-                    "TaxCodeRef" => {"value" => line["tax_code"]}
+                    "unitPrice" => money(line["unit_amount_cents"]),
+                    "taxCodeRef" => {"value" => line["tax_code"]}
                   }
                 }
               end,
-              "TxnTaxDetail" => {
-                "TxnTaxCodeRef" => {"value" => tax_mapping.external_id},
-                "TotalTax" => money(invoice.taxes_amount_cents)
+              "txnTaxDetail" => {
+                "txnTaxCodeRef" => {"value" => tax_mapping.external_id},
+                "totalTax" => money(invoice.taxes_amount_cents)
               }
             }
           end
@@ -75,20 +45,6 @@ module Integrations
           # Marks a QuickBooks invoice as the one of this Lago invoice.
           def private_note
             "Lago Invoice: #{invoice.id}"
-          end
-
-          # The sum of the pre-tax lines in currency units, which is the TotalAmt of the invoice create-invoice leaves.
-          def pre_tax_total
-            BigDecimal(pre_tax_lines.sum { |line| line["amount_cents"] }) / currency.subunit_to_unit
-          end
-
-          # Whether a QuickBooks invoice without a note is the one create-invoice left for this Lago invoice before
-          # an update that did not succeed: same customer, same date and the total of the pre-tax lines.
-          def created_invoice?(record)
-            record["PrivateNote"].blank? &&
-              record.dig("CustomerRef", "value").to_s == integration_customer.external_customer_id &&
-              record["TxnDate"].to_s == txn_date &&
-              BigDecimal(record["TotalAmt"].to_s, exception: false) == pre_tax_total
           end
 
           private
@@ -108,7 +64,7 @@ module Integrations
             end
           end
 
-          # The amounts are sent as integer cents with currency_decimals, so the subunit must be a power of ten.
+          # The amounts start from integer cents divided by the subunit, so the subunit must be a power of ten.
           def supported_currency?
             currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
           end
@@ -122,21 +78,12 @@ module Integrations
             @lines ||= fee_lines + credit_lines
           end
 
-          # The taxable lines (fees, coupons, usage already billed) are the ones that come off before tax.
-          def pre_tax_lines
-            lines.select { |line| line["tax_code"] == TAXABLE_LINE_CODE }
-          end
-
           def tax_mapping
             @tax_mapping ||= tax_item || raise(invalid_mapping_failure)
           end
 
           def currency
             @currency ||= Money::Currency.new(invoice.currency)
-          end
-
-          def currency_decimals
-            currency.exponent
           end
 
           def txn_date
@@ -147,13 +94,15 @@ module Integrations
             invoice.payment_due_date.strftime("%Y-%m-%d")
           end
 
-          # Integer cents as a decimal string with currency_decimals digits, never through a Float: 10007 is "100.07".
+          # Integer cents as a JSON number in currency units, divided as a BigDecimal: 10007 is 100.07, 10000 is 100.
           def money(amount_cents)
-            units, subunits = amount_cents.abs.divmod(currency.subunit_to_unit)
-            sign = amount_cents.negative? ? "-" : ""
-            return "#{sign}#{units}" if currency_decimals.zero?
+            json_number(BigDecimal(amount_cents) / currency.subunit_to_unit)
+          end
 
-            "#{sign}#{units}.#{subunits.to_s.rjust(currency_decimals, "0")}"
+          # An Integer when whole, otherwise the Float that prints as the same decimal, since a BigDecimal is
+          # serialized as a JSON string.
+          def json_number(value)
+            value.frac.zero? ? value.to_i : value.to_f
           end
 
           def fee_lines
@@ -169,10 +118,10 @@ module Integrations
             units = BigDecimal(fee.units.to_s)
 
             if units.positive? && (amount_cents % units).zero?
-              quantity = decimal_string(units)
+              quantity = json_number(units)
               unit_amount_cents = (amount_cents / units).to_i
             else
-              quantity = "1"
+              quantity = 1
               unit_amount_cents = fee.amount_cents
               description = "#{description} (#{decimal_string(units)} units at #{decimal_string(fee.precise_unit_amount)} each)"
             end
@@ -211,7 +160,7 @@ module Integrations
               "kind" => kind,
               "item_id" => mapping.external_id,
               "description" => description,
-              "quantity" => "1",
+              "quantity" => 1,
               "unit_amount_cents" => -amount_cents,
               "amount_cents" => -amount_cents,
               "tax_code" => tax_code
