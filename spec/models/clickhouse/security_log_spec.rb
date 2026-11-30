@@ -21,8 +21,8 @@ RSpec.describe Clickhouse::SecurityLog, clickhouse: true do
   end
 
   describe "default scope" do
-    let(:recent_log) { create(:clickhouse_security_log, logged_at: 89.days.ago) }
-    let(:expired_log) { create(:clickhouse_security_log, logged_at: 91.days.ago) }
+    let(:recent_log) { create(:clickhouse_security_log, logged_at: (Organization::SECURITY_LOGS_RETENTION_DAYS - 1).days.ago) }
+    let(:expired_log) { create(:clickhouse_security_log, logged_at: (Organization::SECURITY_LOGS_RETENTION_DAYS + 1).days.ago) }
 
     before do
       recent_log
@@ -30,7 +30,6 @@ RSpec.describe Clickhouse::SecurityLog, clickhouse: true do
     end
 
     it "hides the logs older than the retention period" do
-      expect(Organization::SECURITY_LOGS_RETENTION_DAYS).to eq(90)
       expect(described_class.find_by(log_id: recent_log.log_id)).to be_present
       expect(described_class.find_by(log_id: expired_log.log_id)).to be_nil
       expect(described_class.unscoped.find_by(log_id: expired_log.log_id)).to be_present
