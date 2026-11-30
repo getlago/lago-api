@@ -184,9 +184,9 @@ RSpec.describe Fee do
         :fee,
         amount_currency: "USD",
         amount_cents: 200,
-        precise_amount_cents: 200.4,
+        precise_amount_cents: 200.6,
         taxes_amount_cents: 20,
-        taxes_precise_amount_cents: 20.4,
+        taxes_precise_amount_cents: 20.6,
         unit_amount_cents: 150
       )
     end
@@ -195,9 +195,9 @@ RSpec.describe Fee do
       expect(fee.amount).to eq(Money.new(200, "USD"))
       expect(fee.taxes_amount).to eq(Money.new(20, "USD"))
       expect(fee.total_amount).to eq(Money.new(220, "USD")) # 200 amount + 20 taxes
-      expect(fee.precise_amount).to eq(Money.new(200.4, "USD"))
-      expect(fee.taxes_precise_amount).to eq(Money.new(20.4, "USD"))
-      expect(fee.precise_total_amount).to eq(Money.new(220.8, "USD")) # 200.4 precise amount + 20.4 precise taxes
+      expect(fee.precise_amount).to eq(Money.new(201, "USD")) # 200.6 rounded, amount_cents is 200
+      expect(fee.taxes_precise_amount).to eq(Money.new(21, "USD")) # 20.6 rounded, taxes_amount_cents is 20
+      expect(fee.precise_total_amount).to eq(Money.new(221, "USD")) # 200.6 + 20.6 = 221.2 rounded, total_amount_cents is 220
       expect(fee.unit_amount).to eq(Money.new(150, "USD"))
     end
 
