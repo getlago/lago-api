@@ -9,6 +9,8 @@ RSpec.describe Subscription::ActivationRule do
   let_it_be(:plan) { create_default(:plan) }
   let_it_be(:customer) { create_default(:customer) }
 
+  it { expect(described_class.table_name).to eq("subscription_activation_rules") }
+
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:status)

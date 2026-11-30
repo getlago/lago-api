@@ -9,6 +9,8 @@ RSpec.describe RateCard do
 
   it_behaves_like "a catalog code", :rate_card
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "enums" do
     it do
       expect(rate_card).to define_enum_for(:billing_timing)
