@@ -1362,7 +1362,7 @@ RSpec.describe Api::V2::CustomersController do
       let(:invoice) { create(:invoice, :draft, customer:) }
 
       before do
-        create(:billing_engine_migration, organization: create(:organization), shadow_organization: organization)
+        create_migration_shadowed_by(organization)
         contract
         invoice
       end

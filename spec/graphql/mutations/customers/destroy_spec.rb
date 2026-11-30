@@ -33,7 +33,7 @@ RSpec.describe Mutations::Customers::Destroy do
   end
 
   context "when the organization is the shadow of a migration" do
-    before { create(:billing_engine_migration, organization: create(:organization), shadow_organization: organization) }
+    before { create_migration_shadowed_by(organization) }
 
     it "deletes the customer" do
       result = execute_query(
