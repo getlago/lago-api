@@ -8,7 +8,7 @@ module Webhooks
       private
 
       def v1_includes
-        %i[customer subscriptions billing_periods fees credits applied_taxes applied_invoice_custom_sections]
+        without_fees_when_large(%i[customer subscriptions billing_periods fees credits applied_taxes applied_invoice_custom_sections])
       end
 
       def webhook_type
