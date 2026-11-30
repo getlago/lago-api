@@ -61,6 +61,17 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement, :p
     end
   end
 
+  context "when the feature has no name" do
+    let(:feature) { create(:feature, organization:, code: "seats", name: nil) }
+
+    it "returns the entitlement with a null name" do
+      result = subject
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["createOrUpdateSubscriptionEntitlement"]["name"]).to be_nil
+    end
+  end
+
   context "when a concurrent request creates the same entitlement" do
     before do
       allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, **attributes|

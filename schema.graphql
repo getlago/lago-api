@@ -12909,7 +12909,7 @@ type PlanCollection {
 type PlanEntitlement {
   code: String!
   description: String
-  name: String!
+  name: String
   privileges: [PlanEntitlementPrivilegeObject!]!
 }
 
@@ -16141,7 +16141,7 @@ type SubscriptionCollection {
 type SubscriptionEntitlement {
   code: String!
   description: String
-  name: String!
+  name: String
   privileges: [SubscriptionEntitlementPrivilegeObject!]!
 }
 
