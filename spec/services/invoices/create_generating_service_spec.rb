@@ -226,9 +226,18 @@ RSpec.describe Invoices::CreateGeneratingService do
         expect(result.invoice.invoice_subscriptions.count).to eq(1)
       end
 
-      context "when connections are passed" do
+      context "with connections" do
         subject(:create_service) do
-          described_class.new(customer:, invoice_type:, currency:, datetime:, connections: subscription.connection_routing)
+          described_class.new(customer:, invoice_type:, currency:, datetime:, connections:)
+        end
+
+        let(:connections) do
+          {
+            "payment" => payment_connection,
+            "tax" => tax_connection,
+            "accounting" => nil,
+            "crm" => nil
+          }
         end
 
         let(:payment_connection) { create(:stripe_customer, customer:, is_default: true) }

@@ -7,28 +7,19 @@ RSpec.describe Invoices::SnapshotConnectionsService do
 
   let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
-  let(:invoice) { create(:invoice, customer:, organization:) }
-  let(:connections) do
-    [
-      routing("payment", payment_connection),
-      routing("tax", tax_connection),
-      routing("accounting", accounting_connection),
-      routing("crm", crm_connection)
-    ]
-  end
-
   let_it_be(:payment_connection) { create(:stripe_customer, customer:, organization:) }
   let_it_be(:tax_connection) { create(:anrok_customer, customer:, organization:) }
   let_it_be(:accounting_connection) { create(:netsuite_customer, customer:, organization:) }
   let_it_be(:crm_connection) { create(:hubspot_customer, customer:, organization:) }
 
-  def routing(category, connection, behavior: "inherit")
-    ConnectionResolvable::Routing.new(
-      category:,
-      behavior:,
-      code: connection&.code,
-      connection_id: connection&.id
-    )
+  let(:invoice) { create(:invoice, customer:, organization:) }
+  let(:connections) do
+    {
+      "payment" => payment_connection,
+      "tax" => tax_connection,
+      "accounting" => accounting_connection,
+      "crm" => crm_connection
+    }
   end
 
   def expect_valid_snapshot(
@@ -38,10 +29,10 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     crm_connection_id: crm_connection.id
   )
     expect(invoice.invoice_connections.reload).to match_array([
-      have_attributes(category: "payment", payment_provider_customer_id: payment_connection_id),
-      have_attributes(category: "tax", integration_customer_id: tax_connection_id),
-      have_attributes(category: "accounting", integration_customer_id: accounting_connection_id),
-      have_attributes(category: "crm", integration_customer_id: crm_connection_id)
+      have_attributes(category: "payment", payment_provider_customer_id: payment_connection_id, integration_customer_id: nil),
+      have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: tax_connection_id),
+      have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: accounting_connection_id),
+      have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: crm_connection_id)
     ])
   end
 
@@ -49,17 +40,18 @@ RSpec.describe Invoices::SnapshotConnectionsService do
 
   it "snapshots the connection of every category" do
     expect(result).to be_success
+    expect(result.invoice).to eq(invoice)
     expect_valid_snapshot
   end
 
   context "when payment is skipped" do
     let(:connections) do
-      [
-        routing("payment", nil, behavior: "skip"),
-        routing("tax", tax_connection),
-        routing("accounting", accounting_connection),
-        routing("crm", crm_connection)
-      ]
+      {
+        "payment" => nil,
+        "tax" => tax_connection,
+        "accounting" => accounting_connection,
+        "crm" => crm_connection
+      }
     end
 
     it "sets payment_provider_customer_id to nil" do
@@ -68,17 +60,17 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     end
   end
 
-  context "when tax/accounting/crm is skipped" do
+  context "when tax, accounting and crm are skipped" do
     let(:connections) do
-      [
-        routing("payment", payment_connection),
-        routing("tax", nil, behavior: "skip"),
-        routing("accounting", nil, behavior: "skip"),
-        routing("crm", nil, behavior: "skip")
-      ]
+      {
+        "payment" => payment_connection,
+        "tax" => nil,
+        "accounting" => nil,
+        "crm" => nil
+      }
     end
 
-    it "sets integration_customer_id to nil for tax" do
+    it "sets integration_customer_id to nil" do
       expect(result).to be_success
       expect_valid_snapshot(
         tax_connection_id: nil,
@@ -88,7 +80,7 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     end
   end
 
-  context "when connections are nil" do
+  context "when the connections is nil" do
     let(:connections) { nil }
 
     it "creates no connection" do
@@ -97,8 +89,8 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     end
   end
 
-  context "when connections are empty" do
-    let(:connections) { [] }
+  context "when the connections are empty" do
+    let(:connections) { {} }
 
     it "creates no connection" do
       expect(result).to be_success
