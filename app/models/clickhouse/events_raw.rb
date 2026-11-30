@@ -41,8 +41,6 @@ module Clickhouse
     def organization
       Organization.find_by(id: organization_id)
     end
-
-    private
   end
 end
 
