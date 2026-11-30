@@ -736,7 +736,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
   describe "#create_body" do
     subject(:body) { payload.create_body }
 
-    it "returns the create-invoice input without tax fields, from the same lines as the update" do
+    it "returns the create-invoice input without tax fields, from the pre-tax lines of the update" do
       expect(body).to eq(
         "customerRef" => {"value" => integration_customer.external_customer_id},
         "txnDate" => "2026-11-01",
@@ -748,14 +748,66 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
           create_line("QB-API", "API calls", "1500", "0.02", "30.00"),
           create_line("QB-STORAGE", "Storage (7 units at 1.4285714 each)", "1", "10.00", "10.00"),
           create_line("QB-CREDIT", "Usage already billed", "1", "-20.00", "-20.00"),
-          create_line("QB-COUPON", "Coupons", "1", "-10.00", "-10.00"),
-          create_line("QB-CREDIT", "Prepaid credit", "1", "-6.00", "-6.00"),
-          create_line("QB-CN", "Credit notes", "1", "-15.00", "-15.00")
+          create_line("QB-COUPON", "Coupons", "1", "-10.00", "-10.00")
         ]
       )
 
       update_lines = payload.update_body(id: "145", sync_token: "0")["Line"]
-      expect(body["line"].map { |line| line["amount"] }).to eq(update_lines.map { |line| line["Amount"] })
+      expect(body["line"].map { |line| line["amount"] }).to eq(update_lines.first(5).map { |line| line["Amount"] })
+    end
+
+    context "when the prepaid credits cover the tax" do
+      let(:fees_amount_cents) { 10_000 }
+      let(:progressive_billing_credit_amount_cents) { 0 }
+      let(:coupons_amount_cents) { 0 }
+      let(:taxes_amount_cents) { 1_000 }
+      let(:credit_notes_amount_cents) { 0 }
+      let(:prepaid_credit_amount_cents) { 11_000 }
+      let(:fees) { [subscription_fee] }
+
+      it "creates with the fee only and updates with the prepaid credits and the tax" do
+        expect(invoice.total_amount_cents).to eq(0)
+        expect(body["line"]).to eq([create_line("QB-SUB", "Subscription", "1", "100.00", "100.00")])
+
+        update_body = payload.update_body(id: "145", sync_token: "3")
+        expect(update_body).to eq(
+          expected_body(
+            lines: [
+              subscription_line,
+              qb_line("QB-CREDIT", "Prepaid credit", "1", "-110.00", "-110.00", tax_code: "NON")
+            ],
+            total_tax: "10.00"
+          )
+        )
+        expect_balanced_lines(update_body)
+      end
+    end
+
+    context "when the credit notes cover the tax" do
+      let(:fees_amount_cents) { 10_000 }
+      let(:progressive_billing_credit_amount_cents) { 0 }
+      let(:coupons_amount_cents) { 0 }
+      let(:taxes_amount_cents) { 1_000 }
+      let(:credit_notes_amount_cents) { 11_000 }
+      let(:prepaid_credit_amount_cents) { 0 }
+      let(:fees) { [subscription_fee] }
+
+      it "creates with the fee only and updates with the credit notes and the tax" do
+        expect(invoice.total_amount_cents).to eq(0)
+        expect(body["line"]).to eq([create_line("QB-SUB", "Subscription", "1", "100.00", "100.00")])
+
+        update_body = payload.update_body(id: "145", sync_token: "3")
+        expect(update_body).to eq(
+          expected_body(
+            lines: [
+              subscription_line,
+              qb_line("QB-CN", "Credit notes", "1", "-110.00", "-110.00", tax_code: "NON")
+            ],
+            total_tax: "10.00"
+          )
+        )
+        expect_balanced_lines(update_body)
+      end
     end
 
     context "when the invoice fails a check" do
@@ -775,8 +827,8 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
   end
 
   describe "#pre_tax_total" do
-    it "returns the sum of the lines in currency units" do
-      expect(payload.pre_tax_total).to eq(BigDecimal("89.00"))
+    it "returns the sum of the fee, usage already billed and coupon lines in currency units" do
+      expect(payload.pre_tax_total).to eq(BigDecimal("110.00"))
     end
 
     context "with a zero-decimal currency" do
@@ -802,7 +854,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
         "SyncToken" => "0",
         "CustomerRef" => {"value" => integration_customer.external_customer_id},
         "TxnDate" => "2026-11-01",
-        "TotalAmt" => 89.0
+        "TotalAmt" => 110.0
       }
     end
 
@@ -811,7 +863,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     end
 
     it "matches a total sent as a string" do
-      expect(payload.created_invoice?(record.merge("TotalAmt" => "89.00"))).to be(true)
+      expect(payload.created_invoice?(record.merge("TotalAmt" => "110.00"))).to be(true)
     end
 
     it "refuses an invoice with a note" do
@@ -827,6 +879,11 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     end
 
     it "refuses another total" do
+      expect(payload.created_invoice?(record.merge("TotalAmt" => 99.99))).to be(false)
+    end
+
+    it "refuses the invoice total" do
+      expect(invoice.total_amount_cents).to eq(10_000)
       expect(payload.created_invoice?(record.merge("TotalAmt" => 100.0))).to be(false)
     end
 

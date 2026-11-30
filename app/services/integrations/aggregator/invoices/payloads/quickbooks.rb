@@ -9,9 +9,11 @@ module Integrations
           MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
+          PRE_TAX_LINE_KINDS = %w[fee coupon progressive_billing_credit].freeze
 
-          # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and lines,
-          # and drops the tax fields: the full invoice is sent right after with update_body.
+          # The input of the Nango create-invoice action. It keeps the customer, dates, number, currency and the
+          # pre-tax lines, and drops the tax fields: create-invoice sends no tax, so the after-tax credits could
+          # take its total below zero. The full invoice is sent right after with update_body.
           def create_body
             check_invoice!
 
@@ -21,7 +23,7 @@ module Integrations
               "dueDate" => due_date,
               "docNumber" => invoice.number,
               "currencyRef" => {"value" => invoice.currency},
-              "line" => lines.map do |line|
+              "line" => pre_tax_lines.map do |line|
                 {
                   "detailType" => "SalesItemLineDetail",
                   "amount" => money(line["amount_cents"]),
@@ -76,13 +78,13 @@ module Integrations
             "Lago Invoice: #{invoice.id}"
           end
 
-          # The sum of the lines in currency units, which is the TotalAmt of the invoice create-invoice leaves.
+          # The sum of the pre-tax lines in currency units, which is the TotalAmt of the invoice create-invoice leaves.
           def pre_tax_total
-            BigDecimal(lines.sum { |line| line["amount_cents"] }) / currency.subunit_to_unit
+            BigDecimal(pre_tax_lines.sum { |line| line["amount_cents"] }) / currency.subunit_to_unit
           end
 
           # Whether a QuickBooks invoice without a note is the one create-invoice left for this Lago invoice before
-          # an update that did not succeed: same customer, same date and the pre-tax total of the lines.
+          # an update that did not succeed: same customer, same date and the total of the pre-tax lines.
           def created_invoice?(record)
             record["PrivateNote"].blank? &&
               record.dig("CustomerRef", "value").to_s == integration_customer.external_customer_id &&
@@ -119,6 +121,11 @@ module Integrations
 
           def lines
             @lines ||= fee_lines + credit_lines
+          end
+
+          # Fees, coupons and usage already billed: the lines that come off before tax.
+          def pre_tax_lines
+            lines.select { |line| PRE_TAX_LINE_KINDS.include?(line["kind"]) }
           end
 
           def tax_mapping
@@ -172,6 +179,7 @@ module Integrations
             end
 
             {
+              "kind" => "fee",
               "item_id" => mapped_item["external_id"],
               "description" => description,
               "quantity" => quantity,
@@ -185,14 +193,14 @@ module Integrations
           # credit notes come off after tax and are not taxable sales.
           def credit_lines
             [
-              credit_line("Usage already billed", invoice.progressive_billing_credit_amount_cents, TAXABLE_LINE_CODE) { credit_item },
-              credit_line("Coupons", invoice.coupons_amount_cents, TAXABLE_LINE_CODE) { coupon_item },
-              credit_line("Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item },
-              credit_line("Credit notes", invoice.credit_notes_amount_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
+              credit_line("progressive_billing_credit", "Usage already billed", invoice.progressive_billing_credit_amount_cents, TAXABLE_LINE_CODE) { credit_item },
+              credit_line("coupon", "Coupons", invoice.coupons_amount_cents, TAXABLE_LINE_CODE) { coupon_item },
+              credit_line("prepaid_credit", "Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item },
+              credit_line("credit_note", "Credit notes", invoice.credit_notes_amount_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
             ].compact
           end
 
-          def credit_line(description, amount_cents, tax_code)
+          def credit_line(kind, description, amount_cents, tax_code)
             return unless amount_cents.positive?
 
             mapping = yield
@@ -201,6 +209,7 @@ module Integrations
             end
 
             {
+              "kind" => kind,
               "item_id" => mapping.external_id,
               "description" => description,
               "quantity" => "1",
