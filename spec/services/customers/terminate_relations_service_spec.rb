@@ -280,11 +280,13 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
     let(:migration_entry) do
       BillingEngineMigrations::Lookup::Entry.new(
-        id: SecureRandom.uuid,
-        organization_id: SecureRandom.uuid,
-        shadow_organization_id: customer.organization_id,
-        status: "switched",
-        plan_mapping: {}
+        **BillingEngineMigrations::Lookup::Entry.members.index_with(nil).merge(
+          id: SecureRandom.uuid,
+          organization_id: SecureRandom.uuid,
+          shadow_organization_id: customer.organization_id,
+          status: "switched",
+          plan_mapping: {}
+        )
       )
     end
 
