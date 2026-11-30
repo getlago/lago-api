@@ -81,9 +81,17 @@ class ApiKey < ApplicationRecord
 
   def set_value
     loop do
-      self.value = SecureRandom.uuid
+      self.value = "#{value_prefix}#{SecureRandom.uuid}"
       break unless self.class.exists?(value:)
     end
+  end
+
+  # A self-serve key tells which environment it belongs to, so a sandbox key is never mistaken for a production one.
+  # Other organizations keep bare UUIDs.
+  def value_prefix
+    return unless organization&.self_serve?
+
+    organization.sandbox? ? "lago_sandbox_" : "lago_production_"
   end
 end
 

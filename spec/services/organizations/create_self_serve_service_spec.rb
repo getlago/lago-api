@@ -37,7 +37,8 @@ RSpec.describe Organizations::CreateSelfServeService do
     production = result.organization
     sandbox = result.sandbox_organization
 
-    expect(production.api_keys.sole.value).not_to eq(sandbox.api_keys.sole.value)
+    expect(production.api_keys.sole.value).to match(/\Alago_production_\h{8}-/)
+    expect(sandbox.api_keys.sole.value).to match(/\Alago_sandbox_\h{8}-/)
     expect(production.billing_entities.sole).to have_attributes(id: production.id, code: "acme_corp",
       document_numbering: "per_billing_entity")
     expect(sandbox.billing_entities.sole).to have_attributes(id: sandbox.id, code: "acme_corp_sandbox",

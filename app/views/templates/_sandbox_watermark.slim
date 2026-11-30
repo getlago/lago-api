@@ -1,0 +1,33 @@
+css:
+  .sandbox-watermark {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 1000;
+    transform: translate(-50%, -50%) rotate(-35deg);
+    text-align: center;
+    white-space: nowrap;
+    color: #8c95a6;
+    opacity: 0.25;
+    pointer-events: none;
+    font-family: Inter, sans-serif;
+    text-transform: uppercase;
+  }
+
+  .sandbox-watermark__title {
+    font-size: 180px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 16px;
+  }
+
+  .sandbox-watermark__notice {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: 2px;
+  }
+
+/ Fixed positioning repeats the watermark on every printed page.
+.sandbox-watermark
+  .sandbox-watermark__title TEST
+  .sandbox-watermark__notice = "#{I18n.t("document.sandbox_watermark.sandbox")} · #{notice}"
