@@ -109,12 +109,14 @@ RSpec.describe Integrations::Aggregator::TaxCodesService do
     expect(tax_rates_request).to have_been_requested.once
   end
 
-  it "throttles each action call" do
-    allow(Throttling).to receive(:for).and_call_original
+  context "when the QuickBooks throttle window has room" do
+    before { allow(Throttling).to receive(:for).and_call_original }
 
-    result
+    it "throttles each action call" do
+      result
 
-    expect(Throttling).to have_received(:for).with(:quickbooks).twice
+      expect(Throttling).to have_received(:for).with(:quickbooks).twice
+    end
   end
 
   it "triggers no Nango sync and reads no Nango records" do
@@ -171,6 +173,26 @@ RSpec.describe Integrations::Aggregator::TaxCodesService do
     end
   end
 
+  context "with a single sales tax rate detail that is not in a list" do
+    let(:tax_codes_body) do
+      records(tax_code("20").merge("SalesTaxRateList" => {"TaxRateDetail" => {"TaxRateRef" => {"value" => "3"}}}))
+    end
+
+    it "stores a nil rate" do
+      expect(stored_tax_codes).to eq([["20", "Code 20", nil]])
+    end
+  end
+
+  context "with a sales tax rate detail that is not an object" do
+    let(:tax_codes_body) do
+      records(tax_code("20").merge("SalesTaxRateList" => {"TaxRateDetail" => ["x"]}))
+    end
+
+    it "stores a nil rate" do
+      expect(stored_tax_codes).to eq([["20", "Code 20", nil]])
+    end
+  end
+
   context "with duplicate ids" do
     let(:tax_codes_body) { records(tax_code("10", "1"), tax_code("10", "3").merge("Name" => "Lago Tax Again")) }
 
@@ -213,14 +235,16 @@ RSpec.describe Integrations::Aggregator::TaxCodesService do
 
   context "with an existing tax code" do
     let!(:old_tax_code) { create(:integration_item, integration:, item_type: :tax, external_id: "1") }
+    let(:tax_codes_at_lock) { [] }
 
-    it "locks the integration before deleting the tax codes" do
-      tax_codes_at_lock = nil
+    before do
       allow(integration).to receive(:lock!).and_wrap_original do |original|
-        tax_codes_at_lock = integration.integration_items.tax.pluck(:id)
+        tax_codes_at_lock.concat(integration.integration_items.tax.pluck(:id))
         original.call
       end
+    end
 
+    it "locks the integration before deleting the tax codes" do
       result
 
       expect(integration).to have_received(:lock!).once
@@ -349,6 +373,18 @@ RSpec.describe Integrations::Aggregator::TaxCodesService do
 
   context "when Nango returns a body without records" do
     let(:tax_codes_body) { {"fake-intuit-detail" => realm_id}.to_json }
+
+    it_behaves_like "a tax codes fetch failure"
+  end
+
+  context "when Nango returns a body that is not an object" do
+    let(:tax_codes_body) { [].to_json }
+
+    it_behaves_like "a tax codes fetch failure"
+  end
+
+  context "when Nango returns records that are not a list" do
+    let(:tax_codes_body) { {records: "x"}.to_json }
 
     it_behaves_like "a tax codes fetch failure"
   end

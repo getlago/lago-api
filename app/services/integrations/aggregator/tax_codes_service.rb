@@ -5,20 +5,19 @@ module Integrations
     # NOTE: Reads the QuickBooks tax codes and tax rates through the default Nango query-entities action.
     #       Nango errors can carry the realm id, so none of them leaves this service: they become a failure
     #       with a fixed code and message.
-    class TaxCodesService < BaseRecordsService
+    class TaxCodesService < BaseService
+      include Concerns::ReplaceItemsConcern
+
       Result = BaseResult[:tax_codes]
 
       # QuickBooks returns at most 1000 rows per query.
       PAGE_SIZE = 1000
+      MAX_REQUESTS = 25
       DECIMAL_RATE = /\A-?\d+(\.\d+)?\z/
       FETCH_FAILURE_LOG = "QuickBooks tax codes fetch failed"
 
       def action_name
         "query-entities"
-      end
-
-      def action_path
-        "action/trigger"
       end
 
       def call
@@ -59,7 +58,14 @@ module Integrations
           return records if page_records.size < PAGE_SIZE
         end
 
-        fetch_limit_failure(error_field: :tax_codes, fetched: records.size, max_items: MAX_REQUESTS * PAGE_SIZE)
+        Rails.logger.warn(
+          "QuickBooks tax codes over the fetch limit #{{integration_id: integration.id, fetched: records.size}.to_json}"
+        )
+        result.single_validation_failure!(
+          field: :tax_codes,
+          error_code: "too_many_tax_codes",
+          meta: {max_items: MAX_REQUESTS * PAGE_SIZE}
+        )
       end
 
       def tax_code_rows(tax_codes, rates)
