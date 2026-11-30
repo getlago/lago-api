@@ -280,6 +280,16 @@ RSpec.describe Integrations::Aggregator::TaxCodesService do
       expect(result.tax_codes.size).to eq(1001)
       expect(result.tax_codes.last.tax_rate).to eq(BigDecimal("4"))
     end
+
+    context "with the QuickBooks throttle window open" do
+      before { allow(Throttling).to receive(:for).and_call_original }
+
+      it "throttles each page, not each query" do
+        result
+
+        expect(Throttling).to have_received(:for).with(:quickbooks).exactly(3).times
+      end
+    end
   end
 
   context "when every page is full" do
