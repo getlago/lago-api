@@ -183,7 +183,6 @@ RSpec.configure do |config|
     metadata = example.metadata
 
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     # Like Rails.cache, auth attempts are not counted unless a spec sets a store, so that examples
     # do not share counters through the Redis.
     Auth::AttemptsThrottle.store = ActiveSupport::Cache::NullStore.new

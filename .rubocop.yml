@@ -26,6 +26,7 @@ require:
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
   - ./dev/cops/service_new_call_cop.rb
+  - ./dev/cops/activity_log_have_produced_cop.rb
 
 inherit_gem:
   standard: config/base.yml
@@ -47,6 +48,10 @@ Lago/LagoPremiumAround:
     - "spec/**/*.rb"
 
 Lago/NoExpectReceiveOnJob:
+  Include:
+    - "spec/**/*.rb"
+
+Lago/ActivityLogHaveProduced:
   Include:
     - "spec/**/*.rb"
 

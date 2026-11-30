@@ -15,12 +15,6 @@ RSpec.describe BillingEntities::CreateService do
     }
   end
 
-  it "produces an activity log" do
-    billing_entity = result.billing_entity
-
-    expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(billing_entity)
-  end
-
   context "when lago freemium" do
     it "returns an error" do
       expect(result).to be_failure
@@ -41,6 +35,12 @@ RSpec.describe BillingEntities::CreateService do
         expect(result.billing_entity).to be_persisted
         expect(result.billing_entity.name).to eq("Billing Entity")
         expect(result.billing_entity.code).to eq("billing-entity")
+      end
+
+      it "produces an activity log" do
+        billing_entity = result.billing_entity
+
+        expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(billing_entity)
       end
 
       it_behaves_like "produces a security log", "billing_entity.created" do

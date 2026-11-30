@@ -26,8 +26,6 @@ describe PlanWallets::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates the wallet template with its taxes, scope and metadata" do
     expect { result }.to change(catalog_plan.wallets, :count).by(1)
 
@@ -53,7 +51,7 @@ describe PlanWallets::CreateService do
   it "logs the creation" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(result.plan_wallet, "plan_wallet.created", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.created").with(result.plan_wallet).after_commit
   end
 
   context "with only the required fields" do

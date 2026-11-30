@@ -18,14 +18,6 @@ RSpec.describe RateCardRates::CreateService do
     }
   end
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   before_all do
     create_default(:billable_metric)
   end
@@ -99,14 +91,8 @@ RSpec.describe RateCardRates::CreateService do
     end
 
     rate = result.rate_card_rate
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      rate,
-      "rate_card_rate.created",
-      after_commit: true
-    )
-    activity_call = activity_log_calls.find { |call| call[:args] == [rate, "rate_card_rate.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card.updated", any_args)
+    expect(Utils::ActivityLog).to have_produced("rate_card_rate.created").with(rate).after_commit
+    expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
   end
 
   context "when emit_events is false" do
@@ -121,7 +107,7 @@ RSpec.describe RateCardRates::CreateService do
         described_class.call(rate_card:, params:, emit_events: false)
       end.not_to have_enqueued_job(SendWebhookJob)
 
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card_rate.created", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("rate_card_rate.created")
     end
   end
 
@@ -133,11 +119,7 @@ RSpec.describe RateCardRates::CreateService do
         expect(args).to eq(["rate_card_rate.created", result.rate_card_rate])
       end
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.rate_card_rate,
-        "rate_card_rate.created",
-        after_commit: true
-      )
+      expect(Utils::ActivityLog).to have_produced("rate_card_rate.created").with(result.rate_card_rate).after_commit
     end
   end
 

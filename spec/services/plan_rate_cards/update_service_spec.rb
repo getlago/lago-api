@@ -16,8 +16,6 @@ RSpec.describe PlanRateCards::UpdateService do
 
   let(:params) { {units: "12"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the entry" do
     expect(result).to be_success
     expect(result.plan_rate_card.units).to eq(12)
@@ -48,11 +46,7 @@ RSpec.describe PlanRateCards::UpdateService do
   it "publishes plan_rate_card.updated with the post-write hierarchy" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      plan_rate_card,
-      "plan_rate_card.updated",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
   end
 
   context "when the submitted units are unchanged" do
@@ -60,7 +54,7 @@ RSpec.describe PlanRateCards::UpdateService do
 
     it "publishes the update even when its serialized state is unchanged" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
-      expect(Utils::ActivityLog).to have_received(:produce).with(plan_rate_card, "plan_rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
     end
   end
 

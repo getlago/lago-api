@@ -80,7 +80,6 @@ RSpec.describe Subscriptions::TerminateService do
           sleep 0.2
           original.call(**arguments)
         end
-        allow(Utils::ActivityLog).to receive(:produce_after_commit)
       end
 
       it "serializes termination and bills the subscription once" do
@@ -92,7 +91,7 @@ RSpec.describe Subscriptions::TerminateService do
         expect(subscription.invoice_subscriptions.subscription_terminating.count).to eq(1)
         expect(Invoices::SubscriptionService).to have_received(:call).once
         expect(SendWebhookJob).to have_been_enqueued.with("subscription.terminated", subscription).once
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(subscription, "subscription.terminated").once
+        expect(Utils::ActivityLog).to have_produced("subscription.terminated").with(subscription).after_commit.once
       end
     end
 

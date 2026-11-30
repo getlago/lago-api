@@ -18,11 +18,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     }
   end
 
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
-  end
-
   it "creates an active contract on the plan and materializes its rate cards" do
     rate_card = create(:rate_card, organization:)
     plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
@@ -133,19 +128,14 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     expect(SendWebhookJob).to have_been_enqueued.with("contract.started", contract)
     expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
     expect(contract.selected_invoice_custom_sections).to be_present
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-      contract,
-      "contract.started"
-    )
+    expect(Utils::ActivityLog).to have_produced("contract.created").with(contract).after_commit
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit
   end
 
   it "produces created before started activities", transaction: false do
     customer
     catalog_plan
     allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
 
     result
 
@@ -158,8 +148,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   context "when the surrounding transaction rolls back" do
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
     end
 
     it "delivers neither created nor started", transaction: false do
@@ -290,8 +278,8 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(result.contract.status).to eq("pending")
       expect(result.contract.started_at).to be_within(5.seconds).of(1.month.from_now)
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(result.contract, "contract.created")
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract.created").with(result.contract).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -317,8 +305,8 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(5)
       expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract.created").with(contract).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
 
     context "when it starts now" do

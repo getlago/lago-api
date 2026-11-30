@@ -38,28 +38,13 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
   def test_service_with_activity_loggable(after_commit:, action_match_updated: false)
     expect(service_class).to use_middleware(described_class)
 
-    allow(Utils::ActivityLog).to receive(:produce).and_wrap_original do |m, *args, **kwargs, &block|
-      if action_match_updated
-        # For "updated" actions, `Utils::ActivityLog#produce` will execute `BaseService#call` method so subscription is not yet updated here
-        expect(subscription.name).to eq("My Subscription")
-      else
-        # For other actions, `Utils::ActivityLog#produce` is executed after `BaseService#call` method so subscription is already updated here
-        expect(subscription.name).to eq("Updated Subscription")
-      end
-
-      result = m.call(*args, **kwargs, &block)
-
-      # Test that `Utils::ActivityLog#produce` returns the result of the service call
-      expect(result).to be_success
-      expect(result.subscription).to eq(subscription)
-      expect(result.subscription.name).to eq("Updated Subscription")
-
-      result
-    end
-
     result = service_class.call(subscription:)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(subscription, activity_loggable_action, after_commit:)
+    # Around an updated action, the log diffs the record before and after the service.
+    # After any other action, the record is already updated and the log has no diff.
+    changes = action_match_updated ? a_hash_including(name: ["My Subscription", "Updated Subscription"]) : {}
+    expect(Utils::ActivityLog).to have_produced(activity_loggable_action).with(subscription).after_commit(after_commit)
+      .with_options(changes:)
 
     expect(result).to be_success
     expect(result.subscription).to eq(subscription)
@@ -87,7 +72,7 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
   end
 
   context "when action does not match /updated/" do
-    let(:activity_loggable_action) { "subscription.created" }
+    let(:activity_loggable_action) { "subscription.started" }
 
     context "when after_commit is true" do
       let(:activity_loggable_after_commit) { true }
