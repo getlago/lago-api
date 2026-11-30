@@ -249,11 +249,9 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
 
-    context "when the first argument is not a keyword hash" do
-      it "keeps the full arguments" do
-        job = described_class.new(invoice)
-
-        expect(job.lock_key_arguments).to eq([invoice])
+    context "when the job has no keyword arguments" do
+      it "keeps the arguments without looking up the provider" do
+        expect(described_class.new.lock_key_arguments).to eq([])
       end
     end
   end
