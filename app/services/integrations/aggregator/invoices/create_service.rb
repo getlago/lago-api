@@ -105,7 +105,7 @@ module Integrations
         def sync_to_quickbooks
           create_body = payload.create_body
 
-          existing = find_quickbooks_invoice(create_body)
+          existing = find_quickbooks_invoice
           return result if result.failure?
 
           if existing
@@ -130,7 +130,7 @@ module Integrations
         # Returns the QuickBooks invoice of this Lago invoice: the one marked with its private note, or one without
         # a note that create-invoice left before an update that did not succeed, on the same customer and date and
         # with the pre-tax total of the lines. Any other invoice holding the number is a conflict.
-        def find_quickbooks_invoice(create_body)
+        def find_quickbooks_invoice
           throttle!(:quickbooks)
 
           body = JSON.parse(trigger_action({query: quickbooks_invoice_query}, action_name: QUICKBOOKS_QUERY_ACTION).body)
@@ -139,20 +139,11 @@ module Integrations
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == payload.private_note }
-          own ||= records.find { |record| left_by_create?(record, create_body) }
+          own ||= records.find { |record| payload.created_invoice?(record) }
           return own if own
           return if records.empty?
 
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
-        end
-
-        def left_by_create?(record, create_body)
-          total = BigDecimal(record["TotalAmt"].to_s, exception: false)
-
-          record["PrivateNote"].blank? &&
-            record.dig("CustomerRef", "value").to_s == create_body.dig("customerRef", "value") &&
-            record["TxnDate"].to_s == create_body["txnDate"] &&
-            total == payload.pre_tax_total
         end
 
         def quickbooks_invoice_query

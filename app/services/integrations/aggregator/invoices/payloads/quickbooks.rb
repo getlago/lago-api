@@ -81,6 +81,15 @@ module Integrations
             BigDecimal(lines.sum { |line| line["amount_cents"] }) / currency.subunit_to_unit
           end
 
+          # Whether a QuickBooks invoice without a note is the one create-invoice left for this Lago invoice before
+          # an update that did not succeed: same customer, same date and the pre-tax total of the lines.
+          def created_invoice?(record)
+            record["PrivateNote"].blank? &&
+              record.dig("CustomerRef", "value").to_s == integration_customer.external_customer_id &&
+              record["TxnDate"].to_s == txn_date &&
+              BigDecimal(record["TotalAmt"].to_s, exception: false) == pre_tax_total
+          end
+
           private
 
           # Refuses the invoice before anything is sent, in this order: currency, number, mappings,

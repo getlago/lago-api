@@ -795,6 +795,46 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     end
   end
 
+  describe "#created_invoice?" do
+    let(:record) do
+      {
+        "Id" => "145",
+        "SyncToken" => "0",
+        "CustomerRef" => {"value" => integration_customer.external_customer_id},
+        "TxnDate" => "2026-11-01",
+        "TotalAmt" => 89.0
+      }
+    end
+
+    it "matches a note-less invoice on the same customer, date and pre-tax total" do
+      expect(payload.created_invoice?(record)).to be(true)
+    end
+
+    it "matches a total sent as a string" do
+      expect(payload.created_invoice?(record.merge("TotalAmt" => "89.00"))).to be(true)
+    end
+
+    it "refuses an invoice with a note" do
+      expect(payload.created_invoice?(record.merge("PrivateNote" => "Imported"))).to be(false)
+    end
+
+    it "refuses another customer" do
+      expect(payload.created_invoice?(record.merge("CustomerRef" => {"value" => "other"}))).to be(false)
+    end
+
+    it "refuses another date" do
+      expect(payload.created_invoice?(record.merge("TxnDate" => "2026-11-02"))).to be(false)
+    end
+
+    it "refuses another total" do
+      expect(payload.created_invoice?(record.merge("TotalAmt" => 100.0))).to be(false)
+    end
+
+    it "refuses a record without a total" do
+      expect(payload.created_invoice?(record.except("TotalAmt"))).to be(false)
+    end
+  end
+
   describe "#private_note" do
     it "names the Lago invoice" do
       expect(payload.private_note).to eq("Lago Invoice: #{invoice.id}")
