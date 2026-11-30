@@ -14,11 +14,11 @@ RSpec.describe Fee do
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:fee_type)
-        .with_values(%i[charge add_on subscription credit commitment fixed_charge product])
+        .with_values(charge: 0, add_on: 1, subscription: 2, credit: 3, commitment: 4, fixed_charge: 5, product: 6, credit_purchase: 7)
       expect(subject).to define_enum_for(:payment_status)
         .with_values(%i[pending succeeded failed refunded])
         .with_prefix(:payment)
-      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product])
+      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product credit_purchase])
       expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed refunded])
     end
   end
