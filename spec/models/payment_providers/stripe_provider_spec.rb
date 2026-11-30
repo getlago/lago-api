@@ -25,6 +25,11 @@ RSpec.describe PaymentProviders::StripeProvider do
   end
 
   describe "validations" do
+    it { is_expected.to validate_presence_of(:secret_key) }
+    it { is_expected.to allow_value(nil).for(:success_redirect_url) }
+    it { is_expected.to allow_value("https://example.com/success").for(:success_redirect_url) }
+    it { is_expected.not_to allow_value("invalid-url").for(:success_redirect_url) }
+
     it "validates uniqueness of the code" do
       expect(stripe_provider).to validate_uniqueness_of(:code).scoped_to(:organization_id)
     end

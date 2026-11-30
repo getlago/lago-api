@@ -7,6 +7,8 @@ RSpec.describe PlanRateCard do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "associations" do
     it do
       expect(plan_rate_card).to belong_to(:organization)
