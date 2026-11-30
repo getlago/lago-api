@@ -10,7 +10,8 @@ module Integrations
         QUICKBOOKS_QUERY_ACTION = "query-entities"
         QUICKBOOKS_UPDATE_ACTION = "update-invoice"
         QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN = "0"
-        QUICKBOOKS_FAULT_CODE = "validation_error"
+        QUICKBOOKS_FAULT_CODE = "Validation error"
+        QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
 
         def initialize(invoice:, find_first: false)
@@ -104,7 +105,7 @@ module Integrations
         def sync_to_quickbooks
           create_body = payload.create_body
 
-          existing = find_quickbooks_invoice
+          existing = find_quickbooks_invoice(create_body)
           return result if result.failure?
 
           if existing
@@ -127,9 +128,9 @@ module Integrations
         end
 
         # Returns the QuickBooks invoice of this Lago invoice: the one marked with its private note, or one without
-        # a note on the same customer, which create-invoice left before an update that did not succeed.
-        # Any other invoice holding the number is a conflict.
-        def find_quickbooks_invoice
+        # a note that create-invoice left before an update that did not succeed, on the same customer and date and
+        # with the pre-tax total of the lines. Any other invoice holding the number is a conflict.
+        def find_quickbooks_invoice(create_body)
           throttle!(:quickbooks)
 
           body = JSON.parse(trigger_action({query: quickbooks_invoice_query}, action_name: QUICKBOOKS_QUERY_ACTION).body)
@@ -138,20 +139,25 @@ module Integrations
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == payload.private_note }
-          own ||= records.find do |record|
-            record["PrivateNote"].blank? && record.dig("CustomerRef", "value").to_s == integration_customer.external_customer_id
-          end
+          own ||= records.find { |record| left_by_create?(record, create_body) }
           return own if own
           return if records.empty?
 
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
         end
 
-        # QuickBooks query strings are quoted with single quotes, escaped with a backslash.
-        def quickbooks_invoice_query
-          number = invoice.number.gsub(/['\\]/) { |char| "\\#{char}" }
+        def left_by_create?(record, create_body)
+          total = BigDecimal(record["TotalAmt"].to_s, exception: false)
 
-          "SELECT Id, SyncToken, PrivateNote, CustomerRef FROM Invoice WHERE DocNumber = '#{number}'"
+          record["PrivateNote"].blank? &&
+            record.dig("CustomerRef", "value").to_s == create_body.dig("customerRef", "value") &&
+            record["TxnDate"].to_s == create_body["txnDate"] &&
+            total == payload.pre_tax_total
+        end
+
+        def quickbooks_invoice_query
+          "SELECT Id, SyncToken, PrivateNote, CustomerRef, TxnDate, TotalAmt FROM Invoice " \
+            "WHERE DocNumber = #{quickbooks_quote(invoice.number)}"
         end
 
         def create_quickbooks_invoice(body)
@@ -170,24 +176,25 @@ module Integrations
           result.non_retryable_failure!(code:, message:)
         end
 
-        # The messages of the QuickBooks Fault that Nango returns when QuickBooks refuses the invoice,
-        # such as a currency the customer does not use. Sending it again cannot succeed.
+        # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses the invoice,
+        # such as a currency the customer does not use. Sending it again cannot succeed. Every other fault,
+        # such as a SystemFault, is left to the retry.
         def quickbooks_fault_messages(http_error)
           return [] unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
 
-          errors = quickbooks_fault(http_error.json_message)&.dig("Error")
-          Array(errors).filter_map { |error| error["Message"].presence if error.is_a?(Hash) }
+          fault = quickbooks_fault(http_error)
+          return [] unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
+
+          Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
         end
 
-        def quickbooks_fault(node)
-          case node
-          when Hash
-            return node["Fault"] if node["Fault"].is_a?(Hash)
+        # "Message: Detail" when the detail adds the reason.
+        def quickbooks_error_message(error)
+          message = error["Message"].presence
+          detail = error["Detail"].presence
+          return message || detail unless message && detail && detail != message
 
-            node.each_value.lazy.filter_map { |value| quickbooks_fault(value) }.first
-          when Array
-            node.lazy.filter_map { |value| quickbooks_fault(value) }.first
-          end
+          "#{message}: #{detail}"
         end
 
         def create_integration_resource
