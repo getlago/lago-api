@@ -107,7 +107,8 @@ module Invoices
           billing_entity: subscription.billing_entity || subscription.customer.billing_entity,
           purchase_order_number: subscription.purchase_order_number,
           subscription:,
-          progressive_billing_trigger:
+          progressive_billing_trigger:,
+          connections: subscription.connection_snapshot
         ) do |invoice|
           CreateInvoiceSubscriptionService
             .call(invoice:, subscriptions: [subscription], timestamp:, invoicing_reason: :progressive_billing)

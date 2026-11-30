@@ -144,6 +144,10 @@ module Billing
       end
     end
 
+    def connection_snapshot
+      record.connection_snapshot if subscription?
+    end
+
     private
 
     attr_reader :record

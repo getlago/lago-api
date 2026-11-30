@@ -117,7 +117,8 @@ module Invoices
         billing_entity: billing_contexts_group.first.applicable_billing_entity,
         purchase_order_number: billing_contexts_group.first.purchase_order_number,
         payment_term:,
-        payment_term_source:
+        payment_term_source:,
+        connections: billing_contexts_group.first.connection_snapshot
       ) do |invoice|
         Invoices::CreateAdvanceChargesInvoiceService.call!(
           invoice:,
