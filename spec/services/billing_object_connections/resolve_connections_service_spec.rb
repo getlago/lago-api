@@ -112,8 +112,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { stripe_connection }
 
           it "resolves no connection" do
-            expect(result).not_to be_success
-            expect(result.error.messages[:connections]).to include("connection_not_found")
+            expect { subject }.to raise_error(BaseService::ValidationFailure) do |error|
+              expect(error.messages[:connections]).to include("connection_not_found")
+            end
           end
         end
 
@@ -124,8 +125,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { create(:stripe_customer, customer: other_customer, code: "stripe_other") }
 
           it "resolves no connection" do
-            expect(result).not_to be_success
-            expect(result.error.messages[:connections]).to include("connection_not_found")
+            expect { subject }.to raise_error(BaseService::ValidationFailure) do |error|
+              expect(error.messages[:connections]).to include("connection_not_found")
+            end
           end
         end
 
@@ -135,8 +137,9 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           before { netsuite_connection }
 
           it "resolves no connection" do
-            expect(result).not_to be_success
-            expect(result.error.messages[:connections]).to include("connection_not_found")
+            expect { subject }.to raise_error(BaseService::ValidationFailure) do |error|
+              expect(error.messages[:connections]).to include("connection_not_found")
+            end
           end
         end
 
