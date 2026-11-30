@@ -51,6 +51,14 @@ Lago/NoExpectReceiveOnJob:
   Include:
     - "spec/**/*.rb"
 
+GraphQL/GraphqlName:
+  EnforcedStyle: required
+  Exclude:
+    # Not schema members: they have no `graphql_name`.
+    - "app/graphql/types/base_argument.rb"
+    - "app/graphql/types/base_field.rb"
+    - "app/graphql/types/fees/presentation_breakdown_builder.rb"
+
 Lago/V2TimestampFormat:
   Include:
     - "app/serializers/v2/**/*.rb"
@@ -347,13 +355,27 @@ Layout/ClassStructure:
       - sanitize_null_bytes
       - secrets_accessors
       - sequenced
+      - serialize
       - settings_accessors
+      - store
       - store_accessor
     validations:
       - validate
       - validates
       - validates_with
+      - validates_absence_of
+      - validates_acceptance_of
       - validates_associated
+      - validates_comparison_of
+      - validates_confirmation_of
+      - validates_exclusion_of
+      - validates_format_of
+      - validates_inclusion_of
+      - validates_length_of
+      - validates_numericality_of
+      - validates_presence_of
+      - validates_size_of
+      - validates_uniqueness_of
     scopes:
       - default_scope
       - ransacker
@@ -371,6 +393,7 @@ Layout/ClassStructure:
       - after_save
       - after_save_commit
       - after_touch
+      - after_undiscard
       - after_update
       - after_update_commit
       - after_validation
@@ -383,6 +406,7 @@ Layout/ClassStructure:
       - before_destroy
       - before_discard
       - before_save
+      - before_undiscard
       - before_update
       - before_validation
     # A macro below `private` or `protected` reads like a private method: the keywords come after every macro.

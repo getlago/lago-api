@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class CurrentOrganizationType < BaseOrganizationType
+      graphql_name "CurrentOrganization"
+
       include EnvironmentFields
 
       description "Current Organization Type"

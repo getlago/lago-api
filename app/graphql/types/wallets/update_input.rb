@@ -3,6 +3,8 @@
 module Types
   module Wallets
     class UpdateInput < Types::BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Wallet Input"
 
       argument :billing_entity_id, ID, required: false

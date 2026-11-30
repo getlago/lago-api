@@ -629,13 +629,9 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         termination_invoice: [{amount_cents: 3200, units: 32, events_count: 7}]
       }
     end
-    let(:snapshots) do
-      [
-        {to: march_snapshot, units: 15, events_count: 3},
-        {to: april_snapshot, units: 28, events_count: 6},
-        {to: BillingSegment.inclusive_end(terminated_at), units: 32, events_count: 7}
-      ]
-    end
+    # The termination invoice reads the April snapshot, writes none, then deletes them all: nothing reads
+    # a terminated contract's snapshots
+    let(:snapshots) { [] }
     let(:usage_reads) { [] }
 
     def bill

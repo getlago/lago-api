@@ -72,4 +72,72 @@ RSpec.describe Cops::ModelSettingsAfterConstantsCop, :config do
       end
     RUBY
   end
+
+  it "accepts a class whose body is a single setting" do
+    expect_no_offenses(<<~RUBY)
+      class Invoice < ApplicationRecord
+        self.table_name = "invoices"
+      end
+    RUBY
+  end
+
+  it "accepts a call on self that is not a setter" do
+    expect_no_offenses(<<~RUBY)
+      class Invoice < ApplicationRecord
+        belongs_to :customer
+        self.inheritance_column(:kind)
+      end
+    RUBY
+  end
+
+  it "accepts a nested class before a setting" do
+    expect_no_offenses(<<~RUBY)
+      class Invoice < ApplicationRecord
+        class Error < StandardError; end
+
+        self.table_name = "invoices"
+      end
+    RUBY
+  end
+
+  it "accepts a private constant after a macro" do
+    expect_no_offenses(<<~RUBY)
+      class Invoice < ApplicationRecord
+        self.table_name = "invoices"
+        belongs_to :customer
+        SECRET = 1
+        private_constant :SECRET
+      end
+    RUBY
+  end
+
+  it "registers an offense for a ||= setting after a macro" do
+    expect_offense(<<~RUBY)
+      class Invoice < ApplicationRecord
+        belongs_to :customer
+        self.ignored_columns ||= []
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Put class settings such as `self.table_name =` right after the includes and the constants.
+      end
+    RUBY
+  end
+
+  it "registers an offense for a &&= setting after a macro" do
+    expect_offense(<<~RUBY)
+      class Invoice < ApplicationRecord
+        belongs_to :customer
+        self.ignored_columns &&= []
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Put class settings such as `self.table_name =` right after the includes and the constants.
+      end
+    RUBY
+  end
+
+  it "registers an offense for a setting before a nested class" do
+    expect_offense(<<~RUBY)
+      class Invoice < ApplicationRecord
+        self.table_name = "invoices"
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Put class settings such as `self.table_name =` right after the includes and the constants.
+        class Error < StandardError; end
+      end
+    RUBY
+  end
 end

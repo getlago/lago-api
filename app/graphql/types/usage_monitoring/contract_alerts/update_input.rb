@@ -4,6 +4,8 @@ module Types
   module UsageMonitoring
     module ContractAlerts
       class UpdateInput < BaseInputObject
+        graphql_name "UpdateInput"
+
         argument :id, ID, required: true
 
         argument :name, String, required: false
