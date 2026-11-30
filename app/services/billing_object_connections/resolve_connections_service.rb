@@ -33,10 +33,6 @@ module BillingObjectConnections
       end
 
       result
-    rescue BaseService::FailedResult => e
-      # raise_if_error! unwinds the transaction on an unresolvable code; the failure is returned
-      # rather than propagated so `.call` keeps the BaseService contract.
-      e.result
     end
 
     private
