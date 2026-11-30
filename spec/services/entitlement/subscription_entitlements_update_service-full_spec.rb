@@ -206,6 +206,8 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
         expect(result).to be_success
         expect(existing_entitlement.reload.deleted_at).to be_present
         expect(existing_value.reload.deleted_at).to be_present
+        expect(existing_entitlement.updated_at).to eq(existing_entitlement.deleted_at)
+        expect(existing_value.updated_at).to eq(existing_value.deleted_at)
         expect(Entitlement::SubscriptionFeatureRemoval.where(feature:, subscription:).count).to eq(0)
 
         expect(Entitlement::SubscriptionEntitlement.for_subscription(subscription).map(&:code)).to eq([feature2.code])
@@ -233,7 +235,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
       it "removes the privilege value" do
         result
         expect(entitlement_value2.reload.deleted_at).to be_present
-        expect(entitlement_value3.reload.value).to eq("f")
+        expect(entitlement_value3.reload.value).to eq("false")
       end
     end
 
@@ -261,7 +263,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
         expect(subscription.entitlement_removals.where(privilege: privilege2)).to exist
 
         sub_ent = subscription.entitlements.where(feature: feature2).sole
-        expect(sub_ent.values.sole.value).to eq("f")
+        expect(sub_ent.values.sole.value).to eq("false")
       end
     end
 
@@ -290,6 +292,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
           expect(subscription.entitlements).to be_empty
           expect(privilege2_removal.reload).to be_discarded
           expect(privilege3_removal.reload).to be_discarded
+          expect(privilege2_removal.updated_at).to eq(privilege2_removal.deleted_at)
           expect(subscription.entitlement_removals.where(feature: feature2)).to exist
         end
       end

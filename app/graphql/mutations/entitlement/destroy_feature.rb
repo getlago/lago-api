@@ -3,6 +3,8 @@
 module Mutations
   module Entitlement
     class DestroyFeature < BaseMutation
+      graphql_name "DestroyFeature"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

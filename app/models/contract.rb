@@ -35,6 +35,8 @@ class Contract < ApplicationRecord
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees
+  has_many :entitlements, class_name: "Entitlement::Entitlement"
+  has_many :entitlement_removals, class_name: "Entitlement::SubscriptionFeatureRemoval"
   has_many :invoices, -> { distinct }, through: :fees
   has_many :applied_invoice_custom_sections,
     class_name: "Contract::AppliedInvoiceCustomSection",
@@ -64,6 +66,10 @@ class Contract < ApplicationRecord
   # unique index is per status), so a pending replacement can coexist with the
   # active contract. Terminated and canceled siblings are history.
   scope :live, -> { where(status: LIVE_STATUSES) }
+
+  # A canceled contract never took effect and has no fees, so it no longer freezes the
+  # plan, rate cards or product filters it was built from. A draft still does.
+  scope :not_canceled, -> { where.not(status: :canceled) }
 
   # Pending contracts whose start has arrived, compared as an instant: the rule
   # creation uses to choose pending or active. A start given as a date is the
@@ -102,6 +108,19 @@ class Contract < ApplicationRecord
   # Billing stops at the planned end or the termination, whichever comes first.
   def billing_ends_at
     [ended_at, terminated_at].compact.min
+  end
+
+  # Terminated, with every obligation processed and no invoice left whose fees can be computed again
+  # (a generating one, or a draft that refreshes before it is finalized).
+  def billing_finished?
+    return false unless terminated?
+    # The card's clock holds its next obligation until BillingOperations::ScheduleService persists it
+    return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
+
+    operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
+    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
+    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+      operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
   # Rate cards are authored while draft or pending only: once the agreement is

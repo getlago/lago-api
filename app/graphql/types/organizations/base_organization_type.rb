@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class BaseOrganizationType < BaseObject
+      graphql_name "BaseOrganization"
+
       def billing_configuration
         {
           id: "#{object&.id}-c0nf", # Each nested object needs ID so that appollo cache system can work properly

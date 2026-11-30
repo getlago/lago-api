@@ -3,6 +3,8 @@
 module Types
   module UsageAttributionTypes
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update usage attribution type input arguments"
 
       argument :id, ID, required: true

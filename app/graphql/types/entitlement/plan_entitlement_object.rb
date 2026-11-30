@@ -23,7 +23,12 @@ module Types
       end
 
       def privileges
-        object.values.order(:created_at)
+        if object.catalog_plan_id
+          object.ordered_kept_values
+        else
+          # Legacy plan GraphQL keeps its order, by value creation.
+          object.values.order(:created_at)
+        end
       end
     end
   end

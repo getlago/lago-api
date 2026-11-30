@@ -4,6 +4,8 @@ module Types
   module Auth
     module EntraId
       class AcceptInviteInput < BaseInputObject
+        graphql_name "AcceptInviteInput"
+
         description "Accept Invite with Entra ID Oauth input arguments"
 
         argument :code, String, required: true
