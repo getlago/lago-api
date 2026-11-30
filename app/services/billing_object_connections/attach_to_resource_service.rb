@@ -12,10 +12,10 @@ module BillingObjectConnections
 
     def call
       return result unless params.key?(:connections)
-      return result if connections.blank?
+      return result if resolved_connections.blank?
 
       ActiveRecord::Base.transaction do
-        connections.each do |category, choice|
+        resolved_connections.each do |category, choice|
           next if choice.blank?
 
           apply_choice(category.to_s, choice)
@@ -36,16 +36,12 @@ module BillingObjectConnections
 
     attr_reader :resource, :params
 
-    # See ValidateService: GraphQL supplies an InputObject, REST a plain Hash.
-    def connections
-      raw = params[:connections]
-      return raw if raw.is_a?(Hash)
-
-      raw.respond_to?(:to_hash) ? raw.to_hash : raw
-    end
-
     def customer
       resource.customer
+    end
+
+    def resolved_connections
+      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:).connections
     end
 
     def apply_choice(category, choice)
@@ -56,19 +52,8 @@ module BillingObjectConnections
       elsif behavior == BillingObjectConnection::BEHAVIORS[:skip]
         upsert_override(category, behavior: :skip, connection: nil)
       else
-        connection = resolved_connections[category]
-
-        if connection.nil?
-          result.single_validation_failure!(field: :connections, error_code: "connection_not_found")
-          result.raise_if_error!
-        end
-
-        upsert_override(category, behavior: :specific, connection:)
+        upsert_override(category, behavior: :specific, connection: choice[:connection])
       end
-    end
-
-    def resolved_connections
-      @resolved_connections ||= ResolveConnectionsService.call(params:, customer:).connections
     end
 
     def destroy_override(category)
