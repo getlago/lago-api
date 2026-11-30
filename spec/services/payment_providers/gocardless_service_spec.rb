@@ -143,22 +143,19 @@ RSpec.describe PaymentProviders::GocardlessService do
     context "with a sandbox organization" do
       subject(:result) { gocardless_service.create_or_update(organization: sandbox, access_code:, code:, name:) }
 
-      let(:sandbox) { create(:organization, :sandbox) }
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
 
-      context "with a live access token" do
-        let(:token) { "live_123" }
-
-        it "refuses it" do
-          expect(result.error.messages).to eq(access_code: ["sandbox_requires_test_credentials"])
-          expect(sandbox.payment_providers).to be_empty
-        end
+      it "connects it outside production, where GoCardless runs in its sandbox" do
+        expect(result).to be_success
       end
 
-      context "with a sandbox access token" do
-        let(:token) { "sandbox_123" }
+      context "when Lago runs in production" do
+        before { allow(Rails.env).to receive(:production?).and_return(true) }
 
-        it "connects it" do
-          expect(result).to be_success
+        it "refuses it before exchanging the code for a live token" do
+          expect(result.error.messages).to eq(access_code: ["sandbox_requires_test_credentials"])
+          expect(sandbox.payment_providers).to be_empty
+          expect(auth_code_strategy).not_to have_received(:get_token)
         end
       end
     end

@@ -7,6 +7,11 @@ module PaymentProviders
     REDIRECT_URI = "#{ENV["LAGO_OAUTH_PROXY_URL"]}/gocardless/callback".freeze
 
     def create_or_update(**args)
+      # Before the OAuth exchange, so no live token is minted for nothing. Checked again on the locked organization.
+      if args[:organization].sandbox? && PaymentProviders::GocardlessProvider.environment == :live
+        return refuse_sandbox_credentials(field: :access_code)
+      end
+
       access_token = if args[:access_code].present?
         oauth.auth_code.get_token(args[:access_code], redirect_uri: REDIRECT_URI)&.token
       end

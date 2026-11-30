@@ -100,12 +100,16 @@ RSpec.describe PaymentProviders::GocardlessProvider do
   end
 
   describe "#test_mode_credentials?" do
-    it "is false for a live access token" do
-      expect(build(:gocardless_provider, access_token: "live_123")).not_to be_test_mode_credentials
+    it "is true outside production, where the API calls reach the GoCardless sandbox" do
+      expect(build(:gocardless_provider, access_token: "live_123")).to be_test_mode_credentials
     end
 
-    it "is true for a sandbox access token" do
-      expect(build(:gocardless_provider, access_token: "sandbox_123")).to be_test_mode_credentials
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "is false, as the API calls reach live GoCardless whatever the token" do
+        expect(build(:gocardless_provider, access_token: "sandbox_123")).not_to be_test_mode_credentials
+      end
     end
   end
 end

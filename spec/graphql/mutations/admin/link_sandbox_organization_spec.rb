@@ -54,7 +54,7 @@ RSpec.describe Mutations::Admin::LinkSandboxOrganization do
   end
 
   it "refuses a target with a live payment provider", :premium do
-    create(:gocardless_provider, organization: target, access_token: "live_123")
+    create(:stripe_provider, organization: target, secret_key: "sk_live_123")
 
     expect(link["errors"].first["extensions"]).to include("status" => 403, "code" => "sandbox_has_live_payment_provider")
     expect(target.reload).to be_production

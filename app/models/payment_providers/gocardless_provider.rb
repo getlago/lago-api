@@ -21,7 +21,7 @@ module PaymentProviders
       end
     end
 
-    def environment
+    def self.environment
       if Rails.env.production?
         :live
       else
@@ -29,8 +29,11 @@ module PaymentProviders
       end
     end
 
+    delegate :environment, to: :class
+
+    # The API calls reach the environment of the Lago deployment, whatever the token.
     def test_mode_credentials?
-      !access_token.to_s.start_with?("live_")
+      environment == :sandbox
     end
 
     def payment_type
