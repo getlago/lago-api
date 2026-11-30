@@ -3,7 +3,7 @@
 # Expects `webhook_service`, `invoice` (a v1 invoice), `organization` and `customer`.
 # `includes_without_fees` lists the v1 includes of the service, fees left out.
 # `catalog: false` skips the catalog invoice example, for a service that always renders v1.
-RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees, options = {}|
+RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees, catalog: true|
   include WebhookFeesHelper
 
   let(:threshold) { Webhooks::Invoices::LargeInvoiceFees::LARGE_INVOICE_FEES_THRESHOLD }
@@ -63,7 +63,7 @@ RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees, 
       end
     end
 
-    if options.fetch(:catalog, true)
+    if catalog
       context "with a catalog invoice reaching the threshold" do
         let(:catalog_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
 
