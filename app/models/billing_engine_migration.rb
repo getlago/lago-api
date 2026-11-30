@@ -3,14 +3,14 @@
 class BillingEngineMigration < ApplicationRecord
   STATUSES = {shadowing: "shadowing", paused: "paused", aborted: "aborted"}.freeze
 
+  enum :status, STATUSES, validate: true
+
   belongs_to :organization
   belongs_to :shadow_organization, class_name: "Organization"
 
-  enum :status, STATUSES, validate: true
-
-  validate :shadow_organization_differs_from_organization
-  validate :plan_mapping_is_valid
-  validate :organizations_not_in_another_migration
+  validate :validate_shadow_organization_differs_from_organization
+  validate :validate_plan_mapping_is_valid
+  validate :validate_organizations_not_in_another_migration
 
   def shadow_organization_isolated?
     !WebhookEndpoint.exists?(organization_id: shadow_organization_id) && shadow_billing_entities_sending_outbound.none?
@@ -23,17 +23,17 @@ class BillingEngineMigration < ApplicationRecord
     entities.where("cardinality(email_settings) > 0").or(entities.where.not(applied_dunning_campaign_id: nil))
   end
 
-  def shadow_organization_differs_from_organization
+  def validate_shadow_organization_differs_from_organization
     errors.add(:shadow_organization, :invalid) if shadow_organization.present? && shadow_organization == organization
   end
 
-  def organizations_not_in_another_migration
+  def validate_organizations_not_in_another_migration
     other_migrations = BillingEngineMigration.where.not(id:)
     errors.add(:organization, :value_already_exist) if other_migrations.exists?(shadow_organization_id: organization_id)
     errors.add(:shadow_organization, :value_already_exist) if other_migrations.exists?(organization_id: shadow_organization_id)
   end
 
-  def plan_mapping_is_valid
+  def validate_plan_mapping_is_valid
     errors.add(:plan_mapping, :invalid) unless valid_plan_mapping?
   end
 
