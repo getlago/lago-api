@@ -9,9 +9,11 @@ module Contracts
   class ReplayDraftUsageService < BaseService
     Result = BaseResult
 
-    # Bounds the rows held at once, and replays them in timestamp order, which stateful
-    # aggregations (sum with negative values, unique count, custom) price from.
-    SLICE = 1.day
+    # Events are read and billed in (timestamp, transaction_id) order, which stateful aggregations
+    # (sum with negative values, unique count, custom) price from: a window of time at once, so
+    # that ClickHouse deduplicates one window per query, and in batches within it.
+    WINDOW = 1.day
+    BATCH_SIZE = 1_000
 
     def initialize(contract:, published_at:)
       @contract = contract
@@ -23,17 +25,26 @@ module Contracts
       return result unless contract.active? && contract.started_at < published_at
 
       billable_metric_codes.each do |code|
-        each_event(code) do |event|
-          Events::PayInAdvanceService.call!(event: Events::CommonFactory.new_instance(source: event))
+        each_batch(code) do |events|
+          billed = billed_by_terminated_contract(events)
+
+          events.each do |event|
+            next if billed.include?(event.transaction_id)
+
+            bill(event)
+          end
         end
       end
+
+      # Raised once the other events are billed, as a job would fail for its own event only.
+      raise failure if failure
 
       result
     end
 
     private
 
-    attr_reader :contract, :published_at
+    attr_reader :contract, :published_at, :failure
 
     delegate :organization, to: :contract
 
@@ -45,29 +56,86 @@ module Contracts
       ).order(:code).pluck(:code)
     end
 
-    # No upper bound: an event ingested while the publication committed, or sent during the
-    # draft with a later timestamp, was not billed by the live path either. The last slice is
-    # open-ended. Slices share their bounds, and the dedup absorbs an event read twice.
-    def each_event(code, &)
+    # Transient errors propagate, so that the job retries. A failure of one event does not stop
+    # the others.
+    def bill(event)
+      Events::PayInAdvanceService.call!(event:, inline: true)
+    rescue BaseService::FailedResult => e
+      @failure ||= e
+    end
+
+    # The last window has no upper bound: an event ingested while the publication committed, or
+    # sent during the draft with a later timestamp, was not billed by the live path either.
+    # Windows share their bounds, and the dedup absorbs an event read twice.
+    def each_batch(code, &)
       from = contract.started_at
 
       loop do
-        to = from + SLICE
-        last_slice = to > Time.current
-        store(code, from:, to: (to unless last_slice)).events(force_from: true, ordered: true).each(&)
-        break if last_slice
+        to = from + WINDOW
+        last_window = to > Time.current
+        each_batch_in_window(code, from:, to: (to unless last_window), &)
+        break if last_window
 
         from = to
       end
     end
 
-    def store(code, from:, to:)
+    def each_batch_in_window(code, from:, to:)
+      cursor = nil
+
+      loop do
+        batch = events_batch(code, from: cursor&.timestamp || from, to:, cursor:)
+        yield batch if batch.any?
+        break if batch.size < BATCH_SIZE
+
+        cursor = batch.last
+      end
+    end
+
+    # The store reads from the cursor's timestamp, and the condition keeps the events sharing it
+    # that come after the cursor.
+    def events_batch(code, from:, to:, cursor:)
+      store = events_store(code, from:, to:)
+      scope = store.events(force_from: true)
+
+      if cursor
+        # A microsecond literal: the ClickHouse adapter quotes a Time to the whole second.
+        timestamp = cursor.timestamp.utc.strftime("%Y-%m-%d %H:%M:%S.%6N")
+        scope = scope.where("timestamp > ? OR (timestamp = ? AND transaction_id > ?)", timestamp, timestamp, cursor.transaction_id)
+      end
+
+      # Unqualified, as the relation reads from events in PostgreSQL and events_enriched in ClickHouse.
+      scope = scope.reorder(Arel.sql("timestamp ASC, transaction_id ASC")).limit(BATCH_SIZE)
+
+      if store.is_a?(Events::Stores::ClickhouseStore)
+        Events::Stores::Utils::ClickhouseConnection.with_retry { scope.to_a }
+      else
+        scope.to_a
+      end
+    end
+
+    def events_store(code, from:, to:)
       Events::Stores::StoreFactory.new_instance(
         organization:,
         billing_context: Billing::Context.from(contract:),
         boundaries: {from_datetime: from, to_datetime: to},
         code:
       )
+    end
+
+    # A terminated contract with the same external id billed its events on its own cards, which
+    # the dedup of Events::PayInAdvanceService does not see.
+    def billed_by_terminated_contract(events)
+      return Set.new if terminated_card_ids.empty?
+
+      Fee.where(organization:, pay_in_advance_event_transaction_id: events.map(&:transaction_id), contract_rate_card_id: terminated_card_ids)
+        .pluck(:pay_in_advance_event_transaction_id).to_set
+    end
+
+    def terminated_card_ids
+      @terminated_card_ids ||= ContractRateCard.with_discarded.where(
+        contract_id: organization.contracts.terminated.where(external_id: contract.external_id).where.not(id: contract.id).select(:id)
+      ).pluck(:id)
     end
   end
 end

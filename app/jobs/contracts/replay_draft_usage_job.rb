@@ -10,6 +10,12 @@ module Contracts
       end
     end
 
+    # The only path that bills this usage. A retry reads again from the start, and the dedup
+    # skips what is already billed.
+    retry_on BaseLockService::FailedToAcquireLock, ActiveRecord::StaleObjectError, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
+    retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
+    retry_on BaseService::ThrottlingError, Events::Stores::Clickhouse::MemoryLimitError, wait: :polynomially_longer, attempts: 25
+
     unique :until_executed, on_conflict: :log
 
     def perform(contract, published_at)

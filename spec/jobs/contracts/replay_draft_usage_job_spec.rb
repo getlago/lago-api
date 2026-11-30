@@ -13,4 +13,15 @@ RSpec.describe Contracts::ReplayDraftUsageJob do
 
     expect(Contracts::ReplayDraftUsageService).to have_received(:call!).with(contract:, published_at:)
   end
+
+  context "when an event cannot take the advance state lock" do
+    before do
+      allow(Contracts::ReplayDraftUsageService).to receive(:call!).and_raise(BaseLockService::FailedToAcquireLock)
+    end
+
+    it "retries the replay, as nothing else bills this usage" do
+      expect { described_class.perform_now(contract, published_at) }
+        .to have_enqueued_job(described_class).with(contract, published_at)
+    end
+  end
 end

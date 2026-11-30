@@ -4,8 +4,11 @@ module Events
   class PayInAdvanceService < BaseService
     Result = BaseResult[:event]
 
-    def initialize(event:)
+    # `inline: true` bills in this process, in the caller's order, instead of enqueueing one job
+    # per card: a backlog enqueued at once would contend on the advance state lock.
+    def initialize(event:, inline: false)
       @event = Events::CommonFactory.new_instance(source: event)
+      @inline = inline
       super
     end
 
@@ -26,7 +29,13 @@ module Events
       metered_item_selections.each do |selection|
         next if already_processed?(selection.metered_item)
 
-        enqueue_pay_in_advance_job(selection)
+        unless inline
+          enqueue_pay_in_advance_job(selection)
+          next
+        end
+
+        bill_result = bill_now(selection.metered_item)
+        return result.fail_with_error!(bill_result.error) if bill_result && !billed?(bill_result)
       end
 
       result.event = event
@@ -35,7 +44,7 @@ module Events
 
     private
 
-    attr_reader :event
+    attr_reader :event, :inline
 
     delegate :billable_metric, :properties, to: :event
 
@@ -81,6 +90,29 @@ module Events
       else
         Fees::CreatePayInAdvanceJob.perform_later(metered_item:)
       end
+    end
+
+    # As the jobs enqueued above do.
+    def bill_now(metered_item)
+      billing_context = PayInAdvanceArguments.new(metered_item:).billing_context
+      return unless billing_context
+
+      if metered_item.invoiceable?
+        Invoices::CreatePayInAdvanceChargeService.call(metered_item:, billing_context:, timestamp: event.timestamp)
+      else
+        Fees::CreatePayInAdvanceService.call(metered_item:, billing_context:)
+      end
+    end
+
+    # As for the jobs, a fee that already exists is billed, and an invoice that failed on taxes
+    # is kept as a failed invoice.
+    def billed?(bill_result)
+      return true if bill_result.success?
+      return false unless bill_result.error.is_a?(BaseService::ValidationFailure)
+
+      messages = bill_result.error.messages
+      messages[:pay_in_advance_event_transaction_id]&.include?("pay_in_advance_fee_already_exists") ||
+        messages[:tax_error].present?
     end
 
     def kafka_producer_enabled?

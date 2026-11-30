@@ -269,6 +269,76 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
 
+      context "when billing inline" do
+        subject(:result) { described_class.call(event:, inline: true) }
+
+        let(:fee_result) { BaseService::Result.new }
+
+        before do
+          allow(Fees::CreatePayInAdvanceService).to receive(:call).and_return(fee_result)
+          allow(Invoices::CreatePayInAdvanceChargeService).to receive(:call)
+        end
+
+        it "creates the fee now instead of enqueueing a job" do
+          expect { result }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+
+          expect(result).to be_success
+          expect(Fees::CreatePayInAdvanceService).to have_received(:call).with(
+            metered_item: have_attributes(contract_rate_card:),
+            billing_context: have_attributes(contract_id: contract.id)
+          )
+          expect(Invoices::CreatePayInAdvanceChargeService).not_to have_received(:call)
+        end
+
+        context "when the rate card is displayed on the invoice" do
+          let(:display_on_invoice) { true }
+
+          before do
+            allow(Invoices::CreatePayInAdvanceChargeService).to receive(:call).and_return(fee_result)
+          end
+
+          it "creates the invoice now" do
+            expect { result }.not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+
+            expect(Invoices::CreatePayInAdvanceChargeService).to have_received(:call).with(
+              metered_item: have_attributes(contract_rate_card:),
+              billing_context: have_attributes(contract_id: contract.id),
+              timestamp: event.timestamp
+            )
+            expect(Fees::CreatePayInAdvanceService).not_to have_received(:call)
+          end
+        end
+
+        context "when the fee already exists" do
+          let(:fee_result) do
+            BaseService::Result.new.single_validation_failure!(
+              field: :pay_in_advance_event_transaction_id, error_code: "pay_in_advance_fee_already_exists"
+            )
+          end
+
+          it "succeeds, as the event is billed" do
+            expect(result).to be_success
+          end
+        end
+
+        context "when the fee fails on taxes" do
+          let(:fee_result) { BaseService::Result.new.single_validation_failure!(field: :tax_error, error_code: "invalid_address") }
+
+          it "succeeds, as the failed invoice is retried on its own" do
+            expect(result).to be_success
+          end
+        end
+
+        context "when the fee fails otherwise" do
+          let(:fee_result) { BaseService::Result.new.single_validation_failure!(field: :units, error_code: "value_is_invalid") }
+
+          it "fails" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq(units: ["value_is_invalid"])
+          end
+        end
+      end
+
       context "when the same card already has a fee" do
         let(:processed_transaction_id) { event.transaction_id }
         let(:fee_invoice) { nil }

@@ -19,8 +19,10 @@ RSpec.describe Contracts::ReplayDraftUsageService do
   around { |example| travel_to(Time.zone.parse("2026-11-20 10:00:20")) { example.run } }
 
   before do
+    # Small batches, so that a batch boundary falls between events sharing a timestamp.
+    stub_const("#{described_class}::BATCH_SIZE", 2)
     create(:contract_rate_card, organization:, contract:, rate_card:)
-    allow(Events::PayInAdvanceService).to receive(:call!) { |event:| replayed << event.transaction_id }
+    allow(Events::PayInAdvanceService).to receive(:call!) { |event:, inline:| replayed << event.transaction_id if inline }
   end
 
   context "with the PostgreSQL event store" do
@@ -30,7 +32,9 @@ RSpec.describe Contracts::ReplayDraftUsageService do
         "future" => "2026-11-22 08:00:00",
         "at_start" => "2026-11-01 00:00:00",
         "later_during_draft" => "2026-11-19 10:00:00",
-        "during_draft" => "2026-11-05 10:00:00",
+        "during_draft_b" => "2026-11-05 10:00:00",
+        "during_draft_a" => "2026-11-05 10:00:00",
+        "during_draft_c" => "2026-11-05 10:00:00",
         "while_publishing" => "2026-11-20 10:00:05"
       }.each do |transaction_id, timestamp|
         create(:event, organization_id: organization.id, external_subscription_id: contract.external_id,
@@ -38,11 +42,53 @@ RSpec.describe Contracts::ReplayDraftUsageService do
       end
       create(:event, organization_id: organization.id, external_subscription_id: contract.external_id,
         code: "other-metric", timestamp: Time.zone.parse("2026-11-05 10:00:00"), transaction_id: "other_metric")
+      create(:event, organization_id: create(:organization).id, external_subscription_id: contract.external_id,
+        code: billable_metric.code, timestamp: Time.zone.parse("2026-11-05 10:00:00"), transaction_id: "other_organization")
     end
 
     it "bills the advance card's events from the start, in timestamp order, with no upper bound" do
       expect(result).to be_success
-      expect(replayed).to eq(%w[at_start during_draft later_during_draft while_publishing future])
+      expect(replayed).to eq(%w[at_start during_draft_a during_draft_b during_draft_c later_during_draft while_publishing future])
+    end
+
+    context "when a terminated contract with the same external id billed some of the events" do
+      let(:terminated_contract) do
+        create(:contract, :terminated, organization:, customer:, external_id: contract.external_id,
+          started_at: Time.zone.parse("2026-10-01"), terminated_at: Time.zone.parse("2026-11-10"))
+      end
+      let(:terminated_card) { create(:contract_rate_card, organization:, contract: terminated_contract, rate_card:) }
+      let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
+
+      before do
+        %w[at_start during_draft_b].each do |transaction_id|
+          create(:fee, organization:, subscription: nil, invoice: nil, contract: terminated_contract,
+            contract_rate_card: terminated_card, rate_card_rate:, invoiceable: product, fee_type: :product, pay_in_advance: true,
+            pay_in_advance_event_transaction_id: transaction_id)
+        end
+        terminated_card.discard!
+      end
+
+      it "skips the events that contract billed" do
+        expect(result).to be_success
+        expect(replayed).to eq(%w[during_draft_a during_draft_c later_during_draft while_publishing future])
+      end
+    end
+
+    context "when an event fails to bill" do
+      before do
+        allow(Events::PayInAdvanceService).to receive(:call!) do |event:, inline:|
+          if event.transaction_id == "during_draft_b"
+            BaseService::Result.new.single_validation_failure!(field: :units, error_code: "value_is_invalid").raise_if_error!
+          end
+
+          replayed << event.transaction_id if inline
+        end
+      end
+
+      it "bills the other events, then fails" do
+        expect { result }.to raise_error(BaseService::ValidationFailure)
+        expect(replayed).to eq(%w[at_start during_draft_a during_draft_c later_during_draft while_publishing future])
+      end
     end
 
     context "when the card bills in arrears" do
@@ -73,7 +119,10 @@ RSpec.describe Contracts::ReplayDraftUsageService do
       {
         "before_start" => "2026-10-31 23:59:59",
         "while_publishing" => "2026-11-20 10:00:05",
-        "during_draft" => "2026-11-05 10:00:00"
+        # Milliseconds, which the batch boundary between b and c must keep.
+        "during_draft_b" => "2026-11-05 10:00:00.250",
+        "during_draft_c" => "2026-11-05 10:00:00.250",
+        "during_draft_a" => "2026-11-05 10:00:00.250"
       }.each do |transaction_id, timestamp|
         create(
           events_factory,
@@ -81,13 +130,16 @@ RSpec.describe Contracts::ReplayDraftUsageService do
           :transaction_id => transaction_id, :timestamp => Time.zone.parse(timestamp)
         )
       end
+      create(
+        events_factory,
+        :organization => create(:organization), scope_column => contract.external_id, :code => billable_metric.code,
+        :transaction_id => "other_organization", :timestamp => Time.zone.parse("2026-11-05 10:00:00")
+      )
     end
 
-    it "bills the events received from the start, without an id as the processor sends them" do
+    it "bills the events received from the start, in timestamp order" do
       expect(result).to be_success
-      expect(replayed).to eq(%w[during_draft while_publishing])
-      expect(Events::PayInAdvanceService).to have_received(:call!)
-        .with(event: having_attributes(id: nil, external_subscription_id: contract.external_id)).twice
+      expect(replayed).to eq(%w[during_draft_a during_draft_b during_draft_c while_publishing])
     end
 
     context "when the organization is on the product events pipeline" do
@@ -103,7 +155,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
 
       it "reads the product events, keyed by contract" do
         expect(result).to be_success
-        expect(replayed).to eq(%w[during_draft while_publishing])
+        expect(replayed).to eq(%w[during_draft_a during_draft_b during_draft_c while_publishing])
       end
     end
 
@@ -129,9 +181,11 @@ RSpec.describe Contracts::ReplayDraftUsageService do
         contract.applied_rate_cards.sole.update!(effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
       end
 
-      it "bills the replayed events, as the pay in advance path keeps an event without an id" do
-        expect { result }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).exactly(2).times
-          .or have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob).exactly(2).times
+      it "bills each replayed event now, as the pay in advance path keeps an event without an id" do
+        expect { result }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+
+        expect(Fee.where(contract:).pluck(:pay_in_advance_event_transaction_id))
+          .to match_array(%w[during_draft_a during_draft_b during_draft_c while_publishing])
       end
     end
   end
