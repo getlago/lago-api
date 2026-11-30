@@ -85,6 +85,14 @@ RSpec.describe QuoteVersion do
       v2 = create(:quote_version, quote:, organization: quote.organization, sequential_id: nil)
       expect([v1.sequential_id, v2.sequential_id]).to eq([1, 2])
     end
+
+    it "scopes the sequence per quote" do
+      first_quote = create(:quote)
+      second_quote = create(:quote, organization: first_quote.organization, customer: first_quote.customer)
+      v1 = create(:quote_version, quote: first_quote, organization: first_quote.organization, sequential_id: nil)
+      v2 = create(:quote_version, quote: second_quote, organization: second_quote.organization, sequential_id: nil)
+      expect([v1.sequential_id, v2.sequential_id]).to eq([1, 1])
+    end
   end
 
   describe "#version" do
