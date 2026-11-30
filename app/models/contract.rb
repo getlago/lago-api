@@ -110,6 +110,19 @@ class Contract < ApplicationRecord
     [ended_at, terminated_at].compact.min
   end
 
+  # Terminated, with every obligation processed and no invoice left whose fees can be computed again
+  # (a generating one, or a draft that refreshes before it is finalized).
+  def billing_finished?
+    return false unless terminated?
+    # The card's clock holds its next obligation until BillingOperations::ScheduleService persists it
+    return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
+
+    operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
+    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
+    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+      operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
+  end
+
   # Rate cards are authored while draft or pending only: once the agreement is
   # active (or ended) they are signed. Unit changes on an active contract are a
   # lifecycle concern priced by the billing engine, not an authoring edit.
