@@ -27,6 +27,13 @@ module Entitlement
     def owner_plan
       catalog_plan || plan
     end
+
+    # Newest privilege first, ties by privilege id, as Feature#ordered_privileges. Sorted in Ruby so that a
+    # preloaded `values: :privilege` is not queried again; values of a discarded privilege are left out.
+    def ordered_kept_values
+      values.select(&:privilege)
+        .sort { |a, b| [b.privilege.created_at, a.privilege.id] <=> [a.privilege.created_at, b.privilege.id] }
+    end
   end
 end
 

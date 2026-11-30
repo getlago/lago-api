@@ -34,6 +34,7 @@ module Types
     field :billing_entity, resolver: Resolvers::BillingEntityResolver
     field :billing_entity_taxes, resolver: Resolvers::BillingEntityTaxesResolver
     field :catalog_plan, resolver: Resolvers::CatalogPlanResolver
+    field :catalog_plan_entitlements, resolver: Resolvers::Entitlement::CatalogPlanEntitlementsResolver
     field :catalog_plans, resolver: Resolvers::CatalogPlansResolver
     field :contract, resolver: Resolvers::ContractResolver
     field :contract_alert, resolver: Resolvers::Contracts::AlertResolver
