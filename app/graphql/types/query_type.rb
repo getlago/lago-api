@@ -3,6 +3,8 @@
 module Types
   # QueryType
   class QueryType < Types::BaseObject
+    graphql_name "Query"
+
     # Add `node(id: ID!) and `nodes(ids: [ID!]!)`
     include GraphQL::Types::Relay::HasNodeField
     include GraphQL::Types::Relay::HasNodesField

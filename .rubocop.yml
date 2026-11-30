@@ -50,6 +50,14 @@ Lago/NoExpectReceiveOnJob:
   Include:
     - "spec/**/*.rb"
 
+GraphQL/GraphqlName:
+  EnforcedStyle: required
+  Exclude:
+    # Not schema members: they have no `graphql_name`.
+    - "app/graphql/types/base_argument.rb"
+    - "app/graphql/types/base_field.rb"
+    - "app/graphql/types/fees/presentation_breakdown_builder.rb"
+
 Lago/V2TimestampFormat:
   Include:
     - "app/serializers/v2/**/*.rb"

@@ -3,6 +3,8 @@
 module Types
   module Entitlement
     class UpdatePrivilegeInput < Types::BaseInputObject
+      graphql_name "UpdatePrivilegeInput"
+
       description "Input for updating a privilege"
 
       argument :code, String, required: true

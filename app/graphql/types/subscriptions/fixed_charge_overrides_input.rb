@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class FixedChargeOverridesInput < Types::BaseInputObject
+      graphql_name "FixedChargeOverridesInput"
+
       argument :add_on_id, ID, required: false
       argument :id, ID, required: false
 
