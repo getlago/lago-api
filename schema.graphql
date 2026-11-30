@@ -6127,15 +6127,11 @@ type CustomerPortalOrganization {
   billingConfiguration: OrganizationBillingConfiguration
   customerPortalLockedFields: [CustomerPortalFieldEnum!]!
   defaultCurrency: CurrencyEnum!
+  environment: OrganizationEnvironmentEnum!
   id: ID!
   logoUrl: String
   name: String!
   premiumIntegrations: [PremiumIntegrationTypeEnum!]!
-
-  """
-  Whether the organization is a sandbox, whose portal shows test data only
-  """
-  sandbox: Boolean!
   timezone: TimezoneEnum
 }
 

@@ -952,6 +952,24 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#effective_environment" do
+    subject(:organization) { build(:organization, :self_serve, :sandbox) }
+
+    include_context "with self-serve enabled"
+
+    it "is the stored environment" do
+      expect(organization.effective_environment).to eq("sandbox")
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is production whatever the stored environment" do
+        expect(organization.effective_environment).to eq("production")
+      end
+    end
+  end
+
   describe "#effective_activation_status" do
     subject(:organization) { build(:organization, :self_serve, activation_status:) }
 
