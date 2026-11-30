@@ -342,6 +342,49 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#billing_finished?" do
+    subject(:contract) { create(:contract, :terminated) }
+
+    let(:contract_rate_card) { create(:contract_rate_card, organization: contract.organization, contract:) }
+
+    def create_operation(**attributes)
+      create(:billing_operation, organization: contract.organization, customer: contract.customer, contract_rate_card:, **attributes)
+    end
+
+    it "is true once every operation is processed and its invoice finalized" do
+      create_operation(processed_at: Time.current, invoice: create(:invoice, customer: contract.customer, status: :finalized))
+      create_operation(processed_at: Time.current)
+      create_operation(cancelled_at: Time.current, cancellation_reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    it "is false while an operation is pending" do
+      create_operation
+
+      expect(contract.billing_finished?).to be(false)
+    end
+
+    it "is false while an operation of a discarded rate card is pending" do
+      create_operation
+      contract_rate_card.discard!
+
+      expect(contract.billing_finished?).to be(false)
+    end
+
+    it "is false while an invoice can still be computed again" do
+      create_operation(processed_at: Time.current, invoice: create(:invoice, :draft, customer: contract.customer))
+
+      expect(contract.billing_finished?).to be(false)
+    end
+
+    context "when the contract is active" do
+      subject(:contract) { create(:contract) }
+
+      it { expect(contract.billing_finished?).to be(false) }
+    end
+  end
+
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }

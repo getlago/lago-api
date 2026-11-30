@@ -38,6 +38,7 @@ module Invoices
         invoice.save!
 
         invoice.credit_notes.each(&:finalized!)
+        delete_terminated_contract_snapshots if invoice.contract?
       end
 
       result.invoice = invoice.reload
@@ -66,6 +67,14 @@ module Invoices
     private
 
     attr_accessor :invoice, :result
+
+    # The draft was the last reader of a terminated contract's snapshots
+    def delete_terminated_contract_snapshots
+      contract_ids = ContractRateCard.with_discarded.where(id: invoice.billing_operations.select(:contract_rate_card_id)).select(:contract_id)
+      Contract.where(organization_id: invoice.organization_id, id: contract_ids, status: :terminated).find_each do |contract|
+        RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
+      end
+    end
 
     def issuing_date
       @issuing_date ||=

@@ -13,13 +13,15 @@ module BillingOperations
     def call
       result.invoices = []
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
-        due_operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
+        operations = due_operations.to_a
+        operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
           invoice = process_invoice_batch(batch)
           result.invoices << invoice if invoice
         rescue BaseService::FailedResult => error
           @first_error ||= error
         end
         finalize_generating_invoices
+        delete_terminated_contract_snapshots(operations)
         result.invoices.each(&:reload)
       end
       raise @first_error if @first_error
@@ -255,6 +257,12 @@ module BillingOperations
         elsif invoice.contract?
           Invoices::FinalizeContractInvoiceService.call!(invoice:)
         end
+      end
+    end
+
+    def delete_terminated_contract_snapshots(operations)
+      operations.map { it.contract_rate_card.contract }.uniq.select(&:terminated?).each do |contract|
+        RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
       end
     end
 
