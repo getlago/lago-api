@@ -528,6 +528,40 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
   end
 
+  context "with a credit purchase invoice" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          invoice(id: $id) {
+            availableToCreditAmountCents
+            creditableAmountCents
+            offsettableAmountCents
+            refundableAmountCents
+          }
+        }
+      GQL
+    end
+
+    let(:invoice) do
+      create(:invoice, :credit_purchase, customer:, organization:, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+        sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+    end
+    let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+    let(:charge_fee) { nil }
+    let(:fixed_charge_fee) { nil }
+
+    it "returns no amount to credit" do
+      result = execute_query(query:, variables: {id: invoice.id})
+
+      expect(result["data"]["invoice"]).to eq(
+        "availableToCreditAmountCents" => "0",
+        "creditableAmountCents" => "0",
+        "offsettableAmountCents" => "0",
+        "refundableAmountCents" => "0"
+      )
+    end
+  end
+
   context "with payment_term" do
     let(:query) do
       <<~GQL

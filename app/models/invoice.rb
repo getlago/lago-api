@@ -437,9 +437,11 @@ class Invoice < ApplicationRecord
 
   # amount cents onto which we can issue a credit note
   def available_to_credit_amount_cents
-    return 0 if version_number < CREDIT_NOTES_MIN_VERSION || draft?
-
-    [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
+      0
+    else
+      [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    end
   end
 
   # amount cents onto which we can issue a credit note as credit
