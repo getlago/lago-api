@@ -340,6 +340,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         # 16 + 7 + 5 × 16 / 30 = 25.67
         april_usage: [{amount_cents: 2567, units: 28, events_count: 6}],
         april_invoice: [{amount_cents: 2567, units: 28, events_count: 6}],
+        # 28 + 4, carried in full from the start of June
         june_usage: [{amount_cents: 3200, units: 32, events_count: 7}],
         # 28 + 4 × 22 / 31 = 30.84
         may_invoice: [{amount_cents: 3084, units: 32, events_count: 7}]
@@ -383,20 +384,38 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       {
         # (10 × 5 + 13 × 21.5 + 15 × 0.25 + 16 × 0.25) / 31 days
         march_invoice: [{amount_cents: 1088, units: BigDecimal("10.8790322581"), events_count: 4}],
-        # A weighted sum ignores events dated in a billed period: (16 × 14 + 21 × 16) / 30 days
+        # The 7 units dated in billed March never count (known gap): (16 × 14 + 21 × 16) / 30 days
         april_usage: [{amount_cents: 1867, units: BigDecimal("18.6666666667"), events_count: 1}],
         april_invoice: [{amount_cents: 1867, units: BigDecimal("18.6666666667"), events_count: 1}],
         # (21 × 9 + 25 × 22) / 31 days
-        may_invoice: [{amount_cents: 2384, units: BigDecimal("23.8387096774"), events_count: 1}]
-        # No June usage: after an unbilled period it misses that period's events with every flag
+        may_invoice: [{amount_cents: 2384, units: BigDecimal("23.8387096774"), events_count: 1}],
+        # The April level: the +4 of May, not billed yet, is missed with every flag (known gap)
+        june_usage: [{amount_cents: 2100, units: 21, events_count: 0}]
       }
     end
+    # The level closing each period; a weighted sum stores no event count
     let(:snapshots) do
       [
+        # 10 + 3 + 2 + 1
         {to: march_snapshot, units: 16, events_count: 0},
+        # 16 + 5
         {to: april_snapshot, units: 21, events_count: 0},
+        # 21 + 4
         {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), units: 25, events_count: 0}
       ]
+    end
+
+    it "counts the late and unbilled events" do
+      pending "the late March event and the unbilled May event are missed"
+
+      expect(bill.slice(:april_invoice, :may_invoice, :june_usage).transform_values { |fees| fees.pluck(:units) }).to eq(
+        # 16 + 7, then + 5 on 15 April: (23 × 14 + 28 × 16) / 30 days
+        april_invoice: [BigDecimal("25.6666666667")],
+        # (28 × 9 + 32 × 22) / 31 days
+        may_invoice: [BigDecimal("30.8387096774")],
+        # 28 + 4, the level at the start of June
+        june_usage: [32]
+      )
     end
 
     include_examples "bills the same with every snapshot flag"
@@ -431,7 +450,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
           {amount_cents: 400, units: 4, events_count: 2},
           {filter: "eu", amount_cents: 2400, units: 12, events_count: 2}
         ],
-        # us: 4 + 7, eu: 12 + 5
+        # us: 4 + 7 at $1, eu: (12 + 5) × $2
         april_usage: [
           {amount_cents: 1100, units: 11, events_count: 3},
           {filter: "eu", amount_cents: 3400, units: 17, events_count: 3}
@@ -440,7 +459,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
           {amount_cents: 1100, units: 11, events_count: 3},
           {filter: "eu", amount_cents: 3400, units: 17, events_count: 3}
         ],
-        # us: 11 + 4
+        # us: 11 + 4 at $1, eu unchanged: 17 × $2
         june_usage: [
           {amount_cents: 1500, units: 15, events_count: 4},
           {filter: "eu", amount_cents: 3400, units: 17, events_count: 3}
@@ -657,7 +676,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         # 16 + 7 + 5
         may_renewal: [{amount_cents: 2800, units: 28, events_count: 6}],
         # Each event is paid on arrival, between the renewals
-        event_fees: [[10, 1000], [3, 300], [2, 200], [1, 100], [16, 1600], [7, 700], [5, 500], [28, 2800]]
+        event_fees: [[10, 1000], [3, 300], [2, 200], [1, 100], [7, 700], [5, 500]]
       }
     end
     let(:snapshots) { [] }
@@ -677,7 +696,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
 
       {
         april_renewal:, april_usage:, may_renewal: bill_at(Time.utc(2026, 5, 1, 1)),
-        event_fees: Fee.where(organization:, fee_type: :product).order(:created_at).pluck(:units, :amount_cents)
+        event_fees: Fee.where(organization:, fee_type: :product).where.not(pay_in_advance_event_id: nil)
+          .order(:created_at).pluck(:units, :amount_cents)
       }
     end
 
