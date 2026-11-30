@@ -3,9 +3,6 @@
 class IntegrationItem < ApplicationRecord
   include PaperTrailTraceable
 
-  belongs_to :integration, class_name: "Integrations::BaseIntegration"
-  belongs_to :organization
-
   ITEM_TYPES = [
     :standard,
     :tax,
@@ -14,6 +11,9 @@ class IntegrationItem < ApplicationRecord
   ].freeze
 
   enum :item_type, ITEM_TYPES
+
+  belongs_to :integration, class_name: "Integrations::BaseIntegration"
+  belongs_to :organization
 
   validates :external_id, presence: true, uniqueness: {scope: %i[integration_id item_type]}
 
@@ -31,6 +31,7 @@ end
 #  external_account_code :string
 #  external_name         :string
 #  item_type             :integer          not null
+#  tax_rate              :decimal(, )
 #  created_at            :datetime         not null
 #  updated_at            :datetime         not null
 #  external_id           :string           not null

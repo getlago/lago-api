@@ -11,6 +11,7 @@ module Types
       field :id, ID, null: false
       field :integration_id, ID, null: false
       field :item_type, Types::IntegrationItems::ItemTypeEnum, null: false
+      field :tax_rate, Float, null: true
     end
   end
 end

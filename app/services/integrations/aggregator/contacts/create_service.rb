@@ -113,23 +113,9 @@ module Integrations
           create_quickbooks_customer(unique_body, retry_with_unique_name: false)
         end
 
-        # The Nango action error shape around Intuit's fault is not documented, so the whole parsed body is searched.
         def quickbooks_duplicate_name_error?(http_error)
-          intuit_error_code?(http_error.json_message, QUICKBOOKS_DUPLICATE_NAME_ERROR_CODE)
-        rescue JSON::ParserError
-          false
-        end
-
-        def intuit_error_code?(node, error_code)
-          case node
-          when Hash
-            node.any? do |key, value|
-              (%w[code Code].include?(key) && value.to_s == error_code) || intuit_error_code?(value, error_code)
-            end
-          when Array
-            node.any? { |value| intuit_error_code?(value, error_code) }
-          else
-            false
+          Array(quickbooks_fault(http_error)&.dig("Error")).any? do |error|
+            error.is_a?(Hash) && (error["code"] || error["Code"]).to_s == QUICKBOOKS_DUPLICATE_NAME_ERROR_CODE
           end
         end
 
