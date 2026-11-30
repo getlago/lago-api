@@ -1470,7 +1470,7 @@ RSpec.describe Api::V1::CustomersController do
     end
 
     context "when the organization is the shadow of a migration" do
-      before { create(:billing_engine_migration, organization: create(:organization), shadow_organization: organization) }
+      before { create_migration_shadowed_by(organization) }
 
       it "discards the customer and enqueues the relations termination" do
         expect { subject }.to have_enqueued_job(Customers::TerminateRelationsJob)

@@ -61,7 +61,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoices
     end
@@ -79,7 +79,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization, status: "paused")
+      create_migration_shadowed_by(customer.organization, status: "paused")
       contract
       invoices
     end
@@ -99,7 +99,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:draft_contract) { create(:contract, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization, status: "shadowing")
+      create_migration_shadowed_by(customer.organization, status: "shadowing")
       active_contract
       terminated_contract
       canceled_contract
@@ -131,7 +131,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:calls) { [] }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoices
 
@@ -159,7 +159,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoices
 
@@ -180,7 +180,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       invoices
 
       allow(Customers::LockService).to receive(:call!).and_call_original
@@ -235,7 +235,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoices
 
@@ -258,7 +258,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:invoices) { create_list(:invoice, 2, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoices
 
@@ -312,7 +312,7 @@ RSpec.describe Customers::TerminateRelationsService do
     let(:deleted_invoice) { invoices.last }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
 
       allow(Invoices::DeleteService).to receive(:call).and_call_original
       allow(Invoices::DeleteService).to receive(:call).with(invoice: refused_invoice).and_return(
@@ -359,7 +359,7 @@ RSpec.describe Customers::TerminateRelationsService do
 
   context "with draft invoices and a pending contract on the shadow organization of an aborted migration" do
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization, status: "aborted")
+      create_migration_shadowed_by(customer.organization, status: "aborted")
     end
 
     it_behaves_like "finalizing drafts and leaving contracts untouched"

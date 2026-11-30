@@ -44,7 +44,7 @@ RSpec.describe Customers::TerminateRelationsJob do
     let(:invoice) { create(:invoice, :draft, customer:) }
 
     before do
-      create(:billing_engine_migration, organization: create(:organization), shadow_organization: customer.organization)
+      create_migration_shadowed_by(customer.organization)
       contract
       invoice
     end
