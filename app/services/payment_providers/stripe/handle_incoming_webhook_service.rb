@@ -30,15 +30,30 @@ module PaymentProviders
 
       private
 
-      def_delegators :@inbound_webhook, :organization, :payload, :code
+      def_delegators :@inbound_webhook, :organization, :payload, :code, :signature
 
       def disconnect_live_mode
         provider_result = PaymentProviders::FindService.call(organization_id: organization.id, code:, payment_provider_type: "stripe")
-        # Already deleted by an earlier live event.
-        return result unless provider_result.success?
+        if provider_result.success?
+          provider = provider_result.payment_provider
+          PaymentProviders::Stripe::DisconnectLiveModeService.call!(provider) if signed_by?(provider)
+          return result
+        end
 
-        PaymentProviders::Stripe::DisconnectLiveModeService.call!(provider_result.payment_provider)
-        result
+        # Already deleted by an earlier live event.
+        return result if provider_result.error.code == "payment_provider_not_found"
+
+        result.fail_with_error!(provider_result.error)
+      end
+
+      # The code may now name a newer connection, whose endpoint did not send this event: it keeps its connection.
+      # The event was already checked against its own endpoint when received, so its age does not matter here.
+      def signed_by?(provider)
+        return false if provider.webhook_secret.blank?
+
+        ::Stripe::Webhook::Signature.verify_header(payload, signature, provider.webhook_secret, tolerance: nil)
+      rescue ::Stripe::SignatureVerificationError
+        false
       end
 
       def stripe_event

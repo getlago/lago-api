@@ -27,8 +27,16 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
   end
 
   context "with a live event" do
-    let(:inbound_webhook) { create(:inbound_webhook, organization:, code: "stripe_1", payload: {id: "evt_123", livemode: true}.to_json) }
+    let(:inbound_webhook) do
+      create(:inbound_webhook, organization:, code: "stripe_1", payload:, signature: signature_header("whsec_live"))
+    end
+    let(:payload) { {id: "evt_123", livemode: true}.to_json }
     let(:organization) { create(:organization) }
+
+    def signature_header(secret)
+      timestamp = Time.current
+      Stripe::Webhook::Signature.generate_header(timestamp, Stripe::Webhook::Signature.compute_signature(timestamp, payload, secret))
+    end
 
     it "handles it in production" do
       expect(result).to be_success
@@ -39,7 +47,7 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
       include_context "with mocked security logger"
 
       let(:organization) { create(:organization, :sandbox) }
-      let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+      let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1", webhook_secret: "whsec_live") }
       let(:other_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
 
       before do
@@ -61,6 +69,29 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
           expect(result).to be_success
           expect(organization.payment_providers).to eq([other_provider])
           expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when a newer connection took the code" do
+        let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1", webhook_secret: "whsec_test") }
+
+        it "keeps it, as its endpoint did not send the event" do
+          expect(result).to be_success
+          expect(organization.payment_providers).to match_array([payment_provider, other_provider])
+          expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the connection cannot be found" do
+        before do
+          allow(PaymentProviders::FindService).to receive(:call).and_return(
+            BaseResult.new.service_failure!(code: "payment_provider_code_missing", message: "Payment provider code is missing")
+          )
+        end
+
+        it "fails with the error" do
+          expect(result.error.code).to eq("payment_provider_code_missing")
+          expect(organization.payment_providers).to match_array([payment_provider, other_provider])
         end
       end
     end
