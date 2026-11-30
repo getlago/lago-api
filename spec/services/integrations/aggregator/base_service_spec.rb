@@ -164,6 +164,46 @@ RSpec.describe Integrations::Aggregator::BaseService do
     end
   end
 
+  describe "#quickbooks_fault" do
+    subject(:fault) { described_class.new(integration:).send(:quickbooks_fault, http_error) }
+
+    let(:integration) { create(:quickbooks_integration) }
+    let(:http_error) { LagoHttpClient::HttpError.new(424, error_body, nil) }
+    let(:validation_fault) { {"Error" => [{"Message" => "Invalid"}], "type" => "ValidationFault"} }
+
+    context "when the Fault is inside an array element" do
+      let(:error_body) { {error: {payload: [{other: 1}, {Fault: validation_fault}]}}.to_json }
+
+      it "returns that Fault" do
+        expect(fault).to eq(validation_fault)
+      end
+    end
+
+    context "when the body holds no Fault" do
+      let(:error_body) { {error: {message: "Bad request"}}.to_json }
+
+      it "returns nil" do
+        expect(fault).to be_nil
+      end
+    end
+
+    context "when the body is not JSON" do
+      let(:error_body) { "Bad gateway" }
+
+      it "returns nil" do
+        expect(fault).to be_nil
+      end
+    end
+
+    context "when a Fault is not a hash" do
+      let(:error_body) { {Fault: "text", error: {payload: {Fault: validation_fault}}}.to_json }
+
+      it "skips it and returns the next Fault" do
+        expect(fault).to eq(validation_fault)
+      end
+    end
+  end
+
   describe "#trigger_action" do
     let(:service) do
       Class.new(described_class) do

@@ -789,6 +789,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
         end
 
+        context "when it has another note, the same customer, date and total" do
+          let(:records) { [created_record.merge("Id" => "99", "PrivateNote" => "Imported")] }
+
+          it "fails with number_conflict and sends nothing" do
+            result = service_call
+
+            expect_non_retryable_failure(result, "number_conflict", "Another QuickBooks invoice already holds the number LAGO-202611-0001")
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-invoice"), anything)
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
+          end
+        end
+
         context "when it has no note and another customer" do
           let(:records) { [created_record.merge("Id" => "99", "CustomerRef" => {"value" => "other"})] }
 
@@ -1021,16 +1033,75 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "update-invoice"), anything)
           end
 
-          it "logs the failure without the Nango body or the realm id" do
-            logged = []
-            allow(Rails.logger).to receive(:warn) { |message| logged << message.to_s }
+          context "when the failure is logged" do
+            let(:logged) { [] }
 
-            service_call
+            before do
+              allow(Rails.logger).to receive(:warn) { |message| logged << message.to_s }
+            end
 
-            line = logged.find { |message| message.start_with?("QuickBooks invoice sync failed") }
-            expect(line).to include('"status":424', %("organization_id":"#{organization.id}"))
-            expect(line).not_to include("Business Validation Error")
-            expect(line).not_to include("1234567890")
+            it "logs it without the Nango body or the realm id" do
+              service_call
+
+              line = logged.find { |message| message.start_with?("QuickBooks invoice sync failed") }
+              expect(line).to include('"status":424', %("organization_id":"#{organization.id}"))
+              expect(line).not_to include("Business Validation Error")
+              expect(line).not_to include("1234567890")
+            end
+          end
+
+          context "when the fault errors carry other messages" do
+            let(:error_body) { {error: {code: "script_http_error", payload: {Fault: {Error: fault_errors, type: "ValidationFault"}}}}.to_json }
+
+            context "when the detail equals the message" do
+              let(:fault_errors) { [{Message: "Same", Detail: "Same"}] }
+
+              it "sends the message once" do
+                expect_non_retryable_failure(service_call, "Validation error", "Same")
+              end
+            end
+
+            context "when there is only a message" do
+              let(:fault_errors) { [{Message: "Only message"}] }
+
+              it "sends the message" do
+                expect_non_retryable_failure(service_call, "Validation error", "Only message")
+              end
+            end
+
+            context "when there is only a detail" do
+              let(:fault_errors) { [{Detail: "Only detail"}] }
+
+              it "sends the detail" do
+                expect_non_retryable_failure(service_call, "Validation error", "Only detail")
+              end
+            end
+
+            context "when there are two errors" do
+              let(:fault_errors) { [{Message: "First", Detail: "First reason"}, {Message: "Second", Detail: "Second reason"}] }
+
+              it "joins them" do
+                expect_non_retryable_failure(service_call, "Validation error", "First: First reason. Second: Second reason")
+              end
+            end
+
+            context "when no error carries a message or a detail" do
+              let(:error_code) { 400 }
+              let(:fault_errors) { [{code: "6000"}] }
+
+              it "fails with the Nango error code and message" do
+                expect_non_retryable_failure(service_call, "script_http_error", error_body)
+              end
+            end
+
+            context "when the error list is empty" do
+              let(:error_code) { 400 }
+              let(:fault_errors) { [] }
+
+              it "fails with the Nango error code and message" do
+                expect_non_retryable_failure(service_call, "script_http_error", error_body)
+              end
+            end
           end
 
           context "when update-invoice is refused" do
