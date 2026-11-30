@@ -230,7 +230,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           create(:entitlement_value, organization:, entitlement: api_entitlement, privilege: api_calls, value: "100")
 
           # No contract PATCH removes a feature: a removal written with the override stands for a later remover.
-          allow(Entitlement::SubscriptionEntitlementCoreUpdateService).to receive(:call!).and_wrap_original do |original, **kwargs|
+          allow(Entitlement::ContractEntitlementCoreUpdateService).to receive(:call!).and_wrap_original do |original, **kwargs|
             original.call(**kwargs).tap do
               create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats) if kwargs[:feature] == seats
             end
