@@ -731,6 +731,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "docNumber" => "LAGO-202611-0001",
               "currencyRef" => {"value" => "USD"},
               "privateNote" => "Lago Invoice: #{invoice.id}",
+              "requestId" => invoice.id,
               "line" => [
                 {
                   "detailType" => "SalesItemLineDetail",
@@ -747,6 +748,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
             )
           end
+        end
+
+        it "sends the Lago invoice id as requestId in the create input only" do
+          service_call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-invoice", input: hash_including("requestId" => invoice.id)), headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "query-entities", input: hash_excluding("requestId")}, headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
         end
 
         it "throttles each of the two QuickBooks calls" do
