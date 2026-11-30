@@ -4,6 +4,36 @@ class WalletTransaction < ApplicationRecord
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
 
+  STATUSES = [
+    :pending,
+    :settled,
+    :failed
+  ].freeze
+
+  TRANSACTION_STATUSES = [
+    :purchased,
+    :granted,
+    :voided,
+    :invoiced
+  ].freeze
+
+  TRANSACTION_TYPES = [
+    :inbound,
+    :outbound
+  ].freeze
+
+  SOURCES = [
+    :manual,
+    :interval,
+    :threshold,
+    :x402
+  ].freeze
+
+  enum :status, STATUSES
+  enum :transaction_status, TRANSACTION_STATUSES
+  enum :transaction_type, TRANSACTION_TYPES
+  enum :source, SOURCES
+
   belongs_to :wallet
   belongs_to :organization
   belongs_to :billing_entity, optional: true
@@ -35,46 +65,6 @@ class WalletTransaction < ApplicationRecord
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
 
-  STATUSES = [
-    :pending,
-    :settled,
-    :failed
-  ].freeze
-
-  TRANSACTION_STATUSES = [
-    :purchased,
-    :granted,
-    :voided,
-    :invoiced
-  ].freeze
-
-  TRANSACTION_TYPES = [
-    :inbound,
-    :outbound
-  ].freeze
-
-  SOURCES = [
-    :manual,
-    :interval,
-    :threshold,
-    :x402
-  ].freeze
-
-  enum :status, STATUSES
-  enum :transaction_status, TRANSACTION_STATUSES
-  enum :transaction_type, TRANSACTION_TYPES
-  enum :source, SOURCES
-
-  validates :status, :transaction_type, :source, :transaction_status, presence: true
-  validates :priority, presence: true, inclusion: {in: 1..50}
-  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
-  validates :invoice_requires_successful_payment, exclusion: [nil]
-  validates :remaining_amount_cents,
-    numericality: {greater_than_or_equal_to: 0},
-    allow_nil: true,
-    if: :inbound?
-  validates :remaining_amount_cents, absence: true, if: :outbound?
-
   delegate :customer, to: :wallet
 
   scope :pending, -> { where(status: :pending) }
@@ -87,6 +77,16 @@ class WalletTransaction < ApplicationRecord
       :created_at => :asc
     )
   }
+
+  validates :status, :transaction_type, :source, :transaction_status, presence: true
+  validates :priority, presence: true, inclusion: {in: 1..50}
+  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
+  validates :invoice_requires_successful_payment, exclusion: [nil]
+  validates :remaining_amount_cents,
+    numericality: {greater_than_or_equal_to: 0},
+    allow_nil: true,
+    if: :inbound?
+  validates :remaining_amount_cents, absence: true, if: :outbound?
 
   def self.order_by_priority
     order(:priority)
