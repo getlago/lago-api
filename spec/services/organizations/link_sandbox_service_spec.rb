@@ -102,6 +102,13 @@ RSpec.describe Organizations::LinkSandboxService do
     end
 
     it "refuses a target with a payment provider whose test credentials cannot be told from live ones" do
+      create(:moneyhash_provider, organization: target)
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+    end
+
+    it "refuses a target whose Cashfree provider calls the live host" do
+      allow(Rails.env).to receive(:production?).and_return(true)
       create(:cashfree_provider, organization: target)
 
       expect(refusal).to eq("sandbox_has_live_payment_provider")

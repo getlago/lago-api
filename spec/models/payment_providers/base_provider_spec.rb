@@ -84,8 +84,6 @@ RSpec.describe PaymentProviders::BaseProvider do
 
   describe "#test_mode_credentials?" do
     it "is false for a provider whose test credentials cannot be told from live ones" do
-      expect(build(:cashfree_provider)).not_to be_test_mode_credentials
-      expect(build(:flutterwave_provider)).not_to be_test_mode_credentials
       expect(build(:moneyhash_provider)).not_to be_test_mode_credentials
     end
   end

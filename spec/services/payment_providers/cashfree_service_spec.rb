@@ -141,11 +141,13 @@ RSpec.describe PaymentProviders::CashfreeService do
     context "with a sandbox organization" do
       let(:sandbox) { create(:organization, :sandbox) }
 
-      it "refuses it, as its test credentials cannot be told from live ones" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "accepts it, as the sandbox calls Cashfree's sandbox host" do
         result = cashfree_service.create_or_update(organization: sandbox, code:, name:, client_id:, client_secret:)
 
-        expect(result.error.messages).to eq(client_secret: ["sandbox_requires_test_credentials"])
-        expect(sandbox.payment_providers).to be_empty
+        expect(result).to be_success
+        expect(result.cashfree_provider.base_url).to eq(PaymentProviders::CashfreeProvider::SANDBOX_BASE_URL)
       end
     end
   end

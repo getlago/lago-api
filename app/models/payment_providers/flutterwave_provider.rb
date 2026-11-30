@@ -25,6 +25,11 @@ module PaymentProviders
       API_URL
     end
 
+    # Flutterwave serves both modes on one host and tells them apart by the secret key.
+    def test_mode_credentials?
+      secret_key.to_s.start_with?("FLWSECK_TEST")
+    end
+
     private
 
     def generate_webhook_secret

@@ -180,8 +180,14 @@ RSpec.describe PaymentProviders::FlutterwaveService do
     context "with a sandbox organization" do
       let(:sandbox) { create(:organization, :sandbox) }
 
-      it "refuses it, as its test credentials cannot be told from live ones" do
+      it "accepts a test secret key" do
         result = flutterwave_service.create_or_update(**args.merge(organization: sandbox))
+
+        expect(result).to be_success
+      end
+
+      it "refuses a live secret key" do
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox, secret_key: "FLWSECK-abc123-X"))
 
         expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
         expect(sandbox.payment_providers).to be_empty
