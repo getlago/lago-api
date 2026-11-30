@@ -1,0 +1,13 @@
+{
+  "succeededInvoices": [],
+  "failedInvoices": [
+    {
+      "code": "currency_mismatch",
+      "validation_errors": [
+        {
+          "Message": "Invoice currency EUR differs from QuickBooks customer currency USD"
+        }
+      ]
+    }
+  ]
+}

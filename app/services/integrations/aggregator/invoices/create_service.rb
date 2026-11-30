@@ -19,6 +19,8 @@ module Integrations
             "netsuite-create-invoice"
           when "xero"
             "xero-create-invoice"
+          when "quickbooks"
+            "quickbooks-create-invoice"
           end
         end
 
@@ -30,6 +32,7 @@ module Integrations
           return result if payload.integration_invoice
 
           throttle!(:anrok, :netsuite, :xero)
+          throttle!(:quickbooks)
 
           response = trigger_action(payload.body)
           body = JSON.parse(response.body)
@@ -61,6 +64,7 @@ module Integrations
           result
         rescue LagoHttpClient::HttpError => e
           raise RequestLimitError.new(e) if request_limit_error?(e)
+          raise_if_quickbooks_rate_limited!(e)
 
           code = code(e)
           message = message(e)
@@ -93,12 +97,28 @@ module Integrations
 
           if external_id
             result.external_id = external_id
+          elsif quickbooks_currency_mismatch?(body)
+            currency_mismatch_failure(body["failedInvoices"].first)
           else
             message = body["failedInvoices"].first["validation_errors"].map { |error| error["Message"] }.join(". ")
             code = "Validation error"
 
             deliver_error_webhook(customer:, code:, message:)
           end
+        end
+
+        # QuickBooks refuses an invoice whose currency differs from its customer's. Sending it again cannot succeed.
+        def quickbooks_currency_mismatch?(body)
+          provider == "quickbooks" && body["failedInvoices"].first["code"] == "currency_mismatch"
+        end
+
+        def currency_mismatch_failure(failed_invoice)
+          code = "currency_mismatch"
+          messages = Array(failed_invoice["validation_errors"]).map { |error| error["Message"] }
+          message = messages.any? ? messages.join(". ") : code.humanize
+
+          deliver_error_webhook(customer:, code:, message:)
+          result.non_retryable_failure!(code:, message:)
         end
 
         def process_string_result(body)
