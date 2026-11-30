@@ -60,7 +60,7 @@ module Entitlement
 
         sub_entitlement = self.sub_entitlement || create_entitlement_for_owner
         update_values_for_owner(plan_entitlement, sub_entitlement)
-        discard_empty_entitlement(sub_entitlement) if plan_entitlement
+        discard_empty_contract_entitlement(sub_entitlement) if plan_entitlement
       end
     end
 

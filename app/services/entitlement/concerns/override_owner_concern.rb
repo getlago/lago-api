@@ -23,7 +23,7 @@ module Entitlement
       end
 
       # A contract row without values over a feature that the catalog plan grants changes nothing: it is discarded.
-      def discard_empty_entitlement(entitlement)
+      def discard_empty_contract_entitlement(entitlement)
         entitlement.discard! unless ::Entitlement::EntitlementValue.where(entitlement:).exists?
       end
 

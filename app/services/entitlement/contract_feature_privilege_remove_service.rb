@@ -84,7 +84,7 @@ module Entitlement
       return unless entitlement
       entitlement.values.where(privilege:).update_all(discarded_columns) # rubocop:disable Rails/SkipsModelValidations
 
-      discard_empty_entitlement(entitlement) if contract_plan_entitlements(contract).where(feature:).exists?
+      discard_empty_contract_entitlement(entitlement) if contract_plan_entitlements(contract).where(feature:).exists?
     end
 
     # A contract stores a removal only when its plan sets the value.
