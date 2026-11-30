@@ -87,8 +87,8 @@ module Api
         "feature"
       end
 
-      # params.expect drops a scalar, a single object and the non-object items of a list, so the raw
-      # shape is checked first. A blank value ({}, [], null) creates the feature alone.
+      # params.expect drops a scalar, a single object, the non-object items of a list and a non-scalar
+      # attribute, so the raw shape is checked first. A blank value ({}, [], null) creates the feature alone.
       def privileges_shape_errors
         feature = params[:feature]
         return unless feature.is_a?(ActionController::Parameters)
@@ -97,23 +97,27 @@ module Api
         return if raw.blank?
         return {privileges: ["value_is_invalid"]} unless raw.is_a?(Array)
 
-        index = raw.index { !it.is_a?(ActionController::Parameters) }
-        if index
-          {BaseService::ValidationFailure.item_field(:privileges, index, :base) => ["value_is_invalid"]}
+        raw.each_with_index do |item, index|
+          unless item.is_a?(ActionController::Parameters)
+            return {BaseService::ValidationFailure.item_field(:privileges, index, :base) => ["value_is_invalid"]}
+          end
+
+          key = %i[code name value_type].find { item[it].is_a?(Array) || item[it].is_a?(ActionController::Parameters) }
+          return {BaseService::ValidationFailure.item_field(:privileges, index, key) => ["value_is_invalid"]} if key
         end
+
+        nil
       end
 
-      # As PrivilegeCreateService#attributes, except that the value_type key is always set: v2 refuses a
-      # missing value_type rather than keeping the string default.
+      # As PrivilegeCreateService#attributes: a missing value_type keeps the column default (string).
       def privilege_params(item)
         value_type = item[:value_type]
 
         {
           code: item[:code],
           name: item[:name],
-          value_type:,
           config: Utils::Entitlement.privilege_config(value_type, item[:select_options])
-        }
+        }.tap { it[:value_type] = value_type unless value_type.nil? }
       end
     end
   end

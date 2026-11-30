@@ -96,14 +96,13 @@ module Entitlement
       end
     end
 
-    # The model's only invalid_format is on config, which v2 receives as select_options. A missing
-    # value_type also fails the inclusion validation, which says nothing more than value_is_mandatory.
+    # v2 receives config as select_options. A missing value_type also fails the inclusion validation,
+    # which says nothing more than value_is_mandatory.
     def indexed_privilege_failure(errors, index)
       failure = BaseService::ValidationFailure.from_errors(result, errors).remap(result) do
         BaseService::ValidationFailure.item_field(:privileges, index, (it == :config) ? :select_options : it)
       end
       messages = failure.messages.transform_values do |codes|
-        codes = codes.map { (it == "invalid_format") ? "value_is_invalid" : it }
         codes.include?("value_is_mandatory") ? codes - ["value_is_invalid"] : codes
       end
 

@@ -162,6 +162,19 @@ RSpec.describe Entitlement::FeatureCreateService do
       end
     end
 
+    context "when the codes of two privileges are blank" do
+      let(:params) { {code: "seats", privileges: [{code: ""}, {code: " "}]} }
+
+      it "returns value_is_duplicated on privilege.code and creates nothing" do
+        expect { subject }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+
+        expect(subject).to be_failure
+        expect(subject.error.messages).to eq({"privilege.code": ["value_is_duplicated"]})
+      end
+    end
+
     context "when two privilege codes are equal once stripped" do
       let(:params) { {code: "seats", privileges: [{code: "max"}, {code: " max "}]} }
 
@@ -398,13 +411,21 @@ RSpec.describe Entitlement::FeatureCreateService do
       context "when a select privilege has nil select_options" do
         let(:params) { {code: "sso", privileges: [{code: "provider", value_type: "select", config: {select_options: nil}}]} }
 
-        include_examples "an indexed validation failure", {"privileges[0].select_options": ["value_is_invalid"]}
+        include_examples "an indexed validation failure", {"privileges[0].select_options": ["invalid_format"]}
       end
 
       context "when a select privilege has empty select_options" do
         let(:params) { {code: "sso", privileges: [{code: "provider", value_type: "select", config: {select_options: []}}]} }
 
-        include_examples "an indexed validation failure", {"privileges[0].select_options": ["value_is_invalid"]}
+        include_examples "an indexed validation failure", {"privileges[0].select_options": ["invalid_format"]}
+      end
+
+      context "when a privilege name is too long" do
+        let(:params) { {code: "seats", privileges: [{code: "a"}, {code: "b", name: "a" * 256}]} }
+
+        include_examples "an indexed validation failure",
+          {"privileges[1].name": ["value_is_too_long"]},
+          {"privileges[1].name": {max_length: 255}}
       end
 
       context "when a privilege code is repeated once stripped" do

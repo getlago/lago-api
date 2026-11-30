@@ -604,15 +604,18 @@ RSpec.describe Api::V2::FeaturesController do
 
     {
       "a blank code" => [{code: "", value_type: "string"}, "privileges[1].code", "value_is_mandatory"],
+      "a name too long" => [{code: "b", name: "a" * 256, value_type: "string"}, "privileges[1].name", "value_is_too_long", {max_length: 255}],
       "an unknown value_type" => [{code: "b", value_type: "float"}, "privileges[1].value_type", "value_is_invalid"],
-      "no value_type" => [{code: "b"}, "privileges[1].value_type", "value_is_mandatory"],
-      "a null value_type" => [{code: "b", value_type: nil}, "privileges[1].value_type", "value_is_mandatory"],
-      "a select without select_options" => [{code: "b", value_type: "select"}, "privileges[1].select_options", "value_is_invalid"],
-      "a select with empty select_options" => [{code: "b", value_type: "select", select_options: []}, "privileges[1].select_options", "value_is_invalid"],
-      "a select with a string as select_options" => [{code: "b", value_type: "select", select_options: "pro"}, "privileges[1].select_options", "value_is_invalid"],
-      "a select with a number in select_options" => [{code: "b", value_type: "select", select_options: [1]}, "privileges[1].select_options", "value_is_invalid"],
+      "a list as value_type" => [{code: "b", value_type: ["integer"]}, "privileges[1].value_type", "value_is_invalid"],
+      "an object as value_type" => [{code: "b", value_type: {x: 1}}, "privileges[1].value_type", "value_is_invalid"],
+      "a list as code" => [{code: ["b"], value_type: "string"}, "privileges[1].code", "value_is_invalid"],
+      "an object as name" => [{code: "b", name: {x: 1}, value_type: "string"}, "privileges[1].name", "value_is_invalid"],
+      "a select without select_options" => [{code: "b", value_type: "select"}, "privileges[1].select_options", "invalid_format"],
+      "a select with empty select_options" => [{code: "b", value_type: "select", select_options: []}, "privileges[1].select_options", "invalid_format"],
+      "a select with a string as select_options" => [{code: "b", value_type: "select", select_options: "pro"}, "privileges[1].select_options", "invalid_format"],
+      "a select with a number in select_options" => [{code: "b", value_type: "select", select_options: [1]}, "privileges[1].select_options", "invalid_format"],
       "a code repeated once stripped" => [{code: " max ", value_type: "string"}, "privileges[1].code", "value_already_exist"]
-    }.each do |label, (invalid_privilege, field, code)|
+    }.each do |label, (invalid_privilege, field, code, meta)|
       context "with a privilege with #{label}" do
         let(:feature_params) { super().merge(privileges: [{code: "max", value_type: "integer"}, invalid_privilege]) }
 
@@ -623,7 +626,20 @@ RSpec.describe Api::V2::FeaturesController do
             .and not_have_enqueued_job(SendWebhookJob)
 
           expect(response).to have_http_status(:unprocessable_content)
-          expect(json).to eq(code: "validation_errors", details: [{code:, field:, meta: {}}])
+          expect(json).to eq(code: "validation_errors", details: [{code:, field:, meta: meta || {}}])
+        end
+      end
+    end
+
+    {"no value_type" => {code: "b"}, "a null value_type" => {code: "b", value_type: nil}}.each do |label, privilege|
+      context "with a privilege with #{label}" do
+        let(:feature_params) { super().merge(privileges: [privilege]) }
+
+        it "creates the privilege with the string value_type" do
+          expect { request }.to change(organization.privileges, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(organization.privileges.sole.value_type).to eq("string")
         end
       end
     end
