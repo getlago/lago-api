@@ -2208,6 +2208,22 @@ RSpec.describe Invoice do
         end
       end
     end
+
+    context "when it is a credit purchase invoice" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:) }
+
+      it "returns the advance invoice name" do
+        expect(invoice.document_invoice_name).to eq("Advance invoice")
+      end
+
+      context "when the billing entity country is in TAX_INVOICE_LABEL_COUNTRIES" do
+        let(:billing_entity) { create(:billing_entity, organization:, country: "AU") }
+
+        it "keeps the advance invoice name" do
+          expect(invoice.document_invoice_name).to eq("Advance invoice")
+        end
+      end
+    end
   end
 
   describe "#charge_pay_in_advance_proration_range" do

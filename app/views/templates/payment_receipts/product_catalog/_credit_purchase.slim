@@ -1,0 +1,14 @@
+table.invoice-resume-table width="100%"
+  tr
+    td.body-2 = I18n.t('invoice.item')
+    td.body-2 = I18n.t('invoice.units')
+    td.body-2 = I18n.t('invoice.unit_price')
+    td.body-2 = I18n.t('invoice.amount')
+  - fees.each do |fee|
+    tr.fee
+      td.body-1 = ProductCatalogInvoiceHelper.credit_purchase_label(fee)
+      td.body-2 = RoundingHelper.round_decimal_part(fee.units)
+      td.body-2 = FeeDisplayHelper.format_precise_unit_amount(fee)
+      td.body-2 = FeeDisplayHelper.format_amount(fee)
+
+== SlimHelper.render('templates/payment_receipts/product_catalog/_totals', self)
