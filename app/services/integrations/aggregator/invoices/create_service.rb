@@ -7,7 +7,6 @@ module Integrations
         Result = BaseResult[:invoice_id, :external_id]
 
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
-        QUICKBOOKS_QUERY_ACTION = "query-entities"
         QUICKBOOKS_UPDATE_ACTION = "update-invoice"
         QUICKBOOKS_NEW_INVOICE_SYNC_TOKEN = "0"
         QUICKBOOKS_FAULT_CODE = "Validation error"
@@ -133,9 +132,8 @@ module Integrations
         def find_quickbooks_invoice
           throttle!(:quickbooks)
 
-          body = JSON.parse(trigger_action({query: quickbooks_invoice_query}, action_name: QUICKBOOKS_QUERY_ACTION).body)
-          records = body["records"] if body.is_a?(Hash)
-          return non_retryable_failure("invoice_lookup_failed", "QuickBooks invoice lookup failed") unless records.is_a?(Array)
+          records = quickbooks_query_records(quickbooks_invoice_query)
+          return non_retryable_failure("invoice_lookup_failed", "QuickBooks invoice lookup failed") unless records
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == payload.private_note }

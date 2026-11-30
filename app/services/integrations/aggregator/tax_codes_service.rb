@@ -17,7 +17,7 @@ module Integrations
       FETCH_FAILURE_LOG = "QuickBooks tax codes fetch failed"
 
       def action_name
-        "query-entities"
+        QUICKBOOKS_QUERY_ACTION
       end
 
       def call
@@ -50,9 +50,8 @@ module Integrations
           throttle!(:quickbooks)
 
           query = "SELECT * FROM #{entity} STARTPOSITION #{page * PAGE_SIZE + 1} MAXRESULTS #{PAGE_SIZE}"
-          body = JSON.parse(trigger_action({query:}).body)
-          page_records = body["records"] if body.is_a?(Hash)
-          return fetch_failed unless page_records.is_a?(Array)
+          page_records = quickbooks_query_records(query)
+          return fetch_failed unless page_records
 
           records.concat(page_records)
           return records if page_records.size < PAGE_SIZE
