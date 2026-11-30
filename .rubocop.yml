@@ -23,6 +23,7 @@ require:
   - ./dev/cops/stub_perform_all_later_cop.rb
   - ./dev/cops/no_expect_receive_on_job_cop.rb
   - ./dev/cops/v2_timestamp_format_cop.rb
+  - ./dev/cops/model_settings_after_constants_cop.rb
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
   - ./dev/cops/service_new_call_cop.rb
@@ -53,6 +54,69 @@ Lago/NoExpectReceiveOnJob:
 Lago/V2TimestampFormat:
   Include:
     - "app/serializers/v2/**/*.rb"
+
+Lago/ModelSettingsAfterConstants:
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Models not reordered yet.
+    - "app/models/agents/claim.rb"
+    - "app/models/agents/free_credit_grant.rb"
+    - "app/models/agents/registration.rb"
+    - "app/models/analytics/base.rb"
+    - "app/models/application_record.rb"
+    - "app/models/billable_metric.rb"
+    - "app/models/billing_entity.rb"
+    - "app/models/charge.rb"
+    - "app/models/charge_filter.rb"
+    - "app/models/charge_filter_value.rb"
+    - "app/models/clickhouse/activity_log.rb"
+    - "app/models/clickhouse/api_log.rb"
+    - "app/models/clickhouse/security_log.rb"
+    - "app/models/contract.rb"
+    - "app/models/contract_rate_card_term.rb"
+    - "app/models/coupon.rb"
+    - "app/models/credit_note/applied_tax.rb"
+    - "app/models/customer.rb"
+    - "app/models/customer/applied_tax.rb"
+    - "app/models/dunning_campaign.rb"
+    - "app/models/entitlement/entitlement_value.rb"
+    - "app/models/entitlement/privilege.rb"
+    - "app/models/error_detail.rb"
+    - "app/models/event.rb"
+    - "app/models/fee.rb"
+    - "app/models/fee/applied_tax.rb"
+    - "app/models/fixed_charge.rb"
+    - "app/models/integration_collection_mappings/base_collection_mapping.rb"
+    - "app/models/integration_customers/base_customer.rb"
+    - "app/models/integration_mappings/base_mapping.rb"
+    - "app/models/integrations/base_integration.rb"
+    - "app/models/invoice.rb"
+    - "app/models/invoice/applied_tax.rb"
+    - "app/models/invoice_custom_section.rb"
+    - "app/models/legacy_billing_segment.rb"
+    - "app/models/organization.rb"
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan/applied_tax.rb"
+    - "app/models/product.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card/applied_tax.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/x402/connection.rb"
 
 Lago/ValidateMethodPrefix:
   Include:
@@ -303,3 +367,243 @@ ThreadSafety/NewThread:
 ThreadSafety/DirChdir:
   Exclude:
     - "spec/**/*"
+
+# Declarative macros stay grouped at the top of a model, in this order.
+# Settings such as `self.table_name =` come right after the constants (cop `Lago/ModelSettingsAfterConstants`).
+# Calls without a category are not checked.
+Layout/ClassStructure:
+  Enabled: true
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Its constants call `new`, so they come after `initialize`.
+    - "app/models/usage_filters.rb"
+    # Models not reordered yet.
+    - "app/models/add_on.rb"
+    - "app/models/adjusted_fee.rb"
+    - "app/models/agents/claim.rb"
+    - "app/models/agents/registration.rb"
+    - "app/models/api_key.rb"
+    - "app/models/applied_add_on.rb"
+    - "app/models/applied_coupon.rb"
+    - "app/models/applied_usage_threshold.rb"
+    - "app/models/applied_wallet_expiration.rb"
+    - "app/models/billable_metric.rb"
+    - "app/models/billable_metric_filter.rb"
+    - "app/models/billing/context.rb"
+    - "app/models/billing_entity.rb"
+    - "app/models/billing_object_connection.rb"
+    - "app/models/billing_operation.rb"
+    - "app/models/billing_segment.rb"
+    - "app/models/cached_aggregation.rb"
+    - "app/models/catalog_plan.rb"
+    - "app/models/catalog_wallet_selector.rb"
+    - "app/models/catalog_wallet_transaction.rb"
+    - "app/models/charge.rb"
+    - "app/models/charge_filter.rb"
+    - "app/models/charge_filter_value.rb"
+    - "app/models/clickhouse/activity_log.rb"
+    - "app/models/clickhouse/api_log.rb"
+    - "app/models/clickhouse/events_raw.rb"
+    - "app/models/clickhouse/security_log.rb"
+    - "app/models/commitment.rb"
+    - "app/models/contract.rb"
+    - "app/models/contract_rate_card.rb"
+    - "app/models/coupon.rb"
+    - "app/models/coupon_target.rb"
+    - "app/models/credit.rb"
+    - "app/models/credit_note.rb"
+    - "app/models/credit_note/applied_tax.rb"
+    - "app/models/credit_note_item.rb"
+    - "app/models/cs_admin_audit_log.rb"
+    - "app/models/customer.rb"
+    - "app/models/data_export.rb"
+    - "app/models/dunning_campaign.rb"
+    - "app/models/dunning_campaign_threshold.rb"
+    - "app/models/entitlement/entitlement.rb"
+    - "app/models/entitlement/entitlement_value.rb"
+    - "app/models/entitlement/feature.rb"
+    - "app/models/entitlement/privilege.rb"
+    - "app/models/entitlement/subscription_feature_removal.rb"
+    - "app/models/error_detail.rb"
+    - "app/models/event.rb"
+    - "app/models/fee.rb"
+    - "app/models/fixed_charge.rb"
+    - "app/models/fixed_charge_event.rb"
+    - "app/models/group.rb"
+    - "app/models/group_property.rb"
+    - "app/models/inbound_webhook.rb"
+    - "app/models/integration_collection_mappings/base_collection_mapping.rb"
+    - "app/models/integration_customers/base_customer.rb"
+    - "app/models/integration_item.rb"
+    - "app/models/integration_mappings/base_mapping.rb"
+    - "app/models/integration_resource.rb"
+    - "app/models/integrations/agent_storefront_integration.rb"
+    - "app/models/integrations/anrok_integration.rb"
+    - "app/models/integrations/avalara_integration.rb"
+    - "app/models/integrations/base_integration.rb"
+    - "app/models/integrations/entra_id_integration.rb"
+    - "app/models/integrations/hubspot_integration.rb"
+    - "app/models/integrations/netsuite_integration.rb"
+    - "app/models/integrations/okta_integration.rb"
+    - "app/models/integrations/quickbooks_integration.rb"
+    - "app/models/integrations/salesforce_integration.rb"
+    - "app/models/integrations/xero_integration.rb"
+    - "app/models/invite.rb"
+    - "app/models/invoice.rb"
+    - "app/models/invoice/applied_tax.rb"
+    - "app/models/invoice_connection.rb"
+    - "app/models/invoice_custom_section.rb"
+    - "app/models/invoice_settlement.rb"
+    - "app/models/invoice_subscription.rb"
+    - "app/models/legacy_billing_segment.rb"
+    - "app/models/lifetime_usage.rb"
+    - "app/models/membership.rb"
+    - "app/models/membership_role.rb"
+    - "app/models/metadata/customer_metadata.rb"
+    - "app/models/metadata/invoice_metadata.rb"
+    - "app/models/order.rb"
+    - "app/models/order_form.rb"
+    - "app/models/organization.rb"
+    - "app/models/payment.rb"
+    - "app/models/payment_intent.rb"
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_provider_customers/stripe_customer.rb"
+    - "app/models/payment_providers/adyen_provider.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/payment_providers/cashfree_provider.rb"
+    - "app/models/payment_providers/flutterwave_provider.rb"
+    - "app/models/payment_providers/gocardless_provider.rb"
+    - "app/models/payment_providers/moneyhash_provider.rb"
+    - "app/models/payment_providers/stripe_provider.rb"
+    - "app/models/payment_receipt.rb"
+    - "app/models/payment_request.rb"
+    - "app/models/pending_signup_token.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan_rate_card.rb"
+    - "app/models/product.rb"
+    - "app/models/product_category.rb"
+    - "app/models/product_filter.rb"
+    - "app/models/product_filter_value.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/quote.rb"
+    - "app/models/quote_version.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/rate_phase.rb"
+    - "app/models/recurring_transaction_rule.rb"
+    - "app/models/refund.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/subscription/fixed_charge_units_override.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/catalog_wallet_triggered_alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/usage_threshold.rb"
+    - "app/models/user.rb"
+    - "app/models/wallet.rb"
+    - "app/models/wallet_transaction.rb"
+    - "app/models/webhook.rb"
+    - "app/models/webhook_endpoint.rb"
+    - "app/models/webhook_endpoint_signing_key.rb"
+    - "app/models/x402/connection.rb"
+    - "app/models/x402/settlement.rb"
+    - "app/models/x402/sign_in_nonce.rb"
+  Categories:
+    module_inclusion:
+      - include
+      - prepend
+      - extend
+    enums:
+      - enum
+    associations:
+      - belongs_to
+      - has_one
+      - has_many
+      - has_and_belongs_to_many
+      - has_one_attached
+      - has_many_attached
+      - accepts_nested_attributes_for
+    attribute_types:
+      - attribute
+    attributes:
+      - alias_attribute
+      - attr_readonly
+      - encrypts
+      - expiring_document_urls
+      - has_secure_password
+      - monetize
+      - normalizes
+      - sanitize_null_bytes
+      - secrets_accessors
+      - sequenced
+      - settings_accessors
+      - store_accessor
+    validations:
+      - validate
+      - validates
+      - validates_with
+      - validates_associated
+    scopes:
+      - default_scope
+      - scope
+    callbacks:
+      - after_commit
+      - after_create
+      - after_create_commit
+      - after_destroy
+      - after_destroy_commit
+      - after_discard
+      - after_initialize
+      - after_save
+      - after_save_commit
+      - after_update
+      - after_update_commit
+      - after_validation
+      - around_create
+      - around_save
+      - around_update
+      - before_create
+      - before_destroy
+      - before_discard
+      - before_save
+      - before_update
+      - before_validation
+    # A macro below `private` or `protected` reads like a private method: the keywords come after every macro.
+    protected:
+      - protected
+    private:
+      - private
+    # A private delegation uses `private: true`, so it stays with the other macros.
+    delegations:
+      - delegate
+    aggregations:
+      - preloadable_aggregation
+      - preloadable_associated_aggregation
+  ExpectedOrder:
+    - module_inclusion
+    - constants
+    - attribute_types
+    - enums
+    - attributes
+    - associations
+    - delegations
+    - scopes
+    - aggregations
+    - validations
+    - callbacks
+    - public_class_methods
+    - class_singleton
+    - initializer
+    - public_methods
+    - protected
+    - protected_methods
+    - private
+    - private_methods
