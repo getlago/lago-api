@@ -10,6 +10,10 @@ RSpec.describe BillingEngineMigrations::CopyApiEventsJob do
 
   before { allow(BillingEngineMigrations::CopyApiEventsService).to receive(:call!) }
 
+  it "runs on the low priority queue" do
+    expect(copy_job.new.queue_name).to eq("low_priority")
+  end
+
   it "copies the events" do
     copy_job.perform_now(organization_id, events_json)
 
