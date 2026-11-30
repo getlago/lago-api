@@ -29,6 +29,10 @@ module PaymentProviders
       end
     end
 
+    def test_mode_credentials?
+      !access_token.to_s.start_with?("live_")
+    end
+
     def payment_type
       "gocardless"
     end

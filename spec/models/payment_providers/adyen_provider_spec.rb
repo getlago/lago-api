@@ -202,4 +202,14 @@ RSpec.describe PaymentProviders::AdyenProvider do
       expect(described_class.from_adyen_amount(nil, "IDR")).to be_nil
     end
   end
+
+  describe "#test_mode_credentials?" do
+    it "is false with a live prefix" do
+      expect(build(:adyen_provider, live_prefix: "abc123")).not_to be_test_mode_credentials
+    end
+
+    it "is true without a live prefix" do
+      expect(build(:adyen_provider, live_prefix: nil)).to be_test_mode_credentials
+    end
+  end
 end

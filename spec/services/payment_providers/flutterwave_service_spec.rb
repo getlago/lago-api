@@ -176,5 +176,16 @@ RSpec.describe PaymentProviders::FlutterwaveService do
         expect(result.flutterwave_provider.name).to eq("Updated via Code")
       end
     end
+
+    context "with a sandbox organization" do
+      let(:sandbox) { create(:organization, :sandbox) }
+
+      it "refuses it, as its test credentials cannot be told from live ones" do
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox))
+
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+    end
   end
 end

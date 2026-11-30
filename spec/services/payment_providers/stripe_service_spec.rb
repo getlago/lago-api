@@ -217,5 +217,32 @@ RSpec.describe PaymentProviders::StripeService do
         expect(result.error.messages[:secret_key]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      let(:sandbox) { create(:organization, :sandbox) }
+
+      def connect(secret_key, code: "code_1")
+        described_class.new(membership.user).create_or_update(organization_id: sandbox.id, secret_key:, code:, name:)
+      end
+
+      it "refuses a live secret or restricted key" do
+        expect(connect("sk_live_123").error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(connect("rk_live_123").error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+      end
+
+      it "connects a test secret or restricted key" do
+        expect(connect("sk_test_123")).to be_success
+        expect(connect("rk_test_123", code: "code_2")).to be_success
+      end
+    end
+
+    it "connects a live key in production" do
+      result = stripe_service.create_or_update(organization_id: organization.id, secret_key: "sk_live_123", code:, name:)
+
+      expect(result).to be_success
+      expect(result.stripe_provider.secret_key).to eq("sk_live_123")
+    end
   end
 end

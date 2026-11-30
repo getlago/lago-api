@@ -59,6 +59,11 @@ module PaymentProviders
       end
     end
 
+    # The live prefix points Adyen at its live environment.
+    def test_mode_credentials?
+      live_prefix.blank?
+    end
+
     def payment_type
       "adyen"
     end

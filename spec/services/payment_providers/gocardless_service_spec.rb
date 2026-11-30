@@ -139,5 +139,39 @@ RSpec.describe PaymentProviders::GocardlessService do
         expect(result.error.messages[:access_token]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      subject(:result) { gocardless_service.create_or_update(organization: sandbox, access_code:, code:, name:) }
+
+      let(:sandbox) { create(:organization, :sandbox) }
+
+      context "with a live access token" do
+        let(:token) { "live_123" }
+
+        it "refuses it" do
+          expect(result.error.messages).to eq(access_code: ["sandbox_requires_test_credentials"])
+          expect(sandbox.payment_providers).to be_empty
+        end
+      end
+
+      context "with a sandbox access token" do
+        let(:token) { "sandbox_123" }
+
+        it "connects it" do
+          expect(result).to be_success
+        end
+      end
+    end
+
+    context "with a live access token in production" do
+      let(:token) { "live_123" }
+
+      it "connects it" do
+        result = gocardless_service.create_or_update(organization:, access_code:, code:, name:)
+
+        expect(result).to be_success
+        expect(result.gocardless_provider.access_token).to eq("live_123")
+      end
+    end
   end
 end

@@ -32,6 +32,8 @@ module PaymentProviders
       cashfree_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       cashfree_provider.code = args[:code] if args.key?(:code)
       cashfree_provider.name = args[:name] if args.key?(:name)
+      return refuse_sandbox_credentials(field: :client_secret) if live_credentials_in_sandbox?(cashfree_provider)
+
       cashfree_provider.save!
 
       if payment_provider_code_changed?(cashfree_provider, old_code, args)

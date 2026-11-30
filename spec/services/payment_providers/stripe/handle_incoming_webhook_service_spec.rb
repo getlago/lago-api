@@ -25,4 +25,44 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
       expect(result.error.error_message).to eq("Invalid payload")
     end
   end
+
+  context "with a live event" do
+    let(:inbound_webhook) { create(:inbound_webhook, organization:, code: "stripe_1", payload: {id: "evt_123", livemode: true}.to_json) }
+    let(:organization) { create(:organization) }
+
+    it "handles it in production" do
+      expect(result).to be_success
+      expect(PaymentProviders::Stripe::HandleEventJob).to have_been_enqueued
+    end
+
+    context "when the organization is a sandbox" do
+      include_context "with mocked security logger"
+
+      let(:organization) { create(:organization, :sandbox) }
+      let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+      let(:other_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+
+      before do
+        payment_provider
+        other_provider
+      end
+
+      it "deletes the connection it came through instead of handling it" do
+        expect(result).to be_success
+        expect(organization.payment_providers).to eq([other_provider])
+        expect(SendWebhookJob).to have_been_enqueued.with("payment_provider.error", payment_provider, hash_including(:provider_error))
+        expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+      end
+
+      context "when the connection is already deleted" do
+        let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1", deleted_at: Time.current) }
+
+        it "ignores the event" do
+          expect(result).to be_success
+          expect(organization.payment_providers).to eq([other_provider])
+          expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+        end
+      end
+    end
+  end
 end

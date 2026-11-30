@@ -98,4 +98,14 @@ RSpec.describe PaymentProviders::GocardlessProvider do
       expect(gocardless_provider.success_redirect_url).to eq success_redirect_url
     end
   end
+
+  describe "#test_mode_credentials?" do
+    it "is false for a live access token" do
+      expect(build(:gocardless_provider, access_token: "live_123")).not_to be_test_mode_credentials
+    end
+
+    it "is true for a sandbox access token" do
+      expect(build(:gocardless_provider, access_token: "sandbox_123")).to be_test_mode_credentials
+    end
+  end
 end

@@ -94,6 +94,26 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_is_self_serve")
     end
 
+    it "refuses a target with a live payment provider" do
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123")
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+      expect(target.reload).to be_production
+    end
+
+    it "refuses a target with a payment provider whose test credentials cannot be told from live ones" do
+      create(:cashfree_provider, organization: target)
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+    end
+
+    it "links a target whose payment providers are in test mode or deleted" do
+      create(:stripe_provider, organization: target, secret_key: "sk_test_123")
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123", deleted_at: Time.current)
+
+      expect(result).to be_success
+    end
+
     it "refuses a target with its own SSO integration" do
       create(:okta_integration, organization: target)
 

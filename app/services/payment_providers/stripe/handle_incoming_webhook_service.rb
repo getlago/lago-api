@@ -14,12 +14,15 @@ module PaymentProviders
       end
 
       def call
+        result.event = stripe_event
+        # A live event never reaches a sandbox's data: the connection is deleted instead.
+        return disconnect_live_mode if stripe_event[:livemode] && organization.sandbox?
+
         PaymentProviders::Stripe::HandleEventJob.perform_later(
           organization:,
           event: stripe_event.to_json
         )
 
-        result.event = stripe_event
         result
       rescue JSON::ParserError
         result.service_failure!(code: "webhook_error", message: "Invalid payload")
@@ -27,7 +30,16 @@ module PaymentProviders
 
       private
 
-      def_delegators :@inbound_webhook, :organization, :payload
+      def_delegators :@inbound_webhook, :organization, :payload, :code
+
+      def disconnect_live_mode
+        provider_result = PaymentProviders::FindService.call(organization_id: organization.id, code:, payment_provider_type: "stripe")
+        # Already deleted by an earlier live event.
+        return result unless provider_result.success?
+
+        PaymentProviders::Stripe::DisconnectLiveModeService.call!(provider_result.payment_provider)
+        result
+      end
 
       def stripe_event
         @stripe_event ||= ::Stripe::Event.construct_from(json_payload)

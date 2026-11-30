@@ -137,5 +137,16 @@ RSpec.describe PaymentProviders::CashfreeService do
         expect(result.error.messages[:client_secret]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      let(:sandbox) { create(:organization, :sandbox) }
+
+      it "refuses it, as its test credentials cannot be told from live ones" do
+        result = cashfree_service.create_or_update(organization: sandbox, code:, name:, client_id:, client_secret:)
+
+        expect(result.error.messages).to eq(client_secret: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+    end
   end
 end

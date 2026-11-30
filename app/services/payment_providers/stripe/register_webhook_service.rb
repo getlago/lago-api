@@ -23,6 +23,8 @@ module PaymentProviders
           webhook_id: stripe_webhook.id,
           webhook_secret: stripe_webhook.secret
         )
+        # The first call with the key: Stripe tells whether it is live, whatever the key looks like.
+        PaymentProviders::Stripe::DisconnectLiveModeService.call!(payment_provider) if stripe_webhook[:livemode] && organization.sandbox?
 
         result.payment_provider = payment_provider
         result

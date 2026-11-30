@@ -31,6 +31,8 @@ module PaymentProviders
       adyen_provider.live_prefix = args[:live_prefix] if args.key?(:live_prefix)
       adyen_provider.hmac_key = args[:hmac_key] if args.key?(:hmac_key) && !Types::ObfuscatedStringType.obfuscated?(args[:hmac_key])
       adyen_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
+      return refuse_sandbox_credentials(field: :live_prefix) if live_credentials_in_sandbox?(adyen_provider)
+
       adyen_provider.save!
 
       if payment_provider_code_changed?(adyen_provider, old_code, args)

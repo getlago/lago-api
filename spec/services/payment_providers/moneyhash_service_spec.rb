@@ -79,5 +79,15 @@ RSpec.describe PaymentProviders::MoneyhashService do
         described_class.new.create_or_update(organization:, code: moneyhash_provider.code, name: "updated_name", flow_id: "updated_flow_id")
       end
     end
+    context "with a sandbox organization" do
+      let(:sandbox) { create(:organization, :sandbox) }
+
+      it "refuses it, as its test credentials cannot be told from live ones" do
+        result = described_class.new.create_or_update(organization: sandbox, code: "test_code", name: "test_name", flow_id: "test_flow_id")
+
+        expect(result.error.messages).to eq(api_key: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+    end
   end
 end

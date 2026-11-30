@@ -83,6 +83,10 @@ module PaymentProviders
     end
     private_class_method :two_decimal_override_currency?
 
+    def test_mode_credentials?
+      !secret_key.to_s.start_with?("sk_live_", "rk_live_")
+    end
+
     def payment_type
       "stripe"
     end

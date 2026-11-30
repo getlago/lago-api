@@ -26,6 +26,7 @@ module PaymentProviders
       moneyhash_provider.code = args[:code] if args.key?(:code)
       moneyhash_provider.name = args[:name] if args.key?(:name)
       moneyhash_provider.flow_id = args[:flow_id] if args.key?(:flow_id)
+      return refuse_sandbox_credentials(field: :api_key) if live_credentials_in_sandbox?(moneyhash_provider)
 
       if moneyhash_provider.signature_key.blank?
         signature_result = get_signature_key

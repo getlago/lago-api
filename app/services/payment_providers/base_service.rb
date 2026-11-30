@@ -21,6 +21,15 @@ module PaymentProviders
 
     private
 
+    # A sandbox is never billed, so it only connects test-mode credentials, which cannot charge a real card.
+    def live_credentials_in_sandbox?(payment_provider)
+      payment_provider.organization.sandbox? && !payment_provider.test_mode_credentials?
+    end
+
+    def refuse_sandbox_credentials(field:)
+      result.single_validation_failure!(field:, error_code: "sandbox_requires_test_credentials")
+    end
+
     def payment_provider_code_changed?(payment_provider, old_code, args)
       payment_provider.persisted? && args.key?(:code) && old_code != args[:code]
     end

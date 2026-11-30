@@ -33,6 +33,8 @@ module PaymentProviders
       stripe_provider.supports_3ds = args[:supports_3ds] if args.key?(:supports_3ds)
       stripe_provider.require_terms_of_service_consent = args[:require_terms_of_service_consent] if args.key?(:require_terms_of_service_consent)
       stripe_provider.seller_profile = args[:seller_profile].presence if args.key?(:seller_profile)
+      return refuse_sandbox_credentials(field: :secret_key) if live_credentials_in_sandbox?(stripe_provider)
+
       stripe_provider.save!
 
       if is_new

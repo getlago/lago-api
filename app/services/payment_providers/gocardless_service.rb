@@ -34,6 +34,8 @@ module PaymentProviders
       gocardless_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       gocardless_provider.code = args[:code] if args.key?(:code)
       gocardless_provider.name = args[:name] if args.key?(:name)
+      return refuse_sandbox_credentials(field: :access_code) if live_credentials_in_sandbox?(gocardless_provider)
+
       gocardless_provider.save!
 
       if payment_provider_code_changed?(gocardless_provider, old_code, args)
