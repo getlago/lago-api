@@ -4,6 +4,18 @@ module IntegrationCollectionMappings
   class QuickbooksCollectionMapping < BaseCollectionMapping
     validate :validate_tax_code, if: :tax_code_check_needed?
 
+    # Why the tax code of a `tax` mapping cannot be sent, read from the stored tax codes of its integration,
+    # so a refresh that adds a rate to the code or removes it shows on mappings saved before.
+    # The invoice tax amount is sent on its own, so the code must not add a rate on top of it.
+    def tax_code_error
+      return unless tax?
+
+      tax_code = IntegrationItem.tax.find_by(integration_id:, external_id:)
+      return "tax_code_not_found" if tax_code.nil?
+
+      "tax_rate_must_be_zero" unless tax_code.tax_rate&.zero?
+    end
+
     private
 
     # Runs on create (mapping_type changes from nil) and when external_id or mapping_type changes,
@@ -16,14 +28,8 @@ module IntegrationCollectionMappings
     end
 
     def validate_tax_code
-      tax_code = IntegrationItem.tax.find_by(integration_id:, external_id:)
-
-      if tax_code.nil?
-        errors.add(:external_id, "tax_code_not_found")
-      # The invoice tax amount is sent on its own, so the code must not add a rate on top of it.
-      elsif !tax_code.tax_rate&.zero?
-        errors.add(:external_id, "tax_rate_must_be_zero")
-      end
+      error = tax_code_error
+      errors.add(:external_id, error) if error
     end
   end
 end

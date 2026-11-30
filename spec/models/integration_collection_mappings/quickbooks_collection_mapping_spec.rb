@@ -133,4 +133,44 @@ RSpec.describe IntegrationCollectionMappings::QuickbooksCollectionMapping do
       end
     end
   end
+
+  describe "#tax_code_error" do
+    let(:integration) { create(:quickbooks_integration) }
+    let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate: "0") }
+    let(:mapping) do
+      create(:quickbooks_collection_mapping, integration:, mapping_type: :tax, settings: {"external_id" => tax_code.external_id})
+    end
+
+    it "is nil while the stored tax code has a 0% rate" do
+      expect(mapping.tax_code_error).to be_nil
+    end
+
+    it "is tax_rate_must_be_zero after a refresh gives the stored code a rate" do
+      mapping
+      tax_code.update!(tax_rate: "8.375")
+
+      expect(mapping.reload.tax_code_error).to eq("tax_rate_must_be_zero")
+    end
+
+    it "is tax_rate_must_be_zero after a refresh stores the code without a rate" do
+      mapping
+      tax_code.update!(tax_rate: nil)
+
+      expect(mapping.reload.tax_code_error).to eq("tax_rate_must_be_zero")
+    end
+
+    it "is tax_code_not_found after a refresh removes the stored code" do
+      mapping
+      tax_code.destroy!
+
+      expect(mapping.reload.tax_code_error).to eq("tax_code_not_found")
+    end
+
+    it "is nil for a non-tax mapping" do
+      fallback = create(:quickbooks_collection_mapping, integration:, mapping_type: :fallback_item,
+        settings: {"external_id" => "unknown-id"})
+
+      expect(fallback.tax_code_error).to be_nil
+    end
+  end
 end

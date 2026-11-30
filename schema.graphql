@@ -1959,6 +1959,7 @@ type CollectionMapping {
   integrationId: ID!
   mappingType: MappingTypeEnum!
   taxCode: String
+  taxCodeError: String
   taxNexus: String
   taxType: String
 }
