@@ -985,12 +985,6 @@ RSpec.describe Entitlement::FeatureUpdateService do
         old.discard!
       end
 
-      def sent_webhooks
-        ActiveJob::Base.queue_adapter.enqueued_jobs
-          .select { it[:job] == SendWebhookJob }
-          .map { ActiveJob::Arguments.deserialize(it[:args]) }
-      end
-
       def entitlement_webhooks
         sent_webhooks.select { it.first.match?(/_entitlement\./) }
       end
@@ -1039,7 +1033,7 @@ RSpec.describe Entitlement::FeatureUpdateService do
         end
       end
 
-      it "sends `contract_entitlement.updated` to the contracts with their own rows, with the renders after" do
+      it "sends `contract_entitlement.updated` to the contracts whose values changed, with the render after" do
         subject
 
         expect(sent_webhooks.select { it.first.start_with?("contract_entitlement.") }).to eq(
@@ -1047,16 +1041,12 @@ RSpec.describe Entitlement::FeatureUpdateService do
             [
               "contract_entitlement.updated", contract_123,
               {contract_entitlement: {lago_contract_id: contract_123.id, feature_code: "seats", source: "plan", values: [min_value, sso_value]}}
-            ],
-            [
-              "contract_entitlement.updated", contract_789,
-              {contract_entitlement: {lago_contract_id: contract_789.id, feature_code: "seats", source: "plan", values: [sso_value]}}
             ]
-          ].sort_by { it[1].id }
+          ]
         )
       end
 
-      it "logs `contract_entitlement.updated` under each contract with its own rows, even when its render is unchanged" do
+      it "logs `contract_entitlement.updated` under each contract whose values changed" do
         subject
 
         expect(Utils::ActivityLog).to have_received(:produce).with(
@@ -1069,13 +1059,9 @@ RSpec.describe Entitlement::FeatureUpdateService do
             ]
           }
         ).once
-        # The removal of min is its own row: its render loses nothing, it is told all the same.
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract_789, "contract_entitlement.updated", after_commit: true,
-          activity_object: {lago_contract_id: contract_789.id, feature_code: "seats", source: "plan", values: [sso_value]},
-          changes: {"values" => [[sso_value], [sso_value]]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_starting_with("contract_entitlement."), anything).twice
+        # The removal of min is its own row, but its render loses nothing: it is not told.
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(contract_789, anything, anything)
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_starting_with("contract_entitlement."), anything).once
       end
 
       it "sends nothing to a contract that only inherits or that removed the feature" do
@@ -1112,12 +1098,11 @@ RSpec.describe Entitlement::FeatureUpdateService do
       context "when the update drops two privileges with values" do
         let(:params) { {privileges: [{code: "sso"}]} }
 
-        it "sends one event per catalog plan entitlement and per contract" do
+        it "sends one event per catalog plan entitlement and per changed contract" do
           subject
 
           expect(entitlement_webhooks.map { it.first(2) }).to eq(
-            [["plan_entitlement.updated", premium_entitlement]] +
-            [contract_123, contract_789].sort_by(&:id).map { ["contract_entitlement.updated", it] }
+            [["plan_entitlement.updated", premium_entitlement], ["contract_entitlement.updated", contract_123]]
           )
           expect(Utils::ActivityLog).to have_received(:produce).with(
             premium_entitlement, "plan_entitlement.updated", after_commit: true,
@@ -1129,7 +1114,7 @@ RSpec.describe Entitlement::FeatureUpdateService do
             },
             activity_object: hash_including(values: [{privilege_code: "sso", value: true}])
           ).once
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything).exactly(3).times
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything).twice
         end
       end
 

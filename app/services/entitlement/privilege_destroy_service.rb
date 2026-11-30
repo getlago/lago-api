@@ -30,8 +30,7 @@ module Entitlement
         privilege.values.discard_all!
         discard_contract_privilege_removals(privilege.organization_id, privilege.id)
         privilege.discard!
-        # Its values are its content: its updated_at tells API and webhook clients they changed.
-        Entitlement.where(id: captured.entitlement_ids).touch_all # rubocop:disable Rails/SkipsModelValidations
+        touch_plan_entitlements(captured)
         send_privilege_delete_events(feature, captured)
       end
 

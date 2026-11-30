@@ -26,15 +26,14 @@ module Entitlement
       # One activity log and one webhook per change, in the given order. A change is [action, entitlement,
       # values_before, render]: values_before is nil for a created entitlement, and render is the entitlement as the
       # log shows it, built here when nil and only for the log. A deleted entitlement is sent with the values it had
-      # before, which are discarded with it, and with feature_code when its feature is discarded too, as
-      # Entitlement#feature hides it.
-      def send_plan_entitlement_events(organization, changes, feature_code: nil)
+      # before, which are discarded with it.
+      def send_plan_entitlement_events(organization, changes)
         webhook_jobs = changes.filter_map do |action, entitlement, values_before, render|
           deleted = action == "deleted"
 
           if Utils::ActivityLog.available?
             render ||= if deleted
-              ::V2::PlanEntitlementSerializer.new(entitlement, values: values_before, feature_code:).serialize
+              ::V2::PlanEntitlementSerializer.new(entitlement, values: values_before).serialize
             else
               ::V2::PlanEntitlementSerializer.new(entitlement).serialize
             end
@@ -47,7 +46,7 @@ module Entitlement
           next unless send_plan_entitlement_webhooks?(organization)
 
           webhook_args = ["plan_entitlement.#{action}", entitlement]
-          webhook_args << {values: values_before, feature_code:}.compact if deleted
+          webhook_args << {values: values_before} if deleted
           SendWebhookJob.new(*webhook_args)
         end
 

@@ -248,21 +248,15 @@ RSpec.describe Entitlement::FeatureDestroyService do
         old.discard!
       end
 
-      def sent_webhooks
-        ActiveJob::Base.queue_adapter.enqueued_jobs
-          .select { it[:job] == SendWebhookJob }
-          .map { ActiveJob::Arguments.deserialize(it[:args]) }
-      end
-
       it "sends `plan_entitlement.deleted` to every kept catalog plan entitlement of the feature, with its values before the delete" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with(
-          "plan_entitlement.deleted", premium_entitlement, {values: premium_values, feature_code: "seats"}
+          "plan_entitlement.deleted", premium_entitlement, {values: premium_values}
         ).exactly(:once)
 
         expect(sent_webhooks.select { it.first == "plan_entitlement.deleted" }).to eq(
           [
-            ["plan_entitlement.deleted", premium_entitlement, {values: premium_values, feature_code: "seats"}],
-            ["plan_entitlement.deleted", silver_entitlement, {values: [], feature_code: "seats"}]
+            ["plan_entitlement.deleted", premium_entitlement, {values: premium_values}],
+            ["plan_entitlement.deleted", silver_entitlement, {values: []}]
           ].sort_by { it[1].id }
         )
       end

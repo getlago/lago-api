@@ -16,10 +16,9 @@ module V2
     private
 
     # The feature of a deleted entitlement can be discarded with it, and `Entitlement#feature` hides discarded
-    # features on purpose, so the caller passes its code in `feature_code`. A job enqueued before the feature
-    # was deleted has no such option, so it reads the discarded feature itself.
+    # features on purpose, so the code is then read from the discarded feature.
     def feature_code
-      options[:feature_code] || model.feature&.code || discarded_feature_code
+      model.feature&.code || discarded_feature_code
     end
 
     def discarded_feature_code

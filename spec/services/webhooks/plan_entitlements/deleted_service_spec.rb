@@ -49,11 +49,11 @@ RSpec.describe Webhooks::PlanEntitlements::DeletedService do
 
       # The flag is stored, as the stub of the outer block does not reach the organization loaded again
       let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
-      let(:options) { {values: [{privilege_code: "max", value: 50}], feature_code: "seats"} }
+      let(:options) { {values: [{privilege_code: "max", value: 50}]} }
 
       before { feature.discard! }
 
-      it "renders the feature code passed by the sender" do
+      it "renders the code of the discarded feature" do
         webhook_service.call
 
         entitlement.reload

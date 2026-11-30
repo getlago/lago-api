@@ -161,8 +161,7 @@ module Entitlement
       discard_contract_privilege_removals(feature.organization_id, missing_privilege_ids)
       EntitlementValue.where(privilege: feature.privileges.where(code: missing_privilege_codes)).discard_all!
       feature.privileges.where(code: missing_privilege_codes).discard_all!
-      # Its values are its content: its updated_at tells API and webhook clients they changed.
-      Entitlement.where(id: @privilege_delete_events.entitlement_ids).touch_all # rubocop:disable Rails/SkipsModelValidations
+      touch_plan_entitlements(@privilege_delete_events)
     end
   end
 end

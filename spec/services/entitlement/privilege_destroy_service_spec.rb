@@ -182,12 +182,6 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
         old.discard!
       end
 
-      def sent_webhooks
-        ActiveJob::Base.queue_adapter.enqueued_jobs
-          .select { it[:job] == SendWebhookJob }
-          .map { ActiveJob::Arguments.deserialize(it[:args]) }
-      end
-
       it "sends one `plan_entitlement.updated` webhook to the catalog plan entitlement with a value for the privilege" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", premium_entitlement).exactly(:once)
 
@@ -231,7 +225,7 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
         end
       end
 
-      it "sends `contract_entitlement.updated` to the contracts with their own rows, with the renders before and after" do
+      it "sends `contract_entitlement.updated` to the contracts whose values changed, with the render after" do
         subject
 
         contract_webhooks = sent_webhooks.select { it.first.start_with?("contract_entitlement.") }
@@ -245,21 +239,12 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
                   values: [{privilege_code: "sso", value: true, plan_value: true, source: "plan"}]
                 }
               }
-            ],
-            [
-              "contract_entitlement.updated", contract_789,
-              {
-                contract_entitlement: {
-                  lago_contract_id: contract_789.id, feature_code: "seats", source: "plan",
-                  values: [{privilege_code: "sso", value: true, plan_value: true, source: "plan"}]
-                }
-              }
             ]
-          ].sort_by { it[1].id }
+          ]
         )
       end
 
-      it "logs `contract_entitlement.updated` under each contract with its own rows, even when its render is unchanged" do
+      it "logs `contract_entitlement.updated` under each contract whose values changed" do
         subject
 
         expect(Utils::ActivityLog).to have_received(:produce).with(
@@ -278,14 +263,9 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
             ]
           }
         ).once
-        # The removal of level is its own row: its render loses nothing, it is told all the same.
-        silver_values = [{privilege_code: "sso", value: true, plan_value: true, source: "plan"}]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract_789, "contract_entitlement.updated", after_commit: true,
-          activity_object: {lago_contract_id: contract_789.id, feature_code: "seats", source: "plan", values: silver_values},
-          changes: {"values" => [silver_values, silver_values]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_starting_with("contract_entitlement."), anything).twice
+        # The removal of level is its own row, but its render loses nothing: it is not told.
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(contract_789, anything, anything)
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_starting_with("contract_entitlement."), anything).once
       end
 
       it "sends nothing to a contract that only inherits or that removed the feature" do
@@ -315,6 +295,22 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
 
         expect(sent_webhooks.map(&:second)).not_to include(other_entitlement, other_contract, other_feature)
         expect(other_entitlement.values.reload.map(&:value)).to eq(["70"])
+      end
+
+      context "with a terminated contract with its own value for the privilege" do
+        let(:terminated) { create(:contract, :terminated, organization:, catalog_plan: premium) }
+
+        before do
+          contract_entitlement = create(:entitlement, :contract, organization:, contract: terminated, feature:)
+          create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "90")
+        end
+
+        it "sends nothing to it, as it can no longer be edited" do
+          subject
+
+          expect(sent_webhooks.map(&:second)).not_to include(terminated)
+          expect(Utils::ActivityLog).not_to have_received(:produce).with(terminated, anything, anything)
+        end
       end
 
       context "with a contract-only grant of the privilege alone" do
@@ -367,7 +363,7 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
         it "sends the webhooks without logs, and renders no catalog plan entitlement" do
           expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", premium_entitlement).exactly(:once)
 
-          expect(sent_webhooks.select { it.first == "contract_entitlement.updated" }.map(&:second)).to eq([contract_123, contract_789].sort_by(&:id))
+          expect(sent_webhooks.select { it.first == "contract_entitlement.updated" }.map(&:second)).to eq([contract_123])
           expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
           expect(V2::PlanEntitlementSerializer).not_to have_received(:new)
         end

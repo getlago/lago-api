@@ -146,9 +146,9 @@ RSpec.describe V2::PlanEntitlementSerializer do
         it.reload
       end
     end
-    let(:options) { {feature_code: "seats_v1", values: [{privilege_code: "max", value: 50}]} }
+    let(:options) { {values: [{privilege_code: "max", value: 50}]} }
 
-    it "renders the code and the values passed by the caller" do
+    it "renders the code of the discarded feature and the values passed by the caller" do
       expect(payload).to eq(
         flat_payload.merge(feature_code: "seats_v1", values: [{privilege_code: "max", value: 50}])
       )

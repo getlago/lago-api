@@ -54,14 +54,15 @@ module Entitlement
           .or(removals.where(entitlement_privilege_id: feature.privileges.select(:id)))
       end
 
-      # The contracts with a contract-only grant, a contract value, a feature removal or a privilege removal.
+      # The live contracts with a contract-only grant, a contract value, a feature removal or a privilege removal.
+      # A terminated or canceled contract cannot be edited, so its entitlements are history and get no event.
       def contracts_with_own_rows(feature)
         organization_id = feature.organization_id
         entitlement_contract_ids = ::Entitlement::Entitlement
           .where(organization_id:, entitlement_feature_id: feature.id)
           .where.not(contract_id: nil)
           .select(:contract_id)
-        contracts = Contract.where(organization_id:)
+        contracts = Contract.live.where(organization_id:)
 
         contracts.where(id: entitlement_contract_ids)
           .or(contracts.where(id: feature_contract_removals(feature).select(:contract_id)))
@@ -96,7 +97,7 @@ module Entitlement
       end
 
       # Called in the transaction, after the feature is discarded. The entitlements are read again for the deleted_at
-      # written by discard_all!, and rendered with the feature code: Entitlement#feature hides a discarded feature.
+      # written by discard_all!.
       def send_feature_delete_events(feature, captured)
         return if captured.nil?
 
@@ -105,7 +106,7 @@ module Entitlement
           .includes(:catalog_plan)
           .order(:id)
         changes = entitlements.map { ["deleted", it, captured.plan_values_before[it.id]] }
-        send_plan_entitlement_events(feature.organization, changes, feature_code: feature.code)
+        send_plan_entitlement_events(feature.organization, changes)
 
         captured.contract_renders.each do |contract, before|
           send_contract_entitlement_events(contract, [[before, nil]])
@@ -152,13 +153,20 @@ module Entitlement
         send_plan_entitlement_events(feature.organization, changes)
       end
 
-      # Every contract with its own rows for the feature is told, even when its render did not change. A privilege
-      # delete discards no entitlement row or feature removal, so the feature still applies to the contract.
+      # A contract is told only when its values changed, as on a contract entitlement update. A privilege delete
+      # discards no entitlement row or feature removal, so the feature still applies to the contract.
       def send_contract_entitlement_updated_events(feature, contract_renders)
         contract_renders.each do |contract, before|
-          after = ::Entitlement::SubscriptionEntitlement.for_contract_feature(contract, feature)
-          send_contract_entitlement_events(contract, [[before, render_contract_entitlement(after)]])
+          after = render_contract_entitlement(::Entitlement::SubscriptionEntitlement.for_contract_feature(contract, feature))
+          next if before[:values] == after[:values]
+
+          send_contract_entitlement_events(contract, [[before, after]])
         end
+      end
+
+      # Its values are its content: its updated_at tells API and webhook clients they changed.
+      def touch_plan_entitlements(captured)
+        ::Entitlement::Entitlement.where(id: captured.entitlement_ids).touch_all # rubocop:disable Rails/SkipsModelValidations
       end
     end
   end

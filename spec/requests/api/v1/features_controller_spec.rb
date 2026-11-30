@@ -715,7 +715,7 @@ RSpec.describe Api::V1::FeaturesController do
 
       it "sends plan_entitlement.deleted and contract_entitlement.deleted with the renders before the delete" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with(
-          "plan_entitlement.deleted", catalog_plan_entitlement, {values: [{privilege_code: "max", value: 10}], feature_code: "seats"}
+          "plan_entitlement.deleted", catalog_plan_entitlement, {values: [{privilege_code: "max", value: 10}]}
         ).exactly(:once)
 
         expect(SendWebhookJob).to have_been_enqueued.with(
