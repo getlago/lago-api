@@ -30,7 +30,18 @@ RSpec.describe ContractRateCards::CreateService do
     expect(card.effective_date).to eq(contract.started_at.in_time_zone(customer.applicable_timezone).to_date)
     expect(card.billing_anchor_date).to eq(contract.effective_billing_anchor_date)
     expect(card.next_billing_at).to eq(contract.started_at)
+    expect(card.billing_scope).to eq("cycle")
     expect(card.rate_phases.sole.code).to eq("default")
+  end
+
+  context "when billing_scope is explicitly nil" do
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "uses cycle billing and keeps the other supplied attributes" do
+      expect(result).to be_success
+      expect(result.contract_rate_card.billing_scope).to eq("cycle")
+      expect(result.contract_rate_card.terms.sole.units).to eq(10)
+    end
   end
 
   context "when units are omitted" do
