@@ -3,6 +3,8 @@
 module Types
   module BillingEntities
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Billing Entity input arguments"
 
       argument :id, ID, required: true

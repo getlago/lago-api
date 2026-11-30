@@ -3,6 +3,8 @@
 module Mutations
   module Integrations
     class FetchDraftInvoiceTaxes < BaseMutation
+      graphql_name "FetchDraftInvoiceTaxes"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

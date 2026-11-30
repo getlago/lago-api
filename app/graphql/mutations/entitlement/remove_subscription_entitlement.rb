@@ -3,6 +3,8 @@
 module Mutations
   module Entitlement
     class RemoveSubscriptionEntitlement < BaseMutation
+      graphql_name "RemoveSubscriptionEntitlement"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

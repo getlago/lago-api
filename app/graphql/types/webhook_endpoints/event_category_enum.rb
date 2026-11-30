@@ -3,6 +3,8 @@
 module Types
   module WebhookEndpoints
     class EventCategoryEnum < Types::BaseEnum
+      graphql_name "EventCategoryEnum"
+
       WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG.values
         .map { |e| e[:category].to_s }
         .uniq

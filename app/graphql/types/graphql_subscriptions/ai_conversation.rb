@@ -3,6 +3,8 @@
 module Types
   module GraphqlSubscriptions
     class AiConversation < Types::BaseSubscription
+      graphql_name "AiConversation"
+
       include ExecutionErrorResponder
       include CanRequirePermissions
       include AuthenticableApiUser
