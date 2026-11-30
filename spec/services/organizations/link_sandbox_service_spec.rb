@@ -107,11 +107,14 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_has_live_payment_provider")
     end
 
-    it "refuses a target whose Cashfree provider calls the live host" do
-      allow(Rails.env).to receive(:production?).and_return(true)
-      create(:cashfree_provider, organization: target)
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
 
-      expect(refusal).to eq("sandbox_has_live_payment_provider")
+      it "refuses a target whose Cashfree provider calls the live host" do
+        create(:cashfree_provider, organization: target)
+
+        expect(refusal).to eq("sandbox_has_live_payment_provider")
+      end
     end
 
     it "links a target whose payment providers are in test mode or deleted" do
@@ -297,6 +300,41 @@ RSpec.describe Organizations::LinkSandboxService do
 
       expect(customer).to be_persisted
       expect(Timeout.timeout(10) { link.value }).to be_success
+    end
+
+    it "makes a payment provider connected meanwhile wait for it, then refuses a live key" do
+      syncing = Queue.new
+      release = Queue.new
+      allow(Memberships::SyncSandboxService).to receive(:call!) do
+        syncing << true
+        release.pop
+      end
+
+      link = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+        end
+      end
+
+      begin
+        Timeout.timeout(10) { syncing.pop }
+        connect = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            PaymentProviders::StripeService.new.create_or_update(organization_id: target.id, secret_key: "sk_live_123", code: "stripe", name: "Stripe")
+          end
+        end
+        # Released once the connection waits on the link's lock, or has gone through without waiting.
+        Timeout.timeout(10) do
+          sleep(0.05) while connect.alive? &&
+              ApplicationRecord.connection.select_value("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").zero?
+        end
+      ensure
+        release << true
+      end
+
+      expect(Timeout.timeout(10) { link.value }).to be_success
+      expect(Timeout.timeout(10) { connect.value }.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+      expect(target.payment_providers).to be_empty
     end
 
     context "when a second link starts" do

@@ -38,13 +38,13 @@ module PaymentProviders
       stripe_provider.save!
 
       if is_new
-        PaymentProviders::Stripe::RegisterWebhookJob.perform_later(stripe_provider)
+        PaymentProviders::Stripe::RegisterWebhookJob.perform_after_commit(stripe_provider)
       end
 
       if !is_new && stripe_provider.require_terms_of_service_consent != consent_before
         # NOTE: the consent setting shapes the checkout payload, so outstanding payment links
         #       must be rebuilt with the new setting on the next generation.
-        PaymentProviders::Stripe::ExpirePaymentIntentsJob.perform_later(stripe_provider)
+        PaymentProviders::Stripe::ExpirePaymentIntentsJob.perform_after_commit(stripe_provider)
       end
 
       if payment_provider_code_changed?(stripe_provider, old_code, args)
@@ -52,7 +52,7 @@ module PaymentProviders
         stripe_provider.organization.agent_storefront_integrations.with_payment_provider_code(old_code)
           .update_all(["settings = jsonb_set(settings, '{payment_provider_code}', to_jsonb(?::text)), updated_at = ?", args[:code], Time.current]) # rubocop:disable Rails/SkipsModelValidations
         # Until this job is processed, the webhook endpoint will return 400 error
-        PaymentProviders::Stripe::RefreshWebhookJob.perform_later(stripe_provider)
+        PaymentProviders::Stripe::RefreshWebhookJob.perform_after_commit(stripe_provider)
       end
 
       result.stripe_provider = stripe_provider
