@@ -29774,6 +29774,22 @@
               "deprecationReason": null
             },
             {
+              "name": "sandbox",
+              "description": "Whether the organization is a sandbox, whose portal shows test data only",
+              "args": [],
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "Boolean",
+                  "ofType": null
+                }
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "timezone",
               "description": null,
               "args": [],

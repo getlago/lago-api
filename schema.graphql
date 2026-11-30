@@ -6131,6 +6131,11 @@ type CustomerPortalOrganization {
   logoUrl: String
   name: String!
   premiumIntegrations: [PremiumIntegrationTypeEnum!]!
+
+  """
+  Whether the organization is a sandbox, whose portal shows test data only
+  """
+  sandbox: Boolean!
   timezone: TimezoneEnum
 }
 

@@ -15,10 +15,16 @@ module Types
         field :logo_url, String
         field :name, String, null: false
         field :premium_integrations, [Types::Integrations::PremiumIntegrationTypeEnum], null: false
+        field :sandbox, GraphQL::Types::Boolean, null: false, description: "Whether the organization is a sandbox, whose portal shows test data only"
         field :timezone, Types::TimezoneEnum, null: true
 
         def logo_url
           context[:customer_portal_user].billing_entity.logo_url || object.logo_url
+        end
+
+        # With self-serve off, every organization answers as a production one, as on the app's organization types.
+        def sandbox
+          Lago::SelfServe.enabled? && object.sandbox?
         end
       end
     end
