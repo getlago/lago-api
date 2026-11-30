@@ -2,7 +2,7 @@
 
 module Entitlement
   class FeatureUpdateService < BaseService
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureEntitlementEventsConcern
 
     Result = BaseResult[:feature]
 
@@ -42,6 +42,8 @@ module Entitlement
         check_privileges_limit!
 
         feature.save!
+        # After the save, so that the renders after see the kept and created privileges.
+        send_privilege_delete_events(feature, @privilege_delete_events) if @privilege_delete_events
       end
 
       jobs = feature.plans.map do |plan|
@@ -155,9 +157,12 @@ module Entitlement
       missing_privilege_codes = feature.privileges.pluck(:code) - kept_privilege_codes
       # Read before the discard, as the default scope hides discarded privileges.
       missing_privilege_ids = feature.privileges.where(code: missing_privilege_codes).ids
+      @privilege_delete_events = capture_privilege_delete_events(feature, missing_privilege_ids)
       discard_contract_privilege_removals(feature.organization_id, missing_privilege_ids)
       EntitlementValue.where(privilege: feature.privileges.where(code: missing_privilege_codes)).discard_all!
       feature.privileges.where(code: missing_privilege_codes).discard_all!
+      # Its values are its content: its updated_at tells API and webhook clients they changed.
+      Entitlement.where(id: @privilege_delete_events.entitlement_ids).touch_all # rubocop:disable Rails/SkipsModelValidations
     end
   end
 end

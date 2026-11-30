@@ -3,7 +3,8 @@
 module Entitlement
   class SubscriptionEntitlementQuery < BaseQuery
     Result = BaseResult[:entitlements]
-    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id]
+    # entitlement_feature_id limits the read to one feature.
+    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id, :entitlement_feature_id]
 
     # Owner columns interpolated into the SQL. They only come from this list, never from input.
     OWNERS = {
@@ -15,7 +16,7 @@ module Entitlement
       features_result = ActiveRecord::Base.connection.exec_query(
         feature_sql,
         "subscription_entitlement_features",
-        [plan_owner_value, override_owner_value]
+        [plan_owner_value, override_owner_value, filters.entitlement_feature_id]
       )
 
       features = features_result.map do |row|
@@ -77,6 +78,7 @@ module Entitlement
                 WHERE
                     #{owner[:plan]} = $1
                     AND deleted_at IS NULL
+                    AND ($3::UUID IS NULL OR entitlement_feature_id = $3::UUID)
             ),
             sub_entitlements AS (
                 SELECT
@@ -86,6 +88,7 @@ module Entitlement
                 WHERE
                     #{owner[:override]} = $2
                     AND deleted_at IS NULL
+                    AND ($3::UUID IS NULL OR entitlement_feature_id = $3::UUID)
             )
         SELECT
             COALESCE(pe.organization_id, se.organization_id) AS organization_id,

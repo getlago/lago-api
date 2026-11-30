@@ -33,6 +33,31 @@ RSpec.describe Api::V1::Features::PrivilegesController do
       )
     end
 
+    context "when a catalog plan and a contract grant values of the privilege" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "premium") }
+      let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: feature1) }
+      let(:contract) { create(:contract, organization:, catalog_plan:) }
+
+      before do
+        Organization.find(organization.id).enable_feature_flag!(:entitlement_events)
+        create(:entitlement_value, organization:, entitlement: catalog_plan_entitlement, privilege: privilege1, value: "10")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature: feature1)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: privilege1, value: "15")
+      end
+
+      it "sends plan_entitlement.updated and contract_entitlement.updated" do
+        expect { subject }
+          .to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", catalog_plan_entitlement)
+
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "contract_entitlement.updated", contract,
+          {contract_entitlement: {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: []}}
+        ).once
+
+        expect(response).to have_http_status(:ok)
+      end
+    end
+
     context "when feature does not exist" do
       let(:feature_code) { "non_existent" }
 

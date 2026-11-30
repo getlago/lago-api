@@ -8,12 +8,24 @@ module V2
       {
         lago_id: model.id,
         plan_code: model.catalog_plan&.code,
-        feature_code: model.feature.code,
+        feature_code:,
         values:
       }
     end
 
     private
+
+    # The feature of a deleted entitlement can be discarded with it, and `Entitlement#feature` hides discarded
+    # features on purpose, so the caller passes its code in `feature_code`. A job enqueued before the feature
+    # was deleted has no such option, so it reads the discarded feature itself.
+    def feature_code
+      options[:feature_code] || model.feature&.code || discarded_feature_code
+    end
+
+    def discarded_feature_code
+      ::Entitlement::Feature.with_discarded
+        .find_by(id: model.entitlement_feature_id, organization_id: model.organization_id)&.code
+    end
 
     # A deleted entitlement is rendered with the values it had before the delete, which the caller passes in
     # `values`: they are discarded with it.

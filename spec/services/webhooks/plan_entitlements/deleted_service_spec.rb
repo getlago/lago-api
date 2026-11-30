@@ -41,6 +41,39 @@ RSpec.describe Webhooks::PlanEntitlements::DeletedService do
       )
     end
 
+    context "when the feature is discarded with the entitlement" do
+      # Loaded again, as SendWebhookJob does, so that the discarded feature is not already in memory
+      subject(:webhook_service) do
+        described_class.new(object: Entitlement::Entitlement.with_discarded.find(entitlement.id), options:)
+      end
+
+      # The flag is stored, as the stub of the outer block does not reach the organization loaded again
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+      let(:options) { {values: [{privilege_code: "max", value: 50}], feature_code: "seats"} }
+
+      before { feature.discard! }
+
+      it "renders the feature code passed by the sender" do
+        webhook_service.call
+
+        entitlement.reload
+        expect(Webhook.order(created_at: :desc).first.payload).to eq(
+          "webhook_type" => "plan_entitlement.deleted",
+          "object_type" => "plan_entitlement",
+          "organization_id" => organization.id,
+          "plan_entitlement" => {
+            "lago_id" => entitlement.id,
+            "plan_code" => "premium",
+            "feature_code" => "seats",
+            "values" => [{"privilege_code" => "max", "value" => 50}],
+            "created_at" => entitlement.created_at.iso8601,
+            "updated_at" => entitlement.updated_at.iso8601,
+            "deleted_at" => entitlement.deleted_at.iso8601
+          }
+        )
+      end
+    end
+
     context "without the values before the delete" do
       let(:options) { {} }
 

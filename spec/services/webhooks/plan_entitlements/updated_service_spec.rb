@@ -57,5 +57,38 @@ RSpec.describe Webhooks::PlanEntitlements::UpdatedService do
         expect(statements.count { it.include?('FROM "entitlement_privileges"') }).to eq(1)
       end
     end
+
+    context "when the feature is deleted before the job runs" do
+      # The flag is stored, as the stub of the outer block does not reach the organization loaded by the job
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+      before do
+        # Enqueued by a privilege delete, then the feature delete discards its values, entitlements and itself
+        SendWebhookJob.perform_later("plan_entitlement.updated", entitlement)
+        entitlement.values.discard_all!
+        entitlement.discard!
+        feature.discard!
+      end
+
+      it "renders the code of the discarded feature" do
+        perform_enqueued_jobs(only: SendWebhookJob)
+
+        entitlement.reload
+        expect(Webhook.order(created_at: :desc).first.payload).to eq(
+          "webhook_type" => "plan_entitlement.updated",
+          "object_type" => "plan_entitlement",
+          "organization_id" => organization.id,
+          "plan_entitlement" => {
+            "lago_id" => entitlement.id,
+            "plan_code" => "premium",
+            "feature_code" => "seats",
+            "values" => [],
+            "created_at" => entitlement.created_at.iso8601,
+            "updated_at" => entitlement.updated_at.iso8601,
+            "deleted_at" => entitlement.deleted_at.iso8601
+          }
+        )
+      end
+    end
   end
 end

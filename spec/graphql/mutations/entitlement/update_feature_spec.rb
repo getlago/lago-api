@@ -155,6 +155,37 @@ RSpec.describe Mutations::Entitlement::UpdateFeature, :premium do
       end
     end
 
+    context "when the privileges leave out one with values on a catalog plan and a contract" do
+      let(:feature) { create(:feature, organization:, code: "seats") }
+      let(:max) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
+      let(:sso) { create(:privilege, organization:, feature:, code: "sso", value_type: "boolean") }
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "premium") }
+      let(:plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:) }
+      let(:contract) { create(:contract, organization:, catalog_plan:) }
+      let(:input) { {id: feature.id, privileges: [{code: "sso"}]} }
+
+      before do
+        # The organization is frozen by let_it_be, and the service reads the flag from the database.
+        Organization.find(organization.id).enable_feature_flag!(:entitlement_events)
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: max, value: "50")
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature:)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: max, value: "60")
+      end
+
+      it "sends `plan_entitlement.updated` to the catalog plan entitlement and `contract_entitlement.updated` to the contract" do
+        result = subject
+
+        expect(result["data"]["updateFeature"]["privileges"]).to eq([{"code" => "sso", "name" => nil}])
+        sso_value = {privilege_code: "sso", value: true, plan_value: true, source: "plan"}
+        expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.updated", plan_entitlement).exactly(:once)
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "contract_entitlement.updated", contract,
+          {contract_entitlement: {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: [sso_value]}}
+        ).exactly(:once)
+      end
+    end
+
     context "when the update ends with 51 privileges" do
       let(:input) { {id: feature.id, name: "Renamed", privileges: Array.new(51) { |i| {code: "privilege_#{i}"} }} }
 

@@ -2,7 +2,7 @@
 
 module Entitlement
   class PrivilegeDestroyService < BaseService
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureEntitlementEventsConcern
 
     Result = BaseResult[:privilege]
 
@@ -26,9 +26,13 @@ module Entitlement
         feature = Feature.unscoped.lock.find_by(id: privilege.entitlement_feature_id)
         return result.not_found_failure!(resource: "privilege") if feature.nil? || feature.discarded? || privilege.reload.discarded?
 
+        captured = capture_privilege_delete_events(feature, [privilege.id])
         privilege.values.discard_all!
         discard_contract_privilege_removals(privilege.organization_id, privilege.id)
         privilege.discard!
+        # Its values are its content: its updated_at tells API and webhook clients they changed.
+        Entitlement.where(id: captured.entitlement_ids).touch_all # rubocop:disable Rails/SkipsModelValidations
+        send_privilege_delete_events(feature, captured)
       end
 
       jobs = privilege.feature.plans.map do |plan|

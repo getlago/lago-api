@@ -698,6 +698,39 @@ RSpec.describe Api::V1::FeaturesController do
       end
     end
 
+    context "when a catalog plan and a contract grant values of the feature" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "premium") }
+      let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: feature1) }
+      let(:contract_123) { create(:contract, organization:, catalog_plan:) }
+      let(:contract_456) { create(:contract, organization:, catalog_plan:) }
+
+      before do
+        # The organization is loaded again by the request: the let_it_be one is frozen.
+        Organization.find(organization.id).enable_feature_flag!(:entitlement_events)
+        create(:entitlement_value, organization:, entitlement: catalog_plan_entitlement, privilege: privilege2, value: "10")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract: contract_123, feature: feature1)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: privilege2, value: "15")
+        contract_456
+      end
+
+      it "sends plan_entitlement.deleted and contract_entitlement.deleted with the renders before the delete" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with(
+          "plan_entitlement.deleted", catalog_plan_entitlement, {values: [{privilege_code: "max", value: 10}], feature_code: "seats"}
+        ).exactly(:once)
+
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "contract_entitlement.deleted", contract_123,
+          {
+            contract_entitlement: {
+              lago_contract_id: contract_123.id, feature_code: "seats", source: "plan",
+              values: [{privilege_code: "max", value: 15, plan_value: 10, source: "contract"}]
+            }
+          }
+        ).once
+        expect(SendWebhookJob).not_to have_been_enqueued.with("contract_entitlement.deleted", contract_456, anything)
+      end
+    end
+
     context "when feature does not exist" do
       let(:feature_code) { "non_existent" }
 

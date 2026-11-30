@@ -69,27 +69,28 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
     let(:feature) { create(:feature, organization:) }
-    let(:other_feature) { create(:feature, organization:) }
     let(:entitlement) { described_class.new(code: feature.code, entitlement_feature_id: feature.id) }
-    let(:other_entitlement) { described_class.new(code: other_feature.code, entitlement_feature_id: other_feature.id) }
 
     before do
       allow(Entitlement::SubscriptionEntitlementQuery).to receive(:call).with(
         organization: contract.organization,
-        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id}
+        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_id: feature.id}
       ).and_return(entitlements)
     end
 
     context "when the contract has the feature" do
-      let(:entitlements) { [other_entitlement, entitlement] }
+      let(:entitlements) { [entitlement] }
 
-      it "returns the entitlement of that feature" do
-        expect(described_class.for_contract_feature(contract, feature)).to eq(entitlement)
+      it "reads only that feature and returns its entitlement with the contract" do
+        result = described_class.for_contract_feature(contract, feature)
+
+        expect(result).to eq(entitlement)
+        expect(result.contract).to eq(contract)
       end
     end
 
     context "when the feature does not apply to the contract" do
-      let(:entitlements) { [other_entitlement] }
+      let(:entitlements) { [] }
 
       it "returns nil" do
         expect(described_class.for_contract_feature(contract, feature)).to be_nil

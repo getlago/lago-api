@@ -14,7 +14,7 @@ module Webhooks
       end
 
       def serializer_options
-        {values: options[:values]&.map { it.to_h.symbolize_keys }}
+        {values: options[:values]&.map { it.to_h.symbolize_keys }, feature_code: options[:feature_code]}
       end
 
       def webhook_type

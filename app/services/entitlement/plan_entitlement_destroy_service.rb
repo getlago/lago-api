@@ -3,6 +3,7 @@
 module Entitlement
   class PlanEntitlementDestroyService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
+    include ::Entitlement::Concerns::PlanEntitlementEventsConcern
 
     Result = BaseResult[:entitlement]
 
@@ -39,7 +40,8 @@ module Entitlement
         entitlement.discard!
 
         if catalog_plan?
-          send_deleted_events(values_before) if entitlement_events?
+          # Its values are discarded with it: the log and the webhook render the ones it had before.
+          send_plan_entitlement_events(entitlement.organization, [["deleted", entitlement, values_before]]) if entitlement_events?
         else
           SendWebhookJob.perform_after_commit("plan.updated", owner)
         end
@@ -75,18 +77,6 @@ module Entitlement
       result.not_found_failure!(resource: "feature").raise_if_error! if entitlement.discarded?
 
       ActiveRecord::Associations::Preloader.new(records: [entitlement], associations: [:catalog_plan, :feature, {values: :privilege}]).call
-    end
-
-    # Its values are discarded with it: the log and the webhook render the ones it had before.
-    def send_deleted_events(values_before)
-      if Utils::ActivityLog.available?
-        Utils::ActivityLog.produce_after_commit(
-          entitlement, "plan_entitlement.deleted",
-          changes: {"values" => [values_before, nil]},
-          activity_object: ::V2::PlanEntitlementSerializer.new(entitlement, values: values_before).serialize
-        )
-      end
-      SendWebhookJob.perform_after_commit("plan_entitlement.deleted", entitlement, {values: values_before})
     end
   end
 end

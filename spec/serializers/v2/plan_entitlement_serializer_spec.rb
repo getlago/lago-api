@@ -130,6 +130,31 @@ RSpec.describe V2::PlanEntitlementSerializer do
     end
   end
 
+  context "with a discarded feature and the feature_code option" do
+    let(:discarded_feature) { create(:feature, organization:, code: "seats_v1") }
+    let(:entitlement) do
+      create(
+        :entitlement,
+        :catalog_plan,
+        organization:,
+        catalog_plan:,
+        feature: discarded_feature,
+        created_at: Time.zone.parse("2026-01-05T10:00:00Z"),
+        updated_at: Time.zone.parse("2026-01-06T11:30:00Z")
+      ).tap do
+        discarded_feature.discard!
+        it.reload
+      end
+    end
+    let(:options) { {feature_code: "seats_v1", values: [{privilege_code: "max", value: 50}]} }
+
+    it "renders the code and the values passed by the caller" do
+      expect(payload).to eq(
+        flat_payload.merge(feature_code: "seats_v1", values: [{privilege_code: "max", value: 50}])
+      )
+    end
+  end
+
   context "when the entitlement belongs to a legacy plan" do
     let(:entitlement) do
       create(

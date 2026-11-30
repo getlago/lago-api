@@ -5,6 +5,7 @@ module Entitlement
     include ::Entitlement::Concerns::CreateOrUpdateConcern
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::EntryPathConcern
+    include ::Entitlement::Concerns::PlanEntitlementEventsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
 
@@ -84,14 +85,7 @@ module Entitlement
     # The logs and the webhooks render every entitlement of the plan before and after the call, so they are only
     # built when one of them can be sent.
     def render_entitlement_changes?
-      entitlement_events? && (Utils::ActivityLog.available? || send_entitlement_webhooks?)
-    end
-
-    # The jobs are enqueued in one bulk push, which skips the endpoint check of SendWebhookJob.perform_later.
-    def send_entitlement_webhooks?
-      return @send_entitlement_webhooks if defined?(@send_entitlement_webhooks)
-
-      @send_entitlement_webhooks = organization.webhook_endpoints.exists?
+      catalog_plan? && render_plan_entitlement_events?(organization)
     end
 
     # The stored values of each kept entitlement of the plan, by privilege id, in two queries: enough to
@@ -127,43 +121,29 @@ module Entitlement
       send_entitlement_events(changed_ids, rendered_before) if rendered_before
     end
 
-    # One activity log and one webhook per changed entitlement, with the values before and after. Each log gets its
-    # render from here, where the values are preloaded, so that it does not serialize the entitlement on its own after
-    # the commit.
+    # One activity log and one webhook per changed entitlement, with the values before and after. Each one is
+    # rendered here, with its values preloaded, to find the entitlements whose render changed.
     def send_entitlement_events(changed_ids, values_before)
       entitlements = Entitlement.with_discarded.where(id: changed_ids)
         .includes(:catalog_plan, :feature, values: :privilege).newest_first
 
-      webhook_jobs = entitlements.filter_map do |entitlement|
+      changes = entitlements.filter_map do |entitlement|
         render = ::V2::PlanEntitlementSerializer.new(entitlement).serialize
         before = values_before[entitlement.id]
         after = entitlement.discarded? ? nil : render[:values]
         next if before == after
-        action = if before.nil?
-          "created"
+
+        if before.nil?
+          ["created", entitlement, before, render]
         elsif after.nil?
-          "deleted"
+          # A dropped entitlement is logged with its deletion time and the values it had: they are discarded with it.
+          ["deleted", entitlement, before, render.merge(values: before)]
         else
-          "updated"
+          ["updated", entitlement, before, render]
         end
-
-        if Utils::ActivityLog.available?
-          Utils::ActivityLog.produce_after_commit(
-            entitlement, "plan_entitlement.#{action}",
-            changes: {"values" => [before, after]},
-            # A dropped entitlement is logged with its deletion time and the values it had: they are discarded with it.
-            activity_object: (action == "deleted") ? render.merge(values: before) : render
-          )
-        end
-        next unless send_entitlement_webhooks?
-
-        webhook_args = ["plan_entitlement.#{action}", entitlement]
-        # The values of a dropped entitlement are discarded with it: its webhook gets the ones it had before.
-        webhook_args << {values: before} if action == "deleted"
-        SendWebhookJob.new(*webhook_args)
       end
 
-      after_commit { ApplicationJob.perform_all_later(webhook_jobs) } if webhook_jobs.any?
+      send_plan_entitlement_events(organization, changes)
     end
 
     # The kept entitlements of the plan and the kept values of each, by feature code, read in SQL.

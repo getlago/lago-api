@@ -2,7 +2,7 @@
 
 module Entitlement
   class FeatureDestroyService < BaseService
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureEntitlementEventsConcern
 
     Result = BaseResult[:feature]
 
@@ -26,11 +26,15 @@ module Entitlement
         feature.lock!
         return result.not_found_failure!(resource: "feature") if feature.discarded?
 
+        captured = capture_feature_delete_events(feature)
+
         feature.entitlement_values.discard_all!
         feature.entitlements.discard_all!
         discard_contract_removals
         feature.privileges.discard_all!
         feature.discard!
+
+        send_feature_delete_events(feature, captured)
       end
 
       jobs = []
@@ -54,12 +58,7 @@ module Entitlement
 
     def discard_contract_removals
       now = Time.current
-      removals = contract_removals(feature.organization_id)
-
-      removals
-        .where(entitlement_feature_id: feature.id)
-        .or(removals.where(entitlement_privilege_id: feature.privileges.select(:id)))
-        .update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
+      feature_contract_removals(feature).update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
     end
   end
 end

@@ -514,6 +514,26 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
           expect(subject.map(&:code)).to eq(%w[storage seats])
         end
       end
+
+      context "with a feature filter" do
+        subject do
+          described_class.call(
+            organization:,
+            filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_id: seats.id}
+          )
+        end
+
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create_owned_entitlement(contract:, feature: seats, values: {seats_max => 60})
+          create_owned_entitlement(catalog_plan:, feature: storage, values: {storage_limit => "10"})
+          create_owned_entitlement(contract:, feature: storage, values: {storage_limit => "20"})
+        end
+
+        it "returns only the rows of that feature" do
+          expect(summary).to eq("seats" => [catalog_plan.id, contract.id, {"max" => ["60", "50", "60"], "reset" => ["true", "true", nil]}])
+        end
+      end
     end
 
     context "when both a subscription and a contract are given" do

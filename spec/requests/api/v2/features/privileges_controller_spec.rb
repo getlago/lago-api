@@ -1207,6 +1207,34 @@ RSpec.describe Api::V2::Features::PrivilegesController do
       end
     end
 
+    context "when a catalog plan and a contract grant values of the privilege" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "premium") }
+      let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:) }
+      let(:contract) { create(:contract, organization:, catalog_plan:) }
+
+      before do
+        organization.enable_feature_flag!(:entitlement_events)
+        create(:entitlement_value, organization:, entitlement: catalog_plan_entitlement, privilege:, value: "10")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature:)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "15")
+      end
+
+      it "sends plan_entitlement.updated and contract_entitlement.updated, and touches the catalog plan entitlement" do
+        travel_to(Time.zone.parse("2026-11-16T10:00:00.123456Z"), with_usec: true) do
+          expect { request }
+            .to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", catalog_plan_entitlement)
+        end
+
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "contract_entitlement.updated", contract,
+          {contract_entitlement: {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: []}}
+        ).once
+
+        expect(response).to have_http_status(:success)
+        expect(catalog_plan_entitlement.reload.updated_at).to eq(Time.zone.parse("2026-11-16T10:00:00.123456Z"))
+      end
+    end
+
     context "when the feature does not exist" do
       let(:feature_code) { "unknown" }
 

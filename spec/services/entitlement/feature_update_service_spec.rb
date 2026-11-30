@@ -917,5 +917,301 @@ RSpec.describe Entitlement::FeatureUpdateService do
         end
       end
     end
+
+    context "when the update drops privileges of a feature granted to catalog plans and contracts" do
+      let(:feature) { create(:feature, organization:, code: "seats") }
+      let(:privilege1) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
+      let(:privilege2) { create(:privilege, organization:, feature:, code: "min", value_type: "integer") }
+      let(:privilege3) { create(:privilege, organization:, feature:, code: "sso", value_type: "boolean") }
+      let(:partial) { false }
+      let(:params) { {privileges: [{code: "min"}, {code: "sso"}]} }
+
+      let(:basic) { create(:plan, organization:, code: "basic") }
+      let(:premium) { create(:catalog_plan, organization:, code: "premium") }
+      let(:silver) { create(:catalog_plan, organization:, code: "silver") }
+      let(:old) { create(:catalog_plan, organization:, code: "old") }
+      let(:premium_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: premium, feature:) }
+      let(:silver_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: silver, feature:) }
+      let(:old_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: old, feature:) }
+
+      let(:contract_123) { create(:contract, organization:, catalog_plan: premium) }
+      let(:contract_456) { create(:contract, organization:, catalog_plan: premium) }
+      let(:contract_789) { create(:contract, organization:, catalog_plan: silver) }
+      let(:contract_removed) { create(:contract, organization:, catalog_plan: premium) }
+
+      let(:other_organization) { create(:organization) }
+      let(:other_feature) { create(:feature, organization: other_organization, code: "seats") }
+      let(:other_max) { create(:privilege, organization: other_organization, feature: other_feature, code: "max", value_type: "integer") }
+      let(:other_catalog_plan) { create(:catalog_plan, organization: other_organization, code: "premium") }
+      let(:other_entitlement) do
+        create(:entitlement, :catalog_plan, organization: other_organization, catalog_plan: other_catalog_plan, feature: other_feature)
+      end
+      let(:other_contract) { create(:contract, organization: other_organization, catalog_plan: other_catalog_plan) }
+
+      let(:created_at) { 2.days.ago.change(usec: 0) }
+
+      let(:sso_value) { {privilege_code: "sso", value: true, plan_value: true, source: "plan"} }
+      let(:min_value) { {privilege_code: "min", value: 1, plan_value: 1, source: "plan"} }
+
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+        allow(Utils::KafkaProducer).to receive(:produce_async)
+        organization.enable_feature_flag!(:entitlement_events)
+        other_organization.enable_feature_flag!(:entitlement_events)
+
+        travel_to(created_at) do
+          # Newest privilege first in the renders: max, then min, then sso.
+          privilege1.update!(created_at: created_at + 3.seconds)
+          privilege2.update!(created_at: created_at + 2.seconds)
+          privilege3.update!(created_at: created_at + 1.second)
+
+          create(:entitlement_value, organization:, entitlement: create(:entitlement, organization:, plan: basic, feature:), privilege: privilege1, value: "5")
+          create(:entitlement_value, organization:, entitlement: premium_entitlement, privilege: privilege1, value: "50")
+          create(:entitlement_value, organization:, entitlement: premium_entitlement, privilege: privilege2, value: "1")
+          create(:entitlement_value, organization:, entitlement: premium_entitlement, privilege: privilege3, value: "true")
+          create(:entitlement_value, organization:, entitlement: silver_entitlement, privilege: privilege3, value: "true")
+          create(:entitlement_value, organization:, entitlement: old_entitlement, privilege: privilege1, value: "20")
+
+          contract_entitlement = create(:entitlement, :contract, organization:, contract: contract_123, feature:)
+          create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: privilege1, value: "60")
+          contract_456
+          create(:subscription_feature_removal, :contract, organization:, contract: contract_789, privilege: privilege2)
+          create(:subscription_feature_removal, :contract, organization:, contract: contract_removed, feature:)
+
+          create(:entitlement_value, organization: other_organization, entitlement: other_entitlement, privilege: other_max, value: "70")
+          other_contract_entitlement = create(:entitlement, :contract, organization: other_organization, contract: other_contract, feature: other_feature)
+          create(:entitlement_value, organization: other_organization, entitlement: other_contract_entitlement, privilege: other_max, value: "80")
+        end
+        old.discard!
+      end
+
+      def sent_webhooks
+        ActiveJob::Base.queue_adapter.enqueued_jobs
+          .select { it[:job] == SendWebhookJob }
+          .map { ActiveJob::Arguments.deserialize(it[:args]) }
+      end
+
+      def entitlement_webhooks
+        sent_webhooks.select { it.first.match?(/_entitlement\./) }
+      end
+
+      it "sends one `plan_entitlement.updated` webhook to the catalog plan entitlement with a value for the privilege" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", premium_entitlement).exactly(:once)
+
+        expect(subject).to be_success
+        expect(sent_webhooks.select { it.first == "plan_entitlement.updated" }).to eq([["plan_entitlement.updated", premium_entitlement]])
+      end
+
+      it "touches the updated_at of the catalog plan entitlement with a value for the privilege only" do
+        freeze_time do
+          subject
+
+          expect(premium_entitlement.reload.updated_at).to eq(Time.current)
+          expect(silver_entitlement.reload.updated_at).to eq(created_at)
+          expect(Entitlement::Entitlement.unscoped.find(old_entitlement.id).updated_at).to eq(created_at)
+          expect(other_entitlement.reload.updated_at).to eq(created_at)
+        end
+      end
+
+      it "logs `plan_entitlement.updated` under the catalog plan entitlement with its values before and after" do
+        freeze_time do
+          subject
+
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            premium_entitlement, "plan_entitlement.updated", after_commit: true,
+            changes: {
+              "values" => [
+                [{privilege_code: "max", value: 50}, {privilege_code: "min", value: 1}, {privilege_code: "sso", value: true}],
+                [{privilege_code: "min", value: 1}, {privilege_code: "sso", value: true}]
+              ]
+            },
+            activity_object: {
+              lago_id: premium_entitlement.id,
+              plan_code: "premium",
+              feature_code: "seats",
+              values: [{privilege_code: "min", value: 1}, {privilege_code: "sso", value: true}],
+              created_at: created_at.iso8601,
+              updated_at: Time.current.iso8601,
+              deleted_at: nil
+            }
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, "plan_entitlement.updated", anything).once
+        end
+      end
+
+      it "sends `contract_entitlement.updated` to the contracts with their own rows, with the renders after" do
+        subject
+
+        expect(sent_webhooks.select { it.first.start_with?("contract_entitlement.") }).to eq(
+          [
+            [
+              "contract_entitlement.updated", contract_123,
+              {contract_entitlement: {lago_contract_id: contract_123.id, feature_code: "seats", source: "plan", values: [min_value, sso_value]}}
+            ],
+            [
+              "contract_entitlement.updated", contract_789,
+              {contract_entitlement: {lago_contract_id: contract_789.id, feature_code: "seats", source: "plan", values: [sso_value]}}
+            ]
+          ].sort_by { it[1].id }
+        )
+      end
+
+      it "logs `contract_entitlement.updated` under each contract with its own rows, even when its render is unchanged" do
+        subject
+
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract_123, "contract_entitlement.updated", after_commit: true,
+          activity_object: {lago_contract_id: contract_123.id, feature_code: "seats", source: "plan", values: [min_value, sso_value]},
+          changes: {
+            "values" => [
+              [{privilege_code: "max", value: 60, plan_value: 50, source: "contract"}, min_value, sso_value],
+              [min_value, sso_value]
+            ]
+          }
+        ).once
+        # The removal of min is its own row: its render loses nothing, it is told all the same.
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract_789, "contract_entitlement.updated", after_commit: true,
+          activity_object: {lago_contract_id: contract_789.id, feature_code: "seats", source: "plan", values: [sso_value]},
+          changes: {"values" => [[sso_value], [sso_value]]}
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_starting_with("contract_entitlement."), anything).twice
+      end
+
+      it "sends nothing to a contract that only inherits or that removed the feature" do
+        subject
+
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(contract_456, anything, anything)
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(contract_removed, anything, anything)
+        expect(sent_webhooks.map(&:second)).not_to include(contract_456, contract_removed)
+      end
+
+      it "sends nothing for the entitlement of a discarded catalog plan with a value for the privilege" do
+        subject
+
+        expect(sent_webhooks.map(&:second)).not_to include(old_entitlement)
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(old_entitlement, anything, anything)
+      end
+
+      it "keeps the legacy plan.updated and feature.updated webhooks" do
+        subject
+
+        expect(sent_webhooks.select { %w[plan.updated feature.updated].include?(it.first) })
+          .to eq([["plan.updated", basic], ["feature.updated", feature]])
+      end
+
+      it "sends nothing for the feature of another organization" do
+        subject
+
+        expect(sent_webhooks.map(&:second)).not_to include(other_entitlement, other_contract, other_feature)
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(other_entitlement, anything, anything)
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(other_contract, anything, anything)
+        expect(other_entitlement.reload.updated_at).to eq(created_at)
+      end
+
+      context "when the update drops two privileges with values" do
+        let(:params) { {privileges: [{code: "sso"}]} }
+
+        it "sends one event per catalog plan entitlement and per contract" do
+          subject
+
+          expect(entitlement_webhooks.map { it.first(2) }).to eq(
+            [["plan_entitlement.updated", premium_entitlement]] +
+            [contract_123, contract_789].sort_by(&:id).map { ["contract_entitlement.updated", it] }
+          )
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            premium_entitlement, "plan_entitlement.updated", after_commit: true,
+            changes: {
+              "values" => [
+                [{privilege_code: "max", value: 50}, {privilege_code: "min", value: 1}, {privilege_code: "sso", value: true}],
+                [{privilege_code: "sso", value: true}]
+              ]
+            },
+            activity_object: hash_including(values: [{privilege_code: "sso", value: true}])
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything).exactly(3).times
+        end
+      end
+
+      context "when the update is partial and leaves out privileges" do
+        let(:partial) { true }
+        let(:params) { {name: "Seats", privileges: [{code: "sso"}]} }
+
+        it "deletes no privilege, sends no entitlement event and touches nothing" do
+          freeze_time do
+            expect(subject).to be_success
+
+            expect(feature.privileges.reload.count).to eq(3)
+            expect(entitlement_webhooks).to eq([])
+            expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
+            expect(premium_entitlement.reload.updated_at).to eq(created_at)
+          end
+        end
+      end
+
+      context "when the update only renames the feature" do
+        let(:partial) { true }
+        let(:params) { {name: "Seats", description: "Seats of the account"} }
+
+        it "sends no entitlement event and touches nothing" do
+          freeze_time do
+            expect(subject).to be_success
+
+            expect(entitlement_webhooks).to eq([])
+            expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
+            expect(premium_entitlement.reload.updated_at).to eq(created_at)
+          end
+        end
+      end
+
+      context "when a full update keeps every privilege" do
+        let(:params) { {name: "Seats", privileges: [{code: "max"}, {code: "min"}, {code: "sso"}]} }
+
+        before { allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract_feature).and_call_original }
+
+        it "reads no contract entitlement, sends no entitlement event and touches nothing" do
+          freeze_time do
+            expect(subject).to be_success
+
+            expect(Entitlement::SubscriptionEntitlement).not_to have_received(:for_contract_feature)
+
+            expect(entitlement_webhooks).to eq([])
+            expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
+            expect(premium_entitlement.reload.updated_at).to eq(created_at)
+          end
+        end
+      end
+
+      context "when the privilege limit refuses the update" do
+        let(:params) { {privileges: [{code: "min"}, {code: "sso"}] + Array.new(49) { {code: "new_#{it}"} }} }
+
+        it "rolls back and sends no entitlement event" do
+          freeze_time do
+            expect(subject).to be_failure
+
+            expect(subject.error.messages).to eq({base: ["too_many_privileges"]})
+            expect(entitlement_webhooks).to eq([])
+            expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
+            expect(premium_entitlement.reload.updated_at).to eq(created_at)
+            expect(privilege1.reload).not_to be_discarded
+          end
+        end
+      end
+
+      context "without the entitlement_events flag" do
+        before { organization.disable_feature_flag!(:entitlement_events) }
+
+        it "sends only the feature and legacy plan webhooks, logs no entitlement, and still touches the catalog plan entitlement" do
+          freeze_time do
+            subject
+
+            expect(sent_webhooks).to eq([["plan.updated", basic], ["feature.updated", feature]])
+            expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, a_string_matching(/_entitlement\./), anything)
+            expect(premium_entitlement.reload.updated_at).to eq(Time.current)
+            expect(silver_entitlement.reload.updated_at).to eq(created_at)
+          end
+        end
+      end
+    end
   end
 end

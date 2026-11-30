@@ -42,9 +42,17 @@ module Entitlement
       ).each { it.contract = contract }
     end
 
-    # The entitlement of one feature on a contract, nil when the feature does not apply to it.
+    # The entitlement of one feature on a contract, nil when the feature does not apply to it. Only that feature is
+    # read.
     def self.for_contract_feature(contract, feature)
-      for_contract(contract).find { it.entitlement_feature_id == feature.id }
+      SubscriptionEntitlementQuery.call(
+        organization: contract.organization,
+        filters: {
+          contract_id: contract.id,
+          catalog_plan_id: contract.catalog_plan_id,
+          entitlement_feature_id: feature.id
+        }
+      ).each { it.contract = contract }.first
     end
 
     def to_h
