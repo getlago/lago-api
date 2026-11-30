@@ -98,7 +98,7 @@ Rails.application.routes.draw do
           end
         end
         draw(:plan_nested_api)
-        # Drawn after the nested charge and entitlement routes (their codes are greedy), and before any catch-all added to this block.
+        # Drawn after the nested charge and entitlement routes (their codes are greedy), and before the entitlements catch-all below.
         scope module: :plans do
           resource :metadata, only: %i[create update destroy] do
             delete ":key", action: :destroy_key, on: :member, constraints: {key: /[^\/]+/}
