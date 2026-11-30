@@ -191,6 +191,16 @@ RSpec.describe Integrations::Aggregator::BaseService do
 
       expect(Sentry).to have_received(:set_tags).with(nango_action: "netsuite-create-invoice")
     end
+
+    context "with an action name override" do
+      it "tags and posts that action name" do
+        service.send(:trigger_action, {foo: "bar"}, action_name: "update-invoice")
+
+        expect(Sentry).to have_received(:set_tags).with(nango_action: "update-invoice")
+        expect(lago_client).to have_received(:post_with_response)
+          .with({action_name: "update-invoice", input: {foo: "bar"}}, anything)
+      end
+    end
   end
 
   describe "#provider and #provider_key" do

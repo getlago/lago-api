@@ -286,6 +286,28 @@ module Integrations
         raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
       end
 
+      # The QuickBooks Fault ({"Error" => [...], "type" => ...}) that Nango returns inside its error body.
+      # The Nango error shape around it is not documented, so the whole parsed body is searched.
+      def quickbooks_fault(http_error)
+        find_quickbooks_fault(http_error.json_message)
+      end
+
+      def find_quickbooks_fault(node)
+        case node
+        when Hash
+          return node["Fault"] if node["Fault"].is_a?(Hash)
+
+          node.each_value.lazy.filter_map { |value| find_quickbooks_fault(value) }.first
+        when Array
+          node.lazy.filter_map { |value| find_quickbooks_fault(value) }.first
+        end
+      end
+
+      # QuickBooks query strings are quoted with single quotes, escaped with a backslash.
+      def quickbooks_quote(value)
+        "'#{value.to_s.gsub(/['\\]/) { |char| "\\#{char}" }}'"
+      end
+
       def bad_gateway_error?(http_error)
         http_error.error_code.to_s == "502" ||
           http_error.error_body.include?(BAD_GATEWAY_ERROR)
