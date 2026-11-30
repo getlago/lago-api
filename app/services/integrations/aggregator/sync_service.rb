@@ -40,15 +40,18 @@ module Integrations
           {
             accounts: "accounts",
             items: "items",
-            contacts: "customers"
+            contacts: "customers",
+            tax_codes: "quickbooks-tax-codes"
           }
         end
 
         return [list[:items]] if options[:only_items]
         return [list[:accounts]] if options[:only_accounts]
         return [list[:contacts]] if options[:only_customers]
+        return [list[:tax_codes]] if options[:only_tax_codes]
 
-        list.values
+        # The tax codes sync runs only on demand: a default sync must not depend on it.
+        list.except(:tax_codes).values
       end
     end
   end
