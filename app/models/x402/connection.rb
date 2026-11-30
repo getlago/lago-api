@@ -56,8 +56,13 @@ module X402
       Array(networks).select { |network| X402::Network::NETWORKS.key?(network) }
     end
 
+    # A sandbox mirrors its production's feature flags, but must never settle real money.
     def enabled_environment
-      organization.feature_flag_enabled?(:x402_mainnet) ? :mainnet : :testnet
+      if organization.sandbox? || !organization.feature_flag_enabled?(:x402_mainnet)
+        :testnet
+      else
+        :mainnet
+      end
     end
 
     def stored_on_mainnet?
