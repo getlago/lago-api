@@ -243,7 +243,7 @@ module BillingOperations
 
       Schedule::BuildPlannedOperation.call!(
         schedule: Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule,
-        after_operation: operation
+        previous_operation: operation
       ).planned_operation
     end
 

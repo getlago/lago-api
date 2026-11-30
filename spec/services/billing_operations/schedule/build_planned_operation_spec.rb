@@ -25,11 +25,11 @@ RSpec.describe BillingOperations::Schedule::BuildPlannedOperation do
   let(:after) { nil }
   let(:target_cycle_started_at) { Time.utc(2026, 11, 1, 7) }
   let(:coverage_ended_at) { Time.utc(2026, 12, 1, 8) }
-  let(:after_operation) do
+  let(:previous_operation) do
     build_stubbed(:billing_operation, organization:, customer:, contract_rate_card:,
       billing_at: after, target_cycle_started_at:, coverage_started_at: target_cycle_started_at, coverage_ended_at:)
   end
-  let(:planning) { after ? {after_operation:} : {at: timestamp} }
+  let(:planning) { after ? {previous_operation:} : {at: timestamp} }
   let(:rate_effective_from) { Time.utc(2026, 11, 1) }
 
   before do
@@ -221,7 +221,7 @@ RSpec.describe BillingOperations::Schedule::BuildPlannedOperation do
     let(:after) { target_cycle_started_at }
     let(:coverage_ended_at) { Time.utc(2026, 12, 1, 8) }
     let(:action_type) { "renew_fixed_advance" }
-    let(:after_operation) do
+    let(:previous_operation) do
       build_stubbed(:billing_operation, organization:, customer:, contract_rate_card:, action_type:,
         billing_at: after, target_cycle_started_at:, coverage_started_at: target_cycle_started_at, coverage_ended_at:)
     end
@@ -416,7 +416,7 @@ RSpec.describe BillingOperations::Schedule::BuildPlannedOperation do
 
     context "with stored coverage ending at a segment boundary" do
       let(:billing_scope) { "segment" }
-      let(:after_operation) do
+      let(:previous_operation) do
         build_stubbed(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_fixed_arrears",
           billing_at: after, target_cycle_started_at: timestamp, coverage_started_at: timestamp, coverage_ended_at: after)
       end
@@ -470,9 +470,9 @@ RSpec.describe BillingOperations::Schedule::BuildPlannedOperation do
 
   context "when neither or both planning instants are given" do
     it "refuses the call" do
-      expect { described_class.call(schedule:) }.to raise_error(ArgumentError, /either at: or after_operation:/)
-      expect { described_class.call(schedule:, at: timestamp, after_operation:) }
-        .to raise_error(ArgumentError, /either at: or after_operation:/)
+      expect { described_class.call(schedule:) }.to raise_error(ArgumentError, /either at: or previous_operation:/)
+      expect { described_class.call(schedule:, at: timestamp, previous_operation:) }
+        .to raise_error(ArgumentError, /either at: or previous_operation:/)
     end
   end
 end
