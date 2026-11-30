@@ -348,6 +348,15 @@ RSpec.describe Events::Stores::Clickhouse::AttributedUsageQuery, clickhouse: {cl
         expect(connection).to have_received(:request).twice
       end
 
+      context "when the TLS connection is dropped" do
+        let(:errors) { [OpenSSL::SSL::SSLError.new("SSL_read: unexpected eof while reading")] }
+
+        it "runs the query again" do
+          expect(attributed_usage_query.rows.map { it["node"] }).to eq(["eng", "data", ""])
+          expect(connection).to have_received(:request).twice
+        end
+      end
+
       context "when the connection is dropped twice" do
         let(:errors) { Array.new(2) { EOFError.new("end of file reached") } }
 

@@ -31,7 +31,7 @@ module Events
         SCALE = 12
         CHECK_MAX_EXECUTION_TIME = 2
         ORDERS = {"amount" => "amount", "units" => "units", "events_count" => "events"}.freeze
-        DROPPED_CONNECTION_ERRORS = [EOFError, Errno::ECONNRESET].freeze
+        DROPPED_CONNECTION_ERRORS = [IOError, Errno::ECONNRESET, Errno::ECONNABORTED, OpenSSL::SSL::SSLError].freeze
 
         def initialize(organization_id:, external_subscription_id:, from_datetime:, to_datetime:, group_key:, label_filters:,
           charge_columns:, order_by:, search:, limit:, offset:, deduplicate:, max_groups:, max_execution_time:)
