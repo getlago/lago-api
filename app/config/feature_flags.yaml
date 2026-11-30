@@ -111,5 +111,5 @@ entitlement_events:
   owners: ["@groyoh"]
 
 omit_large_invoice_webhook_fees:
-  description: "Leave the fees out of invoice.drafted and invoice.created v1 webhooks of invoices with 1,500 fees or more, for receivers that cannot accept large bodies"
+  description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]

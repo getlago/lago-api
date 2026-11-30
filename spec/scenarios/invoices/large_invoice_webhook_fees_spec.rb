@@ -34,7 +34,7 @@ describe "Large invoice webhook fees", :premium do
 
   before do
     stub_request(:post, webhook_url).to_return(status: 200, body: "", headers: {})
-    stub_const("Webhooks::Invoices::ProductCatalogPayload::LARGE_INVOICE_FEES_THRESHOLD", threshold)
+    stub_const("Webhooks::Invoices::LargeInvoiceFees::LARGE_INVOICE_FEES_THRESHOLD", threshold)
   end
 
   def stored_payload(webhook_type)

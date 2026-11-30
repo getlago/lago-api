@@ -2,10 +2,11 @@
 
 # Expects `webhook_service`, `invoice` (a v1 invoice), `organization` and `customer`.
 # `includes_without_fees` lists the v1 includes of the service, fees left out.
-RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees|
+# `catalog: false` skips the catalog invoice example, for a service that always renders v1.
+RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees, options = {}|
   include WebhookFeesHelper
 
-  let(:threshold) { Webhooks::Invoices::ProductCatalogPayload::LARGE_INVOICE_FEES_THRESHOLD }
+  let(:threshold) { Webhooks::Invoices::LargeInvoiceFees::LARGE_INVOICE_FEES_THRESHOLD }
 
   def serialized(serializer)
     JSON.parse(serializer.for_webhook!.serialize.to_json)
@@ -62,18 +63,20 @@ RSpec.shared_examples "omits fees of large invoices" do |includes_without_fees|
       end
     end
 
-    context "with a catalog invoice reaching the threshold" do
-      let(:catalog_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
+    if options.fetch(:catalog, true)
+      context "with a catalog invoice reaching the threshold" do
+        let(:catalog_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
 
-      before { insert_fees(catalog_invoice, threshold) }
+        before { insert_fees(catalog_invoice, threshold) }
 
-      it "sends the unchanged v2 payload" do
-        described_class.new(object: catalog_invoice).call
+        it "sends the unchanged v2 payload" do
+          described_class.new(object: catalog_invoice).call
 
-        expected = serialized(::V2::InvoiceSerializer.new(catalog_invoice.reload, root_name: "invoice"))
-        expect(last_payload).to include("lago_id" => catalog_invoice.id, "contracts" => [])
-        expect(last_payload).not_to include("fees", "customer")
-        expect(last_payload).to eq(expected)
+          expected = serialized(::V2::InvoiceSerializer.new(catalog_invoice.reload, root_name: "invoice"))
+          expect(last_payload).to include("lago_id" => catalog_invoice.id, "contracts" => [])
+          expect(last_payload).not_to include("fees", "customer")
+          expect(last_payload).to eq(expected)
+        end
       end
     end
   end
