@@ -14,7 +14,7 @@ class BillingEngineMigration < ApplicationRecord
   validate :validate_plan_mapping_is_valid
   validate :validate_organizations_not_in_another_migration
   validate :validate_events_copy_source_switched_once_paused_everywhere, on: :update
-  validate :shadow_organization_on_clickhouse_events_store
+  validate :validate_shadow_organization_on_clickhouse_events_store
 
   after_commit :expire_lookup
   after_rollback :expire_lookup
@@ -56,7 +56,7 @@ class BillingEngineMigration < ApplicationRecord
 
   # Both copy paths go through the product pipeline, which only writes to ClickHouse, while an
   # organization on the PostgreSQL store reads its usage from PostgreSQL. Events are copied only while shadowing.
-  def shadow_organization_on_clickhouse_events_store
+  def validate_shadow_organization_on_clickhouse_events_store
     return unless shadowing?
     return unless status_changed? || events_copy_source_changed? || shadow_organization_id_changed?
     return if shadow_organization.nil? || shadow_organization.clickhouse_events_store?
