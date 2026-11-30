@@ -5,7 +5,7 @@ module Api
     class FeaturesController < BaseController
       cursor_paginated_index(::Entitlement::Feature)
       date_range_filtered_index(:created_at)
-      serializable_with ::V2::Entitlement::FeatureSerializer
+      serializable_with ::V2::Entitlement::FeatureSerializer, expand_on: %i[show create]
 
       def show
         feature = current_organization.features.find_by(code: params[:code])
@@ -31,11 +31,18 @@ module Api
       end
 
       def create
-        attributes = params.expect(feature: [:code, :name, :description])
+        shape_errors = privileges_shape_errors
+        return validation_errors(errors: shape_errors) if shape_errors
+
+        attributes = params.expect(feature: [:code, :name, :description, privileges: [[:code, :name, :value_type, {select_options: []}]]])
+        # Indifferent access down to the privileges: symbolize_keys would turn their keys into strings.
+        create_params = attributes.to_h
+        create_params[:privileges] = create_params[:privileges].map { privilege_params(it) } if create_params[:privileges].present?
 
         result = ::Entitlement::FeatureCreateService.call(
           organization: current_organization,
-          params: attributes.to_h.symbolize_keys
+          params: create_params,
+          indexed_errors: true
         )
 
         if result.success?
@@ -78,6 +85,35 @@ module Api
 
       def resource_name
         "feature"
+      end
+
+      # params.expect drops a scalar, a single object and the non-object items of a list, so the raw
+      # shape is checked first. A blank value ({}, [], null) creates the feature alone.
+      def privileges_shape_errors
+        feature = params[:feature]
+        return unless feature.is_a?(ActionController::Parameters)
+
+        raw = feature[:privileges]
+        return if raw.blank?
+        return {privileges: ["value_is_invalid"]} unless raw.is_a?(Array)
+
+        index = raw.index { !it.is_a?(ActionController::Parameters) }
+        if index
+          {BaseService::ValidationFailure.item_field(:privileges, index, :base) => ["value_is_invalid"]}
+        end
+      end
+
+      # As PrivilegeCreateService#attributes, except that the value_type key is always set: v2 refuses a
+      # missing value_type rather than keeping the string default.
+      def privilege_params(item)
+        value_type = item[:value_type]
+
+        {
+          code: item[:code],
+          name: item[:name],
+          value_type:,
+          config: Utils::Entitlement.privilege_config(value_type, item[:select_options])
+        }
       end
     end
   end
