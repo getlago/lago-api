@@ -14,10 +14,26 @@ module Utils
 
     # Two codes are duplicates when they are equal once stripped, as they reach the same privilege.
     def self.privilege_code_is_duplicated?(privileges_params)
-      return false if privileges_params.blank?
+      !duplicated_privilege_code_index(privileges_params).nil?
+    end
+
+    # The index of the first privilege whose code, once stripped, an earlier privilege already has.
+    # skip_blank leaves missing codes to the model's presence validation.
+    def self.duplicated_privilege_code_index(privileges_params, skip_blank: false)
+      return nil if privileges_params.blank?
 
       seen = Set.new
-      privileges_params.any? { !seen.add?(stripped_code(it[:code])) }
+      privileges_params.index do
+        code = stripped_code(it[:code])
+        next false if skip_blank && code.blank?
+
+        !seen.add?(code)
+      end
+    end
+
+    # select_options only belong to the select type.
+    def self.privilege_config(value_type, select_options)
+      (value_type == "select") ? {"select_options" => select_options} : {}
     end
 
     def self.cast_value(value, type)
