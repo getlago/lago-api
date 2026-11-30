@@ -4893,7 +4893,9 @@ CREATE VIEW public.exports_entitlement_entitlements AS
     ee.subscription_id AS lago_subscription_id,
     ee.deleted_at,
     ee.created_at,
-    ee.updated_at
+    ee.updated_at,
+    ee.catalog_plan_id AS lago_catalog_plan_id,
+    ee.contract_id AS lago_contract_id
    FROM public.entitlement_entitlements ee;
 
 
@@ -19264,6 +19266,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130053741'),
 ('20261126155955'),
 ('20261125113444'),
 ('20261125113441'),
