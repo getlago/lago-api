@@ -12,7 +12,7 @@ class BillingEngineMigration < ApplicationRecord
   validate :validate_shadow_organization_differs_from_organization
   validate :validate_plan_mapping_is_valid
   validate :validate_organizations_not_in_another_migration
-  validate :v2_read_endpoints_are_native, if: :v2_read_endpoints_changed?
+  validate :validate_v2_read_endpoints_are_native, if: :v2_read_endpoints_changed?
 
   after_commit :expire_lookup
   after_rollback :expire_lookup
@@ -56,7 +56,7 @@ class BillingEngineMigration < ApplicationRecord
     errors.add(:shadow_organization, :value_already_exist) if other_migrations.exists?(organization_id: shadow_organization_id)
   end
 
-  def v2_read_endpoints_are_native
+  def validate_v2_read_endpoints_are_native
     errors.add(:v2_read_endpoints, :invalid) unless v2_read_endpoints.is_a?(Array) && (v2_read_endpoints - self.class.native_v2_endpoints).empty?
   end
 
