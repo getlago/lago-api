@@ -18,8 +18,6 @@ RSpec.describe ProductFilters::UpdateService do
 
   let(:params) { {name: "After", description: "new", invoice_display_name: "Display"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the filter attributes" do
     expect(result).to be_success
     expect(result.product_filter.name).to eq("After")

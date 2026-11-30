@@ -19,8 +19,6 @@ describe ContractWallets::UpdateService do
     {name: "Credits", invoice_display_name: "Prepaid credits", priority: 20, top_up_min_amount_cents: nil, top_up_max_amount_cents: 50_000}
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the wallet's own fields" do
     expect(result).to be_success
     expect(result.contract_wallet.reload).to have_attributes(

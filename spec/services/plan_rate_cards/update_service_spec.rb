@@ -16,8 +16,6 @@ RSpec.describe PlanRateCards::UpdateService do
 
   let(:params) { {units: "12"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the entry" do
     expect(result).to be_success
     expect(result.plan_rate_card.units).to eq(12)

@@ -10,7 +10,6 @@ RSpec.describe RateCards::UpdateService do
   let(:params) { {name: "After", description: "new", billing_timing: "advance"} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     create_default(:billable_metric)
   }
 

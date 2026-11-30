@@ -63,7 +63,6 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
 
       before do
         other_value
-        allow(Utils::ActivityLog).to receive(:produce).and_call_original
       end
 
       it "discards the value, keeps the entitlement and the value of another catalog plan" do

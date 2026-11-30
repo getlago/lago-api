@@ -10,10 +10,6 @@ RSpec.describe Contracts::PublishService do
   let(:started_at) { 1.month.from_now.beginning_of_day }
   let(:contract) { create(:contract, :draft, organization:, customer:, started_at:) }
 
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-  end
-
   it "makes a draft whose start is ahead pending, which the clock then starts" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.published", contract)
 
@@ -29,8 +25,6 @@ RSpec.describe Contracts::PublishService do
   context "with activity logs", :capture_kafka_messages, transaction: false do
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "records the publication" do

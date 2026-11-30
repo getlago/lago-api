@@ -26,8 +26,6 @@ describe PlanWallets::UpdateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the wallet template's own fields" do
     expect(result).to be_success
     expect(result.plan_wallet.reload).to have_attributes(

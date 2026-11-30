@@ -27,8 +27,6 @@ describe ContractWallets::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates an empty wallet on the contract with its taxes, scope and metadata" do
     expect { result }.to change(contract.wallets, :count).by(1)
 

@@ -21,8 +21,6 @@ RSpec.describe Products::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates a metered product" do
     expect { result }.to change(Product, :count).by(1)
 

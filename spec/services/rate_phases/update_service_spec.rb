@@ -14,7 +14,6 @@ RSpec.describe RatePhases::UpdateService do
   let(:params) { {name: "After", billing_interval_cycle_count: 6} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_yield
     create_default(:billable_metric)
   }
 
@@ -328,7 +327,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "includes the ordered before/after phases and changed fields" do
@@ -352,7 +350,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "still emits the owner update with an empty diff" do
@@ -367,7 +364,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "does not emit an owner event" do
@@ -388,7 +384,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "links one phase diff to the contract rate card" do
@@ -411,7 +406,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "keeps the same override in both snapshots" do
@@ -433,7 +427,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "includes the previous override ID and a null after value" do
@@ -455,7 +448,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "records both override IDs and their pricing values" do
@@ -480,7 +472,6 @@ RSpec.describe RatePhases::UpdateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "retains the equal pricing values and exposes the replacement ID" do

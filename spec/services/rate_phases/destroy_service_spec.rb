@@ -12,7 +12,6 @@ RSpec.describe RatePhases::DestroyService do
   let!(:terminal) { create(:rate_phase, plan_rate_card:, organization:, position: 3, billing_interval_cycle_count: nil) }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_yield
     create_default(:plan)
     create_default(:billable_metric)
   }
@@ -161,7 +160,6 @@ RSpec.describe RatePhases::DestroyService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "emits one owner update with ordered phases" do

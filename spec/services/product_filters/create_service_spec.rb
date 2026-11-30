@@ -24,8 +24,6 @@ RSpec.describe ProductFilters::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates a product filter with its values" do
     expect { result }.to change(ProductFilter, :count).by(1)
       .and change(ProductFilterValue, :count).by(2)

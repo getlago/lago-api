@@ -10,8 +10,6 @@ RSpec.describe Products::UpdateService do
   let(:product) { create(:product, organization:, name: "Before", code: "before") }
   let(:params) { {name: "After", description: "new", invoice_display_name: "Display"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the mutable attributes" do
     expect(result).to be_success
     expect(result.product.name).to eq("After")
