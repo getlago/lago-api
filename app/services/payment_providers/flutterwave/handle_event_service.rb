@@ -22,9 +22,11 @@ module PaymentProviders
 
         begin
           service_class.call!(organization_id: organization.id, event_json:)
-        rescue *PaymentProviders::FlutterwaveProvider::TRANSIENT_ERRORS
+        rescue ActiveRecord::Deadlocked, BaseService::LockAcquisitionFailure
           raise
         rescue => e
+          raise if PaymentProviders::FlutterwaveProvider.transient_error?(e)
+
           Rails.logger.error("Flutterwave event processing error: #{e.message}")
         end
 

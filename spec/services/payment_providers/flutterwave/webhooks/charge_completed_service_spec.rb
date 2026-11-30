@@ -370,6 +370,18 @@ RSpec.describe PaymentProviders::Flutterwave::Webhooks::ChargeCompletedService d
         expect(result).to be_success
       end
 
+      context "when the transaction is not found" do
+        let(:error_code) { 404 }
+
+        it "logs the error instead of retrying" do
+          result = charge_completed_service.call
+
+          expect(Rails.logger).to have_received(:error).with(/HTTP 404/)
+          expect(Invoices::Payments::FlutterwaveService).not_to have_received(:call)
+          expect(result).to be_success
+        end
+      end
+
       [429, 500, 503].each do |code|
         context "when the error is a transient #{code}" do
           let(:error_code) { code }

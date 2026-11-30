@@ -104,7 +104,7 @@ module PaymentProviders
 
           begin
             verification_url = "#{payment_provider.api_url}/transactions/#{transaction_data["id"]}/verify"
-            client = LagoHttpClient::Client.new(verification_url)
+            client = LagoHttpClient::Client.new(verification_url, retry_on_transient_errors: true)
 
             response = client.get(
               headers: headers(payment_provider)
@@ -124,16 +124,11 @@ module PaymentProviders
               nil
             end
           rescue LagoHttpClient::HttpError => e
-            raise if transient_http_error?(e)
+            raise if PaymentProviders::FlutterwaveProvider.transient_error?(e)
 
             Rails.logger.error("Error verifying Flutterwave transaction: #{e.message}")
             nil
           end
-        end
-
-        def transient_http_error?(error)
-          code = error.error_code.to_i
-          code == 429 || code >= 500
         end
 
         def build_metadata(verified_transaction)
