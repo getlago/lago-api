@@ -8,7 +8,7 @@ module Integrations
           private
 
           def integration_customer
-            @integration_customer ||= customer&.integration_customers&.hubspot_kind&.first
+            @integration_customer ||= invoice&.hubspot_integration_customer
           end
 
           def payload
