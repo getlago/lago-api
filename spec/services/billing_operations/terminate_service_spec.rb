@@ -66,7 +66,7 @@ RSpec.describe BillingOperations::TerminateService do
 
       expect(result.billing_operations.map(&:contract_rate_card_id)).to match_array([contract_rate_card.id, *other_cards.map(&:id)])
       expect(queries.grep(/FROM "billing_operations" WHERE .*billing_at > /).size).to eq(1)
-      expect(queries.grep(/FROM "billing_operations" WHERE .*"reason" = /).size).to eq(1)
+      expect(queries.grep(/FROM "billing_operations" WHERE .*"reason" = /).size).to eq(2) # Final operations and units history.
     end
 
     context "when a card's final operation was already saved" do
