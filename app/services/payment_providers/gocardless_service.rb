@@ -8,7 +8,7 @@ module PaymentProviders
 
     def create_or_update(**args)
       # Before the OAuth exchange, so no live token is minted for nothing. Checked again on the locked organization.
-      if args[:organization].sandbox? && PaymentProviders::GocardlessProvider.environment == :live
+      if args[:organization].sandbox? && !PaymentProviders::GocardlessProvider.sandbox_environment?
         return refuse_sandbox_credentials(field: :access_code)
       end
 
