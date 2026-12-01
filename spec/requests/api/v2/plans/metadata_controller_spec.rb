@@ -20,7 +20,7 @@ RSpec.describe Api::V2::Plans::MetadataController do
         expect { request }
           .to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", catalog_plan)
         expect(response).to have_http_status(:success)
-        expect(catalog_plan.reload.updated_at).to be_within(1.second).of(Time.current)
+        expect(catalog_plan.reload.updated_at).to eq(Time.current)
       end
 
       expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once

@@ -35,6 +35,7 @@ module CatalogPlans
       ActiveRecord::Base.transaction do
         lock_plan!(catalog_plan)
         check_editable!
+        result.not_found_failure!(resource: "metadata").raise_if_error! if delete_metadata_key && catalog_plan.metadata.nil?
 
         if skip_unchanged_metadata && params.except(:metadata).empty? && unchanged_metadata?
           changed = false
@@ -88,19 +89,12 @@ module CatalogPlans
     def write_metadata!
       return replace_metadata!(catalog_plan, params[:metadata], partial: partial_metadata) if delete_metadata_key.nil?
 
-      current = catalog_plan.metadata
-      result.not_found_failure!(resource: "metadata").raise_if_error! unless current
-
-      replace_metadata!(catalog_plan, current.value.to_h.except(delete_metadata_key.to_s))
+      replace_metadata!(catalog_plan, catalog_plan.metadata.value.to_h.except(delete_metadata_key.to_s))
     end
 
     def unchanged_metadata?
       current = catalog_plan.metadata&.value
-
-      if delete_metadata_key
-        result.not_found_failure!(resource: "metadata").raise_if_error! unless catalog_plan.metadata
-        return current == current.to_h.except(delete_metadata_key.to_s)
-      end
+      return current == current.to_h.except(delete_metadata_key.to_s) if delete_metadata_key
 
       return false unless params.key?(:metadata)
 

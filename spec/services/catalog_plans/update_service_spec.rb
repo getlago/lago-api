@@ -601,18 +601,6 @@ RSpec.describe CatalogPlans::UpdateService do
   end
 
   context "when two merges with different keys run at once", transaction: false do
-    def lock_waiters
-      ActiveRecord::Base.connection.select_value(<<~SQL)
-        SELECT count(*) FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
-      SQL
-    end
-
-    def wait_for_lock_waiter
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
-      sleep 0.05 until lock_waiters.positive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-    end
-
     it "stores both keys" do
       organization = catalog_plan.organization
       create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123"})
