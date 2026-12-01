@@ -180,7 +180,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
 
       it "audits them only, without subscriptions" do
         expect { task.invoke }.to output(
-          a_string_including("Not found in the organization or without snapshots, skipped: ", "Auditing 0 subscription(s)")
+          a_string_including("Not found among the organization's contract(s) with snapshots, skipped: ", "Auditing 0 subscription(s)")
         ).to_stdout
 
         expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).once

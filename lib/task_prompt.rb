@@ -57,14 +57,65 @@ module TaskPrompt
       return [] if eligible_count.zero?
     end
 
-    sample_size = ask("Number of active subscriptions to sample [50]: ")
-    sample_size = sample_size.empty? ? 50 : Integer(sample_size, exception: false)
-    abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
+    sample_size = ask_for_sample_size("Number of active subscriptions to sample [50]: ")
 
     eligible_subscriptions
       .order(Arel.sql("RANDOM()"))
       .limit(sample_size)
       .to_a
+  end
+
+  # Contracts are asked only when `contracts` holds some, so organizations without them keep the subscription
+  # prompts alone. Both ID prompts come first: listing IDs at either limits the run to the listed owners.
+  def self.ask_for_sampled_subscriptions_and_contracts(organization, verb:, subscription_scope:, subscription_scope_label:,
+    contracts:, contracts_label:)
+    unless contracts.exists?
+      subscriptions = ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label)
+      return [subscriptions, []]
+    end
+
+    subscription_ids = ask_for_ids(
+      "Subscription IDs to #{verb} (comma or space separated, leave blank to sample the organization, " \
+      "or none when contract IDs are listed next): "
+    )
+    contract_ids = ask_for_ids(
+      "Contract IDs to #{verb} (comma or space separated, leave blank to sample the organization, " \
+      "or none when subscription IDs were listed): "
+    )
+    listed = subscription_ids.any? || contract_ids.any?
+
+    subscriptions = if listed && subscription_ids.empty?
+      []
+    else
+      ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label, subscription_ids:)
+    end
+    contracts = (listed && contract_ids.empty?) ? [] : ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
+
+    [subscriptions, contracts]
+  end
+
+  # The listed contracts among `contracts`, or a random sample of them. `label` names them in the output.
+  def self.ask_for_sampled_contracts(contracts, contract_ids:, label:)
+    if contract_ids.any?
+      listed = contracts.where(id: contract_ids).to_a
+      missing_ids = contract_ids - listed.map(&:id)
+      puts "Not found among the organization's #{label}, skipped: #{missing_ids.join(", ")}" if missing_ids.any?
+
+      return listed
+    end
+
+    puts "Organization has #{contracts.count} #{label}."
+    sample_size = ask_for_sample_size("Number of contracts to sample [50]: ")
+
+    contracts.order(Arel.sql("RANDOM()")).limit(sample_size).to_a
+  end
+
+  def self.ask_for_sample_size(prompt)
+    input = ask(prompt)
+    sample_size = input.empty? ? 50 : Integer(input, exception: false)
+    abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
+
+    sample_size
   end
 
   def self.ask_for_timestamp_range

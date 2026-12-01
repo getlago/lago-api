@@ -312,7 +312,11 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
 
       it "compares the contract usage after the subscriptions, in the same CSV, and no contract pay in advance" do
         expect { task.invoke }.to output(
-          a_string_including("Contract #{contract.id} (#{contract.external_id}): 1/1 products read from a snapshot")
+          a_string_including(
+            "Contract IDs to compare (comma or space separated, leave blank to sample the organization, " \
+            "or none when subscription IDs were listed): ",
+            "Contract #{contract.id} (#{contract.external_id}): 1/1 products read from a snapshot"
+          )
         ).to_stdout
 
         expect(RecurringAggregationSnapshots::CompareContractUsageService).to have_received(:call).with(contract:)
@@ -328,7 +332,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
 
       it "names the skipped id, a contract of another organization included" do
         expect { task.invoke }.to output(
-          /Not found in the organization, not active or without snapshots, skipped: #{other_organization_contract.id}/
+          /Not found among the organization's active contract\(s\) with snapshots, skipped: #{other_organization_contract.id}/
         ).to_stdout
         expect(RecurringAggregationSnapshots::CompareContractUsageService).to have_received(:call).once.with(contract:)
       end
@@ -337,10 +341,11 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
     context "without any subscription to compare" do
       before do
         subscription
-        stub_stdin(organization.id, "y", "", contract.id, csv_path)
+        # Nothing listed: no subscription to sample, then 5 contracts
+        stub_stdin(organization.id, "y", "", "", "5", csv_path)
       end
 
-      it "compares the listed contract instead of aborting" do
+      it "compares the sampled contract instead of aborting" do
         expect { task.invoke }.to output(
           a_string_including("0 of them have a recurring charge and an invoiced period", "Comparing 0 subscription(s)")
         ).to_stdout
@@ -348,10 +353,10 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
       end
     end
 
-    context "when contracts are skipped" do
-      before { stub_stdin(organization.id, "y", subscription.id, "none", csv_path) }
+    context "with listed subscriptions only" do
+      before { stub_stdin(organization.id, "y", subscription.id, "", csv_path) }
 
-      it "compares the listed subscription only" do
+      it "leaves the contracts out" do
         expect { task.invoke }.to output(/Comparing 1 subscription\(s\)/).to_stdout
         expect(RecurringAggregationSnapshots::CompareContractUsageService).not_to have_received(:call)
       end
@@ -363,7 +368,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
         terminated = create(:contract, organization:, customer: subscription.customer, status: :terminated)
         create(:contract_recurring_aggregation_snapshot, organization:, contract: terminated, product:)
         other_organization_contract
-        stub_stdin(organization.id, "y", subscription.id, "", "5", csv_path)
+        stub_stdin(organization.id, "y", "", "", "5", csv_path)
       end
 
       it "samples the active contracts with snapshots" do

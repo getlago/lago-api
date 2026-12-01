@@ -61,12 +61,14 @@ namespace :recipes do
 
       organization = TaskPrompt.ask_for_organization
 
-      subscriptions = TaskPrompt.ask_for_sampled_subscriptions(
+      subscriptions, contracts = TaskPrompt.ask_for_sampled_subscriptions_and_contracts(
         organization,
-        scope: RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization),
-        scope_label: "have a recurring charge and an invoiced period"
+        verb: "compare",
+        subscription_scope: RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization),
+        subscription_scope_label: "have a recurring charge and an invoiced period",
+        contracts: recurring_snapshots_compared_contracts(organization),
+        contracts_label: "active contract(s) with snapshots"
       )
-      contracts = recurring_snapshots_compared_contracts(organization)
       abort "No subscription or contract to compare." if subscriptions.empty? && contracts.empty?
 
       default_path = Rails.root.join("tmp", "recurring_snapshots_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
@@ -168,33 +170,11 @@ namespace :recipes do
   end
 end
 
-# Contracts are asked only when the organization has active contracts with snapshots: one without
-# snapshots compares nothing, and an ended one has no open segment to price
+# One without snapshots compares nothing, and an ended one has no open segment to price
 def recurring_snapshots_compared_contracts(organization)
   # Correlated on the contract, so the contract-led snapshot index serves it
   snapshots = ContractRecurringAggregationSnapshot.where("contract_recurring_aggregation_snapshots.contract_id = contracts.id")
-  compared = organization.contracts.where(status: Contract::BILLABLE_STATUSES).where(snapshots.arel.exists)
-  return [] unless compared.exists?
-
-  input = TaskPrompt.ask("Contract IDs to compare (comma or space separated, leave blank to sample the organization, none to skip contracts): ")
-  return [] if input.strip.casecmp?("none")
-
-  contract_ids = input.split(/[\s,]+/).reject(&:empty?)
-
-  if contract_ids.any?
-    contracts = compared.where(id: contract_ids).to_a
-    missing_ids = contract_ids - contracts.map(&:id)
-    puts "Not found in the organization, not active or without snapshots, skipped: #{missing_ids.join(", ")}" if missing_ids.any?
-
-    return contracts
-  end
-
-  puts "Organization has #{compared.count} active contract(s) with snapshots."
-  sample_size = TaskPrompt.ask("Number of contracts to sample [50]: ")
-  sample_size = sample_size.empty? ? 50 : Integer(sample_size, exception: false)
-  abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
-
-  compared.order(Arel.sql("RANDOM()")).limit(sample_size).to_a
+  organization.contracts.where(status: Contract::BILLABLE_STATUSES).where(snapshots.arel.exists)
 end
 
 def recurring_snapshots_print_comparison(owner_type, owner, comparison)
