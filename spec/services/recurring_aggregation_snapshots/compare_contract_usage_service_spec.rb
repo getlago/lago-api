@@ -119,6 +119,24 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
     end
   end
 
+  context "with a rate change inside the open cycle" do
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-07"), rate_properties: {"amount" => "2"})
+      create_event(timestamp: Time.zone.parse("2027-02-08"), value: 2)
+    end
+
+    it "compares the card once, summing both slices in each run" do
+      expect(result.differences).to be_empty
+      expect(result.snapshot_items_count).to eq(1)
+      expect(result.rows.sole).to have_attributes(
+        snapshot_read: true,
+        # 1 to 7 Feb holds 5 + 3 at 1 EUR, 7 Feb on holds 5 + 3 + 2 at 2 EUR: the running totals add up
+        snapshot: have_attributes(units: 8 + 10, amount_cents: (8 * 100) + (10 * 200)),
+        full_scan: have_attributes(units: 8 + 10, amount_cents: (8 * 100) + (10 * 200))
+      )
+    end
+  end
+
   context "when the contract is terminated" do
     before { contract.update!(status: :terminated, terminated_at: Time.zone.parse("2027-01-31")) }
 

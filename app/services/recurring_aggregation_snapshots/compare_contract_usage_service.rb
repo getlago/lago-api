@@ -41,13 +41,16 @@ module RecurringAggregationSnapshots
     attr_reader :contract, :timestamp, :snapshot_keys
 
     # The segments open at the timestamp come from the usage: the full scan runs first and tells
-    # which of them start from a snapshot, and the snapshot run only follows when one does.
+    # which of them start from a snapshot, and the snapshot run only follows when one does. A card's
+    # slices are summed into its leaves by both runs alike, so a card is compared once any slice reads.
     def compare
       result.rows = []
       result.differences = []
 
       full_scan_usages = RecurringAggregationSnapshots.with_forced_read(false) { compute_usages }
-      @snapshot_keys = full_scan_usages.filter_map { leaf_key(it) if snapshot_read?(it.billing_segment) }.to_set
+      @snapshot_keys = full_scan_usages.filter_map do |usage|
+        leaf_key(usage) if usage.segments.any? { snapshot_read?(it.billing_segment) }
+      end.to_set
       result.compared_items_count = full_scan_usages.map { leaf_key(it).first }.uniq.size
       result.snapshot_items_count = snapshot_keys.map(&:first).uniq.size
       return if snapshot_keys.empty?
