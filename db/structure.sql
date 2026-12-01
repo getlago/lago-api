@@ -430,6 +430,7 @@ ALTER TABLE IF EXISTS ONLY public.plans DROP CONSTRAINT IF EXISTS fk_rails_216ac
 ALTER TABLE IF EXISTS ONLY public.pending_signups DROP CONSTRAINT IF EXISTS fk_rails_216678edf6;
 ALTER TABLE IF EXISTS ONLY public.customers_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_20f157fa49;
 ALTER TABLE IF EXISTS ONLY public.webhooks DROP CONSTRAINT IF EXISTS fk_rails_20cc0de4c7;
+ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS fk_rails_1f0a2a2010;
 ALTER TABLE IF EXISTS ONLY public.credits DROP CONSTRAINT IF EXISTS fk_rails_1db0057d9b;
 ALTER TABLE IF EXISTS ONLY public.applied_usage_thresholds DROP CONSTRAINT IF EXISTS fk_rails_1d112bf8a0;
 ALTER TABLE IF EXISTS ONLY public.recurring_aggregation_snapshots DROP CONSTRAINT IF EXISTS fk_rails_1c2315fb03;
@@ -3264,6 +3265,12 @@ CREATE TABLE public.billing_operation_segments (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     proration_ratio numeric(30,10) NOT NULL,
+    units numeric,
+    prepaid_units numeric,
+    units_intervals jsonb,
+    rate_properties jsonb,
+    currency character varying,
+    pricing_unit_id uuid,
     CONSTRAINT billing_operation_segments_positive_coverage CHECK ((ended_at > started_at)),
     CONSTRAINT billing_operation_segments_proration_ratio_bounds CHECK (((proration_ratio >= (0)::numeric) AND (proration_ratio <= (1)::numeric)))
 );
@@ -15909,6 +15916,14 @@ ALTER TABLE ONLY public.credits
 
 
 --
+-- Name: billing_operation_segments fk_rails_1f0a2a2010; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.billing_operation_segments
+    ADD CONSTRAINT fk_rails_1f0a2a2010 FOREIGN KEY (pricing_unit_id) REFERENCES public.pricing_units(id);
+
+
+--
 -- Name: webhooks fk_rails_20cc0de4c7; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19288,6 +19303,8 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261127095418'),
 ('20261127095413'),
 ('20261126155955'),
+('20261126143645'),
+('20261126143529'),
 ('20261125113444'),
 ('20261125113441'),
 ('20261124113226'),

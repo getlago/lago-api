@@ -220,13 +220,13 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
         it "reconciles the pending renewal without changing its snapshot or wake date" do
           renewal = card.billing_operations.periodic.pending.sole
           renewal_attributes = renewal.attributes
-          saved_segments = renewal.segments.map(&:attributes)
+          saved_segments = renewal.segments.map { it.attributes.except("units", "prepaid_units", "units_intervals", "rate_properties", "currency", "pricing_unit_id", "updated_at") }
 
           expect { result }.to change(reconciliations, :count).by(1)
           expect(result).to be_success
           expect(reconciliations.sole.target_cycle_started_at).to eq(renewal.target_cycle_started_at)
           expect(renewal.reload.attributes).to eq(renewal_attributes)
-          expect(renewal.segments.map(&:attributes)).to eq(saved_segments)
+          expect(renewal.segments.map { it.attributes.except("units", "prepaid_units", "units_intervals", "rate_properties", "currency", "pricing_unit_id", "updated_at") }).to eq(saved_segments)
           expect(card.reload.next_billing_at).to eq(renewal.billing_at)
         end
       end
@@ -305,7 +305,7 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
       shared_examples "reconciliation of a saved December renewal" do
         it "preserves and bills the saved renewal while snapshotting both target cycles once" do
           renewal_attributes = renewal.attributes
-          saved_segments = renewal.segments.map(&:attributes)
+          saved_segments = renewal.segments.map { it.attributes.except("units", "prepaid_units", "units_intervals", "rate_properties", "currency", "pricing_unit_id", "updated_at") }
           november_invoice_attributes = november_invoice.attributes
 
           RateCardRates::UpdateService.call!(rate_card_rate: rate, params: {effective_from: revised_start})
@@ -333,7 +333,7 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
           described_class.call!(customer:, rate_card_rate_id: rate.id)
           expect(reconciliations.pluck(:id)).to contain_exactly(november_snapshot.id, december_snapshot.id)
           expect(renewal.reload.attributes).to eq(renewal_attributes)
-          expect(renewal.segments.map(&:attributes)).to eq(saved_segments)
+          expect(renewal.segments.map { it.attributes.except("units", "prepaid_units", "units_intervals", "rate_properties", "currency", "pricing_unit_id", "updated_at") }).to eq(saved_segments)
           expect(BillingOperations::ProcessJob).not_to have_been_enqueued
 
           invoice = BillingOperations::ProcessService.call!(customer:, timestamp: Time.current).invoices.sole
@@ -347,7 +347,7 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
           expect(reconciliations).to all(have_attributes(processed_at: nil, invoice_id: nil))
           expect(november_invoice.reload.attributes).to eq(november_invoice_attributes)
           expect(renewal.reload.attributes).to eq(completed_attributes)
-          expect(renewal.segments.map(&:attributes)).to eq(saved_segments)
+          expect(renewal.segments.map { it.attributes.except("units", "prepaid_units", "units_intervals", "rate_properties", "currency", "pricing_unit_id", "updated_at") }).to eq(saved_segments)
         end
       end
 

@@ -35,6 +35,22 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
+  it "preserves microseconds when saving pricing inputs" do
+    result
+
+    inputs = operation.reload.segments.sole
+    expect(inputs.started_at.iso8601(6)).to eq("2026-01-01T00:00:00.000000Z")
+    expect(inputs.ended_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
+    expect(operation.billing_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
+  end
+
+  it "reads due operations once when there are no units adjustments" do
+    queries = capture_sql { result }
+
+    expect(queries.grep(/DISTINCT ON \(billing_operations.contract_rate_card_id\)/).size).to eq(1)
+    expect(result.invoices.sole.total_amount_cents).to eq(3100)
+  end
+
   context "with a persisted segment window" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
     let(:operation) do
