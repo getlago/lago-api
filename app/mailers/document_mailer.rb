@@ -11,8 +11,11 @@ class DocumentMailer < ApplicationMailer
     super(document:, message: created, **context) if created.present? && document.present?
   end
 
+  # Memoizes nil too: a mail that is not sent leaves a NullMail, which has no attachments to rebuild it on.
   def created
-    @created ||= create_mail
+    return @created if defined?(@created)
+
+    @created = create_mail
   end
 
   def document
