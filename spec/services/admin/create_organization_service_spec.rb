@@ -45,7 +45,23 @@ RSpec.describe Admin::CreateOrganizationService do
         expect(sandbox).to have_attributes(name: "Hooli Inc Sandbox", environment: "sandbox",
           production_organization_id: production.id,
           premium_integrations: %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta netsuite],
-          feature_flags: Organizations::CreateSelfServeService::FEATURE_FLAGS + %w[order_forms])
+          feature_flags: %w[
+            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+            recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+          ])
+      end
+
+      it "audits the self-serve defaults with what the admin passed" do
+        result = service.call
+
+        logs = CsAdminAuditLog.where(organization: result.organization)
+        expect(logs.where(feature_type: "premium_integration").pluck(:feature_key)).to match_array(
+          %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta netsuite]
+        )
+        expect(logs.where(feature_type: "feature_flag").pluck(:feature_key)).to match_array(%w[
+          product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+          recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+        ])
       end
 
       it "copies the settings to the sandbox once" do
