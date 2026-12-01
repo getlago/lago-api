@@ -65,9 +65,10 @@ RSpec.describe Organizations::CreateWithInviteService do
       production = result.organization
       sandbox = result.sandbox_organization
 
+      flags = Organizations::CreateSelfServeService::FEATURE_FLAGS + %w[order_forms]
       expect([production, sandbox].map { [it.name, it.environment, it.document_numbering, it.feature_flags] }).to eq([
-        ["Hooli", "production", "per_customer", %w[product_catalog order_forms]],
-        ["Hooli Sandbox", "sandbox", "per_customer", %w[product_catalog order_forms]]
+        ["Hooli", "production", "per_customer", flags],
+        ["Hooli Sandbox", "sandbox", "per_customer", flags]
       ])
       expect(sandbox.production_organization_id).to eq(production.id)
       expect(Invite.pluck(:organization_id, :email)).to eq([[production.id, "owner@hooli.test"]])
