@@ -103,10 +103,16 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
 
   context "when processing fails" do
     let(:failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_bill") }
+    let(:failing_card) { contract_rate_card }
 
     before do
-      allow(BillingOperations::ComputeInvoiceService).to receive(:call!)
-        .and_raise(BaseService::FailedResult.new(failure, "cannot bill"))
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+        if args.fetch(:billing_segments).any? { |segment| segment.contract_rate_card_id == failing_card.id }
+          raise BaseService::FailedResult.new(failure, "cannot bill")
+        end
+
+        original.call(**args)
+      end
     end
 
     it "leaves the failed operation pending without an immediate retry loop" do
@@ -114,6 +120,45 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
       expect(enqueued_jobs(only: [described_class])).to be_empty
       expect(operations.map { it.reload.processed_at }).to eq([nil, nil, nil])
       expect(customer.invoices).to be_empty
+    end
+
+    context "when another card can progress in a separate invoice batch" do
+      let(:failing_contract) { create(:contract, organization:, customer:, started_at:, consolidate_invoice: false) }
+      let(:failing_card) do
+        create(:contract_rate_card, organization:, contract: failing_contract, rate_card:, units: 1,
+          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: Time.utc(2026, 2, 1))
+      end
+      let(:failing_operations) do
+        (1..2).map do |month|
+          create(:billing_operation, organization:, customer:, contract_rate_card: failing_card,
+            action_type: "close_fixed_arrears", billing_at: Time.utc(2026, month + 1, 1),
+            target_cycle_started_at: Time.utc(2026, month, 1))
+        end
+      end
+
+      before { failing_operations }
+
+      it "reports the failure but continues billing the healthy card until no progress remains" do
+        expect { perform_job }.to raise_error(BaseService::FailedResult, "cannot bill")
+        expect(enqueued_jobs(only: [described_class]).size).to eq(1)
+        expect(operations.map { it.reload.processed_at }).to eq([timestamp, nil, nil])
+
+        operations.drop(1).each do |operation|
+          expect { perform_enqueued_jobs(only: described_class) }.to raise_error(BaseService::FailedResult, "cannot bill")
+          expect(enqueued_jobs(only: [described_class]).size).to eq(1)
+          expect(operation.reload.processed_at).to eq(timestamp)
+        end
+
+        expect { perform_enqueued_jobs(only: described_class) }.to raise_error(BaseService::FailedResult, "cannot bill")
+        expect(enqueued_jobs(only: [described_class])).to be_empty
+        expect(contract_rate_card.fees.pluck(:amount_cents)).to match_array([3100, 3100, 3100])
+        expect(customer.invoices.ids).to match_array(operations.map(&:invoice_id))
+        expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 5, 1))
+        expect(failing_card.billing_operations.pending).to match_array(failing_operations)
+        expect(failing_operations.map { it.reload.invoice_id }).to eq([nil, nil])
+        expect(failing_card.fees).to be_empty
+        expect(failing_card.reload.next_billing_at).to eq(Time.utc(2026, 2, 1))
+      end
     end
   end
 end
