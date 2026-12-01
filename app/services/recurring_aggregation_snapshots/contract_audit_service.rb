@@ -5,12 +5,13 @@ module RecurringAggregationSnapshots
   # (product, product filter, group), as AuditService does for subscriptions. No row links a fee to its
   # slice: the slices of each processed close operation are rebuilt from the schedule, and the slice
   # ending at the snapshot's period picks the operation and its fees. A close that billed no fee leaves
-  # the operation without invoice, so its snapshots compare with zero. An adjusted fee needs a
+  # the operation without invoice, so its snapshots compare with zero. A period whose slices cannot be
+  # rebuilt is reported apart, so one broken schedule does not stop the audit. An adjusted fee needs a
   # subscription, so a contract has none to report apart.
   class ContractAuditService < BaseService
     include AuditComparison
 
-    Result = BaseResult[:rows, :differences, :watermark_gap_rows, :periods_without_invoice]
+    Result = BaseResult[:rows, :differences, :watermark_gap_rows, :periods_without_invoice, :unresolved_periods]
 
     Row = Data.define(
       :product_id,
@@ -40,13 +41,16 @@ module RecurringAggregationSnapshots
     def call
       result.rows = []
       result.periods_without_invoice = []
+      result.unresolved_periods = []
 
       snapshots.group_by { Period.new(product_id: it.product_id, product_filter_id: it.product_filter_id, to_datetime: it.to_datetime) }
         .each do |period, period_snapshots|
-          closed_slice = closed_slice(period)
+          closed_slice, unresolved = closed_slice(period)
 
           if closed_slice
             compare(period, period_snapshots, closed_slice)
+          elsif unresolved
+            result.unresolved_periods << period
           else
             result.periods_without_invoice << period
           end
@@ -104,16 +108,32 @@ module RecurringAggregationSnapshots
       end
     end
 
-    # The processed close operation whose slices include the one ending at the period. A slice is
-    # billed on or after its end, by an operation of one of the contract's cards for that product slice.
+    # The processed close operation whose slices include the one ending at the period, and whether an
+    # operation's slices could not be rebuilt. A slice is billed on or after its end, by an operation of
+    # one of the contract's cards for that product slice.
     def closed_slice(period)
+      unresolved = false
+
       close_operations(period).each do |operation|
-        segment = BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments
-          .find { it.ended_at == period.to_datetime }
-        return ClosedSlice.new(operation:, segment:) if segment
+        segments = billing_segments(operation)
+        unresolved ||= segments.nil?
+        segment = segments&.find { it.ended_at == period.to_datetime }
+        return [ClosedSlice.new(operation:, segment:), false] if segment
       end
 
-      nil
+      [nil, unresolved]
+    end
+
+    # A cycle-end close bills several slices, and a later close is tried for each earlier period
+    def billing_segments(operation)
+      @billing_segments ||= {}
+      return @billing_segments[operation.id] if @billing_segments.key?(operation.id)
+
+      @billing_segments[operation.id] = begin
+        BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments
+      rescue BaseService::FailedResult
+        nil
+      end
     end
 
     def close_operations(period)

@@ -58,6 +58,11 @@ module RecurringAggregationSnapshots
       end
 
       metered_item = Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: segment)
+      unless RecurringAggregationSnapshot.eligible?(metered_item:, billing_context:)
+        result.skipped_rate_cards << contract_rate_card
+        return
+      end
+
       charge_result = Fees::ChargeService.call(
         invoice: nil,
         metered_item:,

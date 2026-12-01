@@ -92,8 +92,9 @@ namespace :recipes do
         "Contracts", contracts_total,
         enqueued_ids: enqueued.contract_ids,
         not_enqueued_ids: contracts.where.not(id: enqueued.contract_ids).pluck(:id),
-        backfilled_ids: recurring_snapshots_backfilled_contract_ids(contracts, started_at),
-        dead_ids:
+        backfilled_ids: recurring_snapshots_backfilled_contract_ids(organization, contracts, started_at),
+        dead_ids:,
+        unwritten_label: "Not every card written, no snapshot to store for some (see Fees::ChargeService)"
       )
     end
   end
@@ -105,7 +106,10 @@ def recurring_snapshots_backfill_warn_writes_off(organization)
   puts "Warning: recurring_aggregation_snapshots is off, so no invoice will write the snapshots of later periods."
 end
 
-def recurring_snapshots_backfill_report(label, total, enqueued_ids:, not_enqueued_ids:, backfilled_ids:, dead_ids:)
+def recurring_snapshots_backfill_report(
+  label, total, enqueued_ids:, not_enqueued_ids:, backfilled_ids:, dead_ids:,
+  unwritten_label: "Nothing written, no snapshot to store (see Fees::ChargeService)"
+)
   failed_ids = dead_ids & enqueued_ids
   unwritten_ids = enqueued_ids - backfilled_ids - failed_ids
 
@@ -114,7 +118,7 @@ def recurring_snapshots_backfill_report(label, total, enqueued_ids:, not_enqueue
        "not enqueued: #{not_enqueued_ids.size}, nothing written: #{unwritten_ids.size}"
   recurring_snapshots_backfill_list("Failed, rerun them by listing them", failed_ids)
   recurring_snapshots_backfill_list("Not enqueued, a job of an earlier run still holds their lock (up to an hour)", not_enqueued_ids)
-  recurring_snapshots_backfill_list("Nothing written, no snapshot to store (see Fees::ChargeService)", unwritten_ids)
+  recurring_snapshots_backfill_list(unwritten_label, unwritten_ids)
 end
 
 # The subscriptions a job wrote a marker for since the task started
@@ -127,13 +131,22 @@ def recurring_snapshots_backfilled_ids(subscriptions, started_at)
   subscriptions.where(markers.arel.exists).pluck(:id)
 end
 
-# The contracts a job wrote a snapshot for since the task started: every contract row marks its period
-def recurring_snapshots_backfilled_contract_ids(contracts, started_at)
-  snapshots = ContractRecurringAggregationSnapshot
-    .where("contract_recurring_aggregation_snapshots.contract_id = contracts.id")
+# The contracts with a snapshot written since the task started for each of their backfillable cards: every
+# contract row marks its period. A close processed meanwhile counts too, as its newer period serves reads.
+def recurring_snapshots_backfilled_contract_ids(organization, contracts, started_at)
+  written = ContractRecurringAggregationSnapshot
+    .where(organization_id: organization.id, contract_id: contracts.select(:id))
     .where(watermark: (started_at - RecurringAggregationSnapshot::WATERMARK_LAG).floor(3)..)
+    .distinct
+    .pluck(:contract_id, :product_id, :product_filter_id)
+    .to_set
 
-  contracts.where(snapshots.arel.exists).pluck(:id)
+  RecurringAggregationSnapshots::ContractBackfillService.backfillable_rate_cards(organization)
+    .where(contract_id: contracts.select(:id))
+    .pluck(:contract_id, "rate_cards.product_id", "rate_cards.product_filter_id")
+    .group_by(&:first)
+    .select { |_contract_id, keys| keys.all? { written.include?(it) } }
+    .keys
 end
 
 def recurring_snapshots_backfill_list(label, ids)

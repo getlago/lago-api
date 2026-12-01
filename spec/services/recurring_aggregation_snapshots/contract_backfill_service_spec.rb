@@ -122,6 +122,18 @@ RSpec.describe RecurringAggregationSnapshots::ContractBackfillService do
     end
   end
 
+  context "when the snapshots do not serve the slice" do
+    before do
+      allow(RecurringAggregationSnapshot).to receive(:eligible?).and_return(false)
+      allow(Fees::ChargeService).to receive(:call).and_call_original
+    end
+
+    it "skips the rate card without aggregating its events" do
+      expect(result.skipped_rate_cards).to eq([contract_rate_card])
+      expect(Fees::ChargeService).not_to have_received(:call)
+    end
+  end
+
   context "when the events store fails" do
     before do
       allow(Fees::ChargeService).to receive(:call).and_raise(ActiveRecord::StatementInvalid)

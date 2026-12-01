@@ -129,7 +129,9 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
   context "with contract snapshots" do
     let(:contract) { create(:contract, organization:, customer:) }
     let(:product) { create(:product, :metered, organization:, billable_metric:) }
-    let(:contract_answers) { ["", "5"] }
+    # Subscription IDs, contract IDs, then the sample sizes of the owners left blank
+    let(:answers) { ["", "", "5", "5"] }
+    let(:unresolved_periods) { [] }
     let(:contract_audit) do
       RecurringAggregationSnapshots::ContractAuditService::Result.new.tap do |audit|
         audit.rows = [
@@ -141,6 +143,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
         audit.differences = audit.rows
         audit.watermark_gap_rows = []
         audit.periods_without_invoice = []
+        audit.unresolved_periods = unresolved_periods
       end
     end
 
@@ -148,18 +151,22 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
       create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime:)
       # Has no snapshot, so it is not audited
       create(:contract, organization:, customer:)
-      stub_stdin(organization.id, "y", subscription.id, *contract_answers, csv_path)
+      stub_stdin(organization.id, "y", *answers, csv_path)
       allow(RecurringAggregationSnapshots::ContractAuditService).to receive(:call!).with(contract:).and_return(contract_audit)
     end
 
-    it "samples the contracts with snapshots and writes their differing leaves" do
+    it "samples the subscriptions and the contracts with snapshots and writes their differing leaves" do
       expect { task.invoke }.to output(
         a_string_including(
+          "or none when contract IDs are listed next",
           "Organization has 1 contract(s) with snapshots.",
+          "Auditing 1 subscription(s)",
           "Auditing 1 contract(s)",
           "  Contract #{contract.id} (#{contract.external_id}): 1 leaf/leaves, 1 differing, " \
-            "0 explained by events ingested after the watermark, 0 period(s) without invoice",
-          "Differing leaves: 2, adjusted leaves: 0"
+            "0 explained by events ingested after the watermark, 0 period(s) without invoice, " \
+            "0 period(s) whose slices cannot be rebuilt",
+          "Differing leaves: 2, adjusted leaves: 0",
+          "Contract periods whose slices cannot be rebuilt: 0"
         )
       ).to_stdout
 
@@ -169,12 +176,36 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
     end
 
     context "with listed contracts" do
-      let(:contract_answers) { ["#{contract.id},#{SecureRandom.uuid}"] }
+      let(:answers) { ["", "#{contract.id},#{SecureRandom.uuid}"] }
 
-      it "audits them only" do
-        expect { task.invoke }.to output(/Not found in the organization or without snapshots, skipped: /).to_stdout
+      it "audits them only, without subscriptions" do
+        expect { task.invoke }.to output(
+          a_string_including("Not found in the organization or without snapshots, skipped: ", "Auditing 0 subscription(s)")
+        ).to_stdout
 
         expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).once
+      end
+    end
+
+    context "with listed subscriptions" do
+      let(:answers) { [subscription.id, ""] }
+
+      it "leaves the contracts out" do
+        expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
+      end
+    end
+
+    context "with a period whose slices cannot be rebuilt" do
+      let(:unresolved_periods) do
+        [RecurringAggregationSnapshots::ContractAuditService::Period.new(product_id: product.id, product_filter_id: nil, to_datetime:)]
+      end
+
+      it "reports it apart" do
+        expect { task.invoke }.to output(
+          a_string_including("1 period(s) whose slices cannot be rebuilt", "Contract periods whose slices cannot be rebuilt: 1")
+        ).to_stdout
       end
     end
   end

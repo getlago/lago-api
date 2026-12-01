@@ -102,14 +102,44 @@ RSpec.describe RecurringAggregationSnapshots::ContractAuditService do
       super()
     end
 
-    before { ContractRecurringAggregationSnapshot.find_by!(contract:, to_datetime: BillingSegment.inclusive_end(mid_february)).update!(units: 4) }
+    before do
+      ContractRecurringAggregationSnapshot.find_by!(contract:, to_datetime: BillingSegment.inclusive_end(mid_february)).update!(units: 4)
+      allow(BillingOperations::ResolveSegmentsService).to receive(:call!).and_call_original
+    end
 
-    it "matches each slice's snapshot with its own fee" do
+    it "matches each slice's snapshot with its own fee, rebuilding the close's slices once" do
+      result
+
+      expect(BillingOperations::ResolveSegmentsService).to have_received(:call!).once
       expect(result.rows.map { [it.to_datetime, it.snapshot_units, it.fee_units, it.fee_events_count] }).to contain_exactly(
         [BillingSegment.inclusive_end(mid_february), 4, 5, 2], # snapshot edited above; 3 + 2 by 15 Feb
         [february_end, 9, 9, 3] # 3 + 2 + 4 by the end of February
       )
       expect(result.differences.sole).to have_attributes(to_datetime: BillingSegment.inclusive_end(mid_february), fee_units: 5)
+    end
+  end
+
+  context "with a recurring weighted sum" do
+    let(:metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "quantity") }
+
+    it "compares the units without events counts" do
+      expect(result.rows.sole).to have_attributes(snapshot_units: 5, fee_units: 5, snapshot_events_count: nil, fee_events_count: nil)
+      expect(result.differences).to be_empty
+    end
+  end
+
+  context "when the slices of a close cannot be rebuilt" do
+    before do
+      allow(BillingOperations::ResolveSegmentsService).to receive(:call!)
+        .and_raise(BaseService::FailedResult.new(BaseResult.new, "schedule failed"))
+    end
+
+    it "reports the period apart" do
+      expect(result.unresolved_periods).to eq([
+        described_class::Period.new(product_id: product.id, product_filter_id: nil, to_datetime: february_end)
+      ])
+      expect(result.rows).to be_empty
+      expect(result.periods_without_invoice).to be_empty
     end
   end
 

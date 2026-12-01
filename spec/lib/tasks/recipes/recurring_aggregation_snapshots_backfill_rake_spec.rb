@@ -178,6 +178,23 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
       expect(RecurringAggregationSnapshots::ContractBackfillService).to have_received(:call).with(contract:)
     end
 
+    context "with a second card that wrote nothing" do
+      before do
+        product = create(:product, :metered, organization:, billable_metric: create(:sum_billable_metric, organization:, recurring: true))
+        contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product:))
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears", processed_at: Time.current)
+      end
+
+      it "does not count the contract as backfilled" do
+        expect { perform_enqueued_jobs { task.invoke } }.to output(
+          a_string_including(
+            "Contracts backfilled: 0/1, failed: 0, not enqueued: 0, nothing written: 1",
+            "Not every card written, no snapshot to store for some (see Fees::ChargeService):\n#{contract.id}\n"
+          )
+        ).to_stdout
+      end
+    end
+
     context "with listed contracts" do
       let(:contract_ids) { "#{contract.id},#{SecureRandom.uuid}" }
 
