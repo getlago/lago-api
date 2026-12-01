@@ -6,7 +6,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Hubspot::BaseService do
   let(:service) { described_class.new(invoice:) }
   let(:invoice) { create(:invoice, customer:, organization:) }
   let(:integration) { create(:hubspot_integration, organization:) }
-  let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
+  let(:integration_customer) { create(:hubspot_customer, integration:, customer:, is_default: true) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
@@ -30,6 +30,26 @@ RSpec.describe Integrations::Aggregator::Invoices::Hubspot::BaseService do
     it "memoizes the integration customer" do
       service.send(:integration_customer)
       expect(service.instance_variable_get(:@integration_customer)).to eq(integration_customer)
+    end
+
+    context "when the invoice skipped the CRM connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :crm, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "returns nil" do
+        expect(service.send(:integration_customer)).to be_nil
+      end
+    end
+
+    context "when the invoice snapshotted the Hubspot connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :crm, payment_provider_customer: nil, integration_customer:)
+      end
+
+      it "returns the snapshotted connection" do
+        expect(service.send(:integration_customer)).to eq(integration_customer)
+      end
     end
   end
 end
