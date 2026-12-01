@@ -210,76 +210,6 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
     end
   end
 
-  describe "#lock_key_arguments" do
-    context "when the invoice is for a QuickBooks integration" do
-      let(:integration) { create(:quickbooks_integration, organization:) }
-      let(:other_invoice) { create(:invoice, customer:, organization:) }
-
-      before { create(:quickbooks_customer, integration:, customer:) }
-
-      it "keys the lock on the invoice only, whatever find_first is" do
-        expect(described_class.new(invoice:).lock_key_arguments).to eq([{invoice:}])
-        expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([{invoice:}])
-        expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([{invoice:}])
-      end
-
-      it "builds the same key as the arguments of a job enqueued with the invoice only" do
-        expect(described_class.new(invoice:, find_first: true).lock_key_arguments)
-          .to eq(described_class.new(invoice:).arguments)
-      end
-
-      it "gives two invoices of the same customer different keys" do
-        expect(described_class.new(invoice:).lock_key_arguments)
-          .not_to eq(described_class.new(invoice: other_invoice).lock_key_arguments)
-      end
-
-      context "when the integration is a sandbox" do
-        let(:integration) { create(:quickbooks_integration, organization:, sandbox: true) }
-
-        it "keys the lock on the invoice only, whatever find_first is" do
-          expect(described_class.new(invoice:, find_first: false).lock_key_arguments).to eq([{invoice:}])
-          expect(described_class.new(invoice:, find_first: true).lock_key_arguments).to eq([{invoice:}])
-        end
-      end
-    end
-
-    context "when the invoice is for a NetSuite integration" do
-      let(:integration) { create(:netsuite_integration, organization:) }
-
-      before { create(:netsuite_customer, integration:, customer:) }
-
-      it "keeps find_first in the key" do
-        job = described_class.new(invoice:, find_first: true)
-
-        expect(job.lock_key_arguments).to eq(job.arguments)
-        expect(described_class.new(invoice:).lock_key_arguments)
-          .not_to eq(described_class.new(invoice:, find_first: true).lock_key_arguments)
-      end
-    end
-
-    context "when the invoice is for a Xero integration" do
-      let(:integration) { create(:xero_integration, organization:) }
-
-      before { create(:xero_customer, integration:, customer:) }
-
-      it "keeps find_first in the key" do
-        job = described_class.new(invoice:, find_first: true)
-
-        expect(job.lock_key_arguments).to eq(job.arguments)
-        expect(described_class.new(invoice:).lock_key_arguments)
-          .not_to eq(described_class.new(invoice:, find_first: true).lock_key_arguments)
-      end
-    end
-
-    context "when the customer has no accounting integration" do
-      it "keeps the full arguments" do
-        job = described_class.new(invoice:, find_first: true)
-
-        expect(job.lock_key_arguments).to eq(job.arguments)
-      end
-    end
-  end
-
   describe "uniqueness under the real lock manager" do
     let(:locked_invoice) { create(:invoice, customer:, organization:) }
 
@@ -295,6 +225,10 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
 
+    def manual_sync
+      Integrations::Aggregator::Invoices::CreateService.call_async(invoice: locked_invoice, find_first: true)
+    end
+
     context "when the invoice is for a QuickBooks integration" do
       let(:integration) { create(:quickbooks_integration, organization:) }
 
@@ -303,19 +237,24 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       it "drops the manual sync while the automatic create is locked" do
         expect do
           described_class.perform_later(invoice: locked_invoice)
-          described_class.perform_later(invoice: locked_invoice, find_first: true)
+          manual_sync
         end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
       end
 
-      it "releases the lock when unlocked with the job's own arguments" do
-        job = described_class.new(invoice: locked_invoice)
-        job.enqueue
+      it "runs the manual sync once the automatic create has finished" do
+        perform_enqueued_jobs { described_class.perform_later(invoice: locked_invoice) }
 
-        ActiveJob::Uniqueness.unlock!(job_class_name: described_class.name, arguments: job.arguments)
+        expect { manual_sync }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+      end
 
-        expect do
-          described_class.perform_later(invoice: locked_invoice, find_first: true)
-        end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+      context "when the automatic create was discarded with a non-retryable failure" do
+        before { result.non_retryable_failure!(code: "invalid_mapping", message: "Invalid mapping") }
+
+        it "releases the lock, so the manual sync runs" do
+          perform_enqueued_jobs { described_class.perform_later(invoice: locked_invoice) }
+
+          expect { manual_sync }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+        end
       end
     end
 
@@ -327,7 +266,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       it "enqueues both jobs" do
         expect do
           described_class.perform_later(invoice: locked_invoice)
-          described_class.perform_later(invoice: locked_invoice, find_first: true)
+          manual_sync
         end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
       end
     end
@@ -340,7 +279,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       it "enqueues both jobs" do
         expect do
           described_class.perform_later(invoice: locked_invoice)
-          described_class.perform_later(invoice: locked_invoice, find_first: true)
+          manual_sync
         end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
       end
     end

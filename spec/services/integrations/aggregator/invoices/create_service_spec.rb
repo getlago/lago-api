@@ -347,6 +347,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           end
         end
       end
+
+      context "when the customer has no accounting integration" do
+        subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+        let(:integration_customer) { nil }
+
+        it "forwards find_first: true to the job" do
+          expect { service_call_async }
+            .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+            .with(invoice:, find_first: true)
+        end
+      end
     end
 
     context "when invoice does not exist" do

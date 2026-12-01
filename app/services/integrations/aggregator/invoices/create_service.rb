@@ -84,8 +84,8 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "invoice") unless invoice
 
-          # NOTE: find_first only drives the NetSuite reconcile, so QuickBooks jobs are enqueued without it
-          # and every QuickBooks enqueue carries the arguments its lock key is built from.
+          # NOTE: find_first only drives the NetSuite reconcile. QuickBooks jobs are enqueued without it, so the
+          # automatic create and the manual sync of one invoice have the same arguments and share one job lock.
           if integration && provider == "quickbooks"
             ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:)
           else

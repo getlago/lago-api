@@ -20,7 +20,11 @@ module Integrations
         retry_on LagoHttpClient::HttpError, wait: :polynomially_longer, attempts: 3
         retry_on RequestLimitError, wait: :polynomially_longer, attempts: 100
         retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25
-        discard_on BaseService::NonRetryableFailure
+        # NOTE: until_executed releases the lock in after_perform, which a discarded run skips. Release it
+        # here, so a manual sync after the cause is fixed is not dropped until the lock expires.
+        discard_on BaseService::NonRetryableFailure do |job, _error|
+          job.lock_strategy.unlock(resource: job.lock_key)
+        end
 
         # NOTE: `executions_for` and `determine_delay` are ActiveJob internals used by `retry_on`,
         # not part of its public API. We reuse them so the per-exception execution counter and jitter
@@ -60,18 +64,6 @@ module Integrations
           end
 
           Integrations::Aggregator::Invoices::CreateService.call!(invoice:)
-        end
-
-        # For QuickBooks, find_first does not change what the job sends, so the automatic enqueue
-        # and the manual sync share one lock. Other providers keep find_first in the key.
-        # NOTE: The QuickBooks key has the shape of `perform_later(invoice:)` arguments so the gem's
-        # unlock paths that digest the job's own arguments (death handler, Sidekiq UI deletes) match it.
-        def lock_key_arguments
-          if integration_provider_key == "quickbooks"
-            [Hash.ruby2_keywords_hash({invoice: arguments.first[:invoice]})]
-          else
-            arguments
-          end
         end
 
         private
