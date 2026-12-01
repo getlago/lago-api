@@ -9,7 +9,7 @@ module PaymentProviders
     def create_or_update(**args)
       # Before the OAuth exchange, so no live token is minted for nothing. Checked again on the locked organization.
       if args[:organization].sandbox? && !PaymentProviders::GocardlessProvider.sandbox_environment?
-        return refuse_sandbox_credentials(field: :access_code)
+        return refuse_unavailable_in_sandbox
       end
 
       access_token = if args[:access_code].present?
@@ -39,7 +39,7 @@ module PaymentProviders
       gocardless_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       gocardless_provider.code = args[:code] if args.key?(:code)
       gocardless_provider.name = args[:name] if args.key?(:name)
-      return refuse_sandbox_credentials(field: :access_code) if live_credentials_in_sandbox?(gocardless_provider)
+      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(gocardless_provider)
 
       gocardless_provider.save!
 

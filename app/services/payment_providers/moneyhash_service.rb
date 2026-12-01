@@ -5,6 +5,9 @@ module PaymentProviders
     Result = BaseResult[:moneyhash_provider, :signature_key]
 
     def create_or_update(**args)
+      # Moneyhash credentials never prove test mode. Refused before its API is called, and again on the locked organization.
+      return refuse_unavailable_in_sandbox if args[:organization].sandbox?
+
       payment_provider_result = PaymentProviders::FindService.call(
         organization_id: args[:organization].id,
         code: args[:code],
@@ -26,7 +29,7 @@ module PaymentProviders
       moneyhash_provider.code = args[:code] if args.key?(:code)
       moneyhash_provider.name = args[:name] if args.key?(:name)
       moneyhash_provider.flow_id = args[:flow_id] if args.key?(:flow_id)
-      return refuse_sandbox_credentials(field: :api_key) if live_credentials_in_sandbox?(moneyhash_provider)
+      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(moneyhash_provider)
 
       if moneyhash_provider.signature_key.blank?
         signature_result = get_signature_key

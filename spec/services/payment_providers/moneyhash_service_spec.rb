@@ -82,12 +82,16 @@ RSpec.describe PaymentProviders::MoneyhashService do
     context "with a sandbox organization" do
       let_it_be(:sandbox) { create(:organization, :sandbox) }
 
-      it "refuses it, as its test credentials cannot be told from live ones" do
+      it "refuses it before calling Moneyhash, as its test credentials cannot be told from live ones" do
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
         result = described_class.new.create_or_update(organization: sandbox, code: "test_code", name: "test_name", flow_id: "test_flow_id")
 
-        expect(result.error.messages).to eq(api_key: ["sandbox_requires_test_credentials"])
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("payment_provider_unavailable_in_sandbox")
         expect(sandbox.payment_providers).to be_empty
+        expect(LagoHttpClient::Client).not_to have_received(:new)
       end
     end
+
   end
 end

@@ -2,6 +2,9 @@
 
 module PaymentProviders
   class BaseService < BaseService
+    SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
+    UNAVAILABLE_IN_SANDBOX = "payment_provider_unavailable_in_sandbox"
+
     # Guarantees security logging for payment provider creation and updates.
     # Subclasses are unaware of the logging — the only requirement
     # is that `result.{type}_provider` is set upon the successful `create_or_update`.
@@ -39,8 +42,14 @@ module PaymentProviders
       payment_provider.organization.sandbox? && !payment_provider.test_mode_credentials?
     end
 
+    # Test credentials would pass: the user can fix the field.
     def refuse_sandbox_credentials(field:)
-      result.single_validation_failure!(field:, error_code: "sandbox_requires_test_credentials")
+      result.single_validation_failure!(field:, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+    end
+
+    # No credentials of this provider can prove test mode here, so nothing the user sends would pass.
+    def refuse_unavailable_in_sandbox
+      result.forbidden_failure!(code: UNAVAILABLE_IN_SANDBOX)
     end
 
     def payment_provider_code_changed?(payment_provider, old_code, args)

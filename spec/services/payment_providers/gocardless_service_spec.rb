@@ -153,7 +153,8 @@ RSpec.describe PaymentProviders::GocardlessService do
         before { allow(Rails.env).to receive(:production?).and_return(true) }
 
         it "refuses it before exchanging the code for a live token" do
-          expect(result.error.messages).to eq(access_code: ["sandbox_requires_test_credentials"])
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("payment_provider_unavailable_in_sandbox")
           expect(sandbox.payment_providers).to be_empty
           expect(auth_code_strategy).not_to have_received(:get_token)
         end
