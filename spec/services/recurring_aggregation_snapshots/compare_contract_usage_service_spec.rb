@@ -138,7 +138,10 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
   end
 
   context "when the contract is terminated" do
-    before { contract.update!(status: :terminated, terminated_at: Time.zone.parse("2027-01-31")) }
+    let(:contract) do
+      create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01"), status: :terminated,
+        terminated_at: Time.zone.parse("2027-01-31"))
+    end
 
     it "compares nothing, as no segment is open" do
       expect(result.compared_items_count).to eq(0)
@@ -155,6 +158,32 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
     it "returns the failure" do
       expect(result).to be_failure
       expect(result.error.code).to eq("usage_failed")
+    end
+  end
+
+  context "with a discarded product and rate card still applied to the contract" do
+    before do
+      product.discard!
+      rate_card.discard!
+    end
+
+    it "compares them" do
+      expect(result.snapshot_items_count).to eq(1)
+      expect(result.rows.sole).to have_attributes(item_id: product.id, snapshot_read: true, snapshot: have_attributes(units: 5 + 3))
+      expect(result.differences).to be_empty
+    end
+  end
+
+  context "with a recurring weighted sum starting from the snapshot" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+
+    it "compares it" do
+      expect(result.snapshot_items_count).to eq(1)
+      # Level 5 from the snapshot over 1 to 5 Feb, then 8 after the February event, over 28 days
+      weighted_units = ((5 * 4) + (8 * 24)).fdiv(28).round(10)
+      expect(result.rows.sole).to have_attributes(snapshot_read: true)
+      expect([result.rows.sole.snapshot.units.round(10), result.rows.sole.full_scan.units.round(10)]).to eq([weighted_units, weighted_units])
+      expect(result.differences).to be_empty
     end
   end
 

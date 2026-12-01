@@ -2,9 +2,11 @@
 
 module RecurringAggregationSnapshots
   # Leaves shared by the current usage comparisons: a leaf is an item (a subscription's charge or a
-  # contract's product), its filter and a group. The host defines snapshot_keys, the (item, filter)
-  # pairs read from a snapshot, and billable_metric_code(item_id).
+  # contract's product), its filter and a group. The host defines compare, which fills result.rows and
+  # result.differences, snapshot_keys, the (item, filter) pairs read from a snapshot,
+  # billable_metric_code(item_id) and billing_context.
   module UsageComparison
+    RECHECK_DELAY = 5.seconds
     Totals = Data.define(:units, :total_aggregated_units, :amount_cents, :events_count, :presentation_breakdowns)
     EMPTY_TOTALS = Totals.new(
       units: BigDecimal(0), total_aggregated_units: BigDecimal(0), amount_cents: 0, events_count: 0, presentation_breakdowns: {}
@@ -19,6 +21,18 @@ module RecurringAggregationSnapshots
     end
 
     private
+
+    # An event ingested between the two runs moves one of them only: a difference is computed again
+    # once, after the ingestion had time to settle, and only one that persists is reported.
+    def compare_with_recheck
+      result.rechecked = false
+      compare
+      return if result.differences.empty?
+
+      sleep(self.class::RECHECK_DELAY)
+      result.rechecked = true
+      compare
+    end
 
     # Leaves: one [item_id, filter_id, fee] per fee of each run
     def build_rows(snapshot_leaves:, full_scan_leaves:)

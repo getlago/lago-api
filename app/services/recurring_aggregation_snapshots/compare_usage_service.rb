@@ -10,8 +10,6 @@ module RecurringAggregationSnapshots
 
     Result = BaseResult[:rows, :differences, :compared_items_count, :snapshot_items_count, :rechecked]
 
-    RECHECK_DELAY = 5.seconds
-
     def initialize(subscription:, timestamp: Time.current)
       @subscription = subscription
       @timestamp = timestamp
@@ -19,19 +17,10 @@ module RecurringAggregationSnapshots
       super
     end
 
-    # An event ingested between the two runs moves one of them only: a difference is computed again
-    # once, after the ingestion had time to settle, and only one that persists is reported.
     def call
-      result.rechecked = false
       result.compared_items_count = compared_charges.size
       result.snapshot_items_count = snapshot_keys.map(&:first).uniq.size
-      compare
-
-      if result.differences.any?
-        sleep(RECHECK_DELAY)
-        result.rechecked = true
-        compare
-      end
+      compare_with_recheck
 
       result
     rescue BaseService::FailedResult => e
