@@ -79,7 +79,7 @@ class ApiLogsQuery < BaseQuery
 
   def with_request_paths(scope)
     scope.where(
-      filters.request_paths.map do |path|
+      Array.wrap(filters.request_paths).map do |path|
         if path.include?("*")
           # Backslash, % and _ are LIKE metacharacters in ClickHouse: only * is a wildcard here.
           like_pattern = path.gsub(/[\\%_]/) { "\\#{it}" }.tr("*", "%")

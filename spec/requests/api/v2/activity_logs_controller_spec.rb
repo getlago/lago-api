@@ -190,6 +190,70 @@ RSpec.describe Api::V2::ActivityLogsController, clickhouse: true do
         end
       end
 
+      context "with list filters" do
+        # Differs from `activity_log` on every list filter, so each filter must leave it out.
+        let(:other_membership) { create(:membership, organization:, user: create(:user, email: "other@example.test")) }
+        let(:other_log) do
+          create(
+            :clickhouse_activity_log,
+            membership: other_membership,
+            activity_id: "activity-2",
+            activity_type: "customer.created",
+            activity_source: "front",
+            resource: create(:customer, organization:)
+          )
+        end
+
+        let(:returned_ids) { json[:activity_logs].map { it[:activity_id] } }
+
+        before { other_log }
+
+        {
+          activity_types: "billable_metric.created",
+          activity_sources: "api",
+          user_emails: "user@example.test",
+          resource_types: "BillableMetric"
+        }.each do |filter, value|
+          context "with a single #{filter} value" do
+            let(:params) { {filter => value} }
+
+            it "filters like a one-item list" do
+              subject
+
+              expect(response).to have_http_status(:success)
+              expect(returned_ids).to eq(["activity-1"])
+            end
+          end
+        end
+
+        context "with a single resource_ids value" do
+          let(:params) { {resource_ids: activity_log.resource_id} }
+
+          it "filters like a one-item list" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(returned_ids).to eq(["activity-1"])
+          end
+        end
+
+        context "with several activity_types values" do
+          let(:third_log) do
+            create(:clickhouse_activity_log, membership:, activity_id: "activity-3", activity_type: "billable_metric.updated")
+          end
+          let(:params) { {activity_types: ["billable_metric.created", "billable_metric.updated"]} }
+
+          before { third_log }
+
+          it "returns the logs of every listed value" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(returned_ids).to match_array(["activity-1", "activity-3"])
+          end
+        end
+      end
+
       context "with an invalid cursor parameter" do
         let(:params) { {after: "not-a-cursor!"} }
 

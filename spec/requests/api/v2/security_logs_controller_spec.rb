@@ -137,6 +137,75 @@ RSpec.describe Api::V2::SecurityLogsController, :premium, clickhouse: true do
       end
     end
 
+    context "with list filters" do
+      let(:other_user) { create(:user) }
+      let(:membership) { create(:membership, organization:, user:) }
+      let(:other_membership) { create(:membership, organization:, user: other_user) }
+      let(:api_key) { create(:api_key, organization:) }
+      let(:other_api_key) { create(:api_key, organization:) }
+
+      before do
+        create(:clickhouse_security_log, membership:, api_key_id: api_key.id, log_id: "signed-up", log_type: "user", log_event: "user.signed_up", logged_at: 1.hour.ago)
+        create(:clickhouse_security_log, membership: other_membership, api_key_id: other_api_key.id, log_id: "key-created", log_type: "api_key", log_event: "api_key.created", logged_at: 2.hours.ago)
+        create(:clickhouse_security_log, membership: other_membership, api_key_id: other_api_key.id, log_id: "role-created", log_type: "role", log_event: "role.created", logged_at: 3.hours.ago)
+      end
+
+      context "with a single user_ids value" do
+        let(:params) { {to_date:, user_ids: user.id} }
+
+        it "returns the logs of that user only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(returned_ids).to eq(["signed-up"])
+        end
+      end
+
+      context "with a single api_key_ids value" do
+        let(:params) { {to_date:, api_key_ids: api_key.id} }
+
+        it "returns the logs of that API key only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(returned_ids).to eq(["signed-up"])
+        end
+      end
+
+      context "with a single log_types value" do
+        let(:params) { {to_date:, log_types: "api_key"} }
+
+        it "returns the logs of that type only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(returned_ids).to eq(["key-created"])
+        end
+      end
+
+      context "with a single log_events value" do
+        let(:params) { {to_date:, log_events: "role.created"} }
+
+        it "returns the logs of that event only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(returned_ids).to eq(["role-created"])
+        end
+      end
+
+      context "with several log_events values" do
+        let(:params) { {to_date:, log_events: ["user.signed_up", "role.created"]} }
+
+        it "returns the logs of those events only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(returned_ids).to eq(["signed-up", "role-created"])
+        end
+      end
+    end
+
     shared_examples "a tie-breaking cursor walk" do
       before do
         5.times { create(:clickhouse_security_log, organization:, logged_at:) }

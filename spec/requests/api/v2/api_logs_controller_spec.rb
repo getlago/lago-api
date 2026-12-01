@@ -167,6 +167,82 @@ RSpec.describe Api::V2::ApiLogsController, clickhouse: true do
         end
       end
 
+      context "with list filters" do
+        # Differs from `api_log` on every list filter, so each filter must leave it out.
+        let(:other_api_log) do
+          create(
+            :clickhouse_api_log,
+            organization:,
+            request_id: "api-log-2",
+            client: "Postman",
+            http_method: "get",
+            http_status: 404,
+            request_path: "/api/v1/other-endpoint"
+          )
+        end
+
+        let(:returned_ids) { json[:api_logs].map { it[:request_id] } }
+
+        before do
+          other_api_log
+          wait_for_api_logs_count(2)
+        end
+
+        {
+          http_methods: "post",
+          http_statuses: 200,
+          request_paths: "/api/v1/test-endpoint",
+          clients: "RSpec"
+        }.each do |filter, value|
+          context "with a single #{filter} value" do
+            let(:params) { {filter => value} }
+
+            it "filters like a one-item list" do
+              subject
+
+              expect(response).to have_http_status(:success)
+              expect(returned_ids).to eq(["api-log-1"])
+            end
+          end
+        end
+
+        context "with a single request_paths value holding a wildcard" do
+          let(:params) { {request_paths: "*test-endpoint*"} }
+
+          it "matches the paths like a one-item list" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(returned_ids).to eq(["api-log-1"])
+          end
+        end
+
+        context "with several request_paths values" do
+          let(:third_api_log) do
+            create(
+              :clickhouse_api_log,
+              organization:,
+              request_id: "api-log-3",
+              request_path: "/api/v1/third-endpoint",
+              logged_at: 1.minute.ago
+            )
+          end
+          let(:params) { {request_paths: ["/api/v1/test-endpoint", "/api/v1/third-endpoint"]} }
+
+          before do
+            third_api_log
+            wait_for_api_logs_count(3)
+          end
+
+          it "returns the logs of every listed path" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(returned_ids).to match_array(["api-log-1", "api-log-3"])
+          end
+        end
+      end
+
       context "when ClickHouse is not available" do
         before { allow(Utils::ApiLog).to receive(:available?).and_return(false) }
 

@@ -157,6 +157,29 @@ RSpec.describe Api::V1::ApiLogsController, clickhouse: true do
           expect(json[:api_logs].first[:request_id]).to eq(bm_api_log.request_id)
           expect(json[:api_logs].first[:request_path]).to eq(bm_api_log.request_path)
         end
+
+        context "with a single value instead of a list" do
+          let(:params) { {request_paths: "*billable_metrics*"} }
+
+          it "returns the same api logs as a one-item list" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:api_logs].map { |l| l[:request_id] }).to eq([bm_api_log.request_id])
+            expect(json[:api_logs].first[:request_path]).to eq(bm_api_log.request_path)
+          end
+        end
+
+        context "with a single exact path instead of a list" do
+          let(:params) { {request_paths: "/v1/billable_metrics/"} }
+
+          it "returns only the api logs of that path" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:api_logs].map { |l| l[:request_id] }).to eq([bm_api_log.request_id])
+          end
+        end
       end
 
       context "with pagination" do

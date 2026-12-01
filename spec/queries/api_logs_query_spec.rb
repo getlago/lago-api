@@ -162,6 +162,28 @@ RSpec.describe ApiLogsQuery, clickhouse: true do
       filters = {request_paths: ["other"]}
       expect(described_class.call(organization:, pagination:, filters:).api_logs).to be_empty
     end
+
+    context "when not an array" do
+      let(:other_api_log) { create(:clickhouse_api_log, organization:, request_path: "/v1/customers/111222333") }
+
+      before { other_api_log }
+
+      context "with an exact path" do
+        let(:filters) { {request_paths: "/v1/billable_metrics/111222333"} }
+
+        it "returns the api logs of that path" do
+          expect(returned_ids).to eq([api_log.request_id])
+        end
+      end
+
+      context "with a wildcard path" do
+        let(:filters) { {request_paths: "*billable_metrics*"} }
+
+        it "returns the api logs matching the pattern" do
+          expect(returned_ids).to eq([api_log.request_id])
+        end
+      end
+    end
   end
 
   context "with a request_paths filter ending with a backslash" do
