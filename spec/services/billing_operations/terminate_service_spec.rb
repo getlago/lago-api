@@ -33,8 +33,9 @@ RSpec.describe BillingOperations::TerminateService do
     expect(result).to be_success
     expect(result.billing_operations.sole).to have_attributes(
       action_type: "close_fixed_arrears", reason: "contract_termination",
-      billing_at: timestamp, target_cycle_started_at: started_at
+      billing_at: timestamp, target_cycle_started_at: started_at, coverage_started_at: started_at, coverage_ended_at: timestamp
     )
+    expect(result.billing_operations.sole.reload.segments.sole).to have_attributes(started_at:, ended_at: timestamp)
     expect(contract_rate_card.reload.next_billing_at).to eq(timestamp)
   end
 
@@ -117,8 +118,9 @@ RSpec.describe BillingOperations::TerminateService do
       let(:ended_at) { Time.utc(2026, 1, 10) }
 
       it "retains the overdue natural-end obligation and does not extend coverage" do
-        result
-        expect(contract_rate_card.reload.next_billing_at).to eq(ended_at)
+        expect(result.billing_operations.sole).to have_attributes(billing_at: timestamp,
+          coverage_started_at: started_at, coverage_ended_at: ended_at)
+        expect(contract_rate_card.reload.next_billing_at).to eq(timestamp)
         BillingOperations::ScheduleService.call!(customer:, timestamp:)
         invoice = BillingOperations::ProcessService.call!(customer:, timestamp:).invoices.sole
         expect(invoice.total_amount_cents).to eq(871) # $30 * 9 / 31 days.

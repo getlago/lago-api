@@ -49,8 +49,7 @@ module Entitlement
 
     attr_reader :feature, :params
 
-    # The model validates the values. A missing value_type keeps the column default (string), and
-    # select_options only belong to the select type.
+    # The model validates the values. A missing value_type keeps the column default (string).
     def attributes
       code = params[:code]
       value_type = params[:value_type]
@@ -59,7 +58,7 @@ module Entitlement
         organization_id: feature.organization_id,
         code: code.is_a?(String) ? code.strip : code,
         name: params[:name],
-        config: (value_type == "select") ? {"select_options" => params[:select_options]} : {}
+        config: Utils::Entitlement.privilege_config(value_type, params[:select_options])
       }.tap { it[:value_type] = value_type unless value_type.nil? }
     end
   end

@@ -8,7 +8,7 @@ class ApiKey < ApplicationRecord
     customer event fee invoice organization order order_form payment payment_receipt payment_request payment_method plan subscription lifetime_usage
     tax wallet wallet_transaction webhook_endpoint webhook_jwt_public_key invoice_custom_section
     billing_entity alert feature security_log quote product_category product rate_card plan_rate_card plan_wallet
-    contract contract_rate_card usage_attribution_type x402_connection x402 attributed_usage agent_storefront agent
+    contract contract_rate_card contract_wallet usage_attribution_type x402_connection x402 attributed_usage agent_storefront agent
   ].freeze
 
   MODES = %w[read write].freeze
@@ -19,20 +19,24 @@ class ApiKey < ApplicationRecord
   # Set on the short-lived keys minted for the AI agent, which act with the member's permissions.
   belongs_to :membership, optional: true
 
-  before_create :set_value
-
-  validates :value, uniqueness: true
-  validates :value, presence: true, on: :update
-  validates :permissions, presence: true
-  validate :permissions_keys_compliance
-  validate :permissions_values_allowed
-
   default_scope { active }
 
   # Arel, not a SQL string: a raw string makes the query non-retryable on a dropped connection.
   scope :active, -> { where(arel_table[:expires_at].eq(nil).or(arel_table[:expires_at].gt(Time.current))) }
   scope :non_expiring, -> { where(expires_at: nil) }
   scope :with_most_permissions, -> { order(Arel.sql("(SELECT SUM(jsonb_array_length(value)) FROM jsonb_each(permissions))")).last }
+
+  validates :value, uniqueness: true
+  validates :value, presence: true, on: :update
+  validates :permissions, presence: true
+  validate :validate_permissions_keys_compliance
+  validate :validate_permissions_values_allowed
+
+  before_create :set_value
+
+  def self.default_permissions
+    RESOURCES.index_with { MODES.dup }
+  end
 
   def flat_permissions
     permissions.flat_map { |resource, modes| Array(modes).map { |mode| "#{resource}:#{mode}" } }.sort
@@ -45,10 +49,6 @@ class ApiKey < ApplicationRecord
     Array(permissions[resource]).include?(mode)
   end
 
-  def self.default_permissions
-    RESOURCES.index_with { MODES.dup }
-  end
-
   def member_key?
     membership_id.present?
   end
@@ -59,7 +59,7 @@ class ApiKey < ApplicationRecord
 
   private
 
-  def permissions_keys_compliance
+  def validate_permissions_keys_compliance
     return unless permissions
 
     forbidden_permissions = permissions.keys - RESOURCES
@@ -69,7 +69,7 @@ class ApiKey < ApplicationRecord
     end
   end
 
-  def permissions_values_allowed
+  def validate_permissions_values_allowed
     return unless permissions
 
     forbidden_values = permissions.values.flatten - MODES
@@ -81,9 +81,17 @@ class ApiKey < ApplicationRecord
 
   def set_value
     loop do
-      self.value = SecureRandom.uuid
+      self.value = "#{value_prefix}#{SecureRandom.uuid}"
       break unless self.class.exists?(value:)
     end
+  end
+
+  # A self-serve key tells which environment it belongs to, so a sandbox key is never mistaken for a production one.
+  # Other organizations keep bare UUIDs.
+  def value_prefix
+    return unless organization&.self_serve?
+
+    organization.sandbox? ? "lago_sandbox_" : "lago_production_"
   end
 end
 

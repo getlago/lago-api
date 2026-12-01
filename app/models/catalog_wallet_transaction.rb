@@ -22,6 +22,11 @@ class CatalogWalletTransaction < ApplicationRecord
     void: "void"
   }.freeze
 
+  enum :direction, DIRECTIONS, validate: true
+  enum :status, STATUSES, validate: true
+  enum :reason, REASONS, validate: true
+  enum :allocation_type, CreditAllocationRule::TRIGGERS, validate: {allow_nil: true}, prefix: true
+
   belongs_to :organization
   belongs_to :catalog_wallet, -> { with_discarded }
   belongs_to :credit_allocation, -> { with_discarded }, class_name: "CatalogWalletCreditAllocation", optional: true
@@ -36,10 +41,8 @@ class CatalogWalletTransaction < ApplicationRecord
     foreign_key: :outbound_transaction_id,
     inverse_of: :outbound_transaction
 
-  enum :direction, DIRECTIONS, validate: true
-  enum :status, STATUSES, validate: true
-  enum :reason, REASONS, validate: true
-  enum :allocation_type, CreditAllocationRule::TRIGGERS, validate: {allow_nil: true}, prefix: true
+  scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
+  scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
 
   validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
   validates :credit_amount_cents, numericality: {only_integer: true, greater_than: 0}
@@ -47,9 +50,6 @@ class CatalogWalletTransaction < ApplicationRecord
   validates :remaining_credit_amount_cents,
     numericality: {only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: :credit_amount_cents},
     allow_nil: true
-
-  scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
-  scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
 end
 
 # == Schema Information
@@ -81,8 +81,8 @@ end
 #
 # Indexes
 #
+#  index_catalog_wallet_transactions_by_cursor                      (catalog_wallet_id,created_at DESC,id DESC)
 #  index_catalog_wallet_transactions_in_spending_order              (catalog_wallet_id, priority, ((purchase_amount_cents > 0)), created_at, id) WHERE ((direction = 'inbound'::catalog_wallet_transaction_direction) AND (status = 'settled'::catalog_wallet_transaction_status) AND (remaining_credit_amount_cents > 0))
-#  index_catalog_wallet_transactions_on_catalog_wallet_id           (catalog_wallet_id)
 #  index_catalog_wallet_transactions_on_credit_allocation_id        (credit_allocation_id)
 #  index_catalog_wallet_transactions_on_grant_occurrence            (credit_allocation_id,source_cycle_started_at) UNIQUE WHERE (source_cycle_started_at IS NOT NULL)
 #  index_catalog_wallet_transactions_on_invoice_id                  (invoice_id)

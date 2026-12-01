@@ -46,6 +46,38 @@ RSpec.describe Contracts::UpdateService do
     )
   end
 
+  ["draft", "active", nil].each do |status|
+    context "with a #{status.inspect} status on a pending contract" do
+      let(:params) { {name: "Renamed", status:} }
+
+      it "refuses it without changing the contract or notifying" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(result.error.messages).to eq(status: ["value_is_invalid"])
+        expect(contract.reload.name).not_to eq("Renamed")
+      end
+    end
+  end
+
+  context "with the current status, as a client resends the contract it read" do
+    let(:params) { {name: "Renamed", status: "pending"} }
+
+    it "updates the contract" do
+      expect(result).to be_success
+      expect(contract.reload).to have_attributes(name: "Renamed", status: "pending")
+    end
+
+    context "when the contract is active" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+      let(:params) { {name: "Renamed", status: "active"} }
+
+      it "does not treat the status as a locked field" do
+        expect(result).to be_success
+        expect(contract.reload.name).to eq("Renamed")
+      end
+    end
+  end
+
   context "when no serialized fields change" do
     let(:params) { {} }
 
@@ -56,6 +88,8 @@ RSpec.describe Contracts::UpdateService do
   end
 
   it "sets the window dates in the customer timezone" do
+    travel_to(Time.zone.parse("2026-10-15T00:00:00"))
+
     result = described_class.call(contract:, params: {started_at: "2026-11-01T00:00:00", ended_at: "2026-12-01T00:00:00"})
 
     expect(result).to be_success
@@ -358,6 +392,7 @@ RSpec.describe Contracts::UpdateService do
 
         expect(old_wallet.reload).to be_discarded
         expect(old_allocation.reload).to be_discarded
+        expect(old_allocation.updated_at).to eq(old_allocation.deleted_at)
       end
 
       it "gives the contract no wallet from the new plan" do

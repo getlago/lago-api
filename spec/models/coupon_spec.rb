@@ -7,7 +7,17 @@ RSpec.describe Coupon do
 
   it_behaves_like "paper_trail traceable"
 
-  it { is_expected.to have_many(:catalog_plans).through(:coupon_targets) }
+  describe "associations" do
+    it do
+      expect(coupon).to belong_to(:organization)
+      expect(coupon).to have_many(:applied_coupons)
+      expect(coupon).to have_many(:customers).through(:applied_coupons)
+      expect(coupon).to have_many(:coupon_targets)
+      expect(coupon).to have_many(:plans).through(:coupon_targets)
+      expect(coupon).to have_many(:catalog_plans).through(:coupon_targets)
+      expect(coupon).to have_many(:billable_metrics).through(:coupon_targets)
+    end
+  end
 
   describe "#customers" do
     subject(:coupon) { create(:coupon) }
@@ -26,7 +36,26 @@ RSpec.describe Coupon do
   end
 
   describe "Clickhouse associations", clickhouse: true do
-    it { is_expected.to have_many(:activity_logs).class_name("Clickhouse::ActivityLog") }
+    it { is_expected.to have_many(:activity_logs).class_name("Clickhouse::ActivityLog").order(logged_at: :desc) }
+
+    describe "#activity_logs" do
+      subject(:coupon) { create(:coupon) }
+
+      let(:membership) { create(:membership, organization: coupon.organization) }
+      let(:older_log) { create(:clickhouse_activity_log, membership:, resource: coupon, logged_at: 2.days.ago) }
+      let(:newer_log) { create(:clickhouse_activity_log, membership:, resource: coupon, logged_at: 1.day.ago) }
+
+      before do
+        older_log
+        newer_log
+        other_coupon = create(:coupon)
+        create(:clickhouse_activity_log, membership: create(:membership, organization: other_coupon.organization), resource: other_coupon)
+      end
+
+      it "lists the logs of the coupon, newest first" do
+        expect(coupon.activity_logs.map(&:activity_id)).to eq([newer_log.activity_id, older_log.activity_id])
+      end
+    end
   end
 
   it { is_expected.to validate_numericality_of(:amount_cents).is_greater_than(0).allow_nil }
@@ -41,6 +70,33 @@ RSpec.describe Coupon do
     it { is_expected.to validate_presence_of(:name) }
     it { is_expected.to validate_presence_of(:code) }
     it { is_expected.to validate_exclusion_of(:reusable).in_array([nil]) }
+
+    describe "of code uniqueness" do
+      subject(:coupon) { build(:coupon, organization:, code: "promo") }
+
+      let(:organization) { create(:organization) }
+
+      context "when a kept coupon of the organization has the code" do
+        before { create(:coupon, organization:, code: "promo") }
+
+        it "adds an error" do
+          expect(coupon).not_to be_valid
+          expect(coupon.errors.where(:code, :taken)).to be_present
+        end
+      end
+
+      context "when only a deleted coupon of the organization has the code" do
+        before { create(:coupon, :deleted, organization:, code: "promo") }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when a coupon of another organization has the code" do
+        before { create(:coupon, code: "promo") }
+
+        it { is_expected.to be_valid }
+      end
+    end
 
     describe "of amount cents" do
       subject { coupon }
@@ -117,6 +173,18 @@ RSpec.describe Coupon do
 
         it { is_expected.not_to validate_presence_of(:frequency_duration) }
       end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_coupon) { create(:coupon) }
+
+    before { discarded_coupon.discard! }
+
+    it "hides discarded coupons behind the default scope" do
+      expect(discarded_coupon.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_coupon)
+      expect(described_class.with_discarded).to include(discarded_coupon)
     end
   end
 

@@ -62,6 +62,12 @@ module Contracts
     delegate :organization, :customer, to: :contract
 
     def update_contract
+      # Only publishing and cancelling change a status, so another one is refused rather than
+      # ignored. The current one is accepted: a client resending the contract it read carries it.
+      if params.key?(:status) && params[:status] != contract.status
+        return result.single_validation_failure!(field: :status, error_code: "value_is_invalid")
+      end
+
       unless Contract::LIVE_STATUSES.include?(contract.status)
         return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
       end
@@ -153,11 +159,12 @@ module Contracts
     end
 
     # The wallets came from the previous plan, as the rate cards did. Their scope, taxes and metadata stay on the
-    # discarded wallets; their alerts are deleted for good, thresholds included (ON DELETE CASCADE).
+    # discarded wallets; their alerts are deleted for good.
     def discard_wallets
-      UsageMonitoring::CatalogWalletAlert.where(catalog_wallet_id: contract.wallets.select(:id)).delete_all
+      UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(catalog_wallets: contract.wallets)
       contract.wallets.find_each do |wallet|
-        wallet.credit_allocations.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        deleted_at = Time.current
+        wallet.credit_allocations.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
         wallet.discard!
       end
     end
@@ -176,6 +183,9 @@ module Contracts
       when :billing_anchor_date
         # A blank stored anchor falls back to the start date, which a form shows.
         [contract.billing_anchor_date, contract.effective_billing_anchor_date].exclude?(params[:billing_anchor_date]&.to_date)
+      when :status
+        # Reached only with the current status: update_contract refuses another one.
+        false
       else
         true
       end

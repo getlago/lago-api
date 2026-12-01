@@ -49,6 +49,12 @@ module Clockwork
       .perform_later
   end
 
+  every(subscription_activity_processing_interval.to_i.seconds, "schedule:process_contract_activity") do
+    Clock::ProcessAllContractActivitiesJob
+      .set(sentry: {"slug" => "lago_process_contract_activity", "cron" => "#{subscription_activity_processing_interval} interval"})
+      .perform_later
+  end
+
   if Utils::DedicatedWorkerConfig.any?
     every(Utils::DedicatedWorkerConfig.refresh_interval, "schedule:process_dedicated_orgs_subscription_activities") do
       Clock::ProcessDedicatedOrgsSubscriptionActivitiesJob.perform_later
@@ -228,6 +234,12 @@ module Clockwork
   every(1.hour, "schedule:cancel_abandoned_payments", at: "*:40") do
     Clock::CancelAbandonedPaymentsJob
       .set(sentry: {"slug" => "lago_cancel_abandoned_payments", "cron" => "40 */1 * * *"})
+      .perform_later
+  end
+
+  every(1.hour, "schedule:expire_pending_top_ups", at: "*:50") do
+    Clock::ExpirePendingTopUpsJob
+      .set(sentry: {"slug" => "lago_expire_pending_top_ups", "cron" => "50 */1 * * *"})
       .perform_later
   end
 

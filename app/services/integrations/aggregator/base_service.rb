@@ -13,6 +13,15 @@ module Integrations
       ORCHESTRATOR_FAILURE_PATTERN = %r{POST https?://nango-orchestrator-svc\.nango/v1/immediate failed}
       # NOTE: Providers whose throttled jobs wait for the next rate limit window instead of backing off
       NEXT_WINDOW_RETRY_PROVIDERS = %i[quickbooks].freeze
+      # NOTE: Intuit answers 429 with a ThrottlingFault (Error 3001, "message=ThrottleExceeded")
+      QUICKBOOKS_RATE_LIMITED_PATTERN = /ThrottleExceeded|ThrottlingFault/
+      QUICKBOOKS_QUERY_ACTION = "query-entities"
+      # NOTE: Errors of a Nango read other than an HTTP status: an unparsable body or a connection failure
+      LOOKUP_ERRORS = [
+        JSON::ParserError,
+        *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+        *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
+      ].uniq.freeze
 
       def self.retryable_errors
         [
@@ -38,9 +47,30 @@ module Integrations
         "action/trigger"
       end
 
+      # A QuickBooks integration whose connection now points at another company never reaches Nango.
+      def call_with_middlewares(&block)
+        with_middlewares { realm_id_mismatch_blocked? ? realm_id_changed_failure : call(&block) }
+      end
+
       private
 
       attr_reader :integration, :options
+
+      def realm_id_mismatch_blocked?
+        integration.is_a?(::Integrations::QuickbooksIntegration) && integration.realm_id_mismatch?
+      end
+
+      # Never the connection id, the headers or a body: they can hold OAuth credentials.
+      def realm_id_changed_failure
+        details = {
+          organization_id: integration.organization_id,
+          integration_id: integration.id,
+          provider_config_key: provider_key
+        }
+
+        Rails.logger.warn("QuickBooks call blocked: realm id changed #{details.to_json}")
+        result.forbidden_failure!(code: "realm_id_changed")
+      end
 
       # NOTE: Extend it with other providers if needed
       def provider
@@ -143,7 +173,21 @@ module Integrations
         }
       end
 
-      def trigger_action(input)
+      # Never the response body, the headers, the URI or the connection id: they can hold OAuth credentials
+      # or the QuickBooks realm id.
+      def log_nango_failure(label, error, status: nil)
+        details = {
+          organization_id: integration.organization_id,
+          provider_config_key: provider_key,
+          error: error.class.name,
+          status:
+        }.compact
+
+        Rails.logger.warn("#{label} #{details.to_json}")
+      end
+
+      # NOTE: A service that chains several actions passes the name of each one.
+      def trigger_action(input, action_name: self.action_name)
         # NOTE: Every action shares the same URI, so errors are tagged with the action name to tell them apart
         Sentry.set_tags(nango_action: action_name) if defined?(Sentry)
 
@@ -231,6 +275,44 @@ module Integrations
 
       def request_limit_error?(http_error)
         http_error.error_body.include?(REQUEST_LIMIT_ERROR_CODE)
+      end
+
+      # Nango returns an action's upstream 429 inside its own error body, so the body is checked too.
+      def quickbooks_rate_limited?(http_error)
+        http_error.error_code.to_i == 429 || QUICKBOOKS_RATE_LIMITED_PATTERN.match?(http_error.error_body.to_s)
+      end
+
+      # A QuickBooks rate limit waits for the next window instead of failing the job.
+      def raise_if_quickbooks_rate_limited!(http_error)
+        raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
+      end
+
+      # The QuickBooks Fault ({"Error" => [...], "type" => ...}) that Nango returns inside its error body.
+      # The Nango error shape around it is not documented, so the whole parsed body is searched.
+      def quickbooks_fault(http_error)
+        find_quickbooks_fault(http_error.json_message)
+      end
+
+      def find_quickbooks_fault(node)
+        case node
+        when Hash
+          return node["Fault"] if node["Fault"].is_a?(Hash)
+
+          node.each_value.lazy.filter_map { |value| find_quickbooks_fault(value) }.first
+        when Array
+          node.lazy.filter_map { |value| find_quickbooks_fault(value) }.first
+        end
+      end
+
+      # QuickBooks query strings are quoted with single quotes, escaped with a backslash.
+      def quickbooks_quote(value)
+        "'#{value.to_s.gsub(/['\\]/) { |char| "\\#{char}" }}'"
+      end
+
+      # The records the Nango query-entities action returns for a QuickBooks query, or nil when the body has none.
+      def quickbooks_query_records(query)
+        body = JSON.parse(trigger_action({query:}, action_name: QUICKBOOKS_QUERY_ACTION).body)
+        body["records"] if body.is_a?(Hash) && body["records"].is_a?(Array)
       end
 
       def bad_gateway_error?(http_error)

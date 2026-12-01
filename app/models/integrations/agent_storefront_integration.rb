@@ -2,21 +2,21 @@
 
 module Integrations
   class AgentStorefrontIntegration < BaseIntegration
-    validates :code, :payment_provider_code, :scope, presence: true
-    validate :https_urls
-    validate :stripe_provider_exists
-    validate :validate_plans, if: :plans_changed?
-
-    has_many :agent_registrations, class_name: "Agents::Registration", foreign_key: :integration_id, dependent: :delete_all
-
     PLAN_KEYS = %w[plan_code minimum_topup_cents maximum_topup_cents free_credits_cents].freeze
     MAX_TOPUP_CENTS = 2**63 - 1
 
     settings_accessors :payment_provider_code, :resource_endpoint, :resource_instructions, :scope
     settings_accessors :plans, default: []
 
+    has_many :agent_registrations, class_name: "Agents::Registration", foreign_key: :integration_id, dependent: :delete_all
+
     scope :with_payment_provider_code, ->(code) { where("settings->>'payment_provider_code' = ?", code) }
     scope :with_plan_code, ->(code) { where("settings->'plans' @> ?::jsonb", [{plan_code: code}].to_json) }
+
+    validates :code, :payment_provider_code, :scope, presence: true
+    validate :validate_https_urls
+    validate :validate_stripe_provider_exists
+    validate :validate_plans, if: :plans_changed?
 
     def stripe_provider
       organization&.stripe_payment_providers&.find_by(code: payment_provider_code)
@@ -95,7 +95,7 @@ module Integrations
       amount.nil? || (amount.is_a?(Integer) && amount.between?(0, MAX_TOPUP_CENTS))
     end
 
-    def https_urls
+    def validate_https_urls
       %i[resource_endpoint resource_instructions].each do |attribute|
         value = public_send(attribute)
         next if value.blank?
@@ -107,7 +107,7 @@ module Integrations
       end
     end
 
-    def stripe_provider_exists
+    def validate_stripe_provider_exists
       return if payment_provider_code.blank?
 
       errors.add(:payment_provider_code, "payment_provider_not_found") unless stripe_provider
@@ -132,8 +132,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

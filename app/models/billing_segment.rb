@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# An in-memory priced slice of a contract rate card billing cycle.
+# An in-memory pricing input for a contract rate card segment, with an inclusive ended_at.
 class BillingSegment
   include Currencies
 
@@ -39,10 +39,6 @@ class BillingSegment
     new(attributes)
   end
 
-  def proration_ratio=(value)
-    @proration_ratio = PRORATION_RATIO_TYPE.cast(value)
-  end
-
   def initialize(attributes = {})
     values = attributes.to_h.symbolize_keys
     ATTRIBUTES.each do |name|
@@ -60,10 +56,15 @@ class BillingSegment
     end
   end
 
+  def proration_ratio=(value)
+    @proration_ratio = PRORATION_RATIO_TYPE.cast(value)
+  end
+
   def attributes
     ATTRIBUTES.index_with { |name| public_send(name) }
   end
 
+  # The effective pricing rate, unlike a raw segment's base catalog rate.
   def rate
     rate_override || rate_card_rate
   end

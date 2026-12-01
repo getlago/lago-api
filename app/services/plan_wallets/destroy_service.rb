@@ -24,9 +24,9 @@ module PlanWallets
         return result.not_found_failure!(resource: "plan_wallet") if plan_wallet.discarded?
 
         # The taxes, scope and metadata stay on the deleted template, which still renders them.
-        plan_wallet.credit_allocations.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-        # Alert templates are deleted for good; their thresholds go with them (ON DELETE CASCADE)
-        plan_wallet.alerts.delete_all
+        deleted_at = Time.current
+        plan_wallet.credit_allocations.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
+        UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(plan_wallets: plan_wallet)
         plan_wallet.discard!
       end
 

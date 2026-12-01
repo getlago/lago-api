@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class ChargeOverridesInput < Types::BaseInputObject
+      graphql_name "ChargeOverridesInput"
+
       argument :billable_metric_id, ID, required: true
       argument :id, ID, required: false
 

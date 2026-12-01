@@ -2,14 +2,15 @@
 
 module Billing
   module Segments
-    Segment = Data.define(:started_at, :ended_at, :rate)
+    # Half-open coverage with the base catalog rate; phase overrides belong to the parent cycle.
+    Slice = Data.define(:started_at, :ended_at, :rate)
 
     # Split the half-open window at each rate change, keeping unpriced periods with rate: nil.
     def self.within(window, rates:)
       boundaries = [window.started_at] + rate_changes_inside(window, rates) + [window.ended_at]
 
       boundaries.each_cons(2).map do |started_at, ended_at|
-        Segment.new(started_at:, ended_at:, rate: rate_at(rates, started_at))
+        Slice.new(started_at:, ended_at:, rate: rate_at(rates, started_at))
       end
     end
 

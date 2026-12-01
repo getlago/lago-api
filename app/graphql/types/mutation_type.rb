@@ -2,6 +2,8 @@
 
 module Types
   class MutationType < Types::BaseObject
+    graphql_name "Mutation"
+
     field :login_user, mutation: Mutations::LoginUser
     field :register_user, mutation: Mutations::RegisterUser
 
@@ -46,6 +48,7 @@ module Types
     field :destroy_contract_alert, mutation: Mutations::Contracts::Alerts::Destroy
     field :destroy_contract_applied_rate_card, mutation: Mutations::ContractAppliedRateCards::Destroy
     field :destroy_contract_rate_phase, mutation: Mutations::ContractRatePhases::Destroy
+    field :publish_contract, mutation: Mutations::Contracts::Publish
     field :terminate_contract, mutation: Mutations::Contracts::Terminate
     field :update_charge, mutation: Mutations::Charges::Update
     field :update_contract, mutation: Mutations::Contracts::Update
@@ -90,6 +93,8 @@ module Types
     field :update_coupon, mutation: Mutations::Coupons::Update
 
     field :mark_order_form_as_signed, mutation: Mutations::OrderForms::MarkAsSigned
+
+    field :copy_to_production, mutation: Mutations::CopyToProduction::Copy
 
     field :create_add_on, mutation: Mutations::AddOns::Create
     field :create_applied_coupon, mutation: Mutations::AppliedCoupons::Create
@@ -141,7 +146,9 @@ module Types
     field :destroy_integration_mapping, mutation: Mutations::IntegrationMappings::Destroy
 
     field :fetch_integration_accounts, mutation: Mutations::IntegrationItems::FetchAccounts
+    field :fetch_integration_customers, mutation: Mutations::IntegrationItems::FetchCustomers
     field :fetch_integration_items, mutation: Mutations::IntegrationItems::FetchItems
+    field :fetch_integration_tax_codes, mutation: Mutations::IntegrationItems::FetchTaxCodes
 
     field :sync_hubspot_integration_invoice, mutation: Mutations::Integrations::Hubspot::SyncInvoice
     field :sync_integration_credit_note, mutation: Mutations::Integrations::SyncCreditNote
@@ -265,6 +272,7 @@ module Types
 
     field :create_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Create
     field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
+    field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
@@ -329,6 +337,7 @@ module Types
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
+    field :remove_contract_entitlement, mutation: Mutations::Entitlement::RemoveContractEntitlement
     field :remove_subscription_entitlement, mutation: Mutations::Entitlement::RemoveSubscriptionEntitlement
 
     field :ask_finance_assistant, mutation: Mutations::FinanceAssistant::Ask
@@ -341,6 +350,10 @@ module Types
     field :create_usage_attribution_type, mutation: Mutations::UsageAttributionTypes::Create
     field :destroy_usage_attribution_type, mutation: Mutations::UsageAttributionTypes::Destroy
     field :update_usage_attribution_type, mutation: Mutations::UsageAttributionTypes::Update
+
+    field :create_x402_connection, mutation: Mutations::X402::Connections::Create
+    field :destroy_x402_connection, mutation: Mutations::X402::Connections::Destroy
+    field :update_x402_connection, mutation: Mutations::X402::Connections::Update
 
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization

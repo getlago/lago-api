@@ -574,6 +574,63 @@ RSpec.describe Mutations::Plans::Update do
     end
   end
 
+  context "when the entitlements are refused" do
+    let(:entitlements) { [{featureCode: feature.code, privileges: [{privilegeCode: privilege.code, value: "abc"}]}] }
+    let(:input) do
+      {
+        id: plan.id,
+        name: "Updated plan",
+        code: "updated_plan",
+        interval: "monthly",
+        payInAdvance: false,
+        amountCents: 200,
+        amountCurrency: "EUR",
+        charges: [],
+        entitlements:
+      }
+    end
+
+    let(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input:}
+      )
+    end
+
+    it "returns the error of an invalid privilege value" do
+      expect(result["errors"]).to eq([
+        {
+          "message" => "Unprocessable Entity",
+          "locations" => [{"line" => 2, "column" => 3}],
+          "path" => ["updatePlan"],
+          "extensions" => {
+            "status" => 422,
+            "code" => "unprocessable_entity",
+            "details" => {"maxPrivilegeValue" => ["value_is_invalid"]}
+          }
+        }
+      ])
+    end
+
+    context "when the feature does not exist" do
+      let(:entitlements) { [{featureCode: "unknown", privileges: [{privilegeCode: "max", value: "10"}]}] }
+
+      it "returns the error of an unknown feature" do
+        expect(result["errors"]).to eq([
+          {
+            "message" => "Resource not found",
+            "locations" => [{"line" => 2, "column" => 3}],
+            "path" => ["updatePlan"],
+            "extensions" => {"status" => 404, "code" => "not_found", "details" => {"feature" => ["not_found"]}}
+          }
+        ])
+      end
+    end
+  end
+
   context "when charges are not provided" do
     let(:existing_charge) do
       create(:standard_charge, plan:, billable_metric: billable_metrics[0], properties: {amount: "42.00"})
@@ -811,6 +868,62 @@ RSpec.describe Mutations::Plans::Update do
 
       expect(result_data["billChargesMonthly"]).to be true
       expect(result_data["billFixedChargesMonthly"]).to be true
+    end
+
+    context "when the plan is yearly with bill_charges_monthly and has no subscription" do
+      let(:yearly_plan) do
+        create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+      end
+      let(:input) do
+        {
+          id: yearly_plan.id,
+          name: "Updated plan",
+          code: "updated_yearly_plan",
+          interval: "yearly",
+          payInAdvance: false,
+          amountCents: 200,
+          amountCurrency: "EUR"
+        }
+      end
+      let(:result) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: membership.organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input:}
+        )
+      end
+
+      it "keeps bill_charges_monthly when billChargesMonthly is left out" do
+        result_data = result["data"]["updatePlan"]
+
+        expect(result_data["billChargesMonthly"]).to be true
+        expect(result_data["billFixedChargesMonthly"]).to be false
+        expect(yearly_plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+      end
+
+      context "when billChargesMonthly is false" do
+        let(:input) do
+          {
+            id: yearly_plan.id,
+            name: "Updated plan",
+            code: "updated_yearly_plan",
+            interval: "yearly",
+            payInAdvance: false,
+            amountCents: 200,
+            amountCurrency: "EUR",
+            billChargesMonthly: false
+          }
+        end
+
+        it "saves bill_charges_monthly as false" do
+          result_data = result["data"]["updatePlan"]
+
+          expect(result_data["billChargesMonthly"]).to be false
+          expect(yearly_plan.reload).to have_attributes(bill_charges_monthly: false, bill_fixed_charges_monthly: false)
+        end
+      end
     end
   end
 

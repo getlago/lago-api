@@ -3,6 +3,8 @@
 module Types
   module Wallets
     class CreateInput < Types::BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Wallet Input"
 
       argument :billing_entity_id, ID, required: false

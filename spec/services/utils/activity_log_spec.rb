@@ -191,6 +191,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         let(:plan_rate_card) { create(:plan_rate_card, organization:) }
         let(:contract_rate_card) { create(:contract_rate_card, organization:) }
         let(:plan_wallet) { create(:plan_wallet, organization:) }
+        let(:contract_wallet) { create(:catalog_wallet, organization:) }
 
         it "serializes a rate without assuming a customer association" do
           activity_log.produce(rate_card_rate, "rate_card_rate.created")
@@ -239,6 +240,32 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           end
         end
 
+        it "files a plan entitlement under its catalog plan, with the entitlement render and the changes it is given" do
+          entitlement = create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:, code: "premium"))
+          changes = {"values" => [nil, [{privilege_code: "max", value: 10}]]}
+
+          activity_log.produce(entitlement, "plan_entitlement.created", changes:)
+
+          expect(karafka_producer).to have_received(:produce_async) do |args|
+            payload = JSON.parse(args[:payload])
+            expect(payload).to include("resource_type" => "CatalogPlan", "resource_id" => entitlement.catalog_plan_id, "external_customer_id" => nil)
+            expect(payload.fetch("activity_object")).to eq(JSON.parse(V2::PlanEntitlementSerializer.new(entitlement).serialize.to_json))
+            expect(payload.fetch("activity_object_changes")).to eq("values" => [nil, [{"privilege_code" => "max", "value" => 10}]])
+          end
+        end
+
+        it "logs the activity object it is given in place of the serialized object" do
+          entitlement = create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:, code: "premium"))
+          activity_object = {lago_id: entitlement.id, values: [{privilege_code: "max", value: 10}]}
+
+          activity_log.produce(entitlement, "plan_entitlement.deleted", activity_object:)
+
+          expect(karafka_producer).to have_received(:produce_async) do |args|
+            payload = JSON.parse(args[:payload])
+            expect(payload.fetch("activity_object")).to eq("lago_id" => entitlement.id, "values" => [{"privilege_code" => "max", "value" => 10}])
+          end
+        end
+
         it "uses the applied contract card serializer and its customer" do
           activity_log.produce(contract_rate_card, "contract_rate_card.created")
 
@@ -246,6 +273,16 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             payload = JSON.parse(args[:payload])
             expect(payload).to include("resource_type" => "ContractRateCard", "external_customer_id" => contract_rate_card.contract.customer.external_id)
             expect(payload.fetch("activity_object")).to include("lago_id" => contract_rate_card.id)
+          end
+        end
+
+        it "serializes a contract wallet with its taxes and metadata, and its customer" do
+          activity_log.produce(contract_wallet, "contract_wallet.created")
+
+          expect(karafka_producer).to have_received(:produce_async) do |args|
+            payload = JSON.parse(args[:payload])
+            expect(payload).to include("resource_type" => "CatalogWallet", "external_customer_id" => contract_wallet.customer.external_id)
+            expect(payload.fetch("activity_object")).to include("lago_id" => contract_wallet.id, "balance_cents" => 0, "taxes" => [], "metadata" => nil)
           end
         end
       end
@@ -679,7 +716,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               :contract_rate_card,
               organization:,
               contract: create(:contract, organization:, external_id: "acme-2023"),
-              rate_card: create(:rate_card, organization:, code: "api_eu")
+              rate_card: create(:rate_card, organization:, code: "api_eu", product: create(:product, organization:, code: "api"))
             )
           end
 
@@ -692,9 +729,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               lago_id: contract_rate_card.id,
               external_contract_id: "acme-2023",
               rate_card_code: "api_eu",
+              product_code: "api",
+              product_filter_code: nil,
               units: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",
+              billing_scope: "cycle",
               next_billing_at: timestamp,
               created_at: timestamp,
               updated_at: timestamp,
