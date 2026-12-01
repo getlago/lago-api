@@ -108,7 +108,7 @@ module RecurringAggregationSnapshots
     # billed on or after its end, by an operation of one of the contract's cards for that product slice.
     def closed_slice(period)
       close_operations(period).each do |operation|
-        segment = BillingOperations::ResolveSegmentsService.call!(operation:).segments
+        segment = BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments
           .find { it.ended_at == period.to_datetime }
         return ClosedSlice.new(operation:, segment:) if segment
       end

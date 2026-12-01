@@ -83,7 +83,7 @@ module RecurringAggregationSnapshots
         .first
       return unless operation
 
-      BillingOperations::ResolveSegmentsService.call!(operation:).segments.max_by(&:ended_at)
+      BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments.max_by(&:ended_at)
     end
 
     def billing_context
