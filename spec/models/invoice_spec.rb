@@ -14,6 +14,23 @@ RSpec.describe Invoice do
 
   describe "associations" do
     it do
+      expect(invoice).to belong_to(:customer)
+      expect(invoice).to belong_to(:organization)
+      expect(invoice).to have_many(:fees)
+      expect(invoice).to have_many(:credits)
+      expect(invoice).to have_many(:wallet_transactions)
+      expect(invoice).to have_many(:invoice_subscriptions)
+      expect(invoice).to have_many(:subscriptions).through(:invoice_subscriptions)
+      expect(invoice).to have_many(:plans).through(:subscriptions)
+      expect(invoice).to have_many(:metadata).class_name("Metadata::InvoiceMetadata").dependent(:destroy)
+      expect(invoice).to have_many(:credit_notes)
+      expect(invoice).to have_many(:applied_taxes).class_name("Invoice::AppliedTax").dependent(:destroy)
+      expect(invoice).to have_many(:taxes).through(:applied_taxes)
+      expect(invoice).to have_many(:customer_payments).class_name("Payment")
+      expect(invoice).to have_one(:applied_wallet_expiration)
+      expect(invoice).to have_many(:applied_invoice_custom_sections)
+      expect(invoice).to have_one_attached(:file)
+      expect(invoice).to have_one_attached(:xml_file)
       expect(invoice).to have_many(:billing_operations)
       expect(invoice).to have_many(:contract_fees).class_name("Fee")
       expect(invoice).to have_many(:contracts).through(:contract_fees)
@@ -29,19 +46,72 @@ RSpec.describe Invoice do
 
       expect(invoice.contracts).to eq([contract])
     end
+
+    it "declares the polymorphic associations" do
+      expect(described_class.reflect_on_association(:payments).options).to include(as: :payable)
+      expect(described_class.reflect_on_association(:customer_payments).options).to include(as: :payable)
+      expect(described_class.reflect_on_association(:integration_resources).options).to include(as: :syncable)
+      expect(described_class.reflect_on_association(:error_details).options).to include(as: :owner)
+      expect(described_class.reflect_on_association(:activity_logs).options).to include(as: :resource)
+    end
+
+    it "returns a discarded customer" do
+      invoice.customer.discard!
+
+      expect(described_class.find(invoice.id).customer).to eq(invoice.customer)
+    end
+
+    describe "customer_payments" do
+      let(:older_payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 2.days.ago) }
+      let(:newer_payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded", updated_at: 1.day.ago) }
+
+      before do
+        older_payment
+        newer_payment
+        create(:payment)
+      end
+
+      it "returns the invoice payments, last updated first" do
+        expect(invoice.customer_payments).to eq([newer_payment, older_payment])
+      end
+    end
   end
 
   describe "enums" do
     it do
       expect(invoice).to define_enum_for(:invoice_type)
         .with_values(subscription: 0, add_on: 1, credit: 2, one_off: 3, advance_charges: 4, progressive_billing: 5, contract: 6, credit_purchase: 7)
+      expect(invoice).to define_enum_for(:payment_status)
+        .with_values(pending: 0, succeeded: 1, failed: 2)
+        .with_prefix(:payment)
+      expect(invoice).to define_enum_for(:status)
+        .with_values(draft: 0, finalized: 1, voided: 2, generating: 3, failed: 4, open: 5, closed: 6, pending: 7, deleted: 8)
+      expect(invoice).to define_enum_for(:tax_status)
+        .backed_by_column_of_type(:enum)
+        .with_values(pending: "pending", succeeded: "succeeded", failed: "failed")
+        .with_prefix(:tax)
+      expect(invoice).to define_enum_for(:progressive_billing_trigger)
+        .backed_by_column_of_type(:enum)
+        .validating(allowing_nil: true)
+        .with_values(usage_threshold: "usage_threshold", wallet_expiration: "wallet_expiration")
+        .with_prefix(:triggered_by)
+    end
+
+    it "casts the PostgreSQL enums as strings" do
+      expect(described_class.type_for_attribute(:tax_status).type).to eq(:string)
+      expect(described_class.type_for_attribute(:progressive_billing_trigger).type).to eq(:string)
     end
   end
 
-  it { is_expected.to have_many(:integration_resources) }
-  it { is_expected.to have_many(:error_details) }
+  it "ignores the negative_amount_cents column" do
+    expect(described_class.ignored_columns).to include("negative_amount_cents")
+    expect(described_class.column_names).not_to include("negative_amount_cents")
+  end
 
-  it { is_expected.to have_many(:progressive_billing_credits) }
+  it { is_expected.to have_many(:integration_resources) }
+  it { is_expected.to have_many(:error_details).dependent(:destroy) }
+
+  it { is_expected.to have_many(:progressive_billing_credits).class_name("Credit").with_foreign_key(:progressive_billing_invoice_id) }
 
   it { is_expected.to have_many(:applied_payment_requests).class_name("PaymentRequest::AppliedInvoice") }
   it { is_expected.to have_many(:payment_requests).through(:applied_payment_requests) }
@@ -109,6 +179,30 @@ RSpec.describe Invoice do
   end
 
   describe "validation" do
+    it do
+      expect(invoice).to validate_presence_of(:issuing_date)
+      expect(invoice).to validate_presence_of(:currency)
+      expect(invoice).to validate_numericality_of(:total_amount_cents).is_greater_than_or_equal_to(0)
+    end
+
+    describe "of timezone" do
+      it "accepts a known timezone or nil" do
+        invoice.timezone = "Europe/Paris"
+        expect(invoice).to be_valid
+
+        invoice.timezone = nil
+        invoice.valid?
+        expect(invoice.errors[:timezone]).to be_empty
+      end
+
+      it "refuses an unknown timezone" do
+        invoice.timezone = "Mars/Olympus"
+
+        expect(invoice).not_to be_valid
+        expect(invoice.errors.details[:timezone]).to eq([{error: :invalid_timezone}])
+      end
+    end
+
     describe "of payment dispute lost absence" do
       context "when invoice is finalized" do
         let(:invoice) { create(:invoice) }
@@ -1396,6 +1490,38 @@ RSpec.describe Invoice do
     let(:invoice) { build(:invoice, currency: "JPY") }
 
     it { expect(invoice.currency).to eq("JPY") }
+  end
+
+  describe "monetized amounts" do
+    let(:invoice) do
+      build(
+        :invoice,
+        currency: "EUR",
+        coupons_amount_cents: 1,
+        credit_notes_amount_cents: 2,
+        fees_amount_cents: 3,
+        prepaid_credit_amount_cents: 4,
+        progressive_billing_credit_amount_cents: 5,
+        sub_total_excluding_taxes_amount_cents: 6,
+        sub_total_including_taxes_amount_cents: 7,
+        total_amount_cents: 8,
+        total_paid_amount_cents: 9,
+        taxes_amount_cents: 10
+      )
+    end
+
+    it "returns each amount as money in the invoice currency" do
+      expect(invoice.coupons_amount).to eq(Money.new(1, "EUR"))
+      expect(invoice.credit_notes_amount).to eq(Money.new(2, "EUR"))
+      expect(invoice.fees_amount).to eq(Money.new(3, "EUR"))
+      expect(invoice.prepaid_credit_amount).to eq(Money.new(4, "EUR"))
+      expect(invoice.progressive_billing_credit_amount).to eq(Money.new(5, "EUR"))
+      expect(invoice.sub_total_excluding_taxes_amount).to eq(Money.new(6, "EUR"))
+      expect(invoice.sub_total_including_taxes_amount).to eq(Money.new(7, "EUR"))
+      expect(invoice.total_amount).to eq(Money.new(8, "EUR"))
+      expect(invoice.total_paid_amount).to eq(Money.new(9, "EUR"))
+      expect(invoice.taxes_amount).to eq(Money.new(10, "EUR"))
+    end
   end
 
   describe "#prepaid_granted_credit_amount" do
@@ -3337,6 +3463,10 @@ RSpec.describe Invoice do
 
     it "returns total minus paid amount" do
       expect(invoice.total_due_amount_cents).to eq(700)
+    end
+
+    it "returns the total due as money in the invoice currency" do
+      expect(invoice.total_due_amount).to eq(Money.new(700, invoice.currency))
     end
 
     it "returns 0 when invoice is voided" do

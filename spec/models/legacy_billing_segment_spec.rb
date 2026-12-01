@@ -26,6 +26,12 @@ RSpec.describe LegacyBillingSegment do
     }])
   end
 
+  it { is_expected.to belong_to(:invoice).optional }
+
+  it "reads the billing_segments table" do
+    expect(described_class.table_name).to eq("billing_segments")
+  end
+
   describe "read-only behavior" do
     it "rejects saves, updates, and destroys" do
       expect { legacy_segment.dup.save! }.to raise_error(ActiveRecord::ReadOnlyRecord)
