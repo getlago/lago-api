@@ -1,0 +1,444 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe ContractWallets::TopUpService do
+  subject(:result) { described_class.call(contract_wallet:, params:) }
+
+  let(:contract) { create(:contract, organization:, customer:) }
+  let(:contract_wallet) do
+    create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", top_up_min_amount_cents:, top_up_max_amount_cents:)
+  end
+  let(:top_up_min_amount_cents) { nil }
+  let(:top_up_max_amount_cents) { nil }
+  let(:params) { {credit_amount: "100.50"} }
+
+  def race(&block)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection(&block)
+    rescue => e
+      e
+    end
+  end
+
+  context "with one request at a time" do
+    let_it_be(:organization) { create(:organization) }
+    let_it_be(:customer) { create(:customer, organization:, currency: "USD") }
+
+    let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 3_000) }
+
+    before do
+      allow(CatalogWallets::ThresholdTopUpService).to receive(:call).and_call_original
+      contract_wallet
+      other_wallet
+    end
+
+    shared_examples "a refused top-up" do
+      it "writes nothing" do
+        expect { result }
+          .to not_change(CatalogWalletTransaction, :count)
+          .and not_change(Invoice, :count)
+          .and not_change(Fee, :count)
+          .and not_change { contract_wallet.reload.balance_cents }
+
+        expect(result).to be_failure
+      end
+    end
+
+    shared_examples "an invalid top-up" do |field, error_code, meta = nil|
+      it_behaves_like "a refused top-up"
+
+      it "names the field" do
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({field => [error_code]})
+        expect(result.error.meta).to eq(meta ? {field => meta} : {})
+      end
+    end
+
+    shared_examples "an accepted top-up" do
+      it "writes the entry" do
+        expect { result }.to change(CatalogWalletTransaction, :count).by(1)
+        expect(result).to be_success
+      end
+    end
+
+    context "with a free top-up" do
+      it "settles the entry at once" do
+        freeze_time do
+          expect(result).to be_success
+          expect(result.wallet_transaction).to have_attributes(
+            organization_id: organization.id,
+            catalog_wallet_id: contract_wallet.id,
+            direction: "inbound",
+            status: "settled",
+            settled_at: Time.current,
+            reason: "top_up",
+            credit_amount_cents: 10_050,
+            remaining_credit_amount_cents: 10_050,
+            purchase_amount_cents: 0,
+            priority: 50,
+            invoice_id: nil,
+            invoice_requires_successful_payment: nil,
+            allocation_type: nil,
+            credit_allocation_id: nil
+          )
+          expect(result.replayed).to be(false)
+        end
+      end
+
+      it "raises the wallet's balance only" do
+        expect { result }
+          .to change { contract_wallet.reload.balance_cents }.by(10_050)
+          .and not_change { other_wallet.reload.balance_cents }
+          .and not_change(Invoice, :count)
+      end
+
+      it "checks the top-up threshold once the transaction commits" do
+        ApplicationRecord.transaction do
+          result
+
+          expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+        end
+
+        expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet: contract_wallet).once
+      end
+
+      it "locks the contract, then the customer, then the wallet" do
+        statements = capture_sql { result }
+        positions = [
+          statements.index { it.match?(/FROM "contracts".*FOR NO KEY UPDATE/) },
+          statements.index { it.match?(/pg_\w*advisory_xact_lock/) },
+          statements.index { it.match?(/FROM "catalog_wallets".*FOR NO KEY UPDATE/) }
+        ]
+
+        expect(positions).to all(be_an(Integer))
+        expect(positions).to eq(positions.sort)
+      end
+
+      context "with a priority" do
+        let(:params) { {credit_amount: "100.50", priority: 1} }
+
+        it "keeps it on the entry" do
+          expect(result.wallet_transaction.priority).to eq(1)
+        end
+      end
+
+      context "with a null priority" do
+        let(:params) { {credit_amount: "100.50", priority: nil} }
+
+        it "uses the lowest priority" do
+          expect(result.wallet_transaction.priority).to eq(CatalogWalletSettings::LOWEST_PRIORITY)
+        end
+      end
+
+      context "with a zero purchase amount" do
+        let(:params) { {credit_amount: "100.50", purchase_amount_cents: 0} }
+
+        it "settles the entry at once" do
+          expect(result.wallet_transaction).to have_attributes(status: "settled", purchase_amount_cents: 0)
+        end
+      end
+    end
+
+    context "with a paid top-up" do
+      let(:params) { {credit_amount: "100.00", purchase_amount_cents: 5_000} }
+
+      it "leaves the entry pending with its purchase invoice" do
+        expect(result).to be_success
+        expect(result.wallet_transaction).to have_attributes(
+          direction: "inbound",
+          status: "pending",
+          settled_at: nil,
+          reason: "top_up",
+          credit_amount_cents: 10_000,
+          purchase_amount_cents: 5_000,
+          remaining_credit_amount_cents: 0,
+          priority: 50,
+          invoice_requires_successful_payment: nil
+        )
+        expect(result.replayed).to be(false)
+      end
+
+      it "builds a credit purchase invoice of the customer" do
+        invoice = result.wallet_transaction.invoice
+
+        expect(invoice).to have_attributes(invoice_type: "credit_purchase", customer_id: customer.id, currency: "USD")
+        expect(invoice.fees.sole.amount_cents).to eq(5_000)
+      end
+
+      it "does not move the balance" do
+        expect { result }.not_to change { contract_wallet.reload.balance_cents }
+        expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+      end
+
+      context "when the invoice can't be built" do
+        let(:refused) { BaseService::Result.new.forbidden_failure!(code: "wallet_transaction_not_pending") }
+
+        before { allow(Invoices::CreateCreditPurchaseService).to receive(:call).and_return(refused) }
+
+        it_behaves_like "a refused top-up"
+
+        it "returns the builder's error" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("wallet_transaction_not_pending")
+        end
+      end
+    end
+
+    context "when the entry is invalid" do
+      let(:invalid_entry) { CatalogWalletTransaction.new.tap(&:validate) }
+
+      before { allow(CatalogWallets::Ledger::SettleService).to receive(:call!).and_raise(ActiveRecord::RecordInvalid.new(invalid_entry)) }
+
+      it_behaves_like "a refused top-up"
+
+      it "returns a validation failure" do
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+      end
+    end
+
+    context "without a credit amount" do
+      let(:params) { {} }
+
+      it_behaves_like "an invalid top-up", :credit_amount, "value_is_mandatory"
+    end
+
+    context "with a null credit amount" do
+      let(:params) { {credit_amount: nil} }
+
+      it_behaves_like "an invalid top-up", :credit_amount, "value_is_mandatory"
+    end
+
+    context "with a credit amount finer than the currency" do
+      let(:params) { {credit_amount: "100.501"} }
+
+      it_behaves_like "an invalid top-up", :credit_amount, "value_is_invalid"
+    end
+
+    context "with a numeric credit amount" do
+      let(:params) { {credit_amount: 100} }
+
+      it_behaves_like "an invalid top-up", :credit_amount, "value_is_invalid"
+    end
+
+    context "with an invalid credit amount" do
+      context "with an invalid purchase amount" do
+        let(:params) { {credit_amount: "abc", purchase_amount_cents: -1} }
+
+        it_behaves_like "an invalid top-up", :credit_amount, "value_is_invalid"
+      end
+    end
+
+    [-1, 1.5, "5000", nil, true, CatalogWallets::ParseAmountService::BIGINT_MAX + 1].each do |purchase_amount_cents|
+      context "with a purchase amount of #{purchase_amount_cents.inspect}" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents:} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "value_is_invalid"
+      end
+    end
+
+    context "with the largest purchase amount" do
+      let(:params) { {credit_amount: "100.00", purchase_amount_cents: CatalogWallets::ParseAmountService::BIGINT_MAX} }
+
+      it_behaves_like "an accepted top-up"
+    end
+
+    [0, 51, "1"].each do |priority|
+      context "with a priority of #{priority.inspect}" do
+        let(:params) { {credit_amount: "100.00", priority:} }
+
+        it_behaves_like "an invalid top-up", :priority, "value_is_invalid", {min: 1, max: CatalogWalletSettings::LOWEST_PRIORITY}
+      end
+    end
+
+    context "with a priority of 50" do
+      let(:params) { {credit_amount: "100.00", priority: 50} }
+
+      it_behaves_like "an accepted top-up"
+    end
+
+    context "with an invalid priority" do
+      context "with an invalid ignore_top_up_limits" do
+        let(:params) { {credit_amount: "100.00", priority: 0, ignore_top_up_limits: "yes"} }
+
+        it_behaves_like "an invalid top-up", :priority, "value_is_invalid", {min: 1, max: CatalogWalletSettings::LOWEST_PRIORITY}
+      end
+    end
+
+    context "with an ignore_top_up_limits that is not a boolean" do
+      let(:params) { {credit_amount: "100.00", ignore_top_up_limits: "yes"} }
+
+      it_behaves_like "an invalid top-up", :ignore_top_up_limits, "value_is_invalid"
+    end
+
+    context "with a null ignore_top_up_limits" do
+      let(:top_up_min_amount_cents) { 1_000 }
+      let(:params) { {credit_amount: "100.00", ignore_top_up_limits: nil} }
+
+      it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_below_minimum", {min: 1_000}
+    end
+
+    context "with a top-up minimum" do
+      let(:top_up_min_amount_cents) { 1_000 }
+
+      context "with a purchase below it" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 999} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_below_minimum", {min: 1_000}
+      end
+
+      context "with a free top-up" do
+        let(:params) { {credit_amount: "100.00"} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_below_minimum", {min: 1_000}
+      end
+
+      context "with a purchase at it" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 1_000} }
+
+        it_behaves_like "an accepted top-up"
+      end
+
+      context "with no maximum" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 10_000_000} }
+
+        it_behaves_like "an accepted top-up"
+      end
+
+      context "with ignore_top_up_limits false" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 999, ignore_top_up_limits: false} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_below_minimum", {min: 1_000}
+      end
+
+      context "with ignore_top_up_limits true" do
+        let(:params) { {credit_amount: "100.00", ignore_top_up_limits: true} }
+
+        it_behaves_like "an accepted top-up"
+
+        it "settles the free entry" do
+          expect(result.wallet_transaction.status).to eq("settled")
+        end
+      end
+    end
+
+    context "with a top-up maximum" do
+      let(:top_up_max_amount_cents) { 8_000 }
+
+      context "with a purchase above it" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 8_001} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_above_maximum", {max: 8_000}
+      end
+
+      context "with a purchase at it" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 8_000} }
+
+        it_behaves_like "an accepted top-up"
+      end
+
+      context "with no minimum" do
+        let(:params) { {credit_amount: "100.00"} }
+
+        it_behaves_like "an accepted top-up"
+      end
+
+      context "with ignore_top_up_limits true" do
+        let(:params) { {credit_amount: "100.00", purchase_amount_cents: 8_001, ignore_top_up_limits: true} }
+
+        it_behaves_like "an accepted top-up"
+      end
+    end
+
+    %i[draft pending terminated canceled].each do |status|
+      context "when the contract is #{status}" do
+        let(:contract) { create(:contract, status, organization:, customer:) }
+
+        it_behaves_like "a refused top-up"
+
+        it "refuses it" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("contract_not_active")
+        end
+      end
+    end
+
+    context "when the contract has ended since the wallet was loaded" do
+      before { Contract.find(contract.id).update!(status: :terminated, terminated_at: Time.current) }
+
+      it_behaves_like "a refused top-up"
+
+      it "refuses it" do
+        expect(result.error.code).to eq("contract_not_active")
+      end
+    end
+
+    context "when the contract is terminated with an invalid purchase amount" do
+      let(:contract) { create(:contract, :terminated, organization:, customer:) }
+      let(:params) { {credit_amount: "100.00", purchase_amount_cents: -1} }
+
+      it_behaves_like "an invalid top-up", :purchase_amount_cents, "value_is_invalid"
+    end
+
+    context "when another request has deleted the wallet" do
+      subject(:result) { described_class.call(contract_wallet: stale_contract_wallet, params:) }
+
+      let(:stale_contract_wallet) { CatalogWallet.find(contract_wallet.id) }
+
+      before do
+        stale_contract_wallet
+        contract_wallet.discard!
+      end
+
+      it_behaves_like "a refused top-up"
+
+      it "returns a contract wallet not found failure" do
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.resource).to eq("contract_wallet")
+      end
+    end
+
+    context "when the customer's wallets are locked" do
+      before { allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock) }
+
+      it_behaves_like "a refused top-up"
+
+      it "returns a concurrency failure" do
+        expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+      end
+    end
+  end
+
+  context "when the wallet is deleted at the same time", transaction: false do
+    subject(:outcomes) do
+      wallet_id = contract_wallet.id
+      top_up_params = params
+
+      Timeout.timeout(20) do
+        [
+          race { described_class.call(contract_wallet: CatalogWallet.find(wallet_id), params: top_up_params) },
+          race { ContractWallets::DestroyService.call(contract_wallet: CatalogWallet.find(wallet_id)) }
+        ].map(&:value)
+      end
+    end
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:params) { {credit_amount: "100.00", purchase_amount_cents: 5_000} }
+
+    def outcome(service_result)
+      return :done if service_result.success?
+
+      service_result.error.is_a?(BaseService::NotFoundFailure) ? service_result.error.resource : service_result.error.code
+    end
+
+    it "never deletes a wallet that has a new entry" do
+      top_up, destroy = outcomes
+      wallet = CatalogWallet.with_discarded.find(contract_wallet.id)
+
+      expect([outcome(top_up), outcome(destroy)]).to be_in([[:done, "wallet_holds_credit"], ["contract_wallet", :done]])
+      expect(wallet.discarded?).to eq(destroy.success?)
+      expect(wallet.transactions.count).to eq(top_up.success? ? 1 : 0)
+    end
+  end
+end
