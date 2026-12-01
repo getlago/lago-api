@@ -16,8 +16,13 @@ module Invoices
         return result.not_found_failure!(resource: "customer") unless customer
         return result.not_found_failure!(resource: "plan") unless plan
         return result unless PaymentTerms::ValidateService.new(result, payment_term: params[:payment_term]).valid?
+        return result unless valid_connections?
+        return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
 
-        result.subscriptions = [build_subscription]
+        subscription = build_subscription
+        build_billing_object_connections(subscription)
+
+        result.subscriptions = [subscription]
         result
       end
 
@@ -40,6 +45,18 @@ module Invoices
           created_at: params[:subscription_at].presence || Time.current,
           updated_at: Time.current
         )
+      end
+
+      def build_billing_object_connections(subscription)
+        BillingObjectConnections::BuildForResourceService.call(resource: subscription, params:)
+      end
+
+      def valid_connections?
+        validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
+        return true if validator.valid?
+
+        result.validation_failure!(errors: {connections: validator.error_codes})
+        false
       end
 
       def effective_billing_entity
