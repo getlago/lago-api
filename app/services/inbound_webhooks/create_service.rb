@@ -27,7 +27,7 @@ module InboundWebhooks
         event_type:
       )
 
-      InboundWebhooks::ProcessJob.perform_later(inbound_webhook:)
+      InboundWebhooks::ProcessJob.perform_after_commit(inbound_webhook:)
 
       result.inbound_webhook = inbound_webhook
       result

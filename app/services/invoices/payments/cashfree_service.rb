@@ -155,7 +155,7 @@ module Invoices
       end
 
       def deliver_webhook
-        SendWebhookJob.perform_later("payment.succeeded", result.payment)
+        SendWebhookJob.perform_after_commit("payment.succeeded", result.payment)
       end
 
       def deliver_error_webhook(cashfree_error)

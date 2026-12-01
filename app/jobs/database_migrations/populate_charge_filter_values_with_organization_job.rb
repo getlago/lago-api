@@ -25,7 +25,7 @@ module DatabaseMigrations
         batch.update_all(sql) # rubocop:disable Rails/SkipsModelValidations
 
         # Queue the next batch
-        self.class.perform_later(batch_number + 1)
+        self.class.perform_after_commit(batch_number + 1)
       else
         Rails.logger.info("Finished the execution")
       end

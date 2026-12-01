@@ -24,7 +24,7 @@ module Invoices
       end
 
       if result.success?
-        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:)
+        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
         result.invoice = invoice
       end
 

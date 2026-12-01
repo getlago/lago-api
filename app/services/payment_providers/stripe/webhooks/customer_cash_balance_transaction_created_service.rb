@@ -18,7 +18,7 @@ module PaymentProviders
           return result unless invoice
           return result unless last_payment_failed?(invoice)
 
-          Invoices::Payments::CreateJob.perform_later(invoice:, payment_provider: :stripe)
+          Invoices::Payments::CreateJob.perform_after_commit(invoice:, payment_provider: :stripe)
 
           result.invoice = invoice
           result

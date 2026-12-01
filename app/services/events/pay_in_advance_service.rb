@@ -77,9 +77,9 @@ module Events
       metered_item = selection.metered_item
 
       if metered_item.invoiceable?
-        Invoices::CreatePayInAdvanceChargeJob.perform_later(metered_item:, timestamp: event.timestamp)
+        Invoices::CreatePayInAdvanceChargeJob.perform_after_commit(metered_item:, timestamp: event.timestamp)
       else
-        Fees::CreatePayInAdvanceJob.perform_later(metered_item:)
+        Fees::CreatePayInAdvanceJob.perform_after_commit(metered_item:)
       end
     end
 

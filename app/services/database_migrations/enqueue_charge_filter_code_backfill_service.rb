@@ -42,7 +42,7 @@ module DatabaseMigrations
 
         cursor = charge_ids.last
 
-        charge_ids.each { BackfillChargeFilterCodesJob.perform_later(it) }
+        charge_ids.each { BackfillChargeFilterCodesJob.perform_after_commit(it) }
       end
     end
 

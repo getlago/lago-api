@@ -10,7 +10,7 @@ module DatabaseMigrations
     def perform(organization_id = nil, batch_number = 1)
       unless pending_work?(organization_id)
         Rails.logger.info("Finished backfilling payment methods")
-        DatabaseMigrations::BackfillStripePaymentMethodCardDetailsJob.perform_later(organization_id)
+        DatabaseMigrations::BackfillStripePaymentMethodCardDetailsJob.perform_after_commit(organization_id)
         return
       end
 
@@ -65,7 +65,7 @@ module DatabaseMigrations
         FROM batch
       SQL
 
-      self.class.perform_later(organization_id, batch_number + 1) if result.cmd_tuples.positive?
+      self.class.perform_after_commit(organization_id, batch_number + 1) if result.cmd_tuples.positive?
     end
 
     def lock_key_arguments

@@ -50,7 +50,7 @@ module IntegrationCustomers
     end
 
     def sync_provider_customer
-      IntegrationCustomers::UpdateJob.perform_later(
+      IntegrationCustomers::UpdateJob.perform_after_commit(
         integration_customer_params:,
         integration:,
         integration_customer:

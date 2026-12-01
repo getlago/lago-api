@@ -16,7 +16,7 @@ class BillPaidCreditJob < ApplicationJob
     result.raise_if_error! if invoice || result.invoice.nil? || !result.invoice.generating?
 
     # NOTE: retry the job with the already created invoice in a previous failed attempt
-    self.class.set(wait: 3.seconds).perform_later(
+    self.class.set(wait: 3.seconds).perform_after_commit(
       wallet_transaction,
       timestamp,
       invoice: result.invoice

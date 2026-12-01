@@ -37,8 +37,8 @@ module Integrations
         integration.save!
 
         if integration.type == "Integrations::NetsuiteIntegration"
-          Integrations::Aggregator::SendRestletEndpointJob.perform_later(integration:)
-          Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_later(integration:, sync_items: false)
+          Integrations::Aggregator::SendRestletEndpointJob.perform_after_commit(integration:)
+          Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_after_commit(integration:, sync_items: false)
         end
 
         result.integration = integration

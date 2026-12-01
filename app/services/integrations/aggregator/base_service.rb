@@ -193,7 +193,7 @@ module Integrations
       end
 
       def deliver_error_webhook(customer:, code:, message:)
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           error_webhook_code,
           customer,
           provider:,
@@ -206,7 +206,7 @@ module Integrations
       end
 
       def deliver_integration_error_webhook(integration:, code:, message:)
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "integration.provider_error",
           integration,
           provider:,
@@ -219,7 +219,7 @@ module Integrations
       end
 
       def deliver_tax_error_webhook(customer:, code:, message:)
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "customer.tax_provider_error",
           customer,
           provider:,

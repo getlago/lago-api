@@ -16,7 +16,7 @@ module Integrations
             result = Integrations::Aggregator::Subscriptions::Hubspot::CreateService.call(subscription:)
 
             if result.success?
-              Integrations::Aggregator::Subscriptions::Hubspot::CreateCustomerAssociationJob.perform_later(subscription:)
+              Integrations::Aggregator::Subscriptions::Hubspot::CreateCustomerAssociationJob.perform_after_commit(subscription:)
             end
 
             result.raise_if_error!

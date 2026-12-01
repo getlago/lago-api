@@ -94,7 +94,7 @@ module Api
 
         return render_credit_note(record) if record.public_send(file).present?
 
-        job.perform_later(record)
+        job.perform_after_commit(record)
         # The file is not ready yet, so there is no credit note to return.
         head(:accepted)
       end

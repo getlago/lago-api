@@ -67,7 +67,7 @@ module WalletTransactions
 
       transactions.each do |wt|
         wt.reload
-        SendWebhookJob.perform_later("wallet_transaction.created", wt)
+        SendWebhookJob.perform_after_commit("wallet_transaction.created", wt)
         Utils::ActivityLog.produce(wt, "wallet_transaction.created")
       end
 

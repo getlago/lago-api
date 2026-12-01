@@ -95,7 +95,7 @@ module PaymentProviderCustomers
       result.checkout_url = res["url"]
 
       if send_webhook
-        SendWebhookJob.perform_later("customer.checkout_url_generated", customer, checkout_url: result.checkout_url)
+        SendWebhookJob.perform_after_commit("customer.checkout_url_generated", customer, checkout_url: result.checkout_url)
       end
 
       result
@@ -211,14 +211,14 @@ module PaymentProviderCustomers
     end
 
     def deliver_success_webhook
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_created",
         customer
       )
     end
 
     def deliver_error_webhook(stripe_error)
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_error",
         customer,
         provider_error: {
@@ -244,7 +244,7 @@ module PaymentProviderCustomers
       return if stripe_customer.provider_customer_id.blank?
       return unless stripe_customer.provider_payment_methods&.include?("customer_balance")
 
-      PaymentProviderCustomers::StripeSyncFundingInstructionsJob.perform_later(stripe_customer)
+      PaymentProviderCustomers::StripeSyncFundingInstructionsJob.perform_after_commit(stripe_customer)
     end
 
     def stripe_payment_provider

@@ -25,7 +25,7 @@ module PaymentProviderCustomers
       )
 
       deliver_success_webhook
-      PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_later(gocardless_customer)
+      PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_after_commit(gocardless_customer)
 
       result.gocardless_customer = gocardless_customer
       result
@@ -44,7 +44,7 @@ module PaymentProviderCustomers
       result.checkout_url = billing_request_flow.authorisation_url
 
       if send_webhook
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "customer.checkout_url_generated",
           customer,
           checkout_url: result.checkout_url
@@ -89,14 +89,14 @@ module PaymentProviderCustomers
     end
 
     def deliver_success_webhook
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_created",
         customer
       )
     end
 
     def deliver_error_webhook(gocardless_error)
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_error",
         customer,
         provider_error: {

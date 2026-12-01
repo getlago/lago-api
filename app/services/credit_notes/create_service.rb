@@ -235,7 +235,7 @@ module CreditNotes
         "refund"
       end
 
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: CurrentContext.membership,
         event: "credit_note_issued",
         properties: {
@@ -248,7 +248,7 @@ module CreditNotes
     end
 
     def deliver_webhook
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "credit_note.created",
         credit_note
       )
@@ -276,16 +276,16 @@ module CreditNotes
     def handle_refund
       case invoice_payment.payment_provider
       when PaymentProviders::StripeProvider
-        CreditNotes::Refunds::StripeCreateJob.perform_later(credit_note)
+        CreditNotes::Refunds::StripeCreateJob.perform_after_commit(credit_note)
       when PaymentProviders::GocardlessProvider
-        CreditNotes::Refunds::GocardlessCreateJob.perform_later(credit_note)
+        CreditNotes::Refunds::GocardlessCreateJob.perform_after_commit(credit_note)
       when PaymentProviders::AdyenProvider
-        CreditNotes::Refunds::AdyenCreateJob.perform_later(credit_note)
+        CreditNotes::Refunds::AdyenCreateJob.perform_after_commit(credit_note)
       end
     end
 
     def report_to_tax_provider
-      CreditNotes::ProviderTaxes::ReportJob.perform_later(credit_note:)
+      CreditNotes::ProviderTaxes::ReportJob.perform_after_commit(credit_note:)
     end
 
     def compute_amounts_and_taxes

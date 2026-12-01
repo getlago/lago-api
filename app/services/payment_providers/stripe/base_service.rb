@@ -20,7 +20,7 @@ module PaymentProviders
       end
 
       def deliver_error_webhook(action:, error:)
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "payment_provider.error",
           payment_provider,
           provider_error: {

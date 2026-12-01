@@ -325,11 +325,11 @@ module Invoices
     def call_invoice_finalization_jobs(invoice)
       return if invoice.closed?
 
-      SendWebhookJob.perform_later("invoice.created", invoice)
+      SendWebhookJob.perform_after_commit("invoice.created", invoice)
       Utils::ActivityLog.produce(invoice, "invoice.created")
-      GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-      Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-      Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+      GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+      Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
+      Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
       Invoices::Payments::CreateService.call_async(invoice:)
     end
 

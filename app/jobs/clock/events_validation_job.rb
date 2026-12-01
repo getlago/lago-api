@@ -19,7 +19,7 @@ module Clock
       organizations.find_each do |organization|
         next unless organization.webhook_endpoints.exists?
 
-        Events::PostValidationJob.perform_later(organization:)
+        Events::PostValidationJob.perform_after_commit(organization:)
       end
     end
   end

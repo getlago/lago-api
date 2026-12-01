@@ -38,7 +38,7 @@ module Customers
     def schedule_retry(customer, vies_check_result)
       return unless vies_check_result.pending_vies_check
 
-      ViesCheckJob.set(wait: retry_delay(vies_check_result.pending_vies_check)).perform_later(customer)
+      ViesCheckJob.set(wait: retry_delay(vies_check_result.pending_vies_check)).perform_after_commit(customer)
     end
 
     def enqueue_pending_invoice_finalization(customer)
@@ -50,7 +50,7 @@ module Customers
       customer.invoices
         .where(status: %i[pending open], tax_status: :pending)
         .find_each do |invoice|
-          Invoices::FinalizePendingViesInvoiceJob.perform_later(invoice)
+          Invoices::FinalizePendingViesInvoiceJob.perform_after_commit(invoice)
         end
     end
 

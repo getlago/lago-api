@@ -14,7 +14,7 @@ module Webhooks
       return result.not_found_failure!(resource: "webhook") unless webhook
       return result.not_allowed_failure!(code: "is_succeeded") if webhook.succeeded?
 
-      SendHttpWebhookJob.perform_later(webhook)
+      SendHttpWebhookJob.perform_after_commit(webhook)
 
       result.webhook = webhook
       result

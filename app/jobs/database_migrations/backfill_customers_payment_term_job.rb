@@ -18,9 +18,11 @@ module DatabaseMigrations
       pending_customers.where(id: ids)
         .update_all("payment_term = jsonb_build_object('term_type', 'net', 'days', net_payment_term)") # rubocop:disable Rails/SkipsModelValidations
 
-      return self.class.perform_later(ids.last) if ids.size == BATCH_SIZE
-
-      finalize
+      if ids.size == BATCH_SIZE
+        self.class.perform_after_commit(ids.last)
+      else
+        finalize
+      end
     end
 
     def lock_key_arguments

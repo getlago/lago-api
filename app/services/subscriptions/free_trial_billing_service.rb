@@ -16,7 +16,7 @@ module Subscriptions
             !already_billed_on_day_one?(subscription)
 
           if subscription.plan.pay_in_advance?
-            BillSubscriptionJob.perform_later(
+            BillSubscriptionJob.perform_after_commit(
               [subscription],
               timestamp,
               invoicing_reason: :subscription_starting,
@@ -27,10 +27,10 @@ module Subscriptions
 
         subscription.update!(trial_ended_at: subscription.trial_end_utc_date_from_query)
 
-        SendWebhookJob.perform_later("subscription.trial_ended", subscription)
+        SendWebhookJob.perform_after_commit("subscription.trial_ended", subscription)
 
         if subscription.should_sync_hubspot_subscription?
-          Integrations::Aggregator::Subscriptions::Hubspot::UpdateJob.perform_later(subscription:)
+          Integrations::Aggregator::Subscriptions::Hubspot::UpdateJob.perform_after_commit(subscription:)
         end
       end
 

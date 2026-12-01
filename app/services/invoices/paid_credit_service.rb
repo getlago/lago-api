@@ -39,11 +39,11 @@ module Invoices
       end
 
       if invoice.finalized?
-        SendWebhookJob.perform_later("invoice.paid_credit_added", result.invoice)
+        SendWebhookJob.perform_after_commit("invoice.paid_credit_added", result.invoice)
         Utils::ActivityLog.produce(invoice, "invoice.paid_credit_added")
-        GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-        Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+        GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+        Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
       end
 
       create_payment(result.invoice)
@@ -108,7 +108,7 @@ module Invoices
 
     def create_payment(invoice)
       if wallet_transaction.x402?
-        X402::CreditPurchases::CreatePaymentJob.perform_later(invoice, wallet_transaction)
+        X402::CreditPurchases::CreatePaymentJob.perform_after_commit(invoice, wallet_transaction)
       else
         Invoices::Payments::CreateService.call_async(invoice:)
       end

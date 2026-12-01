@@ -18,7 +18,7 @@ module Subscriptions
           if subscription.next_subscription&.pending?
             # NOTE: In case of downgrade, subscription remain active until the end of the period,
             #       a next subscription is pending, the current one must be terminated
-            Subscriptions::TerminateJob.perform_later(subscription, today.to_i)
+            Subscriptions::TerminateJob.perform_after_commit(subscription, today.to_i)
           else
             billing_subscriptions << subscription
           end
@@ -31,13 +31,13 @@ module Subscriptions
           .subscription_groups
 
         subscription_groups.each do |subscriptions|
-          BillSubscriptionJob.perform_later(
+          BillSubscriptionJob.perform_after_commit(
             subscriptions,
             today.to_i,
             invoicing_reason: :subscription_periodic
           )
 
-          BillNonInvoiceableFeesJob.perform_later(subscriptions, today)
+          BillNonInvoiceableFeesJob.perform_after_commit(subscriptions, today)
         end
       end
 

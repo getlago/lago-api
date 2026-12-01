@@ -31,7 +31,7 @@ module Subscriptions
           # Extract the subscription_id from the bucketed member key (org_id:sub_id|bucket)
           subscription_id = value.split("|").first.split(":").last
 
-          Subscriptions::FlagRefreshedJob.perform_later(subscription_id)
+          Subscriptions::FlagRefreshedJob.perform_after_commit(subscription_id)
         end
 
         redis_client.zrem(REDIS_STORE_NAME, values)

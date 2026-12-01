@@ -16,7 +16,7 @@ module Integrations
             result = Integrations::Aggregator::Invoices::Hubspot::CreateService.call(invoice:)
 
             if result.success?
-              Integrations::Aggregator::Invoices::Hubspot::CreateCustomerAssociationJob.perform_later(invoice:)
+              Integrations::Aggregator::Invoices::Hubspot::CreateCustomerAssociationJob.perform_after_commit(invoice:)
             end
 
             result.raise_if_error!

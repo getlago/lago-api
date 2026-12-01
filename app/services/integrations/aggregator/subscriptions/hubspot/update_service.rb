@@ -39,7 +39,7 @@ module Integrations
           def call_async
             return result.not_found_failure!(resource: "subscription") unless subscription
 
-            ::Integrations::Aggregator::Subscriptions::Hubspot::UpdateJob.perform_later(subscription:)
+            ::Integrations::Aggregator::Subscriptions::Hubspot::UpdateJob.perform_after_commit(subscription:)
 
             result.subscription_id = subscription.id
             result

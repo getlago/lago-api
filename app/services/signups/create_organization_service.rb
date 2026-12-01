@@ -82,8 +82,8 @@ module Signups
         resources: {email: user.email, roles: membership.roles.map(&:code)},
         skip_organization_check: true
       )
-      SegmentIdentifyJob.perform_later(membership_id: "membership/#{membership.id}")
-      SegmentTrackJob.perform_later(
+      SegmentIdentifyJob.perform_after_commit(membership_id: "membership/#{membership.id}")
+      SegmentTrackJob.perform_after_commit(
         membership_id: "membership/#{membership.id}",
         event: "organization_registered",
         # The only place the Step 3 answers go: not in the database, and not in the job logs. The job's arguments still

@@ -27,7 +27,7 @@ module Webhooks
         next unless subscribed?(webhook_endpoint)
 
         webhook = create_webhook(webhook_endpoint, payload)
-        SendHttpWebhookJob.perform_later(webhook)
+        SendHttpWebhookJob.perform_after_commit(webhook)
       rescue ActiveRecord::InvalidForeignKey
         # The webhook endpoint was deleted while the transaction was in progress
         Rails.logger.error("SendWebhookJob failed for deleted webhook endpoint #{webhook_endpoint.id}")

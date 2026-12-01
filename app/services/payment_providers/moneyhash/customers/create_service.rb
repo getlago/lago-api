@@ -53,15 +53,19 @@ module PaymentProviders
         delegate :organization, to: :customer
 
         def create_customer_on_provider_service(async)
-          return PaymentProviderCustomers::MoneyhashCreateJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::MoneyhashCreateJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::MoneyhashCreateJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::MoneyhashCreateJob.perform_now(result.provider_customer)
+          end
         end
 
         def generate_checkout_url(async)
-          return PaymentProviderCustomers::MoneyhashCheckoutUrlJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::MoneyhashCheckoutUrlJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::MoneyhashCheckoutUrlJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::MoneyhashCheckoutUrlJob.perform_now(result.provider_customer)
+          end
         end
 
         def should_create_provider_customer?

@@ -11,7 +11,7 @@ module PaymentReceipts
     end
 
     def perform(payment_receipt:, email:)
-      PaymentReceipts::GenerateDocumentsJob.perform_later(payment_receipt:, notify: email)
+      PaymentReceipts::GenerateDocumentsJob.perform_after_commit(payment_receipt:, notify: email)
     end
   end
 end

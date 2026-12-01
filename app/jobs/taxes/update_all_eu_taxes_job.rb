@@ -8,7 +8,7 @@ module Taxes
 
     def perform
       Organization.where(eu_tax_management: true).find_each do |org|
-        ::Taxes::UpdateOrganizationEuTaxesJob.perform_later(org)
+        ::Taxes::UpdateOrganizationEuTaxesJob.perform_after_commit(org)
       end
     end
   end

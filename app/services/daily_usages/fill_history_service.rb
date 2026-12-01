@@ -92,7 +92,7 @@ module DailyUsages
           .first
 
         if invoice.present?
-          DailyUsages::FillFromInvoiceJob.perform_later(invoice:, subscriptions: [subscription])
+          DailyUsages::FillFromInvoiceJob.perform_after_commit(invoice:, subscriptions: [subscription])
         end
       end
 

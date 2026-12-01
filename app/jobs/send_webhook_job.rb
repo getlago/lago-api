@@ -172,7 +172,7 @@ class SendWebhookJob < ApplicationJob
     # NOTE: This condition is only temporary to handle enqueued jobs
     # TODO: Remove this condition after queued jobs are processed
     if webhook_id
-      SendHttpWebhookJob.perform_later(Webhook.find(webhook_id))
+      SendHttpWebhookJob.perform_after_commit(Webhook.find(webhook_id))
       return
     end
 

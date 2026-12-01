@@ -6,7 +6,7 @@ module Clock
 
     def perform
       OrderForm.expirable.find_each do |order_form|
-        OrderForms::ExpireOrderFormJob.perform_later(order_form)
+        OrderForms::ExpireOrderFormJob.perform_after_commit(order_form)
       end
     end
   end

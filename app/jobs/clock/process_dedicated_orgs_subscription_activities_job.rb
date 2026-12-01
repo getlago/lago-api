@@ -15,7 +15,7 @@ module Clock
         .distinct
         .pluck(:organization_id)
         .each do |organization_id|
-          UsageMonitoring::ProcessOrganizationSubscriptionActivitiesJob.perform_later(organization_id)
+          UsageMonitoring::ProcessOrganizationSubscriptionActivitiesJob.perform_after_commit(organization_id)
         end
 
       UsageMonitoring::ContractActivity
@@ -23,7 +23,7 @@ module Clock
         .distinct
         .pluck(:organization_id)
         .each do |organization_id|
-          UsageMonitoring::ProcessOrganizationContractActivitiesJob.perform_later(organization_id)
+          UsageMonitoring::ProcessOrganizationContractActivitiesJob.perform_after_commit(organization_id)
         end
     end
   end

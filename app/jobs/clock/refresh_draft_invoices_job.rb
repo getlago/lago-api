@@ -13,7 +13,7 @@ module Clock
 
     def enqueue_refresh_jobs(scope)
       scope.find_each do |invoice|
-        Invoices::RefreshDraftJob.perform_later(invoice:)
+        Invoices::RefreshDraftJob.perform_after_commit(invoice:)
       end
     end
   end

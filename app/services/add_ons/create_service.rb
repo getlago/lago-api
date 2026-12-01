@@ -43,7 +43,7 @@ module AddOns
     attr_reader :args
 
     def track_add_on_created(add_on)
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: CurrentContext.membership,
         event: "add_on_created",
         properties: {

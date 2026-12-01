@@ -8,7 +8,7 @@ module DunningCampaigns
       return result unless License.premium?
 
       eligible_customers.select(:id).find_each do |customer|
-        DunningCampaigns::ProcessCustomerJob.perform_later(customer)
+        DunningCampaigns::ProcessCustomerJob.perform_after_commit(customer)
       end
 
       result

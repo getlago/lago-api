@@ -55,7 +55,7 @@ module IntegrationCustomers
           customer:
         )
       else
-        IntegrationCustomers::CreateJob.perform_later(
+        IntegrationCustomers::CreateJob.perform_after_commit(
           integration_customer_params: integration_customer_params,
           integration:,
           customer:
@@ -71,7 +71,7 @@ module IntegrationCustomers
           integration_customer:
         )
       else
-        IntegrationCustomers::UpdateJob.perform_later(
+        IntegrationCustomers::UpdateJob.perform_after_commit(
           integration_customer_params: integration_customer_params,
           integration:,
           integration_customer:

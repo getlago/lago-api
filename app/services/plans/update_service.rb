@@ -160,20 +160,20 @@ module Plans
       return if old_amount_cents == plan.amount_cents
 
       plan.children.where(amount_cents: old_amount_cents).find_each do |p|
-        Plans::UpdateAmountJob.perform_later(plan: p, amount_cents: plan.amount_cents, expected_amount_cents: old_amount_cents)
+        Plans::UpdateAmountJob.perform_after_commit(plan: p, amount_cents: plan.amount_cents, expected_amount_cents: old_amount_cents)
       end
     end
 
     def cascade_charge_creation(charge, payload_charge)
       return unless cascade_needed?
 
-      Charges::CreateChildrenJob.perform_later(charge:, payload: payload_charge)
+      Charges::CreateChildrenJob.perform_after_commit(charge:, payload: payload_charge)
     end
 
     def cascade_charge_removal(charge)
       return unless cascade_needed?
 
-      Charges::DestroyChildrenJob.perform_later(charge.id)
+      Charges::DestroyChildrenJob.perform_after_commit(charge.id)
     end
 
     def cascade_charge_update(charge, payload_charge)
@@ -216,7 +216,7 @@ module Plans
     def cascade_fixed_charge_removal(fixed_charge)
       return unless cascade_needed?
 
-      FixedCharges::DestroyChildrenJob.perform_later(fixed_charge.id)
+      FixedCharges::DestroyChildrenJob.perform_after_commit(fixed_charge.id)
     end
 
     def cascade?
@@ -319,7 +319,7 @@ module Plans
       return unless cascade_needed?
       return unless plan.children.exists?
 
-      FixedCharges::CascadePlanUpdateJob.perform_later(
+      FixedCharges::CascadePlanUpdateJob.perform_after_commit(
         plan: plan,
         cascade_fixed_charges_payload:,
         timestamp:

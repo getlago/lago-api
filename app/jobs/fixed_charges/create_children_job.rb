@@ -9,7 +9,7 @@ module FixedCharges
       return unless plan&.children&.any?
 
       plan.children.joins(:subscriptions).where(subscriptions: {status: %w[active pending]}).distinct.pluck(:id).each_slice(20) do |child_ids|
-        FixedCharges::CreateChildrenBatchJob.perform_later(
+        FixedCharges::CreateChildrenBatchJob.perform_after_commit(
           child_ids:,
           fixed_charge:,
           payload:

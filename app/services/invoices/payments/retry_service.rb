@@ -56,7 +56,7 @@ module Invoices
       end
 
       def deliver_webhook
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "invoice.payment_failure", invoice, error_details: {code: "customer_must_have_payment_provider"}
         )
       end

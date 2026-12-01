@@ -25,7 +25,7 @@ module PaymentProviders
 
         return handle_payment_provider_failure(payment_provider_result) unless payment_provider_result.success?
 
-        PaymentProviders::Moneyhash::HandleEventJob.perform_later(organization:, event_json: @inbound_webhook.payload)
+        PaymentProviders::Moneyhash::HandleEventJob.perform_after_commit(organization:, event_json: @inbound_webhook.payload)
         result.event = @inbound_webhook.payload
         result
       end

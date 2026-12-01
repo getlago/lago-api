@@ -30,7 +30,7 @@ module Mutations
         end
         return not_found_error(resource: "ai_conversation") unless ai_conversation
 
-        ::AiConversations::StreamJob.perform_later(ai_conversation:, message:)
+        ::AiConversations::StreamJob.perform_after_commit(ai_conversation:, message:)
 
         ai_conversation
       end

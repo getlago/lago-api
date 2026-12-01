@@ -27,7 +27,7 @@ module Charges
       end
 
       if cascade_updates && charge.children.exists?
-        Charges::DestroyChildrenJob.perform_later(charge.id)
+        Charges::DestroyChildrenJob.perform_after_commit(charge.id)
       end
 
       result

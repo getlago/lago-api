@@ -15,7 +15,7 @@ module RateCardRates
         .where(organization_id: rate.organization_id).select(:contract_id)
       customer_ids = rate.organization.contracts.active.where(id: contract_ids).select(:customer_id)
       rate.organization.customers.where(id: customer_ids).find_each do |customer|
-        BillingOperations::ApplyRateChangeJob.perform_later(customer.id, rate.id)
+        BillingOperations::ApplyRateChangeJob.perform_after_commit(customer.id, rate.id)
       end
     end
   end

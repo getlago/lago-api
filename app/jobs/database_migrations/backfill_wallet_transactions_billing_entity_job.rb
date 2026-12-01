@@ -29,7 +29,7 @@ module DatabaseMigrations
       SQL
 
       if result.cmd_tuples.positive?
-        self.class.perform_later(batch_number + 1)
+        self.class.perform_after_commit(batch_number + 1)
       else
         Rails.logger.info("Finished backfilling wallet_transactions billing_entity")
       end

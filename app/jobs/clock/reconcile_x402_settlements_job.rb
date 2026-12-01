@@ -6,15 +6,15 @@ module Clock
 
     def perform
       X402::Settlement.pending_reconciliation.find_each do |settlement|
-        X402::Settlements::ReconcileJob.perform_later(settlement)
+        X402::Settlements::ReconcileJob.perform_after_commit(settlement)
       end
 
       X402::Settlement.grant_retry_due.find_each do |settlement|
-        X402::Settlements::ReconcileJob.perform_later(settlement)
+        X402::Settlements::ReconcileJob.perform_after_commit(settlement)
       end
 
       X402::Settlement.payment_retry_due.find_each do |settlement|
-        X402::Settlements::ReconcileJob.perform_later(settlement)
+        X402::Settlements::ReconcileJob.perform_after_commit(settlement)
       end
     end
   end

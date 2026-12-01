@@ -17,7 +17,7 @@ module PaymentProviders
         # NOTE: temporary keeps both events_json and event_json to avoid errors during the deployment
         if events_json.present?
           JSON.parse(events_json)["events"].each do |event|
-            PaymentProviders::Gocardless::HandleEventJob.perform_later(payment_provider:, event_json: event.to_json)
+            PaymentProviders::Gocardless::HandleEventJob.perform_after_commit(payment_provider:, event_json: event.to_json)
           end
 
           return

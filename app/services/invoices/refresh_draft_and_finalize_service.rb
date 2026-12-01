@@ -91,7 +91,7 @@ module Invoices
     end
 
     def track_credit_note_created(credit_note)
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: CurrentContext.membership,
         event: "credit_note_issued",
         properties: {

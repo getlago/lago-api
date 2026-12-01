@@ -38,7 +38,7 @@ module Webhooks
 
       retrying = ((webhook.retries + 1) < retry_limit)
       mark_webhook_as_unsuccessful(error: e, retrying:)
-      SendHttpWebhookJob.set(wait: wait_value).perform_later(webhook) if retrying
+      SendHttpWebhookJob.set(wait: wait_value).perform_after_commit(webhook) if retrying
 
       result
     end

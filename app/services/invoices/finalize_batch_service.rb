@@ -11,7 +11,7 @@ module Invoices
     end
 
     def call_async
-      Invoices::FinalizeAllJob.perform_later(organization:, invoice_ids: invoices.ids)
+      Invoices::FinalizeAllJob.perform_after_commit(organization:, invoice_ids: invoices.ids)
 
       result.invoices = invoices
 

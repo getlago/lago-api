@@ -56,15 +56,19 @@ module PaymentProviders
         delegate :organization, to: :customer
 
         def create_customer_on_provider_service(async)
-          return PaymentProviderCustomers::GocardlessCreateJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::GocardlessCreateJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::GocardlessCreateJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::GocardlessCreateJob.perform_now(result.provider_customer)
+          end
         end
 
         def generate_checkout_url(async)
-          return PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::GocardlessCheckoutUrlJob.perform_now(result.provider_customer)
+          end
         end
 
         def should_create_provider_customer?

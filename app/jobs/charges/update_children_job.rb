@@ -9,7 +9,7 @@ module Charges
       return unless charge
 
       charge.children.joins(plan: :subscriptions).where(subscriptions: {status: %w[active pending]}).distinct.pluck(:id).each_slice(20) do |child_ids|
-        Charges::UpdateChildrenBatchJob.perform_later(
+        Charges::UpdateChildrenBatchJob.perform_after_commit(
           child_ids:,
           params:,
           old_parent_attrs:,

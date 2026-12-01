@@ -23,7 +23,7 @@ module Clock
             .to_set
           subscriptions.filter { |subscription| subscription_ids_already_alerted.exclude?(subscription.id) }
             .each do |subscription|
-              SendWebhookJob.perform_later("subscription.termination_alert", subscription)
+              SendWebhookJob.perform_after_commit("subscription.termination_alert", subscription)
             end
         end
     end

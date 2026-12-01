@@ -31,7 +31,7 @@ module PaymentProviders
           return result.service_failure!(code: "webhook_error", message: "Invalid signature")
         end
 
-        PaymentProviders::Adyen::HandleEventJob.perform_later(organization:, event_json: body.to_json)
+        PaymentProviders::Adyen::HandleEventJob.perform_after_commit(organization:, event_json: body.to_json)
 
         result.event = body
         result

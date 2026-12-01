@@ -21,7 +21,7 @@ module Invoices
       Invoices::GenerateXmlService.call!(invoice:)
       Invoices::GeneratePdfService.call!(invoice:)
 
-      Invoices::NotifyJob.perform_later(invoice:) if notify
+      Invoices::NotifyJob.perform_after_commit(invoice:) if notify
     end
   end
 end

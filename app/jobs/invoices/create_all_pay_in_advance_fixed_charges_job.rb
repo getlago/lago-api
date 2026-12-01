@@ -22,7 +22,7 @@ module Invoices
       end
 
       subscriptions.find_each do |subscription|
-        Invoices::CreatePayInAdvanceFixedChargesJob.perform_later(subscription, timestamp)
+        Invoices::CreatePayInAdvanceFixedChargesJob.perform_after_commit(subscription, timestamp)
       end
     end
   end

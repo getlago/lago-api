@@ -27,7 +27,7 @@ module Invoices
 
         result.invoice = invoice
 
-        SendWebhookJob.perform_later("invoice.payment_overdue", invoice)
+        SendWebhookJob.perform_after_commit("invoice.payment_overdue", invoice)
         result
       end
 

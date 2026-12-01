@@ -7,7 +7,7 @@ module Clock
     def perform
       return unless License.premium?
 
-      DunningCampaigns::BulkProcessJob.perform_later
+      DunningCampaigns::BulkProcessJob.perform_after_commit
     end
   end
 end

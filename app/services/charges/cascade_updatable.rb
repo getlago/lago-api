@@ -10,7 +10,7 @@ module Charges
       return unless cascade_updates
       return unless charge.children.exists?
 
-      Charges::UpdateChildrenJob.perform_later(
+      Charges::UpdateChildrenJob.perform_after_commit(
         params: build_cascade_params.deep_stringify_keys,
         old_parent_attrs: old_parent_attrs || charge.attributes,
         old_parent_applied_pricing_unit_attrs: old_applied_pricing_unit_attrs || charge.applied_pricing_unit&.attributes

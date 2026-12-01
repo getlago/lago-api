@@ -72,9 +72,9 @@ module Invoices
       elsif !invoice.closed?
         deliver_webhooks
         Utils::ActivityLog.produce(invoice, "invoice.created")
-        Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-        Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+        Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+        Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
         Invoices::Payments::CreateService.call_async(invoice:)
       end
 
@@ -151,11 +151,11 @@ module Invoices
 
     def deliver_webhooks
       deliver_fee_webhooks
-      SendWebhookJob.perform_later("invoice.created", invoice)
+      SendWebhookJob.perform_after_commit("invoice.created", invoice)
     end
 
     def deliver_fee_webhooks
-      invoice.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
+      invoice.fees.each { |f| SendWebhookJob.perform_after_commit("fee.created", f) }
     end
 
     def should_deliver_email?

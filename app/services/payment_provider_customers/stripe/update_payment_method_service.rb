@@ -58,7 +58,7 @@ module PaymentProviderCustomers
           .where(status: "finalized")
 
         invoices.find_each do |invoice|
-          Invoices::Payments::CreateJob.perform_later(invoice:, payment_provider: :stripe)
+          Invoices::Payments::CreateJob.perform_after_commit(invoice:, payment_provider: :stripe)
         end
       end
     end

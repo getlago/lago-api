@@ -63,7 +63,7 @@ module DatabaseMigrations
       SQL
 
       if result.cmd_tuples.positive?
-        self.class.perform_later(organization_id, batch_number + 1)
+        self.class.perform_after_commit(organization_id, batch_number + 1)
       else
         Rails.logger.info("Finished backfilling payment method card details")
       end

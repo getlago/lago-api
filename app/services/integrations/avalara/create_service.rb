@@ -30,7 +30,7 @@ module Integrations
 
         integration.save!
 
-        Integrations::Avalara::FetchCompanyIdJob.perform_later(integration:)
+        Integrations::Avalara::FetchCompanyIdJob.perform_after_commit(integration:)
 
         result.integration = integration
         result

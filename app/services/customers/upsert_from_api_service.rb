@@ -159,10 +159,10 @@ module Customers
       )
 
       if new_customer
-        SendWebhookJob.perform_later("customer.created", customer)
+        SendWebhookJob.perform_after_commit("customer.created", customer)
         Utils::ActivityLog.produce_after_commit(customer, "customer.created")
       else
-        SendWebhookJob.perform_later("customer.updated", customer)
+        SendWebhookJob.perform_after_commit("customer.updated", customer)
         Utils::ActivityLog.produce_after_commit(customer, "customer.updated")
       end
 

@@ -9,7 +9,7 @@ module Integrations
         private
 
         def deliver_success_webhook(customer:, webhook_code:)
-          SendWebhookJob.perform_later(
+          SendWebhookJob.perform_after_commit(
             webhook_code,
             customer
           )

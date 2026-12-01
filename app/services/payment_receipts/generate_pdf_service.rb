@@ -16,7 +16,7 @@ module PaymentReceipts
 
       if should_generate_pdf?
         generate_pdf
-        SendWebhookJob.perform_later("payment_receipt.generated", payment_receipt)
+        SendWebhookJob.perform_after_commit("payment_receipt.generated", payment_receipt)
         Utils::ActivityLog.produce(payment_receipt, "payment_receipt.generated")
       end
 

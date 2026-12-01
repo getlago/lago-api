@@ -14,7 +14,7 @@ module PaymentProviders
       end
 
       def call
-        PaymentProviders::Stripe::HandleEventJob.perform_later(
+        PaymentProviders::Stripe::HandleEventJob.perform_after_commit(
           organization:,
           event: stripe_event.to_json
         )

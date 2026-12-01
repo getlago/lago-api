@@ -6,7 +6,7 @@ module Clock
 
     def perform
       Invoice.ready_to_be_finalized.find_each do |invoice|
-        Invoices::FinalizeJob.perform_later(invoice)
+        Invoices::FinalizeJob.perform_after_commit(invoice)
       end
     end
   end

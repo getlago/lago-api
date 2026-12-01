@@ -28,7 +28,7 @@ module Wallets
 
         params[:invoice_custom_section] = rule.invoice_custom_section_params if rule.invoice_custom_section_params
 
-        WalletTransactions::CreateJob.perform_later(
+        WalletTransactions::CreateJob.perform_after_commit(
           organization_id: rule.wallet.organization.id,
           params:
         )

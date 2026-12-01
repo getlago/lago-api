@@ -25,7 +25,7 @@ class UsageAttributionValuesConsumer < ApplicationConsumer
 
     raise failures.first[:error] if attempt < MAX_ATTEMPTS
 
-    failures.each { UsageAttributionValues::TrackJob.perform_later(it[:organization_id], it[:entries]) }
+    failures.each { UsageAttributionValues::TrackJob.perform_after_commit(it[:organization_id], it[:entries]) }
   end
 
   private

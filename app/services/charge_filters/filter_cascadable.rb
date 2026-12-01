@@ -10,7 +10,7 @@ module ChargeFilters
       return unless cascade_updates
       return unless charge.children.exists?
 
-      ChargeFilters::CascadeJob.perform_later(
+      ChargeFilters::CascadeJob.perform_after_commit(
         charge.id,
         action,
         filter_values.deep_stringify_keys,

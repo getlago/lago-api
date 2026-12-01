@@ -91,7 +91,7 @@ module Plans
       count_by_charge_model = plan.charges.group(:charge_model).count
       fixed_charges_count_by_charge_model = plan.fixed_charges.group(:charge_model).count
 
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: CurrentContext.membership,
         event: "plan_created",
         properties: {

@@ -20,7 +20,7 @@ module DatabaseMigrations
         .update_all(progressive_billing_trigger: "usage_threshold", updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
 
       if invoice_ids.size == BATCH_SIZE
-        self.class.perform_later(invoice_ids.last)
+        self.class.perform_after_commit(invoice_ids.last)
       else
         Rails.logger.info("Finished backfilling invoices.progressive_billing_trigger")
       end

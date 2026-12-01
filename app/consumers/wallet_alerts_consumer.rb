@@ -32,7 +32,7 @@ class WalletAlertsConsumer < ApplicationConsumer
         report(:skipped, :wallet_not_found)
       elsif Time.current > deadline
         report(:deferred, :deadline)
-        UsageMonitoring::ProcessWalletAlertsJob.perform_later(wallet)
+        UsageMonitoring::ProcessWalletAlertsJob.perform_after_commit(wallet)
       else
         evaluate(wallet, wallet_payloads)
       end
@@ -57,7 +57,7 @@ class WalletAlertsConsumer < ApplicationConsumer
   end
 
   def hand_to_job(wallets)
-    wallets.each { UsageMonitoring::ProcessWalletAlertsJob.perform_later(it) }
+    wallets.each { UsageMonitoring::ProcessWalletAlertsJob.perform_after_commit(it) }
     report(:deferred, :batch_failed, by: wallets.size)
   end
 
@@ -83,7 +83,7 @@ class WalletAlertsConsumer < ApplicationConsumer
     Rails.logger.error("[alerts] wallet alerts evaluation raised wallet_id=#{wallet.id}: #{e.class} #{e.message}")
     Sentry.capture_exception(e, extra: {wallet_id: wallet.id})
 
-    UsageMonitoring::ProcessWalletAlertsJob.perform_later(wallet)
+    UsageMonitoring::ProcessWalletAlertsJob.perform_after_commit(wallet)
   end
 
   def report(outcome, reason, by: 1)

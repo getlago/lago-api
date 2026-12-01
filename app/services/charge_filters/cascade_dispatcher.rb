@@ -55,14 +55,14 @@ module ChargeFilters
     end
 
     def enqueue_change(charge, action, filter, old_properties)
-      ChargeFilters::CascadeJob.perform_later(
+      ChargeFilters::CascadeJob.perform_after_commit(
         charge.id, action, filter[:values], old_properties,
         filter[:properties], filter[:invoice_display_name], filter[:code]
       )
     end
 
     def enqueue_destroy(charge, filter)
-      ChargeFilters::CascadeJob.perform_later(
+      ChargeFilters::CascadeJob.perform_after_commit(
         charge.id, "destroy", filter[:values], filter[:properties],
         nil, filter[:invoice_display_name], filter[:code]
       )

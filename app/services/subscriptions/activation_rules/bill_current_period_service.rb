@@ -17,7 +17,7 @@ module Subscriptions
         return result if billing_at <= subscription.started_at
         return result if already_billed?
 
-        BillSubscriptionJob.perform_later([subscription], billing_at.to_i, invoicing_reason: :subscription_periodic)
+        BillSubscriptionJob.perform_after_commit([subscription], billing_at.to_i, invoicing_reason: :subscription_periodic)
 
         result
       end

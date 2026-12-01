@@ -12,7 +12,7 @@ module Clock
         payments.each do |payment|
           Invoices::Payments::CancelAbandonedJob
             .set(wait: index * SPACING)
-            .perform_later(payment)
+            .perform_after_commit(payment)
         end
       end
     end

@@ -24,7 +24,7 @@ module Clock
           now
         )
         .find_each do |subscription|
-          Subscriptions::TerminateEndedSubscriptionJob.perform_later(subscription)
+          Subscriptions::TerminateEndedSubscriptionJob.perform_after_commit(subscription)
         end
     end
   end

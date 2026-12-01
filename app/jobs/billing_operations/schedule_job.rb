@@ -14,7 +14,7 @@ module BillingOperations
       customer = Customer.find(customer_id)
       ScheduleService.call!(customer:)
 
-      ProcessJob.perform_later(customer_id) if customer.billing_operations.due_for_processing(Time.current).exists?
+      ProcessJob.perform_after_commit(customer_id) if customer.billing_operations.due_for_processing(Time.current).exists?
     end
   end
 end

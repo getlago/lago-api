@@ -19,7 +19,7 @@ module UsageMonitoring
         ContractActivity.where(id: contract_activity_id).delete_all
         raise e
       end
-      self.class.perform_later(contract_activity_id, attempt + 1)
+      self.class.perform_after_commit(contract_activity_id, attempt + 1)
     end
   end
 end

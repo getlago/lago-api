@@ -148,7 +148,7 @@ module UsageMonitoring
       return unless License.premium?
       return unless wallet.active?
 
-      UsageMonitoring::ProcessWalletAlertsJob.perform_later(wallet)
+      UsageMonitoring::ProcessWalletAlertsJob.perform_after_commit(wallet)
     end
   end
 end

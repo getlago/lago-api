@@ -18,9 +18,9 @@ module Invoices
 
       invoice.mark_as_dispute_lost!(payment_dispute_lost_at)
 
-      SendWebhookJob.perform_later("invoice.payment_dispute_lost", result.invoice, provider_error: reason)
-      Invoices::ProviderTaxes::VoidJob.perform_later(invoice:)
-      Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_later(invoice:) if invoice.should_update_hubspot_invoice?
+      SendWebhookJob.perform_after_commit("invoice.payment_dispute_lost", result.invoice, provider_error: reason)
+      Invoices::ProviderTaxes::VoidJob.perform_after_commit(invoice:)
+      Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_after_commit(invoice:) if invoice.should_update_hubspot_invoice?
 
       result
     rescue ActiveRecord::RecordInvalid => _e

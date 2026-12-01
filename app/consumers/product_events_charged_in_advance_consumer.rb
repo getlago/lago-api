@@ -9,7 +9,7 @@ class ProductEventsChargedInAdvanceConsumer < ApplicationConsumer
       payload = message.payload
       event = payload.except("external_contract_id").merge("external_subscription_id" => payload["external_contract_id"])
 
-      Events::PayInAdvanceJob.set(wait: Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY).perform_later(event)
+      Events::PayInAdvanceJob.set(wait: Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY).perform_after_commit(event)
     end
   end
 end

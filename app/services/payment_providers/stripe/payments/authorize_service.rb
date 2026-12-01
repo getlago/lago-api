@@ -48,7 +48,7 @@ module PaymentProviders
           result.provider_failure!(provider: payment_provider, error: e)
         ensure
           if payment_intent.present?
-            PaymentProviders::CancelPaymentAuthorizationJob.perform_later(
+            PaymentProviders::CancelPaymentAuthorizationJob.perform_after_commit(
               payment_provider: provider_customer.payment_provider, id: payment_intent.id
             )
           end

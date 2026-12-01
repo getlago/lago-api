@@ -20,9 +20,11 @@ module DatabaseMigrations
         .where("invoices.search_terms IS DISTINCT FROM (#{Invoice::SearchTerms::SQL})")
         .update_all("search_terms = #{Invoice::SearchTerms::SQL}") # rubocop:disable Rails/SkipsModelValidations
 
-      return self.class.perform_later(ids.last, pass) if ids.size == BATCH_SIZE
-
-      finalize(pass)
+      if ids.size == BATCH_SIZE
+        self.class.perform_after_commit(ids.last, pass)
+      else
+        finalize(pass)
+      end
     end
 
     def lock_key_arguments
@@ -45,7 +47,7 @@ module DatabaseMigrations
       end
 
       if pass < MAX_PASSES
-        self.class.perform_later(nil, pass + 1)
+        self.class.perform_after_commit(nil, pass + 1)
       else
         Rails.logger.error("invoices.search_terms backfill finished with rows still NULL")
         Sentry.capture_message("invoices.search_terms backfill finished with rows still NULL", level: :error)

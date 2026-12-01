@@ -117,7 +117,7 @@ module Events
         billable_metric:, accepts_target_wallet: true).exists?
       return if customer.wallets.active.where(code: event.properties["target_wallet_code"]).exists?
 
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "event.error",
         event,
         {error: {target_wallet_code: ["target_wallet_code_not_found"]}}
@@ -128,7 +128,7 @@ module Events
       return unless billable_metric
       return unless charges.any? || pay_in_advance_billing_segments.any?
 
-      Events::PayInAdvanceJob.perform_later(Events::CommonFactory.new_instance(source: event).as_json)
+      Events::PayInAdvanceJob.perform_after_commit(Events::CommonFactory.new_instance(source: event).as_json)
     end
 
     def pay_in_advance_billing_segments
@@ -150,7 +150,7 @@ module Events
     end
 
     def deliver_error_webhook(error:)
-      SendWebhookJob.perform_later("event.error", event, {error:})
+      SendWebhookJob.perform_after_commit("event.error", event, {error:})
     end
 
     def charges_and_filters

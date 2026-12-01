@@ -13,7 +13,7 @@ module Clock
         .where(payment_due_date: ...Time.current)
         .in_batches(of: 1000, cursor: [:payment_due_date, :id]) do |batch|
           batch.each do |invoice|
-            Invoices::Payments::MarkOverdueJob.perform_later(invoice:)
+            Invoices::Payments::MarkOverdueJob.perform_after_commit(invoice:)
           end
         end
     end

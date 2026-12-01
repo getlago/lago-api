@@ -33,7 +33,7 @@ module PaymentProviders
           return result.service_failure!(code: "webhook_error", message: "Invalid signature")
         end
 
-        PaymentProviders::Cashfree::HandleEventJob.perform_later(organization:, event: body)
+        PaymentProviders::Cashfree::HandleEventJob.perform_after_commit(organization:, event: body)
 
         result.event = body
         result

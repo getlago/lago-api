@@ -238,7 +238,7 @@ module CreditNotes
       end
 
       def deliver_error_webhook(message:, code:)
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "credit_note.refund_failure",
           credit_note,
           provider_customer_id: payment_provider_customer(payment)&.provider_customer_id,

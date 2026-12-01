@@ -48,7 +48,7 @@ module PaymentProviders
           end
 
           if should_fetch_payment_method?
-            FetchDefaultPaymentMethodJob.perform_later(provider_customer)
+            FetchDefaultPaymentMethodJob.perform_after_commit(provider_customer)
           end
 
           result
@@ -80,9 +80,11 @@ module PaymentProviders
         end
 
         def create_customer_on_provider_service(async)
-          return PaymentProviderCustomers::StripeCreateJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::StripeCreateJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::StripeCreateJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::StripeCreateJob.perform_now(result.provider_customer)
+          end
         end
 
         def generate_checkout_url(async)

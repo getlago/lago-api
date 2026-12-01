@@ -57,7 +57,7 @@ module FixedCharges
       end
 
       if cascade_updates && result.success? && plan.children.exists?
-        FixedCharges::CreateChildrenJob.perform_later(fixed_charge: result.fixed_charge, payload: params)
+        FixedCharges::CreateChildrenJob.perform_after_commit(fixed_charge: result.fixed_charge, payload: params)
       end
 
       result

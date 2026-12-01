@@ -26,7 +26,7 @@ module DunningCampaigns
 
       thresholds.each do |threshold|
         overdue_billing_entities_for(threshold.currency).each do |entity|
-          DunningCampaigns::ProcessAttemptJob.perform_later(
+          DunningCampaigns::ProcessAttemptJob.perform_after_commit(
             customer:,
             dunning_campaign_threshold: threshold,
             billing_entity: entity
@@ -35,7 +35,7 @@ module DunningCampaigns
       end
 
       if all_dunned_currencies_max_attempts_reached?
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "dunning_campaign.finished",
           customer,
           dunning_campaign_code: dunning_campaign.code

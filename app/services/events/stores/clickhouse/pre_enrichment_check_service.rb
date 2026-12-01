@@ -106,7 +106,7 @@ module Events
 
         def reprocess_subscriptions!
           result.subscriptions_to_reprocess.each do |subscription_id, codes|
-            PreEnrichmentCheckJob.perform_later(subscription_id:, codes:, batch_size:, sleep_seconds:)
+            PreEnrichmentCheckJob.perform_after_commit(subscription_id:, codes:, batch_size:, sleep_seconds:)
           end
         end
       end

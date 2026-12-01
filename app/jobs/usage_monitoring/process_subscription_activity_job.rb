@@ -21,7 +21,7 @@ module UsageMonitoring
         SubscriptionActivity.where(id: subscription_activity_id).delete_all
         raise e
       end
-      self.class.perform_later(subscription_activity_id, attempt + 1)
+      self.class.perform_after_commit(subscription_activity_id, attempt + 1)
     end
   end
 end

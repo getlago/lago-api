@@ -35,7 +35,7 @@ module WebhookEndpoints
     end
 
     def track_webhook_endpoint_deleted
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: CurrentContext.membership,
         event: "webhook_endpoint_deleted",
         properties: {

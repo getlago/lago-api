@@ -173,7 +173,7 @@ module Auth
         return result.fail_with_error!(e)
       end
 
-      SegmentIdentifyJob.perform_later(membership_id: "membership/#{result.membership.id}")
+      SegmentIdentifyJob.perform_after_commit(membership_id: "membership/#{result.membership.id}")
       track_organization_registered(result.organization, result.membership)
 
       # Skip log: user.signed_up already covers signup
@@ -183,7 +183,7 @@ module Auth
     end
 
     def track_organization_registered(organization, membership)
-      SegmentTrackJob.perform_later(
+      SegmentTrackJob.perform_after_commit(
         membership_id: "membership/#{membership.id}",
         event: "organization_registered",
         properties: {

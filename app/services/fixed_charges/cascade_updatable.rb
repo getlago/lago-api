@@ -10,7 +10,7 @@ module FixedCharges
       return unless cascade_updates
       return unless fixed_charge.children.exists?
 
-      FixedCharges::UpdateChildrenJob.perform_later(
+      FixedCharges::UpdateChildrenJob.perform_after_commit(
         params: build_cascade_params.deep_stringify_keys,
         old_parent_attrs: old_parent_attrs || fixed_charge.attributes
       )

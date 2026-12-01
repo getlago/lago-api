@@ -71,7 +71,7 @@ module PaymentRequests
         update_invoices_payment_status(payment_status: payment_result.payment.payable_payment_status)
         update_invoices_paid_amount_cents(payment_status: payment_result.payment.payable_payment_status)
 
-        PaymentReceipts::CreateJob.perform_later(payment) if payment.payable.organization.issue_receipts_enabled?
+        PaymentReceipts::CreateJob.perform_after_commit(payment) if payment.payable.organization.issue_receipts_enabled?
 
         PaymentRequestMailer.with(payment_request: payable).requested.deliver_later if payable.payment_failed?
 
@@ -105,7 +105,7 @@ module PaymentRequests
       def call_async
         return result.not_found_failure!(resource: "payment_provider") unless provider
 
-        PaymentRequests::Payments::CreateJob.perform_later(payable:, payment_provider: provider, payment_method_params:)
+        PaymentRequests::Payments::CreateJob.perform_after_commit(payable:, payment_provider: provider, payment_method_params:)
 
         result.payment_provider = provider
         result

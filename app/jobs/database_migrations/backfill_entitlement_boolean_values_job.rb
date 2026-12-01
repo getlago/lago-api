@@ -21,7 +21,7 @@ module DatabaseMigrations
       rewrite(ids)
 
       if ids.size == BATCH_SIZE
-        self.class.perform_later(ids.last, pass)
+        self.class.perform_after_commit(ids.last, pass)
       else
         finalize(pass)
       end
@@ -59,7 +59,7 @@ module DatabaseMigrations
       end
 
       if pass < MAX_PASSES
-        self.class.perform_later(nil, pass + 1)
+        self.class.perform_after_commit(nil, pass + 1)
       else
         Rails.logger.error("Boolean entitlement values backfill finished with values still stored as t or f")
         Sentry.capture_message("Boolean entitlement values backfill finished with values still stored as t or f", level: :error)

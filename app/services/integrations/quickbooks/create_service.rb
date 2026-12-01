@@ -38,7 +38,7 @@ module Integrations
         integration.realm_id = lookup.realm_id
         integration.save!
 
-        Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_later(integration:)
+        Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_after_commit(integration:)
 
         result.integration = integration
         result

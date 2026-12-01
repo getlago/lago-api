@@ -12,7 +12,7 @@ module Invoices
       end
 
       def call_async
-        Invoices::Payments::RetryAllJob.perform_later(organization_id:, invoice_ids: invoices.ids)
+        Invoices::Payments::RetryAllJob.perform_after_commit(organization_id:, invoice_ids: invoices.ids)
 
         result.invoices = invoices
 

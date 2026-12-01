@@ -68,7 +68,7 @@ module Charges
       end
 
       if cascade_updates && result.success? && result.charge.plan.children.exists?
-        Charges::CreateChildrenJob.perform_later(charge: result.charge, payload: params)
+        Charges::CreateChildrenJob.perform_after_commit(charge: result.charge, payload: params)
       end
 
       result

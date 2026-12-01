@@ -18,7 +18,7 @@ module FixedCharges
       result.fixed_charge = fixed_charge
 
       if cascade_updates && fixed_charge.children.exists?
-        FixedCharges::DestroyChildrenJob.perform_later(fixed_charge.id)
+        FixedCharges::DestroyChildrenJob.perform_after_commit(fixed_charge.id)
       end
 
       result

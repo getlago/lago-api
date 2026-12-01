@@ -78,7 +78,7 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "invoice") unless invoice
 
-          ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:, find_first:)
+          ::Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:, find_first:)
 
           result.invoice_id = invoice.id
           result

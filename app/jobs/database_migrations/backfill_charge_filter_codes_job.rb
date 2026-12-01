@@ -26,7 +26,7 @@ module DatabaseMigrations
 
       return unless filters.any?(&:code)
 
-      BackfillChildChargeFilterCodesJob.perform_later(charge.id)
+      BackfillChildChargeFilterCodesJob.perform_after_commit(charge.id)
     end
 
     def lock_key_arguments

@@ -35,7 +35,7 @@ module Invoices
         payment.save!
 
         deliver_webhook if payable_payment_status.to_sym == :succeeded
-        Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if payment.should_sync_payment?
+        Integrations::Aggregator::Payments::CreateJob.perform_after_commit(payment:) if payment.should_sync_payment?
 
         update_invoice_payment_status(payment_status: payable_payment_status)
 
@@ -160,7 +160,7 @@ module Invoices
       end
 
       def deliver_webhook
-        SendWebhookJob.perform_later("payment.succeeded", result.payment)
+        SendWebhookJob.perform_after_commit("payment.succeeded", result.payment)
       end
     end
   end

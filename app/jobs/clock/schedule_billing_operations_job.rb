@@ -6,7 +6,7 @@ module Clock
     unique :until_executed, on_conflict: :log, lock_ttl: 30.minutes
 
     def perform
-      due_customer_ids.each { |customer_id| BillingOperations::ScheduleJob.perform_later(customer_id) }
+      due_customer_ids.each { |customer_id| BillingOperations::ScheduleJob.perform_after_commit(customer_id) }
     end
 
     private

@@ -72,7 +72,7 @@ module Invoices
         payment_status = payment_result.payment.payable_payment_status
         update_invoice_payment_status(payment_status:)
 
-        Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if result.payment.should_sync_payment?
+        Integrations::Aggregator::Payments::CreateJob.perform_after_commit(payment:) if result.payment.should_sync_payment?
 
         result
       rescue Invoices::Payments::AlreadyPaidError

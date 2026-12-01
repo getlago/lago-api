@@ -19,7 +19,7 @@ module Mutations
         over_email_limit = ::Auth::AttemptsThrottle.hit!(:password_reset_per_email, email)
         return too_many_attempts_error if over_ip_limit || over_email_limit
 
-        ::PasswordResets::CreateJob.perform_later(email)
+        ::PasswordResets::CreateJob.perform_after_commit(email)
 
         {id: SecureRandom.uuid}
       end

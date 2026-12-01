@@ -75,7 +75,7 @@ module Api
           )
         end
 
-        Invoices::GeneratePdfJob.perform_later(invoice)
+        Invoices::GeneratePdfJob.perform_after_commit(invoice)
 
         head(:ok)
       end
@@ -94,7 +94,7 @@ module Api
           )
         end
 
-        Invoices::GenerateXmlJob.perform_later(invoice)
+        Invoices::GenerateXmlJob.perform_after_commit(invoice)
 
         head(:ok)
       end

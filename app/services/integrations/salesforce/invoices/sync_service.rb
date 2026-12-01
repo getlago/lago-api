@@ -14,7 +14,7 @@ module Integrations
 
         def call
           return result.not_found_failure!(resource: "invoice") unless invoice
-          SendWebhookJob.perform_later("invoice.resynced", invoice)
+          SendWebhookJob.perform_after_commit("invoice.resynced", invoice)
           result.invoice_id = invoice.id
           result
         end

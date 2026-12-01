@@ -66,7 +66,7 @@ module Events
     end
 
     def enqueue_post_process(event)
-      Events::PostProcessJob.perform_later(event:)
+      Events::PostProcessJob.perform_after_commit(event:)
     rescue
       # Hard-deleted rather than discarded: `index_unique_transaction_id` carries no `deleted_at`
       # predicate, so a discarded event would keep refusing the caller's retry.

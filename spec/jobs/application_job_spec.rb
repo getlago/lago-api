@@ -71,5 +71,26 @@ RSpec.describe ApplicationJob do
 
       expect(job_class).to have_been_enqueued.with(1, 2, option: "custom")
     end
+
+    it "performs a configured job after the commit" do
+      freeze_time do
+        ApplicationRecord.transaction do
+          job_class.set(wait: 30.seconds, queue: "low_priority").perform_after_commit(1, 2)
+          expect(job_class).not_to have_been_enqueued
+        end
+
+        expect(job_class).to have_been_enqueued.with(1, 2).at(30.seconds.from_now).on_queue("low_priority")
+      end
+    end
+
+    it "does not perform the job when the transaction rolls back" do
+      ApplicationRecord.transaction do
+        job_class.perform_after_commit(1, 2)
+        job_class.set(wait: 30.seconds).perform_after_commit(1, 2)
+        raise ActiveRecord::Rollback
+      end
+
+      expect(job_class).not_to have_been_enqueued
+    end
   end
 end

@@ -154,17 +154,17 @@ module Subscriptions
       return unless subscription.activation_rules.payment.any?
 
       unless subscription.previous_subscription
-        ActivationRules::BillCurrentPeriodJob.perform_later(subscription)
+        ActivationRules::BillCurrentPeriodJob.perform_after_commit(subscription)
       end
     end
 
     def notify_started
-      SendWebhookJob.perform_later("subscription.started", subscription)
+      SendWebhookJob.perform_after_commit("subscription.started", subscription)
       Utils::ActivityLog.produce(subscription, "subscription.started")
 
       return unless subscription.should_sync_hubspot_subscription?
 
-      Integrations::Aggregator::Subscriptions::Hubspot::CreateJob.perform_later(subscription:)
+      Integrations::Aggregator::Subscriptions::Hubspot::CreateJob.perform_after_commit(subscription:)
     end
 
     def emit_fixed_charge_events
@@ -182,14 +182,14 @@ module Subscriptions
       end
 
       if subscription.plan.pay_in_advance? && !subscription.in_trial_period?
-        BillSubscriptionJob.perform_later(
+        BillSubscriptionJob.perform_after_commit(
           [subscription],
           timestamp.to_i,
           invoicing_reason:,
           skip_charges:
         )
       elsif subscription.fixed_charges.pay_in_advance.any?
-        Invoices::CreatePayInAdvanceFixedChargesJob.perform_later(
+        Invoices::CreatePayInAdvanceFixedChargesJob.perform_after_commit(
           subscription,
           subscription.started_at + 1.second
         )

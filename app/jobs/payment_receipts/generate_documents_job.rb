@@ -21,7 +21,7 @@ module PaymentReceipts
       PaymentReceipts::GenerateXmlService.call(payment_receipt:).raise_if_error!
       PaymentReceipts::GeneratePdfService.call(payment_receipt:).raise_if_error!
 
-      PaymentReceipts::NotifyJob.perform_later(payment_receipt:) if notify
+      PaymentReceipts::NotifyJob.perform_after_commit(payment_receipt:) if notify
     end
   end
 end

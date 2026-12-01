@@ -69,7 +69,7 @@ module Api
           )
         end
 
-        ::CreditNotes::GeneratePdfJob.perform_later(credit_note)
+        ::CreditNotes::GeneratePdfJob.perform_after_commit(credit_note)
 
         head(:ok)
       end
@@ -87,7 +87,7 @@ module Api
           )
         end
 
-        ::CreditNotes::GenerateXmlJob.perform_later(credit_note)
+        ::CreditNotes::GenerateXmlJob.perform_after_commit(credit_note)
 
         head(:ok)
       end

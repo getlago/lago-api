@@ -13,7 +13,7 @@ module Invoices
 
     def call
       billing_entity.invoices.draft.find_each do |invoice|
-        Invoices::UpdateIssuingDateFromBillingEntityJob.perform_later(invoice, previous_issuing_date_settings)
+        Invoices::UpdateIssuingDateFromBillingEntityJob.perform_after_commit(invoice, previous_issuing_date_settings)
       end
 
       result

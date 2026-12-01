@@ -37,7 +37,7 @@ module Events
 
           RecurringAggregationSnapshots::InvalidateService.call!(subscription:, codes:)
           # Messages are enriched asynchronously: a snapshot persisted before they land would count them twice
-          RecurringAggregationSnapshots::InvalidateJob.set(wait: SNAPSHOT_REINVALIDATION_DELAY).perform_later(subscription, codes)
+          RecurringAggregationSnapshots::InvalidateJob.set(wait: SNAPSHOT_REINVALIDATION_DELAY).perform_after_commit(subscription, codes)
 
           result.events_count = events_count
           result.batch_count = batches

@@ -139,7 +139,7 @@ module PaymentRequests
 
       def deliver_error_webhook(http_error)
         return unless payable.organization.webhook_endpoints.any?
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "payment_request.payment_failure",
           payable,
           provider_customer_id: flutterwave_customer&.provider_customer_id,

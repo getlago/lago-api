@@ -15,7 +15,7 @@ module Clock
             .where(organization_id: organization.id)
             .where(recalculate_invoiced_usage: true)
             .find_each do |ltu|
-              LifetimeUsages::RecalculateAndCheckJob.perform_later(ltu)
+              LifetimeUsages::RecalculateAndCheckJob.perform_after_commit(ltu)
             end
         end
     end

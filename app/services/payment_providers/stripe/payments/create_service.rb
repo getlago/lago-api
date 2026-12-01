@@ -68,7 +68,7 @@ module PaymentProviders
         end
 
         def handle_requires_action(payment)
-          SendWebhookJob.perform_later("payment.requires_action", payment)
+          SendWebhookJob.perform_after_commit("payment.requires_action", payment)
         end
 
         def stripe_payment_method

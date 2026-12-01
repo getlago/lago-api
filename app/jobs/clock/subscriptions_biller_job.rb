@@ -6,7 +6,7 @@ module Clock
 
     def perform
       Organization.find_each do |organization|
-        Subscriptions::OrganizationBillingJob.perform_later(organization:)
+        Subscriptions::OrganizationBillingJob.perform_after_commit(organization:)
       end
     end
   end

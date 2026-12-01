@@ -39,7 +39,7 @@ module BillableMetrics
         # rubocop:enable Rails/SkipsModelValidations
       end
 
-      BillableMetricFilters::DestroyAllJob.perform_later(metric.id)
+      BillableMetricFilters::DestroyAllJob.perform_after_commit(metric.id)
 
       SendWebhookJob.perform_after_commit("billable_metric.deleted", metric)
 

@@ -29,7 +29,7 @@ module UsageMonitoring
         report(:kafka)
       else
         # A failed produce has been logged: the job keeps the evaluation.
-        ProcessWalletAlertsJob.perform_later(wallet)
+        ProcessWalletAlertsJob.perform_after_commit(wallet)
         report(kafka? ? :job_fallback : :job)
       end
     end

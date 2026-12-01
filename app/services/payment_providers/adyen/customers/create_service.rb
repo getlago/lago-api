@@ -53,15 +53,19 @@ module PaymentProviders
         delegate :organization, to: :customer
 
         def create_customer_on_provider_service(async)
-          return PaymentProviderCustomers::AdyenCreateJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::AdyenCreateJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::AdyenCreateJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::AdyenCreateJob.perform_now(result.provider_customer)
+          end
         end
 
         def generate_checkout_url(async)
-          return PaymentProviderCustomers::AdyenCheckoutUrlJob.perform_later(result.provider_customer) if async
-
-          PaymentProviderCustomers::AdyenCheckoutUrlJob.perform_now(result.provider_customer)
+          if async
+            PaymentProviderCustomers::AdyenCheckoutUrlJob.perform_after_commit(result.provider_customer)
+          else
+            PaymentProviderCustomers::AdyenCheckoutUrlJob.perform_now(result.provider_customer)
+          end
         end
 
         def should_create_provider_customer?

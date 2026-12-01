@@ -159,7 +159,7 @@ module DailyUsages
         # rubocop:disable Rails/FindEach -- each_slice already bounds the batch to ENQUEUE_BATCH_SIZE;
         # find_each would add redundant keyset batching on top of an already-small `id IN (...)` query.
         model.where(id: batch).each do |record|
-          job.set(wait: job_wait_time).perform_later(record, timestamp:)
+          job.set(wait: job_wait_time).perform_after_commit(record, timestamp:)
         end
         # rubocop:enable Rails/FindEach
       end

@@ -23,7 +23,7 @@ module DataExports
         resource_query:
       )
 
-      ExportResourcesJob.perform_later(data_export)
+      ExportResourcesJob.perform_after_commit(data_export)
 
       register_security_log(data_export)
 

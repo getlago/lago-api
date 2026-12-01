@@ -96,7 +96,7 @@ module Api
           return render_invoice(invoice)
         end
 
-        ::Invoices::GeneratePdfJob.perform_later(invoice)
+        ::Invoices::GeneratePdfJob.perform_after_commit(invoice)
 
         # The file is not ready yet, so there is no invoice to return.
         head(:accepted)

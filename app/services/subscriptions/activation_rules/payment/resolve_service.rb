@@ -68,15 +68,15 @@ module Subscriptions
 
         def enqueue_recredit_jobs
           invoice.credits.coupon_kind.find_each do |credit|
-            AppliedCoupons::RecreditJob.perform_later(credit)
+            AppliedCoupons::RecreditJob.perform_after_commit(credit)
           end
 
           invoice.credits.credit_note_kind.find_each do |credit|
-            CreditNotes::RecreditJob.perform_later(credit)
+            CreditNotes::RecreditJob.perform_after_commit(credit)
           end
 
           invoice.wallet_transactions.outbound.find_each do |wallet_transaction|
-            WalletTransactions::RecreditJob.perform_later(wallet_transaction)
+            WalletTransactions::RecreditJob.perform_after_commit(wallet_transaction)
           end
         end
 

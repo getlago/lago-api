@@ -15,7 +15,7 @@ module Clock
         .where(updated_at: ...STALE_AFTER.ago)
         .includes(:customer)
         .find_each do |pending_vies_check|
-          Customers::ViesCheckJob.perform_later(pending_vies_check.customer)
+          Customers::ViesCheckJob.perform_after_commit(pending_vies_check.customer)
         end
     end
   end

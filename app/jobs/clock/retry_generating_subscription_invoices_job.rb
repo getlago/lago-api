@@ -15,7 +15,7 @@ module Clock
 
         next if invoicing_reason.to_s == "in_advance_charge"
 
-        BillSubscriptionJob.perform_later(
+        BillSubscriptionJob.perform_after_commit(
           invoice.subscriptions.to_a,
           invoice.invoice_subscriptions.first.timestamp.to_i,
           invoicing_reason:,

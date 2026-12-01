@@ -22,7 +22,7 @@ module Integrations
 
         integration.save!
 
-        Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_later(integration:)
+        Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_after_commit(integration:)
 
         result.integration = integration
         result

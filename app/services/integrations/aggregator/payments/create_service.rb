@@ -67,7 +67,7 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "payment") unless payment
 
-          ::Integrations::Aggregator::Payments::CreateJob.perform_later(payment:)
+          ::Integrations::Aggregator::Payments::CreateJob.perform_after_commit(payment:)
 
           result.payment_id = payment.id
           result

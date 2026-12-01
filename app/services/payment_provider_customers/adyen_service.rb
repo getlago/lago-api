@@ -50,7 +50,7 @@ module PaymentProviderCustomers
       result.checkout_url = res.response["url"]
 
       if send_webhook
-        SendWebhookJob.perform_later(
+        SendWebhookJob.perform_after_commit(
           "customer.checkout_url_generated",
           customer,
           checkout_url: result.checkout_url
@@ -80,7 +80,7 @@ module PaymentProviderCustomers
 
         handle_payment_methods(payment_method_id)
 
-        SendWebhookJob.perform_later("customer.payment_provider_created", customer)
+        SendWebhookJob.perform_after_commit("customer.payment_provider_created", customer)
       else
         deliver_error_webhook(Adyen::AdyenError.new(nil, nil, event["reason"], event["eventCode"]))
       end
@@ -137,7 +137,7 @@ module PaymentProviderCustomers
     end
 
     def deliver_error_webhook(adyen_error)
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_error",
         customer,
         provider_error: {

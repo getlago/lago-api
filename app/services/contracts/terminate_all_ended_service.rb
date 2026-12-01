@@ -15,7 +15,7 @@ module Contracts
       Contract.due_for_termination(timestamp)
         .joins(:customer)
         .where(customers: {deleted_at: nil})
-        .find_each { |contract| Contracts::TerminateJob.perform_later(contract) }
+        .find_each { |contract| Contracts::TerminateJob.perform_after_commit(contract) }
 
       result
     end

@@ -70,7 +70,7 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "credit_note") unless credit_note
 
-          ::Integrations::Aggregator::CreditNotes::CreateJob.perform_later(credit_note:)
+          ::Integrations::Aggregator::CreditNotes::CreateJob.perform_after_commit(credit_note:)
 
           result.credit_note_id = credit_note.id
           result

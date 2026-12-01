@@ -6,7 +6,7 @@ module Clock
 
     def perform
       Order.executable.find_each do |order|
-        Orders::ExecuteOrderJob.perform_later(order)
+        Orders::ExecuteOrderJob.perform_after_commit(order)
       end
     end
   end

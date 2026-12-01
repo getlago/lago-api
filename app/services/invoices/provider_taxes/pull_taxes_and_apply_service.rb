@@ -70,11 +70,11 @@ module Invoices
         if invoice.subscription_gated?
           Invoices::Payments::CreateService.call_async(invoice:)
         elsif invoice.finalized?
-          SendWebhookJob.perform_later("invoice.created", invoice)
+          SendWebhookJob.perform_after_commit("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")
-          GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-          Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-          Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+          GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+          Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
+          Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
           Invoices::Payments::CreateService.call_async(invoice:)
         elsif invoice.draft?
           notify_ready_to_finalize
@@ -97,7 +97,7 @@ module Invoices
 
       def notify_ready_to_finalize
         return unless invoice.draft?
-        SendWebhookJob.perform_later("invoice.ready_to_finalize", invoice)
+        SendWebhookJob.perform_after_commit("invoice.ready_to_finalize", invoice)
         Utils::ActivityLog.produce(invoice, "invoice.ready_to_finalize")
       end
 

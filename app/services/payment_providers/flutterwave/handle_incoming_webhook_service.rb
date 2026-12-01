@@ -28,7 +28,7 @@ module PaymentProviders
           return result.service_failure!(code: "webhook_error", message: "Invalid webhook secret")
         end
 
-        PaymentProviders::Flutterwave::HandleEventJob.perform_later(
+        PaymentProviders::Flutterwave::HandleEventJob.perform_after_commit(
           organization: payment_provider_result.payment_provider.organization,
           event: body
         )

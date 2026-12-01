@@ -6,7 +6,7 @@ module Clock
 
     def perform
       Subscription.expirable.find_each do |subscription|
-        Subscriptions::ActivationRules::ExpireIncompleteJob.perform_later(subscription)
+        Subscriptions::ActivationRules::ExpireIncompleteJob.perform_after_commit(subscription)
       end
     end
   end

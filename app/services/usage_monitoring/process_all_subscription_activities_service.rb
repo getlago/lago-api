@@ -15,7 +15,7 @@ module UsageMonitoring
       scope = scope.where.not(organization_id: dedicated_org_ids) if dedicated_org_ids.any?
 
       scope.distinct.pluck(:organization_id).each do |organization_id|
-        ProcessOrganizationSubscriptionActivitiesJob.perform_later(organization_id)
+        ProcessOrganizationSubscriptionActivitiesJob.perform_after_commit(organization_id)
       end
 
       result

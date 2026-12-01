@@ -20,7 +20,7 @@ module Customers
 
       customer.discard!
 
-      Customers::TerminateRelationsJob.perform_later(customer_id: customer.id)
+      Customers::TerminateRelationsJob.perform_after_commit(customer_id: customer.id)
 
       result.customer = customer
       result

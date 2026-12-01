@@ -22,7 +22,7 @@ module LifetimeUsages
         result.invoice = invoice_result.invoice
         # We want to send the webhook after the invoice is generated, because the job might have been scheduled multiple times
         passed_thresholds.each do |usage_threshold|
-          SendWebhookJob.perform_later("subscription.usage_threshold_reached", subscription, usage_threshold:)
+          SendWebhookJob.perform_after_commit("subscription.usage_threshold_reached", subscription, usage_threshold:)
         end
       end
 

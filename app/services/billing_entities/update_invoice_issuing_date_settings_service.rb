@@ -19,7 +19,7 @@ module BillingEntities
       set_issuing_date_settings
 
       if billing_entity.changed? && billing_entity.save!
-        Invoices::UpdateAllInvoiceIssuingDateFromBillingEntityJob.perform_later(billing_entity, previous_issuing_date_settings)
+        Invoices::UpdateAllInvoiceIssuingDateFromBillingEntityJob.perform_after_commit(billing_entity, previous_issuing_date_settings)
       end
 
       result.billing_entity = billing_entity

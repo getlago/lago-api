@@ -43,7 +43,7 @@ class UsersService < BaseService
 
     # NOTE: We're tracking the oldest membership linked to the user. A user without one has no Segment identity yet.
     membership = result.user.memberships.active.order(:created_at).first
-    SegmentIdentifyJob.perform_later(membership_id: "membership/#{membership.id}") if membership
+    SegmentIdentifyJob.perform_after_commit(membership_id: "membership/#{membership.id}") if membership
 
     UserDevices::RegisterService.call!(user: result.user)
 
@@ -89,7 +89,7 @@ class UsersService < BaseService
       return result.fail_with_error!(e)
     end
 
-    SegmentIdentifyJob.perform_later(membership_id: "membership/#{result.membership.id}")
+    SegmentIdentifyJob.perform_after_commit(membership_id: "membership/#{result.membership.id}")
     track_organization_registered(result.organization, result.membership)
 
     register_security_log(result)
@@ -154,7 +154,7 @@ class UsersService < BaseService
   end
 
   def track_organization_registered(organization, membership)
-    SegmentTrackJob.perform_later(
+    SegmentTrackJob.perform_after_commit(
       membership_id: "membership/#{membership.id}",
       event: "organization_registered",
       properties: {

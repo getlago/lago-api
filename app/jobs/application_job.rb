@@ -16,10 +16,10 @@ class ApplicationJob < ActiveJob::Base
   # data in the job.
   #
   # It is also possible to rely on `ActiveJob::Base.enqueue_after_transaction_commit` but this doesn't allow incremental
-  # changes.
+  # changes, and it takes the activejob-uniqueness lock before the commit, so a rollback leaves the lock in place.
   #
-  # Note that this method is not compatible with configured jobs, e.g.
-  # `Invoices::UpdateFeesPaymentStatusJob.set(wait: 30.seconds).perform_later(invoice)`.
+  # Configured jobs get the same method from `config/initializers/active_job_after_commit.rb`, e.g.
+  # `Invoices::UpdateFeesPaymentStatusJob.set(wait: 30.seconds).perform_after_commit(invoice)`.
   #
   def self.perform_after_commit(...)
     AfterCommitEverywhere.after_commit do

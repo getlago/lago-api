@@ -31,7 +31,7 @@ module DatabaseMigrations
       end
 
       Invoice.where(id: batch_ids).update_all(UPDATE_ASSIGNMENTS) # rubocop:disable Rails/SkipsModelValidations
-      self.class.perform_later(organization_id, batch_number + 1)
+      self.class.perform_after_commit(organization_id, batch_number + 1)
     end
 
     def lock_key_arguments

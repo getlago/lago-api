@@ -166,7 +166,7 @@ module PaymentProviderCustomers
     end
 
     def deliver_error_webhook(moneyhash_error)
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_error",
         customer,
         provider_error: {
@@ -177,7 +177,7 @@ module PaymentProviderCustomers
     end
 
     def deliver_success_webhook
-      SendWebhookJob.perform_later(
+      SendWebhookJob.perform_after_commit(
         "customer.payment_provider_created",
         customer
       )

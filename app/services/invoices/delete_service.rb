@@ -33,7 +33,7 @@ module Invoices
       return result unless result.success?
 
       result.invoice = invoice
-      SendWebhookJob.perform_later("invoice.deleted", result.invoice)
+      SendWebhookJob.perform_after_commit("invoice.deleted", result.invoice)
 
       result
     end

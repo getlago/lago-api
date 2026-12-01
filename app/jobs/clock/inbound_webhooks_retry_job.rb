@@ -6,7 +6,7 @@ module Clock
 
     def perform
       InboundWebhook.retriable.find_each do |inbound_webhook|
-        InboundWebhooks::ProcessJob.perform_later(inbound_webhook:)
+        InboundWebhooks::ProcessJob.perform_after_commit(inbound_webhook:)
       end
     end
   end

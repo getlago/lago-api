@@ -31,8 +31,8 @@ module Integrations
         integration.save!
 
         if integration.type == "Integrations::HubspotIntegration"
-          Integrations::Aggregator::SyncCustomObjectsAndPropertiesJob.perform_later(integration:)
-          Integrations::Hubspot::SavePortalIdJob.perform_later(integration:)
+          Integrations::Aggregator::SyncCustomObjectsAndPropertiesJob.perform_after_commit(integration:)
+          Integrations::Hubspot::SavePortalIdJob.perform_after_commit(integration:)
         end
 
         result.integration = integration

@@ -8,7 +8,7 @@ module PaymentProviders
           @result = update_payment_status! "succeeded"
 
           if result.payment
-            ::Payments::SetPaymentMethodAndCreateReceiptJob.perform_later(
+            ::Payments::SetPaymentMethodAndCreateReceiptJob.perform_after_commit(
               payment: result.payment,
               provider_payment_method_id: event.data.object.payment_method
             )

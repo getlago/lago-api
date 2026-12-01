@@ -150,7 +150,7 @@ module Fees
     def deliver_webhooks
       return if estimate
 
-      result.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
+      result.fees.each { |f| SendWebhookJob.perform_after_commit("fee.created", f) }
     end
 
     def build_breakdowns_for_fee(fee:, selected_metered_item:, presentation_breakdowns:)

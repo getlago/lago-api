@@ -52,7 +52,7 @@ class BillSubscriptionJob < ApplicationJob
 
     Rails.logger.info("BillSubscriptionJob[Invoice ID: #{invoice&.id}] - Retrying with invoice")
 
-    self.class.set(wait: is_billing_date ? 5.minutes : 3.seconds).perform_later(
+    self.class.set(wait: is_billing_date ? 5.minutes : 3.seconds).perform_after_commit(
       subscriptions,
       timestamp,
       invoicing_reason:,
@@ -92,7 +92,7 @@ class BillSubscriptionJob < ApplicationJob
 
     # Same kwargs as this job so a child's lock key matches the one its caller would compute
     subscription_groups.each do |subscriptions|
-      self.class.perform_later(subscriptions, timestamp, **arguments.last)
+      self.class.perform_after_commit(subscriptions, timestamp, **arguments.last)
     end
   end
 end
