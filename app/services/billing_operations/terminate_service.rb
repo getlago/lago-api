@@ -14,22 +14,29 @@ module BillingOperations
     end
 
     def call
-      contract.applied_rate_cards.with_discarded.includes(:rate_card, contract: :customer).find_in_batches do |cards|
+      contract.applied_rate_cards.with_discarded.includes(:organization, rate_card: :product, contract: :customer).find_in_batches do |cards|
         operations_to_cancel = operations_to_cancel(cards)
         final_operations = final_operations(cards)
+        histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization,
+          contract_rate_cards: cards.select { !it.discarded? && it.rate_card.product.fixed? && it.requires_termination_billing?(timestamp:) }).histories
 
         cards.each do |contract_rate_card|
-          renewal_cancelled = cancel_pending_operations!(operations_to_cancel.fetch(contract_rate_card.id, []))
+          cancelled = operations_to_cancel.fetch(contract_rate_card.id, [])
+          renewal_cancelled = cancel_pending_operations!(cancelled)
           next if contract_rate_card.discarded?
 
           if contract_rate_card.requires_termination_billing?(timestamp:)
-            operation = schedule_final_operation(contract_rate_card, final_operations)
+            operation = schedule_final_operation(contract_rate_card, final_operations, histories[contract_rate_card.id])
             billing_operations << operation if operation
           end
           # The termination can end coverage early. Replanning from the billing history keeps
           # overdue work and clears a clock with nothing left to bill, such as a later renewal.
           clock = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:)
-          schedule_due_renewals(contract_rate_card, clock.schedule) if renewal_cancelled && clock.schedule
+          if renewal_cancelled
+            schedule_due_renewals(contract_rate_card, clock.schedule) if clock.schedule
+            cycles = cancelled.filter_map { it.target_cycle_started_at if it.action_type == "renew_fixed_advance" }
+            ReplanUnitsChangesService.call!(contract_rate_card:, cycle_starts: cycles, schedule: clock.schedule, timestamp:) if cycles.any?
+          end
         end
       end
       result.billing_operations = billing_operations
@@ -72,7 +79,7 @@ module BillingOperations
       billing_operations.concat(due.billing_operations)
     end
 
-    def schedule_final_operation(contract_rate_card, final_operations)
+    def schedule_final_operation(contract_rate_card, final_operations, units_history)
       build = Billing::RateCards::BuildScheduleService.call(contract_rate_card:)
       return unless build.success?
 
@@ -91,7 +98,7 @@ module BillingOperations
         contract_rate_card:,
         action_type:,
         reason: BillingOperation::REASONS.fetch(:contract_termination),
-        planned_operation:
+        planned_operation:, units_history:
       ).operation
     end
 

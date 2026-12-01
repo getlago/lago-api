@@ -129,10 +129,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
       expect(result.billing_operations.map(&:billing_at)).to eq((1..19).map { Time.utc(2026, 11, it) })
     end
 
-    it "looks up the previous operation only once when none exists" do
+    it "loads the checkpoint and units history once across all overdue operations" do
       queries = capture_sql { result }
 
-      expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(1)
+      expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(2)
     end
   end
 

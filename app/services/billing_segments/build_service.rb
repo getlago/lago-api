@@ -6,11 +6,11 @@ module BillingSegments
     Result = BaseResult[:billing_segment]
 
     def initialize(contract_rate_card:, rate_card_rate:, rate_override:, started_at:, ended_at:, cycle_started_at:, billing_at:,
-      proration_ratio:, pricing_units_by_code: nil)
+      proration_ratio:, pricing_units_by_code: nil, units: nil, units_intervals: nil, prepaid_units: nil)
       @contract_rate_card = contract_rate_card
       @rate_card_rate = rate_card_rate
       @rate_override = rate_override
-      @window = {cycle_started_at:, started_at:, ended_at: BillingSegment.inclusive_end(ended_at), billing_at:, proration_ratio:}
+      @window = {cycle_started_at:, started_at:, ended_at: BillingSegment.inclusive_end(ended_at), billing_at:, proration_ratio:, units:, units_intervals:, prepaid_units:}
       @pricing_units_by_code = pricing_units_by_code
       super
     end
