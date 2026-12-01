@@ -119,6 +119,8 @@ module BillableMetrics
           return @latest_value = latest_snapshots.sum(BigDecimal(0), &:units) + unbilled_value
         end
 
+        return @latest_value = latest_value_from_events.first if boundary_cached_rows?
+
         if latest_cached_aggregation
           return @latest_value = latest_cached_aggregation.current_aggregation + unbilled_value
         end
@@ -140,6 +142,8 @@ module BillableMetrics
         if latest_snapshots
           return @latest_breakdowns = with_unbilled(latest_snapshots.flat_map(&:presentation_breakdowns), unbilled_breakdowns)
         end
+
+        return @latest_breakdowns = latest_value_from_events.second if boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_breakdowns = with_unbilled(latest_cached_aggregation.presentation_breakdowns, unbilled_breakdowns)
@@ -246,19 +250,36 @@ module BillableMetrics
         @latest_cached_aggregation = billed_cached_rows(query) { Array(it.first) }.first
       end
 
+      # A period starting inside a millisecond counts the events of that whole millisecond. A row dated in it
+      # can hold them, when this period's own computation wrote it: its level would count them twice.
       def latest_cached_aggregations
-        return @latest_cached_aggregations if defined?(@latest_cached_aggregations)
+        @latest_cached_aggregations ||= charge_cached_aggregations
+          .where(timestamp: ...period_start_boundary)
+          .order(timestamp: :desc, created_at: :desc)
+      end
 
+      def charge_cached_aggregations
         query = CachedAggregation
           .where(organization_id: billable_metric.organization_id)
           .where(external_subscription_id: billing_context.external_id)
           .where(metered_item.cached_aggregation_identity)
-          .where(timestamp: ...from_datetime)
-          .order(timestamp: :desc, created_at: :desc)
 
         query = query.where(charge_filter_id: charge_filter.id) if charge_filter
+        query
+      end
 
-        @latest_cached_aggregations = query
+      # On a plan change, that row can also be the previous subscription's last level: the older rows miss its
+      # last events, so the history counts each event once instead.
+      def boundary_cached_rows?
+        return @boundary_cached_rows if defined?(@boundary_cached_rows)
+
+        @boundary_cached_rows = billing_context.previous_subscription_id? &&
+          period_start_boundary < from_datetime &&
+          charge_cached_aggregations.where(timestamp: period_start_boundary...from_datetime).exists?
+      end
+
+      def period_start_boundary
+        @period_start_boundary ||= event_store.period_start_boundary(from_datetime)
       end
 
       # NOTE: In case of upgrade/downgrade, if latest value is not persisted yet,
@@ -283,6 +304,8 @@ module BillableMetrics
             latest_snapshots.map { {groups: it.grouped_by, value: it.units} }, unbilled_grouped_values
           )
         end
+
+        return @grouped_latest_values = grouped_latest_values_from_events.first if boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           return @grouped_latest_values = with_unbilled(
@@ -309,6 +332,8 @@ module BillableMetrics
           breakdowns = latest_snapshots.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }
           return @grouped_latest_breakdowns = with_unbilled(breakdowns, unbilled_breakdowns)
         end
+
+        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           breakdowns = grouped_latest_cached_aggregations.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }
@@ -353,7 +378,7 @@ module BillableMetrics
           0.000001.seconds
         end
 
-        from_datetime - precision
+        period_start_boundary - precision
       end
 
       def grouped_latest_values_from_events

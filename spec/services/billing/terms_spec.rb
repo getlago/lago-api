@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Billing::Terms do
   subject(:terms) { described_class.new(timing: :arrears, prorated: true) }
 
-  let(:window) { Billing::Segments::Segment.new(started_at: Time.utc(2026, 8, 10), ended_at: Time.utc(2026, 9, 10), rate: nil) }
+  let(:window) { Billing::Segments::Slice.new(started_at: Time.utc(2026, 8, 10), ended_at: Time.utc(2026, 9, 10), rate: nil) }
 
   it "covers exactly the billing timings the catalog allows" do
     expect(described_class::TIMINGS).to match_array(RateCard::BILLING_TIMINGS.keys)
@@ -68,7 +68,7 @@ RSpec.describe Billing::Terms do
     # It is asked about a whole cycle and about one slice of a cut cycle, and answers each on
     # its own bounds, so a slice can use a cut rather than the cycle's close.
     it "answers on the bounds it is given, whatever kind of window that is" do
-      slice = Billing::Segments::Segment.new(started_at: window.started_at, ended_at: Time.utc(2026, 8, 25), rate: nil)
+      slice = Billing::Segments::Slice.new(started_at: window.started_at, ended_at: Time.utc(2026, 8, 25), rate: nil)
 
       expect(terms.pricing_anchor_for(slice)).to eq(Time.utc(2026, 8, 25))
     end
@@ -81,10 +81,10 @@ RSpec.describe Billing::Terms do
 
     let(:timing) { :arrears }
     let(:regroups_paid_fees) { false }
-    let(:cycle) { Billing::Segments::Segment.new(started_at: Time.utc(2026, 8, 1), ended_at: Time.utc(2026, 9, 1), rate: nil) }
+    let(:cycle) { Billing::Segments::Slice.new(started_at: Time.utc(2026, 8, 1), ended_at: Time.utc(2026, 9, 1), rate: nil) }
     let(:window) { cycle }
-    let(:first_slice) { Billing::Segments::Segment.new(started_at: Time.utc(2026, 8, 10), ended_at: Time.utc(2026, 8, 20), rate: nil) }
-    let(:last_slice) { Billing::Segments::Segment.new(started_at: Time.utc(2026, 8, 20), ended_at: cycle.ended_at, rate: nil) }
+    let(:first_slice) { Billing::Segments::Slice.new(started_at: Time.utc(2026, 8, 10), ended_at: Time.utc(2026, 8, 20), rate: nil) }
+    let(:last_slice) { Billing::Segments::Slice.new(started_at: Time.utc(2026, 8, 20), ended_at: cycle.ended_at, rate: nil) }
     let(:segments) { [first_slice, last_slice] }
 
     it "uses the cycle end in arrears" do

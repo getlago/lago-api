@@ -16,9 +16,9 @@ RSpec.describe RateCardUsage do
   let(:rate_override) { nil }
   let(:segments) do
     [
-      Billing::Segments::Segment.new(started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 2, 15),
+      Billing::Segments::Slice.new(started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 2, 15),
         rate: build_stubbed(:rate_card_rate, rate_properties: {"amount" => "2"})),
-      Billing::Segments::Segment.new(started_at: Time.utc(2027, 2, 15), ended_at: Time.utc(2027, 3, 1, 0, 0, Rational(123456, 1_000_000)),
+      Billing::Segments::Slice.new(started_at: Time.utc(2027, 2, 15), ended_at: Time.utc(2027, 3, 1, 0, 0, Rational(123456, 1_000_000)),
         rate: build_stubbed(:rate_card_rate, rate_properties: {"amount" => "5"}))
     ]
   end

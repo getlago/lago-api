@@ -10,7 +10,7 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
       segments: [RateCardUsageSegment.new(billing_segment:, fees:)], timestamp: BillingSegment.inclusive_end(segments.last.ended_at))
   end
   let(:segments) do
-    [Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+    [Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
       ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate: billing_segment.rate_card_rate)]
   end
   let(:cycle) do
@@ -53,8 +53,9 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     ]
   end
 
-  it "serializes the usage with one entry named by its rate card and product" do
-    expect(payload).to eq(
+  let(:expected_rate_model) { "standard" }
+  let(:expected_payload) do
+    {
       from_datetime: Time.zone.parse("2027-02-01T00:00:00Z"),
       to_datetime: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01T00:00:00Z")),
       issuing_date: "2027-03-01",
@@ -72,7 +73,7 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
           pricing_unit_details: nil,
           amount_currency: "EUR",
           contract_rate_card: {lago_id: contract_rate_card.id},
-          rate_card: {lago_id: rate_card.id, code: "api_monthly", rate_model: "standard"},
+          rate_card: {lago_id: rate_card.id, code: "api_monthly", rate_model: expected_rate_model},
           product: {lago_id: product.id, code: "api"},
           product_filter: {lago_id: product_filter.id, code: "eu", values: {"region" => %w[eu-west eu-east]}},
           billable_metric: {lago_id: billable_metric.id, name: "API calls", code: "api_calls", aggregation_type: "sum_agg"},
@@ -99,7 +100,38 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
           ]
         }
       ]
-    )
+    }
+  end
+
+  it "serializes the usage with one entry named by its rate card and product" do
+    expect(payload).to eq(expected_payload)
+  end
+
+  context "with multiple priced segments" do
+    let(:expected_rate_model) { "package" }
+    let(:second_segment) do
+      build_stubbed(:billing_segment, contract_rate_card:,
+        started_at: Time.zone.parse("2027-02-07"), ended_at: billing_segment.ended_at,
+        rate_card_rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package"))
+    end
+    let(:segments) do
+      [
+        Billing::Segments::Slice.new(started_at: billing_segment.started_at,
+          ended_at: second_segment.started_at, rate: billing_segment.rate_card_rate),
+        Billing::Segments::Slice.new(started_at: second_segment.started_at,
+          ended_at: Time.zone.parse("2027-03-01"), rate: second_segment.rate_card_rate)
+      ]
+    end
+    let(:usage) do
+      super().with(segments: [
+        RateCardUsageSegment.new(billing_segment:, fees: [fees.first]),
+        RateCardUsageSegment.new(billing_segment: second_segment, fees: [fees.last])
+      ])
+    end
+
+    it "serializes the latest segment's rate model with usage from both segments" do
+      expect(payload).to eq(expected_payload)
+    end
   end
 
   context "with many fee groups" do
@@ -135,9 +167,9 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     end
     let(:segments) do
       [
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01"),
           ended_at: Time.zone.parse("2027-02-15"), rate: billing_segment.rate_card_rate),
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-15"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-15"),
           ended_at: Time.zone.parse("2027-03-01"), rate: billing_segment.rate_card_rate)
       ]
     end

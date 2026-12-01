@@ -31,7 +31,7 @@ RSpec.describe BillingSegments::BuildService do
       interval: Billing::Interval.new(count: 1, unit: interval_unit), timezone:)
   end
   let(:cycle) { Billing::Cycle.new(index: 0, started_at: cycle_started_at, ended_at: cycle_end, phase:, calendar:) }
-  let(:segment) { Billing::Segments::Segment.new(started_at:, ended_at: exclusive_end, rate:) }
+  let(:segment) { Billing::Segments::Slice.new(started_at:, ended_at: exclusive_end, rate:) }
   let(:obligation_billing_at) { cycle_end }
   let(:obligation) { Billing::Obligation.new(cycle:, segments: [segment], billing_at: obligation_billing_at, terms:) }
 
