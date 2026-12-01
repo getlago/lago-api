@@ -19,7 +19,7 @@ module Api
         result = ::Entitlement::FeaturesQuery.call(
           organization: current_organization,
           pagination: cursor,
-          search_term: (params[:search_term] if params[:search_term].is_a?(String)),
+          search_term: params.permit(:search_term)[:search_term],
           filters: date_range_filters
         )
 
