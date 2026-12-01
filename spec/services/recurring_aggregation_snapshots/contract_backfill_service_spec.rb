@@ -31,7 +31,7 @@ RSpec.describe RecurringAggregationSnapshots::ContractBackfillService do
     create_usage(2, Time.utc(2026, 2, 10))
     create_usage(4, Time.utc(2026, 3, 5))
 
-    create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
+    create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
       billing_at: Time.utc(2026, 3, 1), target_cycle_started_at: Time.utc(2026, 2, 1))
     # Writes off: the close bills the period without writing its snapshot
     BillingOperations::ProcessService.call!(customer:, timestamp: Time.utc(2026, 3, 1))
