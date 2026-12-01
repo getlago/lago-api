@@ -14,20 +14,20 @@ namespace :recipes do
       organization = TaskPrompt.ask_for_organization
       recurring_snapshots_backfill_warn_writes_off(organization)
       # Contracts are asked only when the organization has some, so organizations without contracts keep the
-      # same prompts. Listing IDs at either prompt then limits the run to the listed ones.
+      # same prompts. Listing IDs at either prompt limits the run to the listed ones, and none skips an owner type.
       contracts = RecurringAggregationSnapshots::ContractBackfillService.backfillable_contracts(organization)
       with_contracts = contracts.exists?
       subscription_ids = if with_contracts
-        TaskPrompt.ask_for_ids(
-          "Subscription IDs to refill (comma or space separated, leave blank to fill every subscription of the organization, " \
-          "or none when contract IDs are listed next): "
+        TaskPrompt.ask_for_ids_or_none(
+          "Subscription IDs to refill (comma or space separated; blank fills every subscription of the organization unless " \
+          "contract IDs are listed next; none skips subscriptions): "
         )
       else
         TaskPrompt.ask_for_subscription_ids
       end
 
       subscriptions = RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization)
-      if subscription_ids.any?
+      if subscription_ids&.any?
         subscriptions = subscriptions.where(id: subscription_ids)
         left_out_ids = subscription_ids - subscriptions.pluck(:id)
         recurring_snapshots_backfill_list("Skipped, not found or without a recurring sum charge or an invoiced period", left_out_ids)
@@ -35,20 +35,22 @@ namespace :recipes do
 
       contract_ids = []
       if with_contracts
-        contract_ids = TaskPrompt.ask_for_ids(
-          "Contract IDs to refill (comma or space separated, leave blank to fill every contract of the organization, " \
-          "or none when subscription IDs were listed): "
+        contract_ids = TaskPrompt.ask_for_ids_or_none(
+          "Contract IDs to refill (comma or space separated; blank fills every contract of the organization unless " \
+          "subscription IDs were listed; none skips contracts): "
         )
-        if contract_ids.any?
+        if contract_ids&.any?
           contracts = contracts.where(id: contract_ids)
           left_out_ids = contract_ids - contracts.pluck(:id)
           recurring_snapshots_backfill_list("Skipped, not found or without a recurring sum rate card or a closed period", left_out_ids)
         end
       end
 
-      listed = subscription_ids.any? || contract_ids.any?
-      subscriptions = subscriptions.none if listed && subscription_ids.empty?
-      contracts = contracts.none if listed && contract_ids.empty?
+      listed = subscription_ids&.any? || contract_ids&.any?
+      skip_subscriptions = subscription_ids.nil? || (listed && subscription_ids.empty?)
+      skip_contracts = contract_ids.nil? || (listed && contract_ids.empty?)
+      subscriptions = subscriptions.none if skip_subscriptions
+      contracts = contracts.none if skip_contracts
 
       total = subscriptions.count
       contracts_total = contracts.count
@@ -61,8 +63,11 @@ namespace :recipes do
       puts "Enqueuing, while #{RecurringAggregationSnapshots::BackfillJob.queue_name} holds less than " \
            "#{RecurringAggregationSnapshots::EnqueueBackfillService::MAX_QUEUE_SIZE} jobs..."
       started_at = Time.current
+      # nil enqueues every backfillable owner of that type, an empty list none
       enqueued = RecurringAggregationSnapshots::EnqueueBackfillService.call!(
-        organization:, subscription_ids: (subscription_ids if listed), contract_ids: (contract_ids if listed)
+        organization:,
+        subscription_ids: skip_subscriptions ? [] : (subscription_ids if listed),
+        contract_ids: skip_contracts ? [] : (contract_ids if listed)
       )
       enqueued_ids = enqueued.subscription_ids + enqueued.contract_ids
       puts "Enqueued #{enqueued_ids.size} job(s). Stopping this task leaves them running."
