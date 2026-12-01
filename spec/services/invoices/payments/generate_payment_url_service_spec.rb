@@ -135,6 +135,46 @@ RSpec.describe Invoices::Payments::GeneratePaymentUrlService do
       end
     end
 
+    context "when invoice is pending on the tax provider" do
+      let(:invoice) { create(:invoice, customer:, status: :pending, tax_status: :pending, total_amount_cents: 0) }
+
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:create)
+          .and_return({"url" => "https://example55.com"})
+      end
+
+      it "refuses before creating a payment intent or calling Stripe" do
+        result = generate_payment_url_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages[:base]).to eq(["invalid_invoice_status_or_payment_status"])
+        expect(PaymentIntent.where(invoice:)).to be_empty
+        expect(::Stripe::Checkout::Session).not_to have_received(:create)
+      end
+    end
+
+    %i[failed closed].each do |status|
+      context "when invoice is #{status}" do
+        let(:invoice) { create(:invoice, customer:, status:) }
+
+        before do
+          allow(::Stripe::Checkout::Session).to receive(:create)
+            .and_return({"url" => "https://example55.com"})
+        end
+
+        it "refuses before creating a payment intent or calling Stripe" do
+          result = generate_payment_url_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:base]).to eq(["invalid_invoice_status_or_payment_status"])
+          expect(PaymentIntent.where(invoice:)).to be_empty
+          expect(::Stripe::Checkout::Session).not_to have_received(:create)
+        end
+      end
+    end
+
     context "when provider service return a third party error" do
       let(:provider) { "cashfree" }
       let(:code) { "cashfree_1" }
