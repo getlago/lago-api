@@ -147,7 +147,7 @@ RSpec.describe BillingOperations::CreateService do
         phase: Billing::Phase.new(code: "intro", billing_interval_cycle_count: 1, rate_override: override)
       )
     end
-    let(:segments) { [Billing::Segments::Segment.new(started_at:, ended_at:, rate:)] }
+    let(:segments) { [Billing::Segments::Slice.new(started_at:, ended_at:, rate:)] }
     let(:terms) { Billing::Terms.new(timing: :advance, prorated: true) }
     let(:obligation) { Billing::Obligation.new(cycle:, segments:, billing_at: started_at, terms:) }
     let(:planned_operation) do
@@ -171,7 +171,7 @@ RSpec.describe BillingOperations::CreateService do
       let(:next_ended_at) { ended_at + 6.days }
       let(:next_rate) { create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card, effective_from: ended_at) }
       let(:segments) do
-        super() + [Billing::Segments::Segment.new(started_at: ended_at, ended_at: next_ended_at, rate: next_rate)]
+        super() + [Billing::Segments::Slice.new(started_at: ended_at, ended_at: next_ended_at, rate: next_rate)]
       end
 
       it "saves one operation covering both segments and snapshots each in coverage order" do

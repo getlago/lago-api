@@ -37,7 +37,7 @@ RSpec.describe V2::ContractUsageSerializer do
     let(:contract_rate_card) { build_stubbed(:contract_rate_card, contract:) }
     let(:rate) { build_stubbed(:rate_card_rate, rate_card: contract_rate_card.rate_card) }
     let(:segments) do
-      [Billing::Segments::Segment.new(started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1), rate:)]
+      [Billing::Segments::Slice.new(started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1), rate:)]
     end
     let(:cycle) do
       Billing::Cycle.new(index: 0, started_at: segments.first.started_at, ended_at: segments.last.ended_at,

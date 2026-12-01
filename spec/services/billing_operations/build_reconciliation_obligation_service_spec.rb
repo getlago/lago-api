@@ -13,10 +13,10 @@ RSpec.describe BillingOperations::BuildReconciliationObligationService do
   end
   let(:terms) { Billing::Terms.new(timing: :advance, prorated: true, billing_scope: :segment) }
   let(:first_segment) do
-    Billing::Segments::Segment.new(started_at: target_cycle_started_at, ended_at: boundary, rate: instance_double(RateCardRate))
+    Billing::Segments::Slice.new(started_at: target_cycle_started_at, ended_at: boundary, rate: instance_double(RateCardRate))
   end
   let(:second_segment) do
-    Billing::Segments::Segment.new(started_at: boundary, ended_at: cycle_ended_at, rate: instance_double(RateCardRate))
+    Billing::Segments::Slice.new(started_at: boundary, ended_at: cycle_ended_at, rate: instance_double(RateCardRate))
   end
   let(:first_obligation) do
     Billing::Obligation.new(cycle:, segments: [first_segment].freeze, billing_at: target_cycle_started_at, terms:)

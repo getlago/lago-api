@@ -26,7 +26,7 @@ RSpec.describe Billing::Obligation do
   let(:base_rate) { instance_double(RateCardRate, billing_interval_count: 1, billing_interval_unit: "month") }
   let(:started_at) { cycle_started_at }
   let(:ended_at) { cycle_ended_at }
-  let(:segment) { Billing::Segments::Segment.new(started_at:, ended_at:, rate: base_rate) }
+  let(:segment) { Billing::Segments::Slice.new(started_at:, ended_at:, rate: base_rate) }
   let(:obligation) { described_class.new(cycle:, segments: [segment], billing_at: cycle_ended_at, terms:) }
 
   describe "coverage bounds" do

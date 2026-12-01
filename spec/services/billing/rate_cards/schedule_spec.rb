@@ -207,7 +207,7 @@ RSpec.describe Billing::RateCards::Schedule do
         expect(first.segments.sole.started_at).to eq(cycle_start)
         expect(second.billing_at).to eq(Time.utc(2022, 2, 20))
         expect(second.cycle).to eq(first.cycle)
-        expect(second.segments.sole).to be_a(Billing::Segments::Segment)
+        expect(second.segments.sole).to be_a(Billing::Segments::Slice)
       end
     end
   end

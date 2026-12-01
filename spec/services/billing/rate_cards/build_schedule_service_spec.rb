@@ -81,7 +81,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       expect(loaded_obligation.billing_at).to eq(unloaded_obligation.billing_at)
       expect([loaded_obligation.cycle.index, loaded_obligation.cycle.started_at, loaded_obligation.cycle.ended_at])
         .to eq([unloaded_obligation.cycle.index, unloaded_obligation.cycle.started_at, unloaded_obligation.cycle.ended_at])
-      expect(loaded_obligation.segments).to all(be_a(Billing::Segments::Segment))
+      expect(loaded_obligation.segments).to all(be_a(Billing::Segments::Slice))
       expect(loaded_obligation.segments.map { [it.started_at, it.ended_at, it.rate.id] })
         .to eq([[Time.utc(2026, 1, 15), Time.utc(2026, 1, 20), earlier_rate.id],
           [Time.utc(2026, 1, 20), Time.utc(2026, 2, 1), later_rate.id]])
