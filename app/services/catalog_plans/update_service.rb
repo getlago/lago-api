@@ -35,10 +35,11 @@ module CatalogPlans
         catalog_plan.description = params[:description] if params.key?(:description)
         catalog_plan.invoice_display_name = params[:invoice_display_name] if params.key?(:invoice_display_name)
         catalog_plan.currency = params[:currency] if params.key?(:currency)
-        catalog_plan.updated_at = Time.current if params.key?(:metadata)
+        plan_changed = catalog_plan.changed?
         catalog_plan.save!
 
-        replace_metadata!(catalog_plan, params[:metadata]) if params.key?(:metadata)
+        metadata_changed = params.key?(:metadata) && replace_metadata!(catalog_plan, params[:metadata])
+        catalog_plan.touch if metadata_changed && !plan_changed # rubocop:disable Rails/SkipsModelValidations
         apply_taxes
       end
 

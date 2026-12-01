@@ -8,6 +8,19 @@ RSpec.describe CatalogPlans::UpdateService do
   let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before") }
   let(:params) { {name: "After", code: "after"} }
 
+  def lock_waiters
+    ActiveRecord::Base.connection.select_value(<<~SQL)
+      SELECT count(*) FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+        AND query ILIKE '%catalog_plans%FOR NO KEY UPDATE%'
+    SQL
+  end
+
+  def wait_for_lock_waiter
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    sleep 0.05 until lock_waiters.positive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+  end
+
   it "updates the catalog plan" do
     expect(result).to be_success
     expect(result.catalog_plan.reload).to have_attributes(name: "After", code: "after")
@@ -89,9 +102,9 @@ RSpec.describe CatalogPlans::UpdateService do
     let(:params) { {currency: "USD"} }
 
     before do
-      allow_any_instance_of(described_class).to receive(:lock_plan!).and_wrap_original do |original, plan| # rubocop:disable RSpec/AnyInstance
-        create(:plan_rate_card, organization: plan.organization, catalog_plan: plan)
-        original.call(plan)
+      allow(catalog_plan).to receive(:lock!).and_wrap_original do |original, *args|
+        create(:plan_rate_card, organization: catalog_plan.organization, catalog_plan:)
+        original.call(*args)
       end
     end
 
@@ -275,8 +288,8 @@ RSpec.describe CatalogPlans::UpdateService do
         let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before", updated_at: 1.day.ago) }
         let(:stored_metadata) { nil }
 
-        it "stores nothing and still moves updated_at" do
-          expect { result }.to change { catalog_plan.reload.updated_at }
+        it "stores nothing and keeps updated_at" do
+          expect { result }.not_to change { catalog_plan.reload.updated_at }
 
           expect(result).to be_success
           expect(Metadata::ItemMetadata.where(owner: catalog_plan)).to be_empty
@@ -284,17 +297,27 @@ RSpec.describe CatalogPlans::UpdateService do
       end
     end
 
-    [{"crm_id" => "123"}, {"tier" => "silver"}].each do |metadata|
-      context "with only metadata #{metadata}" do
-        let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before", updated_at: 1.day.ago) }
-        let(:params) { {metadata:} }
+    context "with only changed metadata" do
+      let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before", updated_at: 1.day.ago) }
+      let(:params) { {metadata: {"tier" => "silver"}} }
 
-        it "moves updated_at and enqueues one plan.updated" do
-          expect { result }.to change { catalog_plan.reload.updated_at }
+      it "moves updated_at and enqueues one plan.updated" do
+        expect { result }.to change { catalog_plan.reload.updated_at }
 
-          expect(SendWebhookJob).to have_been_enqueued.once
-          expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", catalog_plan)
-        end
+        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", catalog_plan)
+      end
+    end
+
+    context "with only the stored metadata" do
+      let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before", updated_at: 1.day.ago) }
+      let(:params) { {metadata: {"crm_id" => "123"}} }
+
+      it "keeps updated_at and enqueues one plan.updated" do
+        expect { result }.not_to change { catalog_plan.reload.updated_at }
+
+        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", catalog_plan)
       end
     end
 
@@ -355,18 +378,22 @@ RSpec.describe CatalogPlans::UpdateService do
         create(:contract, organization:, customer:, catalog_plan:)
       end
 
-      it "still replaces the metadata" do
-        result = described_class.call(catalog_plan:, params: {metadata: {tier: "silver"}})
+      context "with new metadata" do
+        let(:params) { {metadata: {tier: "silver"}} }
 
-        expect(result).to be_success
-        expect(catalog_plan.reload.metadata.value).to eq("tier" => "silver")
+        it "still replaces the metadata" do
+          expect(result).to be_success
+          expect(catalog_plan.reload.metadata.value).to eq("tier" => "silver")
+        end
       end
 
-      it "refuses a currency change as plan_locked and keeps the metadata" do
-        result = described_class.call(catalog_plan:, params: {currency: "USD", metadata: {tier: "silver"}})
+      context "with a currency change and new metadata" do
+        let(:params) { {currency: "USD", metadata: {tier: "silver"}} }
 
-        expect(result.error.messages).to eq(plan: ["plan_locked"])
-        expect(catalog_plan.reload.metadata.value).to eq("crm_id" => "123")
+        it "refuses the currency change as plan_locked and keeps the metadata" do
+          expect(result.error.messages).to eq(plan: ["plan_locked"])
+          expect(catalog_plan.reload.metadata.value).to eq("crm_id" => "123")
+        end
       end
     end
 
@@ -411,18 +438,6 @@ RSpec.describe CatalogPlans::UpdateService do
   end
 
   context "when two requests write the first metadata at once", transaction: false do
-    def lock_waiters
-      ActiveRecord::Base.connection.select_value(<<~SQL)
-        SELECT count(*) FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
-      SQL
-    end
-
-    def wait_for_lock_waiter
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
-      sleep 0.05 until lock_waiters.positive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-    end
-
     it "applies them one after the other" do
       catalog_plan_id = catalog_plan.id
 
