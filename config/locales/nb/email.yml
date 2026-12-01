@@ -40,3 +40,4 @@ nb:
     questions: Har du spørsmål? Kontakt oss på
     sandbox:
       redirected_notice: Denne e-posten ville blitt sendt til %{recipients}
+      redirected_notice_with_copy: Denne e-posten ville blitt sendt til %{recipients}, med kopi til %{copies}

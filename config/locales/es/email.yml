@@ -40,3 +40,4 @@ es:
     questions: "¿Preguntas? Contáctanos en"
     sandbox:
       redirected_notice: Este correo electrónico se habría enviado a %{recipients}
+      redirected_notice_with_copy: Este correo electrónico se habría enviado a %{recipients}, con copia a %{copies}

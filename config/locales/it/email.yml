@@ -40,3 +40,4 @@ it:
     questions: Domande? Contattaci all'indirizzo
     sandbox:
       redirected_notice: Questa email sarebbe stata inviata a %{recipients}
+      redirected_notice_with_copy: Questa email sarebbe stata inviata a %{recipients}, con una copia a %{copies}

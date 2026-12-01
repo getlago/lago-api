@@ -15,7 +15,7 @@ module CustomerFacingMailer
     # Not calling `super` leaves a null message, so nothing is delivered.
     return if admin_emails.empty?
 
-    @sandbox_original_recipients = (Array(headers[:to]) + Array(headers[:cc])).compact_blank.uniq
+    @sandbox_notice = sandbox_notice(headers)
 
     super(
       headers.merge(
@@ -29,6 +29,17 @@ module CustomerFacingMailer
   end
 
   private
+
+  # Built here, inside the locale the mailer set around `mail`.
+  def sandbox_notice(headers)
+    recipients = (Array(headers[:to]) + Array(headers[:cc])).compact_blank.uniq
+    copies = Array(headers[:bcc]).compact_blank.uniq - recipients
+    if copies.empty?
+      I18n.t("email.sandbox.redirected_notice", recipients: recipients.join(", "))
+    else
+      I18n.t("email.sandbox.redirected_notice_with_copy", recipients: recipients.join(", "), copies: copies.join(", "))
+    end
+  end
 
   def email_organization
     raise NotImplementedError, "#{self.class.name} must define the organization it emails for"

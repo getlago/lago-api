@@ -35,6 +35,7 @@ RSpec.describe InvoiceMailer do
         end
         let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
         let(:original_recipients) { %w[to@example.com cc@example.com] }
+        let(:original_copies) { %w[bcc@example.com] }
       end
     end
 

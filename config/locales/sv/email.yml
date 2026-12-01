@@ -40,3 +40,4 @@ sv:
     questions: Frågor? Kontakta oss på
     sandbox:
       redirected_notice: Det här e-postmeddelandet skulle ha skickats till %{recipients}
+      redirected_notice_with_copy: Det här e-postmeddelandet skulle ha skickats till %{recipients}, med en kopia till %{copies}

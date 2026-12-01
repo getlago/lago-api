@@ -64,6 +64,7 @@ RSpec.describe PaymentRequestMailer do
         let(:mail) { mailer }
         let(:subject_line) { "Your overdue balance from #{billing_entity.name}" }
         let(:original_recipients) { [payment_request.email] }
+        let(:original_copies) { %w[bcc@example.com] }
       end
     end
 

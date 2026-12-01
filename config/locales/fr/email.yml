@@ -40,3 +40,4 @@ fr:
     questions: Questions? Contactez nous à
     sandbox:
       redirected_notice: Cet e-mail aurait été envoyé à %{recipients}
+      redirected_notice_with_copy: Cet e-mail aurait été envoyé à %{recipients}, avec une copie à %{copies}

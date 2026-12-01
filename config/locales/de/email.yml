@@ -40,3 +40,4 @@ de:
     questions: Fragen? Kontaktiere uns unter
     sandbox:
       redirected_notice: Diese E-Mail wäre an %{recipients} gesendet worden
+      redirected_notice_with_copy: Diese E-Mail wäre an %{recipients} gesendet worden, mit einer Kopie an %{copies}
