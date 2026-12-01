@@ -33,7 +33,7 @@ module RecurringAggregationSnapshots
     end
 
     def call
-      return result.not_allowed_failure!(code: "contract_not_active") unless contract.active?
+      return result.forbidden_failure!(code: "contract_not_active") unless contract.active?
 
       result.written_rate_cards = []
       result.skipped_rate_cards = []

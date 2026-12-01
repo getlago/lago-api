@@ -94,6 +94,25 @@ RSpec.describe RecurringAggregationSnapshots::ContractAuditService do
     end
   end
 
+  context "with a rate change inside the cycle, both slices billed by the cycle-end close" do
+    let(:mid_february) { Time.utc(2026, 2, 15) }
+    let(:operation) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: mid_february, rate_model: "standard", rate_properties: {"amount" => "20"})
+      create_usage(4, Time.utc(2026, 2, 20))
+      super()
+    end
+
+    before { ContractRecurringAggregationSnapshot.find_by!(contract:, to_datetime: BillingSegment.inclusive_end(mid_february)).update!(units: 4) }
+
+    it "matches each slice's snapshot with its own fee" do
+      expect(result.rows.map { [it.to_datetime, it.snapshot_units, it.fee_units, it.fee_events_count] }).to contain_exactly(
+        [BillingSegment.inclusive_end(mid_february), 4, 5, 2], # snapshot edited above; 3 + 2 by 15 Feb
+        [february_end, 9, 9, 3] # 3 + 2 + 4 by the end of February
+      )
+      expect(result.differences.sole).to have_attributes(to_datetime: BillingSegment.inclusive_end(mid_february), fee_units: 5)
+    end
+  end
+
   context "when the snapshot differs from the fee" do
     before { snapshot.update!(units: 4) }
 

@@ -86,7 +86,7 @@ RSpec.describe RecurringAggregationSnapshots::BackfillJob do
     end
 
     context "when the contract is no longer active" do
-      let(:contract_backfill) { RecurringAggregationSnapshots::ContractBackfillService::Result.new.not_allowed_failure!(code: "contract_not_active") }
+      let(:contract_backfill) { RecurringAggregationSnapshots::ContractBackfillService::Result.new.forbidden_failure!(code: "contract_not_active") }
 
       it "does nothing" do
         expect { perform }.not_to raise_error
