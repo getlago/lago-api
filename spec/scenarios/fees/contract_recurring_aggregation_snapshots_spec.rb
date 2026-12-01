@@ -330,7 +330,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     include_examples "on each ClickHouse pipeline", "an in-arrears recurring sum"
   end
 
-  describe "with a rate change inside a cycle" do
+  shared_examples "a rate change inside a cycle" do
     let(:rates) do
       [
         {code: "base", effective_from: started_at, amount: "1"},
@@ -391,6 +391,12 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         }
       end
     end
+  end
+
+  describe "with a rate change inside a cycle" do
+    it_behaves_like "a rate change inside a cycle"
+
+    include_examples "on each ClickHouse pipeline", "a rate change inside a cycle"
   end
 
   shared_examples "a prorated recurring sum" do
