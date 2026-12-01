@@ -8,6 +8,7 @@ module Billing
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
         ends_at: nil, termination_billing_at: nil
       )
+        @timezone = timezone
         @rates = rates
         @terms = terms
         @ends_at = ends_at
@@ -55,9 +56,15 @@ module Billing
         end
       end
 
+      # Skip the whole effective date in the customer's timezone, including DST changes.
+      def next_segment_start(after_date:)
+        from = after_date.next_day.in_time_zone(timezone)
+        obligations(from:).lazy.flat_map(&:segments).find { it.started_at >= from }&.started_at
+      end
+
       private
 
-      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at
+      attr_reader :rates, :terms, :timezone, :walker, :ends_at, :termination_billing_at
 
       # Open-ended cards have no last cycle; unpriced cycles yield nothing.
       def obligations(from:)
