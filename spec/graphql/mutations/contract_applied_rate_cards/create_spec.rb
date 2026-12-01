@@ -71,6 +71,18 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
     end
   end
 
+  context "when billingScope is explicitly null" do
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "uses cycle billing and keeps the supplied units" do
+      response = execution["data"]["createContractAppliedRateCard"]
+
+      expect(response["billingScope"]).to eq("cycle")
+      expect(response["units"]).to eq(10.0)
+      expect(contract.applied_rate_cards.sole.billing_scope).to eq("cycle")
+    end
+  end
+
   context "when a pending replacement coexists with an active contract" do
     let!(:active_contract) do
       create(:contract, organization:, customer:, catalog_plan: nil, external_id: contract.external_id)

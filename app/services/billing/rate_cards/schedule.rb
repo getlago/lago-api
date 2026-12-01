@@ -74,11 +74,16 @@ module Billing
         priced = Segments.within(cycle, rates:).select(&:rate)
         return [] if priced.empty?
 
-        groups = terms.cycle_scope? ? [priced] : priced.zip
-        groups.map do |group|
-          billing_at = terms.obligation_billing_at_for(cycle:, segments: group)
+        groups = if terms.cycle_scope?
+          [[cycle, priced]]
+        else
+          priced.map { |segment| [segment, [segment]] }
+        end
+
+        groups.map do |window, segments|
+          billing_at = terms.obligation_billing_at_for(window:, segments:)
           Obligation.new(
-            cycle:, segments: group, billing_at:, terms:, billable_metric:,
+            cycle:, segments:, billing_at:, terms:, billable_metric:,
             termination_billing_at: termination_date_for(billing_at)
           )
         end

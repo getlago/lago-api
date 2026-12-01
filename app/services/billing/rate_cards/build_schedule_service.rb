@@ -21,7 +21,7 @@ module Billing
           terms = Terms.new(
             timing: rate_card.billing_timing, prorated: rate_card.proration?,
             billing_scope: contract_rate_card.billing_scope,
-            due_on_coverage_end: contract_rate_card.regroups_paid_fees?
+            regroups_paid_fees: contract_rate_card.regroups_paid_fees?
           )
 
           result.schedule = Schedule.new(
