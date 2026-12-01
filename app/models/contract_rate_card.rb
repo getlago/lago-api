@@ -25,7 +25,7 @@ class ContractRateCard < ApplicationRecord
 
   has_many :rate_phases, -> { order(:position) }
   has_many :terms, -> { order(:effective_date, :created_at, :id) }, class_name: "ContractRateCardTerm", inverse_of: :contract_rate_card
-  has_many :billing_operations
+  has_many :billing_operations, inverse_of: :contract_rate_card
   has_many :daily_usages
   has_many :fees
 
@@ -60,6 +60,10 @@ class ContractRateCard < ApplicationRecord
   validates :next_billing_at, presence: true, on: :create
   validates :effective_date, presence: true
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
+
+  def effective_date_in_customer_timezone
+    effective_date.in_time_zone(contract.customer.applicable_timezone)
+  end
 
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
@@ -101,7 +105,7 @@ class ContractRateCard < ApplicationRecord
   def requires_termination_billing?(timestamp:)
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
-      effective_date.in_time_zone(contract.customer.applicable_timezone) < [contract.billing_ends_at, timestamp].compact.min
+      effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
   def edit_error_code

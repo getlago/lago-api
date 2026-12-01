@@ -2,7 +2,7 @@
 
 module BillingOperations
   class ProcessService < BaseService
-    Result = BaseResult[:invoices]
+    Result = BaseResult[:invoices, :has_more_operations]
     EmptyInvoice = Class.new(StandardError)
     def initialize(customer:, timestamp:)
       @customer = customer
@@ -12,10 +12,14 @@ module BillingOperations
 
     def call
       result.invoices = []
+      result.has_more_operations = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         operations = due_operations.to_a
+        made_progress = false
         operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
           invoice = process_invoice_batch(batch)
+          # Skipped operations are removed from the batch; empty billing still counts as progress.
+          made_progress ||= batch.any?
           result.invoices << invoice if invoice
         rescue BaseService::FailedResult => error
           @first_error ||= error
@@ -23,6 +27,7 @@ module BillingOperations
         finalized_invoices = finalize_generating_invoices
         delete_terminated_contract_snapshots(operations, finalized_invoices)
         result.invoices.each(&:reload)
+        result.has_more_operations = made_progress && processable_operations.exists?
       end
       raise @first_error if @first_error
 
@@ -36,19 +41,22 @@ module BillingOperations
     attr_reader :customer, :timestamp
 
     def due_operations
+      operations = processable_operations.earliest_per_contract_rate_card
+
+      BillingOperation.from(operations, :billing_operations)
+        .includes(contract_rate_card: [:terms, {contract: :customer}, {rate_card: {product: :billable_metric}}])
+        .order(:billing_at, :contract_rate_card_id, :created_at, :id)
+    end
+
+    def processable_operations
       customer_contracts = customer.contracts.where(organization_id: customer.organization_id)
-      operations = customer.billing_operations.due_for_processing(timestamp)
+      customer.billing_operations.due_for_processing(timestamp)
         .where(organization_id: customer.organization_id, action_type: BillingOperation::PERIODIC_ACTIONS.keys)
         .joins(:contract_rate_card)
         .merge(ContractRateCard.kept.where(
           organization_id: customer.organization_id,
           contract_id: customer_contracts.select(:id)
         ))
-        .earliest_per_contract_rate_card
-
-      BillingOperation.from(operations, :billing_operations)
-        .includes(contract_rate_card: [:terms, {contract: :customer}, {rate_card: {product: :billable_metric}}])
-        .order(:billing_at, :contract_rate_card_id, :created_at, :id)
     end
 
     def invoice_kind(operation)
