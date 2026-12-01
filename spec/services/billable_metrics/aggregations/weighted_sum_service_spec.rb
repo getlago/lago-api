@@ -799,6 +799,30 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
         end
       end
 
+      context "when the external id was used by an earlier subscription" do
+        let(:earlier_subscription) do
+          create(:subscription, :terminated, started_at: DateTime.parse("2022-01-01 22:22:22"), terminated_at: from_datetime - 1.day)
+        end
+        let(:customer) { earlier_subscription.customer }
+        let(:subscription) do
+          create(:subscription, started_at: from_datetime, customer:, external_id: earlier_subscription.external_id)
+        end
+
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription: earlier_subscription,
+            customer:, timestamp: from_datetime - 2.days, properties: {value: 10})
+        end
+
+        it "opens the recomputed period as the first computation did" do
+          first = aggregator.aggregate
+          persist_recurring_value(first)
+          second = recomputed_aggregator.aggregate
+
+          expect(first.total_aggregated_units).to eq(20)
+          expect(second.total_aggregated_units).to eq(20)
+        end
+      end
+
       context "when the subscription comes from a plan change" do
         let(:previous_subscription) do
           create(:subscription, :terminated, started_at: DateTime.parse("2022-01-01 22:22:22"), terminated_at: from_datetime)

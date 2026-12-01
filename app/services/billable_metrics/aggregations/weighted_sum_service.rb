@@ -249,28 +249,32 @@ module BillableMetrics
         @latest_cached_aggregation = billed_cached_rows(query) { Array(it.first) }.first
       end
 
+      # A period starting inside a millisecond counts the events of that whole millisecond. A row dated in it
+      # can hold them, when this period's own computation wrote it: its level would count them twice.
       def latest_cached_aggregations
-        return @latest_cached_aggregations if defined?(@latest_cached_aggregations)
+        @latest_cached_aggregations ||= charge_cached_aggregations
+          .where(timestamp: ...period_start_boundary)
+          .order(timestamp: :desc, created_at: :desc)
+      end
 
+      def charge_cached_aggregations
         query = CachedAggregation
           .where(organization_id: billable_metric.organization_id)
           .where(external_subscription_id: billing_context.external_id)
           .where(metered_item.cached_aggregation_identity)
-          .where(timestamp: ...from_datetime)
-          .order(timestamp: :desc, created_at: :desc)
 
         query = query.where(charge_filter_id: charge_filter.id) if charge_filter
-
-        @latest_cached_aggregations = query
+        query
       end
 
-      # A period starting inside a millisecond counts the events of that whole millisecond. A row dated in it
-      # can hold them, when this period's own computation wrote it: its level would count them twice.
+      # On a plan change, that row can also be the previous subscription's last level: the older rows miss its
+      # last events, so the history counts each event once instead.
       def boundary_cached_rows?
         return @boundary_cached_rows if defined?(@boundary_cached_rows)
 
-        @boundary_cached_rows = period_start_boundary < from_datetime &&
-          latest_cached_aggregations.where(timestamp: period_start_boundary...).exists?
+        @boundary_cached_rows = billing_context.previous_subscription_id? &&
+          period_start_boundary < from_datetime &&
+          charge_cached_aggregations.where(timestamp: period_start_boundary...from_datetime).exists?
       end
 
       def period_start_boundary
