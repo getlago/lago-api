@@ -93,5 +93,20 @@ RSpec.describe PaymentProviders::MoneyhashService do
       end
     end
 
+    it "fetches the signature key before locking the organization" do
+      locked = false
+      called_while_locked = nil
+      allow(Organizations::SandboxLockService).to receive(:call!).and_wrap_original do |original, **kwargs|
+        locked = true
+        original.call(**kwargs)
+      end
+      allow_any_instance_of(LagoHttpClient::Client).to receive(:get) do # rubocop:disable RSpec/AnyInstance
+        called_while_locked = locked
+        webhook_signature_response
+      end
+
+      expect(described_class.new.create_or_update(organization:, code: "test_code", name: "test_name", flow_id: "test_flow_id")).to be_success
+      expect(called_while_locked).to be(false)
+    end
   end
 end

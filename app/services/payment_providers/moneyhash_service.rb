@@ -29,13 +29,15 @@ module PaymentProviders
       moneyhash_provider.code = args[:code] if args.key?(:code)
       moneyhash_provider.name = args[:name] if args.key?(:name)
       moneyhash_provider.flow_id = args[:flow_id] if args.key?(:flow_id)
-      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(moneyhash_provider)
 
+      # Before the organization is locked, so its writes never wait on the Moneyhash API.
       if moneyhash_provider.signature_key.blank?
         signature_result = get_signature_key
         return signature_result unless signature_result.success?
         moneyhash_provider.signature_key = signature_result.signature_key
       end
+
+      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(moneyhash_provider)
 
       moneyhash_provider.save(validate: false)
 
