@@ -90,6 +90,17 @@ RSpec.describe Api::V2::RateCardsController do
       end
     end
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rates: [{rate_properties: {amount: "1"}}, {rate_properties: {pricing_group_keys: ["region"]}}]) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rates[1].rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     context "with nested rates" do
       let(:create_params) do
         {

@@ -21,6 +21,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
 
     include_examples "requires API permission", "rate_card", "write"
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rate_properties: {amount: "12", pricing_group_keys: ["region"]}) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "appends a rate to the rate card" do
       subject
 
@@ -129,6 +140,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
 
         expect(response).to have_http_status(:success)
         expect(json[:rate][:code]).to eq("renamed")
+      end
+    end
+
+    context "when the rate specifies pricing_group_keys" do
+      let(:update_params) { {rate_properties: {amount: "15", pricing_group_keys: []}} }
+
+      it "rejects the grouping field" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
       end
     end
 
