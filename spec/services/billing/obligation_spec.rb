@@ -39,6 +39,10 @@ RSpec.describe Billing::Obligation do
       expect(obligation.coverage_started_at).to eq(started_at)
       expect(obligation.coverage_ended_at).to eq(cycle_ended_at - 1.day)
     end
+
+    it "keeps the cycle's duration independent of its priced coverage" do
+      expect(obligation.cycle_duration_in_days).to eq(28)
+    end
   end
 
   describe "#segment_at" do

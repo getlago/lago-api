@@ -70,7 +70,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
 
     context "with a weighted sum and a coverage window" do
       subject(:bucket) do
-        described_class.from_billing_segment(billing_segment:, cycle_coverage_window:, max_timestamp:, weighted_sum_duration_days:).pricing_buckets.sole
+        described_class.from_billing_segment(billing_segment:, cycle_coverage_window:, max_timestamp:, cycle_duration_in_days:).pricing_buckets.sole
       end
 
       let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
@@ -82,7 +82,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
           started_at: Time.utc(2027, 1, 16), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
       end
       let(:max_timestamp) { Time.utc(2027, 1, 17) }
-      let(:weighted_sum_duration_days) { nil }
+      let(:cycle_duration_in_days) { nil }
 
       it "weights elapsed segment usage against the full cycle while retaining the fee's coverage" do
         expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at, to_datetime: max_timestamp,
@@ -100,7 +100,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
 
         context "with a saved full-cycle duration and segment scope" do
           let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
-          let(:weighted_sum_duration_days) { 31 }
+          let(:cycle_duration_in_days) { 31 }
           let(:cycle_coverage_window) { Time.utc(2027, 1, 16)...Time.utc(2027, 2, 1) }
 
           it "weights by the saved cycle duration without extending the fee or reading future events" do

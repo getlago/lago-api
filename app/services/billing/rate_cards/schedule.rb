@@ -9,7 +9,6 @@ module Billing
         ends_at: nil, termination_billing_at: nil, billable_metric: nil
       )
         @rates = rates
-        @timezone = timezone
         @billable_metric = billable_metric
         @terms = terms
         @ends_at = ends_at
@@ -57,7 +56,7 @@ module Billing
 
       private
 
-      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at, :billable_metric, :timezone
+      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
 
       # Open-ended cards have no last cycle; unpriced cycles yield nothing.
       def obligations(from:)
@@ -75,9 +74,6 @@ module Billing
         priced = Segments.within(cycle, rates:).select(&:rate)
         return [] if priced.empty?
 
-        weighted_sum_duration_days = if terms.timing == :arrears && billable_metric&.weighted_sum_agg? && billable_metric.recurring?
-          Days.between(priced.first.started_at, priced.last.ended_at, timezone:)
-        end
         groups = if terms.cycle_scope?
           [[cycle, priced]]
         else
@@ -87,7 +83,7 @@ module Billing
         groups.map do |window, segments|
           billing_at = terms.obligation_billing_at_for(window:, segments:)
           Obligation.new(
-            cycle:, segments:, billing_at:, terms:, billable_metric:, weighted_sum_duration_days:,
+            cycle:, segments:, billing_at:, terms:, billable_metric:,
             termination_billing_at: termination_date_for(billing_at)
           )
         end

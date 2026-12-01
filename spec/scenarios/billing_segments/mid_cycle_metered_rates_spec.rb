@@ -1082,21 +1082,22 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     context "when a draft covers only part of the calendar month", :premium do
       let(:first_price_at) { start + 4.days }
       let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD", invoice_grace_period: 3) }
+      let(:opening_units) { recurring ? 31 : 27 }
 
       shared_examples "refreshes weighted usage over priced coverage" do
-        it "uses the 27 priced days for current usage, the invoice and draft refresh" do
-          event(first_price_at, 27)
+        it "uses full-cycle days for recurring usage and priced days for non-recurring usage" do
+          event(first_price_at, opening_units)
           add_rate
-          expect(usage_cents(switch + 1.day)).to eq([1100, recurring ? 3200 : 200]) # New rate: 27 × 16/27 projected, or 1/27 elapsed.
+          expect(usage_cents(switch + 1.day)).to eq([1100, recurring ? 3200 : 200]) # New rate: 31 × 16/31 projected, or 27 × 1/27 elapsed.
           invoice = bill
           expect(invoice).to be_draft
           expect(segment_fees(invoice)).to eq([["old", 11, 1100], ["new", 16, 3200]]) # Jan 5–15, then Jan 16–31.
 
-          event(switch, 27, received_at: close + 1.hour)
+          event(switch, opening_units, received_at: close + 1.hour)
           travel_to(close + 2.hours) do
             api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
           end
-          expect(segment_fees(invoice.reload)).to eq([["old", 11, 1100], ["new", 32, 6400]]) # 54 × 16/27.
+          expect(segment_fees(invoice.reload)).to eq([["old", 11, 1100], ["new", 32, 6400]]) # Recurring: 62 × 16/31; non-recurring: 54 × 16/27.
         end
       end
 

@@ -3290,7 +3290,7 @@ CREATE TABLE public.billing_operations (
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
     coverage_ended_at timestamp(6) without time zone,
-    weighted_sum_duration_days integer
+    cycle_duration_in_days integer
 );
 
 

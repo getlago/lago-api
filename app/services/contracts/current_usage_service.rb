@@ -197,7 +197,7 @@ module Contracts
           cycle_usage_tracker:,
           metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
             billing_segment:, cycle_coverage_window: obligation.cycle_coverage_window,
-            weighted_sum_duration_days: obligation.weighted_sum_duration_days,
+            cycle_duration_in_days: obligation.cycle_duration_in_days,
             max_timestamp: [timestamp, billing_segment.ended_at].min
           ),
           billing_context:,

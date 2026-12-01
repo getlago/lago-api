@@ -3,8 +3,8 @@
 module Fees
   class ChargeService
     module Sources
-      BillingSegment = Data.define(:billing_segment, :product_filter, :max_timestamp, :cycle_coverage_window, :weighted_sum_duration_days) do
-        def initialize(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil, weighted_sum_duration_days: nil)
+      BillingSegment = Data.define(:billing_segment, :product_filter, :max_timestamp, :cycle_coverage_window, :cycle_duration_in_days) do
+        def initialize(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil, cycle_duration_in_days: nil)
           unless billing_segment.is_a?(::BillingSegment)
             raise ArgumentError, "billing_segment must be a BillingSegment"
           end
@@ -91,8 +91,8 @@ module Fees
 
         def aggregation_boundaries
           window = boundaries.aggregation_boundaries
-          if weighted_sum_duration_days && billable_metric.weighted_sum_agg? && billable_metric.recurring? && rate_card.arrears?
-            return window.merge(charges_duration: weighted_sum_duration_days)
+          if cycle_duration_in_days && billable_metric.weighted_sum_agg? && billable_metric.recurring? && rate_card.arrears?
+            return window.merge(charges_duration: cycle_duration_in_days)
           end
           return window unless cycle_weighted_sum?
 

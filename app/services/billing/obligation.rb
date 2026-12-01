@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module Billing
-  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at, :billable_metric, :weighted_sum_duration_days) do
-    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil, billable_metric: nil, weighted_sum_duration_days: nil)
+  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at, :billable_metric) do
+    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil, billable_metric: nil)
       super
     end
 
@@ -21,6 +21,8 @@ module Billing
     def coverage_ended_at = segments.last.ended_at
 
     def cycle_coverage_window = coverage_started_at...coverage_ended_at
+
+    delegate :duration_in_days, to: :cycle, prefix: true
 
     def segment_at(timestamp)
       segments.find { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }

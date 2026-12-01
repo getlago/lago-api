@@ -249,7 +249,7 @@ RSpec.describe BillingOperation do
       expect(operation).to validate_presence_of(:target_cycle_started_at)
       expect(operation).to validate_presence_of(:coverage_started_at)
       expect(operation).to validate_presence_of(:coverage_ended_at)
-      expect(operation).to validate_numericality_of(:weighted_sum_duration_days).only_integer.is_greater_than(0).allow_nil
+      expect(operation).to validate_numericality_of(:cycle_duration_in_days).only_integer.is_greater_than(0).allow_nil
     end
 
     describe "coverage validation" do

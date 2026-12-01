@@ -125,7 +125,7 @@ module BillingOperations
 
       ::Fees::ChargeService::MeteredItem.from_billing_segment(
         billing_segment: segment, max_timestamp:, cycle_coverage_window: operation.cycle_coverage_window,
-        weighted_sum_duration_days: operation.weighted_sum_duration_days
+        cycle_duration_in_days: operation.cycle_duration_in_days
       )
     end
 
