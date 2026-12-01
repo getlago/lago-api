@@ -192,6 +192,15 @@ RSpec.describe PaymentProviders::FlutterwaveService do
         expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
         expect(sandbox.payment_providers).to be_empty
       end
+
+      it "refuses an update of a test provider to a live secret key" do
+        provider = create(:flutterwave_provider, organization: sandbox, code: "flutterwave_1", secret_key: "FLWSECK_TEST-abc123-X")
+
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox, secret_key: "FLWSECK-abc123-X"))
+
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.secret_key).to eq("FLWSECK_TEST-abc123-X")
+      end
     end
   end
 end

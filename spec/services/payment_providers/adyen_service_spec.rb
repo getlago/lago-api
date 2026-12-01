@@ -139,6 +139,15 @@ RSpec.describe PaymentProviders::AdyenService do
         expect(sandbox.payment_providers).to be_empty
       end
 
+      it "refuses an update of a test provider to a live prefix" do
+        provider = create(:adyen_provider, organization: sandbox, code:, live_prefix: nil)
+
+        result = adyen_service.create_or_update(organization: sandbox, code:, name:, live_prefix: "abc123")
+
+        expect(result.error.messages).to eq(live_prefix: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.live_prefix).to be_nil
+      end
+
       it "connects the test environment" do
         result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:)
 

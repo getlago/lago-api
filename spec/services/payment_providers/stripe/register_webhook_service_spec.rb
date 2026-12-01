@@ -109,6 +109,19 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
       end
     end
 
+    context "when the organization is a sandbox and Stripe reports the key in test mode" do
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+      let(:payment_provider) { create(:stripe_provider, organization: sandbox, code: "stripe_sandbox") }
+      let(:url) { "#{ENV["LAGO_API_URL"]}/webhooks/stripe/#{sandbox.id}?code=stripe_sandbox" }
+
+      it "keeps the connection and stores its endpoint" do
+        expect(provider_service.call).to be_success
+        expect(sandbox.payment_providers).to eq([payment_provider])
+        expect(payment_provider.reload.webhook_id).to eq(JSON.parse(stripe_api_response)["id"])
+        expect(a_request(:delete, %r{\Ahttps://api.stripe.com/v1/webhook_endpoints/})).not_to have_been_made
+      end
+    end
+
     context "when Stripe reports the key live" do
       let(:stripe_api_response) do
         get_stripe_fixtures("webhook_endpoint_create_response.json") do |h|

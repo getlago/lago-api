@@ -38,6 +38,11 @@ RSpec.describe PaymentProviders::StripeService do
       end.to change(PaymentProviders::StripeProvider, :count).by(1)
     end
 
+    it "registers the Stripe webhook endpoint once the provider is committed" do
+      expect { stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:) }
+        .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RegisterWebhookJob)
+    end
+
     it_behaves_like "produces a security log", "integration.created" do
       before do
         stripe_service.create_or_update(
@@ -81,6 +86,12 @@ RSpec.describe PaymentProviders::StripeService do
           expect(result).to be_success
           expect(result.stripe_provider.customers.first).to have_attributes(payment_provider_code: new_code, updated_at: Time.current)
         end
+      end
+
+      it "refreshes the Stripe webhook endpoint once the new code is committed" do
+        expect do
+          stripe_service.create_or_update(id: payment_provider.id, organization_id: organization.id, code: new_code, name:)
+        end.to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(payment_provider)
       end
 
       it "updates the payment provider code of the agent storefronts using it" do
@@ -180,16 +191,16 @@ RSpec.describe PaymentProviders::StripeService do
 
       before { stripe_provider }
 
-      it "enqueues a job to expire the connection's payment intents" do
-        stripe_service.create_or_update(
-          id: stripe_provider.id,
-          organization_id: organization.id,
-          code:,
-          name:,
-          require_terms_of_service_consent: true
-        )
-
-        expect(PaymentProviders::Stripe::ExpirePaymentIntentsJob).to have_been_enqueued.with(stripe_provider)
+      it "enqueues a job to expire the connection's payment intents once the change is committed" do
+        expect do
+          stripe_service.create_or_update(
+            id: stripe_provider.id,
+            organization_id: organization.id,
+            code:,
+            name:,
+            require_terms_of_service_consent: true
+          )
+        end.to have_enqueued_job_after_commit(PaymentProviders::Stripe::ExpirePaymentIntentsJob).with(stripe_provider)
       end
 
       it "does not enqueue the job when the value is unchanged" do

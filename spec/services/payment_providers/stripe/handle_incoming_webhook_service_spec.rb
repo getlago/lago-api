@@ -28,13 +28,13 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
 
   context "with a live event" do
     let(:inbound_webhook) do
-      create(:inbound_webhook, organization:, code: "stripe_1", payload:, signature: signature_header("whsec_live"))
+      create(:inbound_webhook, organization:, code: "stripe_1", payload:, signature: signature_header("whsec_live", signed_at))
     end
     let(:payload) { {id: "evt_123", livemode: true}.to_json }
     let(:organization) { create(:organization) }
+    let(:signed_at) { Time.current }
 
-    def signature_header(secret)
-      timestamp = Time.current
+    def signature_header(secret, timestamp)
       Stripe::Webhook::Signature.generate_header(timestamp, Stripe::Webhook::Signature.compute_signature(timestamp, payload, secret))
     end
 
@@ -60,6 +60,36 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
         expect(organization.payment_providers).to eq([other_provider])
         expect(SendWebhookJob).to have_been_enqueued.with("payment_provider.error", payment_provider, hash_including(:provider_error))
         expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+      end
+
+      context "when the event was signed long before it is handled" do
+        let(:signed_at) { 1.hour.ago }
+
+        it "still deletes the connection" do
+          expect(result).to be_success
+          expect(organization.payment_providers).to eq([other_provider])
+        end
+      end
+
+      context "when the connection has no webhook secret, as its endpoint registration failed" do
+        let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1", webhook_secret: nil) }
+
+        it "keeps it" do
+          expect(result).to be_success
+          expect(organization.payment_providers).to match_array([payment_provider, other_provider])
+          expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+        end
+      end
+
+      context "with a test-mode event" do
+        let(:payload) { {id: "evt_123", livemode: false}.to_json }
+
+        it "handles it and keeps the connection" do
+          expect(result).to be_success
+          expect(PaymentProviders::Stripe::HandleEventJob).to have_been_enqueued
+          expect(organization.payment_providers).to match_array([payment_provider, other_provider])
+          expect(SendWebhookJob).not_to have_been_enqueued
+        end
       end
 
       context "when the connection is already deleted" do
