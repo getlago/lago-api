@@ -9,7 +9,7 @@ describe Api::V2::PlanWalletsController do
   let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits", currency: "USD", priority: 10) }
   let(:flat_keys) do
     %i[
-      lago_id plan_code code name invoice_display_name currency tax_application priority applies_to
+      lago_id plan_code code name invoice_display_name currency tax_application priority scope
       top_up_min_amount_cents top_up_max_amount_cents created_at updated_at deleted_at
     ]
   end
@@ -67,15 +67,14 @@ describe Api::V2::PlanWalletsController do
       let(:other_plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: "support_credits", currency: "USD", priority: 20) }
 
       before do
-        product = create(:product, organization:)
+        product = create(:product, organization:, code: "api_calls")
 
         [plan_wallet, other_plan_wallet].each do |wallet|
-          create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet)
-          create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet, selector_type: "product", fee_type: nil, product:)
-          create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet, selector_type: "product_category", fee_type: nil,
-            product_category: product.product_category)
+          create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet, created_at: 3.minutes.ago)
+          create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet, selector_type: "product", fee_type: nil, product:,
+            created_at: 2.minutes.ago)
           create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: wallet, selector_type: "product_filters", fee_type: nil,
-            product_filter: create(:product_filter, organization:, product:))
+            product_filter: create(:product_filter, organization:, product:, code: "premium_#{wallet.code}"), created_at: 1.minute.ago)
         end
       end
 
@@ -83,8 +82,18 @@ describe Api::V2::PlanWalletsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_wallets].map { it[:applies_to][:include].map { |entry| entry[:type] }.sort })
-          .to eq([%w[fee_type product product_category product_filters]] * 2)
+        expect(json[:plan_wallets].to_h { [it[:code], it[:scope]] }).to eq(
+          "ai_credits" => [
+            {type: "contract", fee_types: ["metered"]},
+            {type: "contract", product_code: "api_calls", with_product_filters: false},
+            {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_ai_credits"]}
+          ],
+          "support_credits" => [
+            {type: "contract", fee_types: ["metered"]},
+            {type: "contract", product_code: "api_calls", with_product_filters: false},
+            {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_support_credits"]}
+          ]
+        )
       end
     end
 
@@ -125,7 +134,7 @@ describe Api::V2::PlanWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:plan_wallet]).to include(
         lago_id: plan_wallet.id, plan_code: "pro", code: "ai_credits", currency: "USD",
-        tax_application: "tax_on_consumption", priority: 10, applies_to: {include: []}, deleted_at: nil
+        tax_application: "tax_on_consumption", priority: 10, scope: [], deleted_at: nil
       )
       expect(json[:plan_wallet].keys).to eq(flat_keys)
     end
@@ -133,20 +142,23 @@ describe Api::V2::PlanWalletsController do
     context "when the wallet template has selectors", :bullet do
       before do
         product = create(:product, organization:, code: "api_calls")
-        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil, product:)
+        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil, product:,
+          created_at: 3.minutes.ago)
         create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil,
-          product: create(:product, organization:, code: "storage"))
-        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_category", fee_type: nil,
-          product_category: product.product_category)
+          product: create(:product, organization:, code: "storage"), with_product_filters: true, created_at: 2.minutes.ago)
         create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_filters", fee_type: nil,
-          product_filter: create(:product_filter, organization:, product:))
+          product_filter: create(:product_filter, organization:, product:, code: "premium_model"), created_at: 1.minute.ago)
       end
 
       it "renders its scope without a query per selector" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_wallet][:applies_to][:include].map { it[:type] }).to match_array(%w[product product product_category product_filters])
+        expect(json[:plan_wallet][:scope]).to eq([
+          {type: "contract", product_code: "api_calls", with_product_filters: false},
+          {type: "contract", product_code: "storage", with_product_filters: true},
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
+        ])
       end
     end
 
@@ -246,7 +258,6 @@ describe Api::V2::PlanWalletsController do
     let(:selectors) do
       [
         {type: "fee_type", code: "metered"},
-        {type: "product_category", code: "ai"},
         {type: "product", code: "api_calls", with_product_filters: true},
         {type: "product_filters", product_code: "api_calls", code: "premium_model"}
       ]
@@ -254,7 +265,6 @@ describe Api::V2::PlanWalletsController do
 
     before do
       create(:tax, organization:, code: "vat_20")
-      create(:product_category, organization:, code: "ai")
       create(:product_filter, organization:, product:, code: "premium_model")
     end
 
@@ -273,7 +283,11 @@ describe Api::V2::PlanWalletsController do
         currency: "USD",
         tax_application: "tax_on_purchase",
         priority: 10,
-        applies_to: {include: selectors},
+        scope: [
+          {type: "contract", fee_types: ["metered"]},
+          {type: "contract", product_code: "api_calls", with_product_filters: true},
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
+        ],
         top_up_min_amount_cents: 1000,
         top_up_max_amount_cents: 50_000,
         deleted_at: nil
@@ -290,9 +304,9 @@ describe Api::V2::PlanWalletsController do
       it "selects the products without their filters" do
         subject
 
-        expect(json[:plan_wallet][:applies_to][:include]).to eq([
-          {type: "product", code: "api_calls", with_product_filters: false},
-          {type: "product", code: product2.code, with_product_filters: false}
+        expect(json[:plan_wallet][:scope]).to eq([
+          {type: "contract", product_code: "api_calls", with_product_filters: false},
+          {type: "contract", product_code: product2.code, with_product_filters: false}
         ])
       end
     end
@@ -304,7 +318,7 @@ describe Api::V2::PlanWalletsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_wallet][:applies_to]).to eq(include: [])
+        expect(json[:plan_wallet][:scope]).to eq([])
       end
     end
 
@@ -411,7 +425,7 @@ describe Api::V2::PlanWalletsController do
 
       expect(response).to have_http_status(:success)
       expect(json[:plan_wallet]).to include(
-        lago_id: plan_wallet.id, code: "credits", priority: 20, applies_to: {include: [{type: "fee_type", code: "fixed"}]}
+        lago_id: plan_wallet.id, code: "credits", priority: 20, scope: [{type: "contract", fee_types: ["fixed"]}]
       )
     end
 
@@ -420,20 +434,23 @@ describe Api::V2::PlanWalletsController do
 
       before do
         product = create(:product, organization:, code: "api_calls")
-        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil, product:)
-        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil,
-          product: create(:product, organization:, code: "storage"))
-        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_category", fee_type: nil,
-          product_category: product.product_category)
         create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_filters", fee_type: nil,
-          product_filter: create(:product_filter, organization:, product:))
+          product_filter: create(:product_filter, organization:, product:, code: "premium_model"), created_at: 3.minutes.ago)
+        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil, product:,
+          created_at: 2.minutes.ago)
+        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil,
+          product: create(:product, organization:, code: "storage"), created_at: 1.minute.ago)
       end
 
       it "renders its scope without a query per selector" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_wallet][:applies_to][:include].map { it[:type] }).to match_array(%w[product product product_category product_filters])
+        expect(json[:plan_wallet][:scope]).to eq([
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]},
+          {type: "contract", product_code: "api_calls", with_product_filters: false},
+          {type: "contract", product_code: "storage", with_product_filters: false}
+        ])
       end
     end
 
