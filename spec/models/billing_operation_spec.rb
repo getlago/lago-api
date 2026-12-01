@@ -36,6 +36,28 @@ RSpec.describe BillingOperation do
     end
   end
 
+  describe "#reconciliations" do
+    let(:cycle_start) { Time.utc(2026, 9, 1) }
+    let(:renewal) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "renew_fixed_advance", target_cycle_started_at: cycle_start)
+    end
+
+    it "groups reconciliations by card and cycle, including work waiting for the clock" do
+      pending = create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
+      completed = create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start,
+        billing_at: pending.billing_at + 1.hour, processed_at: Time.current)
+      create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start + 1.month, billing_at: pending.billing_at + 2.hours)
+      create(:billing_operation, action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
+      renewal
+
+      expect(renewal.reconciliations).to eq([pending, completed])
+    end
+  end
+
   describe "Scopes" do
     describe ".reconciliation_sources" do
       subject(:sources) { contract_rate_card.billing_operations.reconciliation_sources(at:) }
@@ -240,6 +262,24 @@ RSpec.describe BillingOperation do
         end
       end
     end
+
+    describe ".units_changes" do
+      let(:units_change) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage")
+      end
+
+      before do
+        units_change
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+          reason: :rate_change)
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_fixed_arrears",
+          reason: :contract_units_change)
+      end
+
+      it "returns only reconciliations recorded for a units change" do
+        expect(described_class.units_changes).to eq([units_change])
+      end
+    end
   end
 
   describe "validations" do
@@ -259,6 +299,42 @@ RSpec.describe BillingOperation do
       it "requires the exclusive end to follow the start" do
         expect(operation).not_to be_valid
         expect(operation.errors.where(:coverage_ended_at, :greater_than)).to be_present
+      end
+    end
+
+    describe "units change validation" do
+      let(:operation) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+          units: 5)
+      end
+      let(:duplicate) do
+        build(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+          billing_at: operation.billing_at)
+      end
+
+      it "requires the quantity to be nonnegative numbers" do
+        operation.units = -1
+
+        expect(operation).not_to be_valid
+        expect(operation.errors.attribute_names).to include(:units)
+      end
+
+      it "preserves the quantities and exact timestamp after the operation is saved" do
+        timestamp = operation.billing_at
+
+        expect(operation.update(units: 6, billing_at: timestamp + 1.second,
+          action_type: "close_fixed_arrears", reason: "periodic_continuation")).to be(false)
+        expect(operation.errors.attribute_names).to include(:units, :billing_at, :action_type, :reason)
+        expect(operation.reload).to have_attributes(units: 5, billing_at: timestamp)
+      end
+
+      it "retains quantity history when billing completes without an invoice" do
+        expect(operation.update(processed_at: Time.current)).to be(true)
+        expect(operation.reload).to have_attributes(units: 5, invoice_id: nil)
+      end
+
+      it "rejects another change for the same card and exact instant" do
+        expect { duplicate.save! }.to raise_error(ActiveRecord::RecordNotUnique)
       end
     end
 
