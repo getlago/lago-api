@@ -29,12 +29,23 @@ module PaymentProviders
           payment_provider.lock!
           next false if payment_provider.discarded?
 
-          # While the customers still point at the connection: afterwards the checkout links cannot be expired.
-          PaymentProviders::Stripe::ExpirePaymentIntentsService.call!(payment_provider)
+          expire_checkout_links
           # An agent storefront that uses it keeps its code, and fails until Stripe is connected again in test mode.
           PaymentProviders::DestroyService.call!(payment_provider, force: true)
           true
         end
+      end
+
+      # While the customers still point at the connection: afterwards the checkout links cannot be found. A key Stripe
+      # refuses, or a Stripe failure, leaves the links open at Stripe, but Lago stops handing them out and the
+      # connection is deleted all the same.
+      def expire_checkout_links
+        PaymentProviders::Stripe::ExpirePaymentIntentsService.call!(payment_provider)
+      rescue ::Stripe::StripeError
+        PaymentIntent.active
+          .joins(invoice: :customer)
+          .where(customers: {id: payment_provider.customers.select(:id)})
+          .update_all(status: :expired, expires_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       # Stops Stripe from sending live events to the sandbox. An endpoint already gone or a key Stripe refuses has

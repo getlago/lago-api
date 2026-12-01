@@ -59,6 +59,19 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
       expect(payment_intent.reload).to be_expired
       expect(a_request(:post, "#{session_url}/expire")).to have_been_made.once
     end
+
+    context "when Stripe refuses the key" do
+      before do
+        stub_request(:get, session_url)
+          .to_return(status: 401, body: {error: {message: "Invalid API Key provided"}}.to_json)
+      end
+
+      it "stops handing out the link and still deletes the connection" do
+        expect(result).to be_success
+        expect(payment_intent.reload).to be_expired
+        expect(organization.payment_providers).to be_empty
+      end
+    end
   end
 
   context "when an agent storefront uses the connection" do
