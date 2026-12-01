@@ -152,6 +152,7 @@ class Organization < ApplicationRecord
 
   has_one :applied_dunning_campaign, -> { where(applied_to_organization: true) }, class_name: "DunningCampaign"
   has_one :default_billing_entity, -> { active.order(created_at: :asc) }, class_name: "BillingEntity"
+  has_one :rate_limiting
 
   belongs_to :production_organization, class_name: "Organization", optional: true, inverse_of: :sandbox_organization
   # No path deletes an organization today; a future one gets an error instead of the foreign key's exception.

@@ -146,6 +146,7 @@ ALTER TABLE IF EXISTS ONLY public.catalog_wallets DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_selectors DROP CONSTRAINT IF EXISTS fk_rails_b085304dfe;
 ALTER TABLE IF EXISTS ONLY public.daily_usages DROP CONSTRAINT IF EXISTS fk_rails_b07fc711f7;
 ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS fk_rails_b06580e092;
+ALTER TABLE IF EXISTS ONLY public.rate_limitings DROP CONSTRAINT IF EXISTS fk_rails_afed0d2184;
 ALTER TABLE IF EXISTS ONLY public.billing_operations DROP CONSTRAINT IF EXISTS fk_rails_aef6cd8dda;
 ALTER TABLE IF EXISTS ONLY public.billing_object_connections DROP CONSTRAINT IF EXISTS fk_rails_aed4cbd20b;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_plan_wallet_alerts DROP CONSTRAINT IF EXISTS fk_rails_aea662bcdf;
@@ -663,6 +664,7 @@ DROP INDEX IF EXISTS public.index_rate_phases_on_contract_rate_card_id_and_code;
 DROP INDEX IF EXISTS public.index_rate_phases_on_contract_rate_card_id;
 DROP INDEX IF EXISTS public.index_rate_overrides_on_organization_id;
 DROP INDEX IF EXISTS public.index_rate_overrides_on_deleted_at;
+DROP INDEX IF EXISTS public.index_rate_limitings_on_organization_id;
 DROP INDEX IF EXISTS public.index_rate_cards_taxes_on_tax_id;
 DROP INDEX IF EXISTS public.index_rate_cards_taxes_on_rate_card_id_and_tax_id;
 DROP INDEX IF EXISTS public.index_rate_cards_taxes_on_rate_card_id;
@@ -1391,6 +1393,7 @@ ALTER TABLE IF EXISTS ONLY public.recurring_aggregation_snapshots DROP CONSTRAIN
 ALTER TABLE IF EXISTS ONLY public.record_deletions DROP CONSTRAINT IF EXISTS record_deletions_pkey;
 ALTER TABLE IF EXISTS ONLY public.rate_phases DROP CONSTRAINT IF EXISTS rate_phases_pkey;
 ALTER TABLE IF EXISTS ONLY public.rate_overrides DROP CONSTRAINT IF EXISTS rate_overrides_pkey;
+ALTER TABLE IF EXISTS ONLY public.rate_limitings DROP CONSTRAINT IF EXISTS rate_limitings_pkey;
 ALTER TABLE IF EXISTS ONLY public.rate_cards_taxes DROP CONSTRAINT IF EXISTS rate_cards_taxes_pkey;
 ALTER TABLE IF EXISTS ONLY public.rate_cards DROP CONSTRAINT IF EXISTS rate_cards_pkey;
 ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS rate_card_rates_pkey;
@@ -1563,6 +1566,7 @@ DROP TABLE IF EXISTS public.refunds;
 DROP TABLE IF EXISTS public.recurring_transaction_rules_invoice_custom_sections;
 DROP TABLE IF EXISTS public.recurring_transaction_rules;
 DROP TABLE IF EXISTS public.recurring_aggregation_snapshots;
+DROP TABLE IF EXISTS public.rate_limitings;
 DROP TABLE IF EXISTS public.quotes;
 DROP TABLE IF EXISTS public.quote_versions;
 DROP SEQUENCE IF EXISTS public.quote_owners_id_seq;
@@ -1785,6 +1789,7 @@ DROP TYPE IF EXISTS public.subscription_cancellation_reasons;
 DROP TYPE IF EXISTS public.subscription_cancelation_reasons;
 DROP TYPE IF EXISTS public.subscription_activation_rule_types;
 DROP TYPE IF EXISTS public.subscription_activation_rule_statuses;
+DROP TYPE IF EXISTS public.rate_limiting_tag;
 DROP TYPE IF EXISTS public.rate_card_regroup_paid_fees;
 DROP TYPE IF EXISTS public.rate_card_rate_model;
 DROP TYPE IF EXISTS public.rate_card_rate_billing_interval_unit;
@@ -2443,6 +2448,16 @@ CREATE TYPE public.rate_card_rate_model AS ENUM (
 CREATE TYPE public.rate_card_regroup_paid_fees AS ENUM (
     'none',
     'invoice'
+);
+
+
+--
+-- Name: rate_limiting_tag; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.rate_limiting_tag AS ENUM (
+    'self_serve_sandbox',
+    'self_serve_production'
 );
 
 
@@ -7293,6 +7308,20 @@ CREATE TABLE public.quotes (
 
 
 --
+-- Name: rate_limitings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.rate_limitings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    tag public.rate_limiting_tag NOT NULL,
+    limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
 -- Name: recurring_aggregation_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -9077,6 +9106,14 @@ ALTER TABLE ONLY public.rate_cards
 
 ALTER TABLE ONLY public.rate_cards_taxes
     ADD CONSTRAINT rate_cards_taxes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rate_limitings rate_limitings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_limitings
+    ADD CONSTRAINT rate_limitings_pkey PRIMARY KEY (id);
 
 
 --
@@ -14253,6 +14290,13 @@ CREATE INDEX index_rate_cards_taxes_on_tax_id ON public.rate_cards_taxes USING b
 
 
 --
+-- Name: index_rate_limitings_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_rate_limitings_on_organization_id ON public.rate_limitings USING btree (organization_id);
+
+
+--
 -- Name: index_rate_overrides_on_deleted_at; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18181,6 +18225,14 @@ ALTER TABLE ONLY public.billing_operations
 
 
 --
+-- Name: rate_limitings fk_rails_afed0d2184; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_limitings
+    ADD CONSTRAINT fk_rails_afed0d2184 FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
+
+
+--
 -- Name: billing_operation_segments fk_rails_b06580e092; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19283,6 +19335,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201093940'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),
