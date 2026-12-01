@@ -14,7 +14,7 @@ describe Api::V2::ContractWalletsController do
   let(:flat_keys) do
     %i[
       lago_id lago_contract_id external_contract_id contract_code external_customer_id code name invoice_display_name
-      currency tax_application priority applies_to top_up_min_amount_cents top_up_max_amount_cents balance_cents
+      currency tax_application priority scope top_up_min_amount_cents top_up_max_amount_cents balance_cents
       ongoing_balance_cents credits_balance credits_ongoing_balance last_ongoing_balance_sync_at terminated_at created_at
       updated_at deleted_at
     ]
@@ -89,15 +89,14 @@ describe Api::V2::ContractWalletsController do
       let(:other_contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "support_credits", priority: 20) }
 
       before do
-        product = create(:product, organization:)
+        product = create(:product, organization:, code: "api_calls")
 
         [contract_wallet, other_contract_wallet].each do |wallet|
-          create(:catalog_wallet_selector, organization:, catalog_wallet: wallet)
-          create(:catalog_wallet_selector, organization:, catalog_wallet: wallet, selector_type: "product", fee_type: nil, product:)
-          create(:catalog_wallet_selector, organization:, catalog_wallet: wallet, selector_type: "product_category", fee_type: nil,
-            product_category: product.product_category)
+          create(:catalog_wallet_selector, organization:, catalog_wallet: wallet, created_at: 3.minutes.ago)
+          create(:catalog_wallet_selector, organization:, catalog_wallet: wallet, selector_type: "product", fee_type: nil, product:,
+            created_at: 2.minutes.ago)
           create(:catalog_wallet_selector, organization:, catalog_wallet: wallet, selector_type: "product_filters", fee_type: nil,
-            product_filter: create(:product_filter, organization:, product:))
+            product_filter: create(:product_filter, organization:, product:, code: "premium_#{wallet.code}"), created_at: 1.minute.ago)
         end
       end
 
@@ -105,8 +104,18 @@ describe Api::V2::ContractWalletsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract_wallets].map { it[:applies_to][:include].map { |entry| entry[:type] }.sort })
-          .to eq([%w[fee_type product product_category product_filters]] * 2)
+        expect(json[:contract_wallets].to_h { [it[:code], it[:scope]] }).to eq(
+          "ai_credits" => [
+            {type: "contract", fee_types: ["metered"]},
+            {type: "contract", product_code: "api_calls", with_product_filters: false},
+            {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_ai_credits"]}
+          ],
+          "support_credits" => [
+            {type: "contract", fee_types: ["metered"]},
+            {type: "contract", product_code: "api_calls", with_product_filters: false},
+            {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_support_credits"]}
+          ]
+        )
       end
     end
 
@@ -195,7 +204,7 @@ describe Api::V2::ContractWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, external_contract_id: "acme-pro", external_customer_id: "acme", code: "ai_credits",
-        currency: "USD", tax_application: "tax_on_consumption", priority: 10, applies_to: {include: []},
+        currency: "USD", tax_application: "tax_on_consumption", priority: 10, scope: [],
         balance_cents: 43_000, ongoing_balance_cents: 41_500, credits_balance: "430.00", credits_ongoing_balance: "415.00",
         last_ongoing_balance_sync_at: nil, terminated_at: nil, deleted_at: nil
       )
@@ -216,20 +225,23 @@ describe Api::V2::ContractWalletsController do
     context "when the wallet has selectors", :bullet do
       before do
         product = create(:product, organization:, code: "api_calls")
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil, product:)
+        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil, product:,
+          created_at: 3.minutes.ago)
         create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil,
-          product: create(:product, organization:, code: "storage"))
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product_category", fee_type: nil,
-          product_category: product.product_category)
+          product: create(:product, organization:, code: "storage"), with_product_filters: true, created_at: 2.minutes.ago)
         create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product_filters", fee_type: nil,
-          product_filter: create(:product_filter, organization:, product:))
+          product_filter: create(:product_filter, organization:, product:, code: "premium_model"), created_at: 1.minute.ago)
       end
 
       it "renders its scope without a query per selector" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract_wallet][:applies_to][:include].map { it[:type] }).to match_array(%w[product product product_category product_filters])
+        expect(json[:contract_wallet][:scope]).to eq([
+          {type: "contract", product_code: "api_calls", with_product_filters: false},
+          {type: "contract", product_code: "storage", with_product_filters: true},
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
+        ])
       end
     end
 
@@ -357,7 +369,6 @@ describe Api::V2::ContractWalletsController do
     let(:selectors) do
       [
         {type: "fee_type", code: "metered"},
-        {type: "product_category", code: "ai"},
         {type: "product", code: "api_calls", with_product_filters: true},
         {type: "product_filters", product_code: "api_calls", code: "premium_model"}
       ]
@@ -365,7 +376,6 @@ describe Api::V2::ContractWalletsController do
 
     before do
       create(:tax, organization:, code: "vat_20")
-      create(:product_category, organization:, code: "ai")
       create(:product_filter, organization:, product:, code: "premium_model")
     end
 
@@ -413,7 +423,11 @@ describe Api::V2::ContractWalletsController do
         currency: "USD",
         tax_application: "tax_on_purchase",
         priority: 10,
-        applies_to: {include: selectors},
+        scope: [
+          {type: "contract", fee_types: ["metered"]},
+          {type: "contract", product_code: "api_calls", with_product_filters: true},
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
+        ],
         top_up_min_amount_cents: 1000,
         top_up_max_amount_cents: 50_000,
         balance_cents: 0,
@@ -579,7 +593,7 @@ describe Api::V2::ContractWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, code: "ai_credits", name: "Credits", priority: 20,
-        applies_to: {include: [{type: "fee_type", code: "fixed"}]}, balance_cents: 43_000, ongoing_balance_cents: 41_500,
+        scope: [{type: "contract", fee_types: ["fixed"]}], balance_cents: 43_000, ongoing_balance_cents: 41_500,
         credits_balance: "430.00", credits_ongoing_balance: "415.00"
       )
     end
@@ -589,20 +603,23 @@ describe Api::V2::ContractWalletsController do
 
       before do
         product = create(:product, organization:, code: "api_calls")
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil, product:)
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil,
-          product: create(:product, organization:, code: "storage"))
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product_category", fee_type: nil,
-          product_category: product.product_category)
         create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product_filters", fee_type: nil,
-          product_filter: create(:product_filter, organization:, product:))
+          product_filter: create(:product_filter, organization:, product:, code: "premium_model"), created_at: 3.minutes.ago)
+        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil, product:,
+          created_at: 2.minutes.ago)
+        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil,
+          product: create(:product, organization:, code: "storage"), created_at: 1.minute.ago)
       end
 
       it "renders its scope without a query per selector" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract_wallet][:applies_to][:include].map { it[:type] }).to match_array(%w[product product product_category product_filters])
+        expect(json[:contract_wallet][:scope]).to eq([
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]},
+          {type: "contract", product_code: "api_calls", with_product_filters: false},
+          {type: "contract", product_code: "storage", with_product_filters: false}
+        ])
       end
     end
 
