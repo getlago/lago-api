@@ -123,6 +123,7 @@ Rails.application.routes.draw do
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_wallets" do
+          post :top_up, on: :member, to: "contract_wallets/top_ups#create"
           scope module: :contract_wallets do
             resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
             resources :alerts, only: %i[index create]
