@@ -20,9 +20,7 @@ it:
         invoice_from: Fattura da %{billing_entity_name}
         invoice_number: Numero Fattura
         invoice_total: Totale fattura (incl. tasse)
-        issue_date: Data Emissione
         issued: Emessa il %{date}
-        issued_on: emessa il %{date}
         subject: 'La tua fattura da %{billing_entity_name} #%{invoice_number}'
         taxes: Tasse
     payment_receipt:

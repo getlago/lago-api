@@ -54,9 +54,7 @@ en:
         invoice_from: Invoice from %{billing_entity_name}
         invoice_number: Invoice Number
         invoice_total: Invoice total (incl. tax)
-        issue_date: Issue Date
         issued: Issued %{date}
-        issued_on: issued on %{date}
         subject: 'Your Invoice from %{billing_entity_name} #%{invoice_number}'
         taxes: Taxes
     organization:

@@ -51,9 +51,7 @@ pt-BR:
         invoice_from: Fatura de %{billing_entity_name}
         invoice_number: Número da Fatura
         invoice_total: Total da fatura (incl. imposto)
-        issue_date: Data de Emissão
         issued: Emitida em %{date}
-        issued_on: emitida em %{date}
         subject: 'Sua Fatura de %{billing_entity_name} #%{invoice_number}'
         taxes: Impostos
     password_reset:

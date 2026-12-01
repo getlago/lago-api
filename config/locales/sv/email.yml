@@ -20,9 +20,7 @@ sv:
         invoice_from: Faktura från %{billing_entity_name}
         invoice_number: Fakturanummer
         invoice_total: Fakturatotal (inkl. moms)
-        issue_date: Fakturadatum
         issued: Utfärdad den %{date}
-        issued_on: utfärdad den %{date}
         subject: 'Din faktura från %{billing_entity_name} #%{invoice_number}'
         taxes: Skatter
     payment_receipt:

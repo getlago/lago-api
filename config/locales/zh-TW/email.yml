@@ -51,9 +51,7 @@ zh-TW:
         invoice_from: 來自 %{billing_entity_name} 的發票
         invoice_number: 發票號碼
         invoice_total: 發票總額（含稅）
-        issue_date: 開立日期
         issued: 於 %{date} 開立
-        issued_on: 於 %{date} 開立
         subject: '您來自 %{billing_entity_name} 的發票 #%{invoice_number}'
         taxes: 稅金
     organization:
