@@ -3,7 +3,14 @@
 require "rails_helper"
 
 RSpec.describe BillingOperations::Schedule::DueOperationsService do
-  subject(:result) { described_class.call(contract_rate_card:, schedule:, timestamp:) }
+  subject(:result) { schedule_due }
+
+  def schedule_due
+    previous_operation = if contract_rate_card
+      BillingOperation.latest_periodic_by_card([contract_rate_card], organization_id: organization.id, through: timestamp)[contract_rate_card.id]
+    end
+    described_class.call(contract_rate_card:, schedule:, timestamp:, previous_operation:)
+  end
 
   let(:organization) { create(:organization) }
   let(:timezone) { "UTC" }
@@ -27,9 +34,11 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
   let(:anchor_cycle) { started_at }
   let(:anchor_action) { "close_fixed_arrears" }
   let(:anchor_processed_at) { nil }
+  let(:anchor_coverage_end) { (billing_timing == "advance") ? anchor_at.advance(days: 1) : anchor_at }
   let(:anchor) do
     create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
-      billing_at: anchor_at, target_cycle_started_at: anchor_cycle, processed_at: anchor_processed_at)
+      billing_at: anchor_at, target_cycle_started_at: anchor_cycle, processed_at: anchor_processed_at,
+      coverage_ended_at: anchor_coverage_end)
   end
   let(:has_anchor) { true }
 
@@ -43,7 +52,7 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
     expect { result }.not_to change { contract_rate_card.reload.next_billing_at }
     expect(result.billing_operations.map(&:billing_at)).to eq((2..19).map { Time.utc(2026, 11, it) })
     expect(anchor.reload).to have_attributes(billing_at: anchor_at, target_cycle_started_at: started_at)
-    expect(contract_rate_card.billing_operations.where(billing_at: (boundary + 1.second)..)).to be_empty
+    expect(contract_rate_card.billing_operations.where("billing_at > ?", boundary)).to be_empty
     expect(result.billing_operations.map(&:reason).uniq).to eq(["periodic_continuation"])
   end
 
@@ -64,11 +73,41 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
     let(:anchor_action) { "renew_fixed_advance" }
     let(:anchor_cycle) { anchor_at }
 
+    before do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
+        billing_at: started_at, target_cycle_started_at: started_at, processed_at: started_at,
+        coverage_started_at: started_at, coverage_ended_at: anchor_at)
+    end
+
     it "fills renewals through the cutoff and targets the cycle each renewal opens" do
       expected_dates = (2..19).map { Time.utc(2026, 11, it) }
       expect(result.billing_operations.map(&:billing_at)).to eq(expected_dates)
       expect(result.billing_operations.map(&:target_cycle_started_at)).to eq(expected_dates)
       expect(result.billing_operations.map(&:action_type).uniq).to eq(["renew_fixed_advance"])
+    end
+  end
+
+  context "with gaps between pending advance renewals" do
+    let(:billing_timing) { "advance" }
+    let(:anchor_action) { "renew_fixed_advance" }
+    let(:has_anchor) { false }
+    let(:boundary) { Time.utc(2026, 11, 5) }
+    let(:pending_dates) { [Time.utc(2026, 11, 2), Time.utc(2026, 11, 4)] }
+    let(:pending_operations) do
+      pending_dates.map do |date|
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
+          billing_at: date, target_cycle_started_at: date, coverage_started_at: date, coverage_ended_at: date + 1.day)
+      end
+    end
+
+    before { pending_operations }
+
+    it "continues once from the latest pending coverage end" do
+      expect(result.billing_operations.sole).to have_attributes(
+        billing_at: boundary, coverage_started_at: boundary, coverage_ended_at: boundary + 1.day
+      )
+      expect(schedule_due.raise_if_error!.billing_operations).to be_empty
+      expect(contract_rate_card.billing_operations.where(id: pending_operations.map(&:id)).count).to eq(2)
     end
   end
 
@@ -154,7 +193,7 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
   context "when current and future operations already exist" do
     before do
       create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
-        billing_at: boundary, target_cycle_started_at: Time.utc(2026, 11, 18))
+        billing_at: boundary, target_cycle_started_at: Time.utc(2026, 11, 18), coverage_ended_at: boundary)
       create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
         billing_at: Time.utc(2026, 11, 22), target_cycle_started_at: Time.utc(2026, 11, 21))
     end
@@ -169,7 +208,8 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
   context "when another periodic close exists before the cutoff" do
     before do
       create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
-        billing_at: Time.utc(2026, 11, 10), target_cycle_started_at: Time.utc(2026, 11, 9))
+        billing_at: Time.utc(2026, 11, 10), target_cycle_started_at: Time.utc(2026, 11, 9),
+        coverage_ended_at: Time.utc(2026, 11, 10))
     end
 
     it "starts after the latest prior operation" do
@@ -223,7 +263,7 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
   context "when the same batch is requested twice" do
     it "is idempotent" do
       expect(result.billing_operations.size).to eq(18)
-      expect(described_class.call!(contract_rate_card:, schedule:, timestamp:).billing_operations).to be_empty
+      expect(schedule_due.raise_if_error!.billing_operations).to be_empty
     end
   end
 
@@ -243,13 +283,132 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
         billing_interval_count: 1, billing_interval_unit: "month")
     end
 
-    it "backfills the segment close and the cycle close with the same target cycle" do
+    it "backfills both segment closes with the same target cycle" do
       expect(result.billing_operations.map { [it.billing_at, it.target_cycle_started_at] }).to eq(
         [[Time.utc(2026, 11, 15), started_at], [boundary, started_at]]
       )
     end
 
-    context "when a pending close is after the cutoff but before the cycle close" do
+    context "when only the later fixed advance segment is pending" do
+      let(:billing_timing) { "advance" }
+      let(:anchor_action) { BillingOperation::ACTION_TYPES.fetch(:renew_fixed_advance) }
+      let(:has_anchor) { true }
+      let(:anchor_at) { Time.utc(2026, 11, 15) }
+      let(:anchor_cycle) { started_at }
+      let(:timestamp) { anchor_at }
+      let(:anchor) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: anchor_action,
+          billing_at: anchor_at, target_cycle_started_at: started_at, coverage_started_at: anchor_at, coverage_ended_at: boundary)
+      end
+
+      it "keeps the existing due renewal" do
+        expect(result.billing_operations).to be_empty
+        expect(contract_rate_card.billing_operations.sole).to eq(anchor)
+        expect(anchor.reload).to have_attributes(coverage_started_at: anchor_at, coverage_ended_at: boundary)
+      end
+
+      context "when the later renewal is not yet due" do
+        let(:timestamp) { anchor_at - 1.second }
+
+        it "schedules the earlier segment once and preserves the later renewal" do
+          earlier = result.billing_operations.sole
+          expect(earlier).to have_attributes(
+            action_type: anchor_action, coverage_started_at: started_at, coverage_ended_at: anchor_at
+          )
+          expect(schedule_due.raise_if_error!.billing_operations).to be_empty
+          expect(contract_rate_card.billing_operations.pluck(:id)).to match_array([anchor.id, earlier.id])
+        end
+      end
+    end
+
+    context "when the first arrears segment was already closed" do
+      let(:has_anchor) { true }
+      let(:anchor_at) { Time.utc(2026, 11, 15) }
+      let(:anchor_cycle) { started_at }
+      let(:anchor_coverage_end) { anchor_at }
+      let(:anchor_processed_at) { anchor_at }
+
+      shared_examples "continues the uncovered arrears tail" do
+        it "creates the remaining segment close" do
+          expect(result.billing_operations.sole).to have_attributes(
+            action_type: anchor_action, billing_at: boundary,
+            coverage_started_at: anchor_at, coverage_ended_at: boundary
+          )
+        end
+      end
+
+      include_examples "continues the uncovered arrears tail"
+
+      context "with metered arrears" do
+        let(:product) { create(:product, organization:) }
+        let(:anchor_action) { BillingOperation::ACTION_TYPES.fetch(:close_metered_arrears) }
+
+        include_examples "continues the uncovered arrears tail"
+      end
+    end
+
+    context "when fixed advance coverage was already completed" do
+      let(:billing_timing) { "advance" }
+      let(:anchor_action) { BillingOperation::ACTION_TYPES.fetch(:renew_fixed_advance) }
+      let(:anchor_at) { started_at }
+      let(:anchor_cycle) { started_at }
+      let(:anchor_coverage_end) { boundary }
+      let(:anchor_processed_at) { started_at }
+      let(:has_anchor) { true }
+      let(:reconciliation) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: BillingOperation::ACTION_TYPES.fetch(:reconcile_advance_coverage),
+          reason: :rate_change, billing_at: Time.utc(2026, 11, 15), target_cycle_started_at: started_at,
+          coverage_started_at: Time.utc(2026, 11, 15), coverage_ended_at: boundary)
+      end
+
+      before { reconciliation }
+
+      shared_examples "continues after completed coverage" do
+        it "creates only the next renewal and remains idempotent" do
+          expect(result.billing_operations.sole).to have_attributes(
+            action_type: anchor_action, billing_at: boundary,
+            coverage_started_at: boundary, coverage_ended_at: Time.utc(2027, 1, 1)
+          )
+          expect(schedule_due.raise_if_error!.billing_operations).to be_empty
+          expect(contract_rate_card.billing_operations.reload.map(&:id)).to match_array(
+            [anchor.id, reconciliation.id, result.billing_operations.sole.id]
+          )
+        end
+      end
+
+      include_examples "continues after completed coverage"
+
+      context "with cycle billing" do
+        let(:billing_scope) { "cycle" }
+
+        include_examples "continues after completed coverage"
+      end
+    end
+
+    context "when a new advance segment starts inside completed coverage" do
+      let(:billing_timing) { "advance" }
+      let(:anchor_action) { BillingOperation::ACTION_TYPES.fetch(:renew_fixed_advance) }
+      let(:anchor_at) { started_at }
+      let(:anchor_cycle) { started_at }
+      let(:anchor_coverage_end) { Time.utc(2026, 11, 20) }
+      let(:anchor_processed_at) { started_at }
+      let(:has_anchor) { true }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: anchor_coverage_end,
+          billing_interval_count: 1, billing_interval_unit: "month")
+      end
+
+      it "continues at the stored coverage end without reopening a priced slice" do
+        expect(result.billing_operations.map { [it.coverage_started_at, it.coverage_ended_at] }).to eq([
+          [Time.utc(2026, 11, 20), boundary], [boundary, Time.utc(2027, 1, 1)]
+        ])
+        expect(anchor.reload.coverage_ended_at).to eq(Time.utc(2026, 11, 20))
+      end
+    end
+
+    context "when a pending close is after the cutoff" do
       let(:timestamp) { Time.utc(2026, 11, 15) }
 
       before do
@@ -264,10 +423,17 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
 
     context "when billing by cycle" do
       let(:billing_scope) { "cycle" }
-      let(:timestamp) { Time.utc(2026, 11, 15) }
 
-      it "does not invent a segment obligation" do
-        expect(result.billing_operations).to be_empty
+      it "creates only the cycle close" do
+        expect(result.billing_operations.sole).to have_attributes(billing_at: boundary, target_cycle_started_at: started_at)
+      end
+
+      context "when the cutoff is before the cycle close" do
+        let(:timestamp) { Time.utc(2026, 11, 15) }
+
+        it "does not invent a segment obligation" do
+          expect(result.billing_operations).to be_empty
+        end
       end
     end
 
