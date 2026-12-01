@@ -890,6 +890,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               product_code: "api",
               product_filter_code: nil,
               units: nil,
+              scheduled_units: nil,
+              scheduled_units_effective_at: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",
               billing_scope: "cycle",
