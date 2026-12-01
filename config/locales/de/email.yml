@@ -19,9 +19,12 @@ de:
         due_date: Gesamtbetrag fällig am %{date}
         invoice_from: Rechnung von %{billing_entity_name}
         invoice_number: Rechnungsnummer
+        invoice_total: Rechnungsbetrag (inkl. Steuern)
         issue_date: Ausstellungsdatum
+        issued: Ausgestellt am %{date}
         issued_on: ausgestellt am %{date}
         subject: 'Deine Rechnung von %{billing_entity_name} #%{invoice_number}'
+        taxes: Steuern
     payment_receipt:
       created:
         payment_receipt_from: Zahlungsquittung von %{billing_entity_name}

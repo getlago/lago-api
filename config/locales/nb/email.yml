@@ -19,9 +19,12 @@ nb:
         due_date: Forfallsdato %{date}
         invoice_from: Faktura fra %{billing_entity_name}
         invoice_number: Fakturanummer
+        invoice_total: Fakturatotal (inkl. MVA)
         issue_date: Dato
+        issued: Utstedt den %{date}
         issued_on: utstedt den %{date}
         subject: 'Faktura fra %{billing_entity_name} #%{invoice_number}'
+        taxes: Merverdiavgift
     payment_receipt:
       created:
         payment_receipt_from: Betalingskvittering fra %{billing_entity_name}

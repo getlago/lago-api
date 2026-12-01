@@ -19,9 +19,12 @@ es:
         due_date: Vence el %{date}
         invoice_from: Factura de %{billing_entity_name}
         invoice_number: Número de factura
+        invoice_total: Total de la factura (impuestos incl.)
         issue_date: Fecha de emisión
+        issued: Emitida el %{date}
         issued_on: emitida el %{date}
         subject: 'Tu factura de %{billing_entity_name} #%{invoice_number}'
+        taxes: Impuestos
     payment_receipt:
       created:
         payment_receipt_from: Recibo de pago de %{billing_entity_name}

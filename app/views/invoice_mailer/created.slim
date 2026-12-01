@@ -1,31 +1,82 @@
-table cellpadding="0" cellspacing="0" style="margin: auto; padding-bottom: 24px"
+/ Rows and conditions mirror templates/invoices/v4/_subscriptions_summary.slim and v4/_prepaid_credits.slim.
+- legacy_prepaid = @invoice.prepaid_granted_credit_amount_cents.nil? && @invoice.prepaid_purchased_credit_amount_cents.nil?
+- amount_due_label = @invoice.paid_advance_charges? ? I18n.t('invoice.already_paid') : I18n.t('invoice.total_due_amount')
+- total_due_label = @invoice.paid_advance_charges? ? I18n.t('invoice.already_paid') : I18n.t('invoice.total_due')
+- deductions = []
+- deductions << [I18n.t('invoice.progressive_billing_credit'), @invoice.progressive_billing_credit_amount] if @invoice.progressive_billing_credit_amount_cents.positive?
+- deductions << [I18n.t('invoice.coupons'), @invoice.coupons_amount] if @invoice.coupons_amount_cents.positive?
+- credits = []
+- credits << [I18n.t('invoice.credit_notes'), @invoice.credit_notes_amount] if @invoice.credit_notes_amount_cents.positive?
+- if legacy_prepaid
+  - credits << [I18n.t('invoice.prepaid_credits'), @invoice.prepaid_credit_amount] if @invoice.prepaid_credit_amount_cents.positive?
+- else
+  - credits << [I18n.t('invoice.free_credits'), @invoice.prepaid_granted_credit_amount] if @invoice.prepaid_granted_credit_amount_cents&.positive?
+  - credits << [I18n.t('invoice.prepaid_credits'), @invoice.prepaid_purchased_credit_amount] if @invoice.prepaid_purchased_credit_amount_cents&.positive?
+- label_style = 'font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left; color: #66758f; padding: 2px 16px 2px 0;'
+- value_style = 'font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: right; color: #19212e; white-space: nowrap; padding: 2px 0;'
+
+table cellpadding="0" cellspacing="0" style="width: 100%; padding-bottom: 24px"
   tr
-    td style="color: #66758f; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: center;"
+    td style="color: #19212e; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left;"
       = I18n.t('email.invoice.finalized.invoice_from', billing_entity_name: @billing_entity.name)
   tr
-    td style="color: #19212e; font-size: 32px; font-weight: 700; line-height: 40px; letter-spacing: 0em; text-align: center;"
-      = @invoice.total_amount.format(format: I18n.t('money.format'), decimal_mark: I18n.t('money.decimal_mark'), thousands_separator: I18n.t('money.thousands_separator'))
+    td style="color: #66758f; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left;"
+      = "#{@invoice.number} · #{I18n.t('email.invoice.finalized.issued', date: I18n.l(@invoice.issuing_date, format: :default))}"
+
+table cellpadding="0" cellspacing="0" style="width: 100%; padding-bottom: 24px"
   tr
-    td style="color: #66758f; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: center;"
-      = I18n.t('email.invoice.finalized.issued_on', date: I18n.l(@invoice.issuing_date, format: :default))
-table cellpadding="0" cellspacing="0" style="width: 100%; padding: 24px 0; border-top: 1px solid #d9dee7; border-bottom: 1px solid #d9dee7;"
+    td width="50%" valign="top" style="width: 50%; vertical-align: top; text-align: left; padding-right: 8px;"
+      div style="color: #66758f; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em;"
+        = I18n.t('email.invoice.finalized.invoice_total')
+      div style="color: #19212e; font-size: 32px; font-weight: 700; line-height: 40px; letter-spacing: 0em;"
+        = MoneyHelper.format(@invoice.sub_total_including_taxes_amount)
+    td width="50%" valign="top" style="width: 50%; vertical-align: top; text-align: left; padding-left: 8px;"
+      div style="color: #66758f; font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em;"
+        = amount_due_label
+      div style="color: #19212e; font-size: 32px; font-weight: 700; line-height: 40px; letter-spacing: 0em;"
+        = MoneyHelper.format(@invoice.total_amount)
+
+table cellpadding="0" cellspacing="0" style="width: 100%; padding: 24px 0; border-top: 1px solid #d9dee7;"
   tr
-    td
-      table cellpadding="0" cellspacing="0" style="width: 100%"
-        tr
-        tr
-          td style="font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left; padding-right: 16px; color: #66758f; white-space: nowrap; padding-bottom: 4px;"
-            = I18n.t('email.invoice.finalized.invoice_number')
-          td style="font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: right; color: #19212e; white-space: nowrap; padding-bottom: 4px;"
-            = @invoice.number
-        tr
-          td style="font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left; padding-right: 16px; color: #66758f; white-space: nowrap;"
-            = I18n.t('email.invoice.finalized.issue_date')
-          td style="font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: right; color: #19212e; white-space: nowrap;"
-            = I18n.l(@invoice.issuing_date, format: :default)
+    td style=label_style
+      = I18n.t('invoice.amount_without_tax')
+    td style=value_style
+      = MoneyHelper.format(@invoice.fees_amount)
+  - deductions.each do |label, amount|
+    tr
+      td style=label_style
+        = label
+      td style=value_style
+        = '-' + MoneyHelper.format(amount)
+  tr
+    td style=label_style
+      = I18n.t('invoice.sub_total_without_tax')
+    td style=value_style
+      = MoneyHelper.format(@invoice.sub_total_excluding_taxes_amount)
+  tr
+    td style=label_style
+      = I18n.t('email.invoice.finalized.taxes')
+    td style=value_style
+      = MoneyHelper.format(@invoice.taxes_amount)
+  tr
+    td style=label_style
+      = I18n.t('invoice.sub_total_with_tax')
+    td style=value_style
+      = MoneyHelper.format(@invoice.sub_total_including_taxes_amount)
+  - credits.each do |label, amount|
+    tr
+      td style=label_style
+        = label
+      td style=value_style
+        = '-' + MoneyHelper.format(amount)
+  tr
+    td style="font-size: 14px; font-weight: 400; line-height: 20px; letter-spacing: 0em; text-align: left; color: #19212e; padding: 2px 16px 2px 0;"
+      = total_due_label
+    td style=value_style
+      = MoneyHelper.format(@invoice.total_amount)
 
 - if @pdfs_enabled
-  table cellpadding="0" cellspacing="0" style="width: 100%; padding: 24px 0; border-bottom: 1px solid #d9dee7;"
+  table cellpadding="0" cellspacing="0" style="width: 100%; padding: 24px 0; border-top: 1px solid #d9dee7; border-bottom: 1px solid #d9dee7;"
     tr
       td
         table cellpadding="0" cellspacing="0" style="margin: auto"
