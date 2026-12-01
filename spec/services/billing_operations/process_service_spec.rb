@@ -1193,8 +1193,9 @@ RSpec.describe BillingOperations::ProcessService do
     let(:metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
     let(:product) { create(:product, :metered, organization:, billable_metric: metric) }
     let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD") }
+    let(:cursor) { Time.utc(2026, 3, 1) }
     let(:contract_rate_card) do
-      create(:contract_rate_card, organization:, contract:, rate_card:, next_billing_at: Time.utc(2026, 3, 1),
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, next_billing_at: cursor,
         effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
     end
     let(:rate) do
@@ -1259,7 +1260,8 @@ RSpec.describe BillingOperations::ProcessService do
       end
 
       context "with segment billing" do
-        let(:contract_rate_card) { super().tap { it.update!(billing_scope: "segment") } }
+        let(:billing_scope) { "segment" }
+        let(:cursor) { Time.utc(2026, 2, 15) }
 
         it "persists a snapshot at the end of each slice, each billed on its own date" do
           operation
