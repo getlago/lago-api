@@ -3,6 +3,8 @@
 module Types
   # QueryType
   class QueryType < Types::BaseObject
+    graphql_name "Query"
+
     # Add `node(id: ID!) and `nodes(ids: [ID!]!)`
     include GraphQL::Types::Relay::HasNodeField
     include GraphQL::Types::Relay::HasNodesField
@@ -34,6 +36,7 @@ module Types
     field :billing_entity, resolver: Resolvers::BillingEntityResolver
     field :billing_entity_taxes, resolver: Resolvers::BillingEntityTaxesResolver
     field :catalog_plan, resolver: Resolvers::CatalogPlanResolver
+    field :catalog_plan_entitlements, resolver: Resolvers::Entitlement::CatalogPlanEntitlementsResolver
     field :catalog_plans, resolver: Resolvers::CatalogPlansResolver
     field :contract, resolver: Resolvers::ContractResolver
     field :contract_alert, resolver: Resolvers::Contracts::AlertResolver
@@ -41,6 +44,8 @@ module Types
     field :contract_applied_rate_card, resolver: Resolvers::ContractAppliedRateCardResolver
     field :contract_applied_rate_cards, resolver: Resolvers::ContractAppliedRateCardsResolver
     field :contract_current_usage_total, resolver: Resolvers::ContractCurrentUsageTotalResolver
+    field :contract_entitlement, resolver: Resolvers::Entitlement::ContractEntitlementResolver
+    field :contract_entitlements, resolver: Resolvers::Entitlement::ContractEntitlementsResolver
     field :contract_usages, resolver: Resolvers::ContractUsagesResolver
     field :contracts, resolver: Resolvers::ContractsResolver
     field :coupon, resolver: Resolvers::CouponResolver

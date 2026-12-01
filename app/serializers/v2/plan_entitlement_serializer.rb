@@ -21,19 +21,15 @@ module V2
       options[:values] || kept_values
     end
 
-    # Newest privilege first, ties by privilege id, as Feature#ordered_privileges, so that the order does not
-    # depend on when each value was written. Sorted in Ruby so that a preloaded association is not queried again.
     def kept_values
-      model.values.select(&:privilege)
-        .sort { |a, b| [b.privilege.created_at, a.privilege.id] <=> [a.privilege.created_at, b.privilege.id] }
-        .map do |entitlement_value|
-          privilege = entitlement_value.privilege
+      model.ordered_kept_values.map do |entitlement_value|
+        privilege = entitlement_value.privilege
 
-          {
-            privilege_code: privilege.code,
-            value: Utils::Entitlement.cast_value(entitlement_value.value, privilege.value_type)
-          }
-        end
+        {
+          privilege_code: privilege.code,
+          value: Utils::Entitlement.cast_value(entitlement_value.value, privilege.value_type)
+        }
+      end
     end
   end
 end

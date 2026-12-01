@@ -9,7 +9,7 @@ RSpec.describe Api::V2::ContractRateCardsController do
   let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:flat_keys) do
     %i[
-      lago_id external_contract_id rate_card_code units effective_date billing_anchor_date next_billing_at
+      lago_id external_contract_id rate_card_code product_code product_filter_code units effective_date billing_anchor_date next_billing_at
       created_at updated_at deleted_at
     ]
   end
@@ -103,7 +103,9 @@ RSpec.describe Api::V2::ContractRateCardsController do
     let(:second_billing_at) { Time.zone.parse("2026-11-11 12:00:00") }
     let(:priced_cards) do
       Array.new(3) do |index|
-        card = create(:rate_card, organization:)
+        product = create(:product, organization:)
+        # Filtered, so the list must preload the filters as well as the products.
+        card = create(:rate_card, organization:, product:, product_filter: create(:product_filter, organization:, product:))
         create(:rate_card_rate, organization:, rate_card: card)
         create(:contract_rate_card, organization:, contract:, rate_card: card,
           effective_date: (index + 1).months.ago.to_date, next_billing_at: first_billing_at)
@@ -123,6 +125,27 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
+    context "with a default card and two filtered cards of one product" do
+      let(:product) { create(:product, organization:, code: "api") }
+      let(:default_rate_card) { create(:rate_card, organization:, product:, currency: "EUR") }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: default_rate_card) }
+
+      before do
+        %w[eu us].each do |filter_code|
+          product_filter = create(:product_filter, organization:, product:, code: filter_code)
+          rate_card = create(:rate_card, organization:, product:, product_filter:, currency: "EUR")
+          create(:contract_rate_card, organization:, contract:, rate_card:)
+        end
+      end
+
+      it "tells the cards apart by their product and filter" do
+        subject
+
+        expect(json[:applied_rate_cards].map { [it[:product_code], it[:product_filter_code]] })
+          .to match_array([["api", nil], ["api", "eu"], ["api", "us"]])
+      end
+    end
+
     it "reads billing cursors without querying operations" do
       second_card
       queries = []
@@ -140,7 +163,7 @@ RSpec.describe Api::V2::ContractRateCardsController do
     it "renders stored cursors without loading each card's schedule" do
       priced_cards
       queries = Hash.new { |hash, key| hash[key] = [] }
-      tables = %w[customers billing_entities rate_cards rate_card_rates rate_phases products billable_metrics]
+      tables = %w[customers billing_entities rate_cards rate_card_rates rate_phases products product_filters billable_metrics]
       subscriber = lambda do |*, payload|
         sql = payload[:sql]
         tables.each { |table| queries[table] << sql if sql.include?(%(FROM "#{table}")) }

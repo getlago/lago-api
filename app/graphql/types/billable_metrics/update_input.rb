@@ -3,6 +3,8 @@
 module Types
   module BillableMetrics
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Billable metric input arguments"
 
       argument :id, String, required: true

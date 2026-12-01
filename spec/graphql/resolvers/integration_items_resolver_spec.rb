@@ -10,7 +10,7 @@ RSpec.describe Resolvers::IntegrationItemsResolver do
     <<~GQL
       query($integrationId: ID!, $itemType: IntegrationItemTypeEnum) {
         integrationItems(integrationId: $integrationId, itemType: $itemType, limit: 5) {
-          collection { id externalId itemType externalName }
+          collection { id externalId itemType externalName taxRate }
           metadata { currentPage, totalCount }
         }
       }
@@ -99,6 +99,58 @@ RSpec.describe Resolvers::IntegrationItemsResolver do
         expect(collection).not_to be_empty
         expect(collection.map { |item| item["itemType"] }).to all(eq(item_type))
         expect(collection.map { |item| item["id"] }).not_to include(customer_item.id)
+      end
+    end
+  end
+
+  context "with tax codes" do
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:zero_tax_code) { create(:integration_item, integration:, item_type: "tax", external_id: "10", tax_rate: 0) }
+    let(:rated_tax_code) { create(:integration_item, integration:, item_type: "tax", external_id: "12", tax_rate: "8.375") }
+    let(:account_item) { create(:integration_item, integration:, item_type: "account") }
+
+    before do
+      zero_tax_code
+      rated_tax_code
+      account_item
+    end
+
+    it "returns only tax codes with their rate when filtering by tax" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {integrationId: integration.id, itemType: "tax"}
+      )
+
+      collection = result["data"]["integrationItems"]["collection"]
+
+      expect(collection.map { |item| [item["id"], item["itemType"], item["taxRate"]] }).to match_array(
+        [
+          [integration_item2.id, "tax", nil],
+          [zero_tax_code.id, "tax", 0.0],
+          [rated_tax_code.id, "tax", 8.375]
+        ]
+      )
+    end
+
+    %w[standard account].each do |item_type|
+      it "does not return tax codes when filtering by #{item_type}" do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query:,
+          variables: {integrationId: integration.id, itemType: item_type}
+        )
+
+        collection = result["data"]["integrationItems"]["collection"]
+
+        expect(collection).not_to be_empty
+        expect(collection.map { |item| item["itemType"] }).to all(eq(item_type))
+        expect(collection.map { |item| item["taxRate"] }).to all(be_nil)
+        expect(collection.map { |item| item["id"] }).not_to include(integration_item2.id, zero_tax_code.id, rated_tax_code.id)
       end
     end
   end

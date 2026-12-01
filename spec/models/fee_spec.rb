@@ -11,6 +11,18 @@ RSpec.describe Fee do
   let_it_be(:plan) { create_default(:plan) }
   let_it_be(:customer) { create_default(:customer) }
 
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:fee_type)
+        .with_values(charge: 0, add_on: 1, subscription: 2, credit: 3, commitment: 4, fixed_charge: 5, product: 6, credit_purchase: 7)
+      expect(subject).to define_enum_for(:payment_status)
+        .with_values(%i[pending succeeded failed refunded])
+        .with_prefix(:payment)
+      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product credit_purchase])
+      expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed refunded])
+    end
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:invoice).optional
@@ -112,12 +124,97 @@ RSpec.describe Fee do
   end
 
   describe "validations" do
+    it do
+      expect(subject).to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list)
+      expect(subject).to validate_numericality_of(:units).is_greater_than_or_equal_to(0)
+      expect(subject).to validate_numericality_of(:events_count).is_greater_than_or_equal_to(0).allow_nil
+    end
+
     it "requires a Rate Card Rate for Product fees" do
       fee = build(:fee, fee_type: :product, rate_card_rate: nil)
 
       fee.validate
 
       expect(fee.errors.of_kind?(:rate_card_rate, :blank)).to be(true)
+    end
+
+    describe "total_aggregated_units validation" do
+      subject(:fee) { build(:fee, fee_type:, total_aggregated_units: nil) }
+
+      context "when it is a charge fee" do
+        let(:fee_type) { :charge }
+
+        it "requires the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors.of_kind?(:total_aggregated_units, :blank)).to be(true)
+        end
+      end
+
+      context "when it is not a charge fee" do
+        let(:fee_type) { :subscription }
+
+        it "does not require the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors[:total_aggregated_units]).to be_empty
+        end
+      end
+    end
+  end
+
+  describe "default scope" do
+    let(:kept_fee) { create(:fee) }
+    let(:discarded_fee) { create(:fee) }
+
+    before do
+      kept_fee
+      discarded_fee.discard!
+    end
+
+    it "hides discarded fees" do
+      expect(described_class.all).to eq([kept_fee])
+      expect(described_class.with_discarded).to match_array([kept_fee, discarded_fee])
+    end
+  end
+
+  describe "money attributes" do
+    let(:fee) do
+      build(
+        :fee,
+        amount_currency: "USD",
+        amount_cents: 200,
+        precise_amount_cents: 200.6,
+        taxes_amount_cents: 20,
+        taxes_precise_amount_cents: 20.6,
+        unit_amount_cents: 150
+      )
+    end
+
+    it "builds money objects in the fee currency" do
+      expect(fee.amount).to eq(Money.new(200, "USD"))
+      expect(fee.taxes_amount).to eq(Money.new(20, "USD"))
+      expect(fee.total_amount).to eq(Money.new(220, "USD")) # 200 amount + 20 taxes
+      expect(fee.precise_amount).to eq(Money.new(201, "USD")) # 200.6 rounded, amount_cents is 200
+      expect(fee.taxes_precise_amount).to eq(Money.new(21, "USD")) # 20.6 rounded, taxes_amount_cents is 20
+      expect(fee.precise_total_amount).to eq(Money.new(221, "USD")) # 200.6 + 20.6 = 221.2 rounded, total_amount_cents is 220
+      expect(fee.unit_amount).to eq(Money.new(150, "USD"))
+    end
+
+    it "does not validate the unit amount" do
+      fee.amount = "not a number"
+      fee.unit_amount = "not a number"
+      fee.validate
+
+      expect(fee.errors[:amount]).to be_present
+      expect(fee.errors[:unit_amount]).to be_empty
+    end
+
+    it "allows a nil unit amount" do
+      fee.unit_amount = nil
+
+      expect(fee.unit_amount_cents).to be_nil
+      expect(fee.unit_amount).to be_nil
     end
   end
 

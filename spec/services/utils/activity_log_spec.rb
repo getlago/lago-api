@@ -716,7 +716,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               :contract_rate_card,
               organization:,
               contract: create(:contract, organization:, external_id: "acme-2023"),
-              rate_card: create(:rate_card, organization:, code: "api_eu")
+              rate_card: create(:rate_card, organization:, code: "api_eu", product: create(:product, organization:, code: "api"))
             )
           end
 
@@ -729,6 +729,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               lago_id: contract_rate_card.id,
               external_contract_id: "acme-2023",
               rate_card_code: "api_eu",
+              product_code: "api",
+              product_filter_code: nil,
               units: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",

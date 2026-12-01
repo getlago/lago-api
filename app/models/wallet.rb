@@ -46,6 +46,8 @@ class Wallet < ApplicationRecord
 
   REFRESH_RELEVANT_ATTRIBUTES = %w[code priority allowed_fee_types].freeze
 
+  LIMITATION_FEE_TYPES = (Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s).freeze
+
   validates :rate_amount, numericality: {greater_than: 0}
   validates :currency, inclusion: {in: currency_list}
   validates :invoice_requires_successful_payment, exclusion: [nil]
@@ -54,8 +56,8 @@ class Wallet < ApplicationRecord
   validates :paid_top_up_max_amount_cents, numericality: {greater_than: 0}, allow_nil: true
   validates :priority, inclusion: {in: 1..LOWEST_PRIORITY}
   validates :balance_cents, numericality: {greater_than_or_equal_to: 0}, if: :traceable?
-  validate :paid_top_up_max_greater_than_or_equal_min
-  validate :unique_code_per_customer, if: :code_changed?
+  validate :validate_paid_top_up_max_greater_than_or_equal_min
+  validate :validate_unique_code_per_customer, if: :code_changed?
 
   STATUSES = [
     :active,
@@ -127,7 +129,7 @@ class Wallet < ApplicationRecord
 
   private
 
-  def paid_top_up_max_greater_than_or_equal_min
+  def validate_paid_top_up_max_greater_than_or_equal_min
     return if paid_top_up_min_amount_cents.nil?
     return if paid_top_up_max_amount_cents.nil?
 
@@ -136,7 +138,7 @@ class Wallet < ApplicationRecord
     end
   end
 
-  def unique_code_per_customer
+  def validate_unique_code_per_customer
     return unless active?
 
     if code && Wallet.where(customer_id: customer_id, code: code, status: "active").where.not(id: id).exists?
