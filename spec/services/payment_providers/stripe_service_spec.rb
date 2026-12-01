@@ -232,6 +232,11 @@ RSpec.describe PaymentProviders::StripeService do
         expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
       end
 
+      it "refuses a key that does not prove test mode" do
+        expect(connect("whsec_123").error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+
       it "connects a test secret or restricted key" do
         expect(connect("sk_test_123")).to be_success
         expect(connect("rk_test_123", code: "code_2")).to be_success

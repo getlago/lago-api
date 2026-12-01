@@ -221,5 +221,10 @@ RSpec.describe PaymentProviders::StripeProvider do
       expect(build(:stripe_provider, secret_key: "sk_test_123")).to be_test_mode_credentials
       expect(build(:stripe_provider, secret_key: "rk_test_123")).to be_test_mode_credentials
     end
+
+    it "is false for a key that does not prove test mode" do
+      expect(build(:stripe_provider, secret_key: "whsec_123")).not_to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: nil)).not_to be_test_mode_credentials
+    end
   end
 end
