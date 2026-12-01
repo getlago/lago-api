@@ -313,8 +313,8 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
       it "compares the contract usage after the subscriptions, in the same CSV, and no contract pay in advance" do
         expect { task.invoke }.to output(
           a_string_including(
-            "Contract IDs to compare (comma or space separated, leave blank to sample the organization, " \
-            "or none when subscription IDs were listed): ",
+            "Contract IDs to compare (comma or space separated; blank samples the organization unless " \
+            "subscription IDs were listed; none skips contracts): ",
             "Contract #{contract.id} (#{contract.external_id}): 1/1 products read from a snapshot"
           )
         ).to_stdout
@@ -359,6 +359,34 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
       it "leaves the contracts out" do
         expect { task.invoke }.to output(/Comparing 1 subscription\(s\)/).to_stdout
         expect(RecurringAggregationSnapshots::CompareContractUsageService).not_to have_received(:call)
+      end
+    end
+
+    context "when contracts are skipped" do
+      before do
+        create_invoiced_period(subscription)
+        stub_stdin(organization.id, "y", "", "none", "5", csv_path)
+      end
+
+      it "samples the subscriptions only" do
+        expect { task.invoke }.to output(/Comparing 1 subscription\(s\)/).to_stdout
+        expect(RecurringAggregationSnapshots::CompareContractUsageService).not_to have_received(:call)
+      end
+    end
+
+    context "with nothing listed" do
+      before do
+        create_invoiced_period(subscription)
+        # Subscription IDs, contract IDs, then the subscription and the contract sample sizes
+        stub_stdin(organization.id, "y", "", "", "5", "5", csv_path)
+      end
+
+      it "samples both" do
+        expect { task.invoke }.to output(
+          a_string_including("Comparing 1 subscription(s)", "Organization has 1 active contract(s) with snapshots.", "Comparing 1 contract(s)")
+        ).to_stdout
+        expect(RecurringAggregationSnapshots::CompareUsageService).to have_received(:call).with(subscription:)
+        expect(RecurringAggregationSnapshots::CompareContractUsageService).to have_received(:call).with(contract:)
       end
     end
 

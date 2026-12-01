@@ -158,7 +158,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
     it "samples the subscriptions and the contracts with snapshots and writes their differing leaves" do
       expect { task.invoke }.to output(
         a_string_including(
-          "or none when contract IDs are listed next",
+          "blank samples the organization unless contract IDs are listed next; none skips subscriptions",
           "Organization has 1 contract(s) with snapshots.",
           "Auditing 1 subscription(s)",
           "Auditing 1 contract(s)",

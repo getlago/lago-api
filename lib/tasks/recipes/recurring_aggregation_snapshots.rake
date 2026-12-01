@@ -170,7 +170,8 @@ namespace :recipes do
   end
 end
 
-# One without snapshots compares nothing, and an ended one has no open segment to price
+# Active contracts with snapshots: one without snapshots compares nothing, and an ended one has no open
+# segment to price
 def recurring_snapshots_compared_contracts(organization)
   # Correlated on the contract, so the contract-led snapshot index serves it
   snapshots = ContractRecurringAggregationSnapshot.where("contract_recurring_aggregation_snapshots.contract_id = contracts.id")
