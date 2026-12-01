@@ -2,14 +2,14 @@
 
 module Entitlement
   module Concerns
-    # Only contract removals are discarded with a feature or a privilege: subscription removals keep their existing behaviour.
+    # A delete of a feature or a privilege discards its removals of every owner (subscription or contract).
     module ContractRemovalsConcern
       extend ActiveSupport::Concern
 
       private
 
-      def contract_removals(organization_id)
-        SubscriptionFeatureRemoval.where(organization_id:).where.not(contract_id: nil)
+      def feature_removals(organization_id)
+        SubscriptionFeatureRemoval.where(organization_id:)
       end
 
       # FOR KEY SHARE waits for a feature or privilege delete in progress, which discards the contract removals, so no
@@ -19,9 +19,9 @@ module Entitlement
         result.not_found_failure!(resource: "feature").raise_if_error! if feature.nil? || feature.discarded?
       end
 
-      def discard_contract_privilege_removals(organization_id, privilege_ids)
+      def discard_privilege_removals(organization_id, privilege_ids)
         now = Time.current
-        contract_removals(organization_id)
+        feature_removals(organization_id)
           .where(entitlement_privilege_id: privilege_ids)
           .update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
       end

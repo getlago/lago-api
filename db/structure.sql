@@ -19284,6 +19284,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),

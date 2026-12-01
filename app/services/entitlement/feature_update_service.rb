@@ -155,7 +155,7 @@ module Entitlement
       missing_privilege_codes = feature.privileges.pluck(:code) - kept_privilege_codes
       # Read before the discard, as the default scope hides discarded privileges.
       missing_privilege_ids = feature.privileges.where(code: missing_privilege_codes).ids
-      discard_contract_privilege_removals(feature.organization_id, missing_privilege_ids)
+      discard_privilege_removals(feature.organization_id, missing_privilege_ids)
       EntitlementValue.where(privilege: feature.privileges.where(code: missing_privilege_codes)).discard_all!
       feature.privileges.where(code: missing_privilege_codes).discard_all!
     end
