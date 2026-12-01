@@ -171,7 +171,7 @@ module Contracts
       end
       cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments: billing_segments, obligation:).cycle_usage_tracker
       segments = billing_segments.map do |billing_segment|
-        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation.cycle_coverage_window))
+        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation))
       end
 
       RateCardUsage.new(
@@ -188,7 +188,7 @@ module Contracts
       [usage.started_at, usage.ended_at, usage.contract_rate_card.rate_card.code]
     end
 
-    def compute_fees(billing_segment, cycle_usage_tracker, cycle_coverage_window)
+    def compute_fees(billing_segment, cycle_usage_tracker, obligation)
       if billing_segment.contract_rate_card.rate_card.product.metered?
         return [] if billing_segment.started_at > timestamp
 
@@ -196,7 +196,9 @@ module Contracts
           invoice: nil,
           cycle_usage_tracker:,
           metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
-            billing_segment:, cycle_coverage_window:, max_timestamp: [timestamp, billing_segment.ended_at].min
+            billing_segment:, cycle_coverage_window: obligation.cycle_coverage_window,
+            weighted_sum_duration_days: obligation.weighted_sum_duration_days,
+            max_timestamp: [timestamp, billing_segment.ended_at].min
           ),
           billing_context:,
           options: Fees::ChargeService::Options.new(context: :current_usage)

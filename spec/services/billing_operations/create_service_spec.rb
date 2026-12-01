@@ -110,6 +110,63 @@ RSpec.describe BillingOperations::CreateService do
     end
   end
 
+  context "with recurring weighted usage" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears", proration: false) }
+    let(:duration_days) { 30 }
+
+    %w[cycle segment].each do |scope|
+      context "with #{scope} scope" do
+        let(:billing_scope) { scope }
+
+        it "saves the full priced cycle duration independently of proration and operation coverage" do
+          expect(result).to be_success
+          expect(result.operation.reload.weighted_sum_duration_days).to eq(duration_days)
+          expect(result.operation.segments.map(&:proration_ratio)).to all(eq(1))
+        end
+
+        context "when the first rate starts after the cycle opens" do
+          let(:first_rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 5),
+              billing_interval_count: 1, billing_interval_unit: "month")
+          end
+          let(:duration_days) { 26 } # November 5 through November 30.
+
+          it "uses all priced days rather than the containing calendar month" do
+            expect(result.operation.reload.weighted_sum_duration_days).to eq(duration_days)
+          end
+        end
+
+        context "when the contract ends during the cycle" do
+          let(:contract) { create(:contract, organization:, customer:, started_at:, ended_at: Time.utc(2026, 11, 21)) }
+          let(:duration_days) { 20 }
+
+          it "keeps the cycle's shortened duration in either billing scope" do
+            expect(result.operation.reload.weighted_sum_duration_days).to eq(duration_days)
+          end
+        end
+
+        context "when the customer's cycle crosses daylight saving time" do
+          let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+          let(:started_at) { Time.find_zone!("America/New_York").local(2026, 11, 1) }
+
+          it "counts 30 local days rather than the elapsed hours" do
+            expect(result.operation.reload.weighted_sum_duration_days).to eq(30)
+          end
+        end
+      end
+    end
+
+    context "when the metric is non-recurring" do
+      let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+
+      it "leaves its existing weighting policy unchanged" do
+        expect(result.operation.reload.weighted_sum_duration_days).to be_nil
+      end
+    end
+  end
+
   [
     [:action_type, "invalid_action"],
     [:reason, "invalid_causation"],

@@ -66,6 +66,7 @@ class BillingOperation < ApplicationRecord
 
   validates :action_type, inclusion: {in: ACTION_TYPES.values}
   validates :billing_at, :target_cycle_started_at, :coverage_started_at, :coverage_ended_at, presence: true
+  validates :weighted_sum_duration_days, numericality: {only_integer: true, greater_than: 0}, allow_nil: true
   validates :coverage_ended_at, comparison: {greater_than: :coverage_started_at}, if: -> { coverage_started_at.present? && coverage_ended_at.present? }
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
@@ -134,22 +135,23 @@ end
 # Table name: billing_operations
 # Database name: primary
 #
-#  id                      :uuid             not null, primary key
-#  action_type             :string           not null
-#  billing_at              :datetime         not null
-#  cancellation_reason     :enum
-#  cancelled_at            :datetime
-#  coverage_ended_at       :datetime
-#  coverage_started_at     :datetime
-#  processed_at            :datetime
-#  reason                  :enum             not null
-#  target_cycle_started_at :datetime         not null
-#  created_at              :datetime         not null
-#  updated_at              :datetime         not null
-#  contract_rate_card_id   :uuid             not null
-#  customer_id             :uuid             not null
-#  invoice_id              :uuid
-#  organization_id         :uuid             not null
+#  id                         :uuid             not null, primary key
+#  action_type                :string           not null
+#  billing_at                 :datetime         not null
+#  cancellation_reason        :enum
+#  cancelled_at               :datetime
+#  coverage_ended_at          :datetime
+#  coverage_started_at        :datetime
+#  processed_at               :datetime
+#  reason                     :enum             not null
+#  target_cycle_started_at    :datetime         not null
+#  weighted_sum_duration_days :integer
+#  created_at                 :datetime         not null
+#  updated_at                 :datetime         not null
+#  contract_rate_card_id      :uuid             not null
+#  customer_id                :uuid             not null
+#  invoice_id                 :uuid
+#  organization_id            :uuid             not null
 #
 # Indexes
 #

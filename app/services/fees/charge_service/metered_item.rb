@@ -23,8 +23,9 @@ module Fees
         )
       end
 
-      def self.from_billing_segment(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil, event: nil)
-        new(source: Sources::BillingSegment.new(billing_segment:, product_filter:, max_timestamp:, cycle_coverage_window:), event:)
+      def self.from_billing_segment(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil,
+        weighted_sum_duration_days: nil, event: nil)
+        new(source: Sources::BillingSegment.new(billing_segment:, product_filter:, max_timestamp:, cycle_coverage_window:, weighted_sum_duration_days:), event:)
       end
 
       delegate :charge,

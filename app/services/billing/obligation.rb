@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module Billing
-  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at, :billable_metric) do
-    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil, billable_metric: nil)
+  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at, :billable_metric, :weighted_sum_duration_days) do
+    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil, billable_metric: nil, weighted_sum_duration_days: nil)
       super
     end
 
