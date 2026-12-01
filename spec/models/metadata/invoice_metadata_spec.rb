@@ -5,12 +5,17 @@ require "rails_helper"
 RSpec.describe Metadata::InvoiceMetadata do
   subject(:metadata) { described_class.new(attributes) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer) }
+
   let(:invoice) { create(:invoice) }
   let(:key) { "hello" }
   let(:value) { "abcdef" }
   let(:attributes) do
     {key:, value:, invoice:, organization: invoice.organization}
   end
+
+  it { expect(described_class::COUNT_PER_INVOICE).to eq(5) }
 
   describe "associations" do
     it do

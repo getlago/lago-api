@@ -5,6 +5,11 @@ require "rails_helper"
 RSpec.describe Wallets::RecurringTransactionRules::CreateService do
   subject(:create_service) { described_class.new(wallet:, wallet_params:) }
 
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+  end
+
   let(:wallet) { create(:wallet, paid_top_up_min_amount_cents: 15_00) }
   let(:wallet_params) do
     {
@@ -31,6 +36,7 @@ RSpec.describe Wallets::RecurringTransactionRules::CreateService do
     context "when freemium" do
       it "does not create any recurring transaction rule" do
         expect { create_service.call }.not_to change { wallet.reload.recurring_transaction_rules.count }
+        expect(create_service.call).to be_success
       end
     end
 
@@ -343,6 +349,15 @@ RSpec.describe Wallets::RecurringTransactionRules::CreateService do
         end
 
         before { payment_method }
+
+        context "when the payment method is a shared payment token row" do
+          let(:payment_method) { create(:payment_method, organization: wallet.organization, customer: wallet.customer, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+          it "refuses" do
+            expect(service_result).not_to be_success
+            expect(service_result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+          end
+        end
 
         it "creates recurring rule" do
           expect { service_result }.to change { wallet.reload.recurring_transaction_rules.count }.by(1)

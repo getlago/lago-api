@@ -6,12 +6,9 @@ RSpec.describe Integrations::Aggregator::Companies::CreateService do
   subject(:service_call) { described_class.call(integration:, customer:, subsidiary_id:) }
 
   let(:service) { described_class.new(integration:, customer:, subsidiary_id:) }
-  let(:customer) { create(:customer, :with_same_billing_and_shipping_address, organization:) }
-  let(:subsidiary_id) { "1" }
-  let(:organization) { create(:organization) }
   let(:lago_client) { instance_double(LagoHttpClient::Client) }
-  let(:endpoint) { "https://api.nango.dev/v1/#{integration_type}/companies" }
-
+  let(:endpoint) { "https://api.nango.dev/action/trigger" }
+  let(:action_name) { "create-company" }
   let(:headers) do
     {
       "Connection-Id" => integration.connection_id,
@@ -19,12 +16,15 @@ RSpec.describe Integrations::Aggregator::Companies::CreateService do
       "Provider-Config-Key" => integration_type_key
     }
   end
-
   let(:customer_link) do
     url = Rails.application.config.lago_front_url
 
     URI.join(url, "/#{customer.organization.slug}/customer/", customer.id).to_s
   end
+  let(:subsidiary_id) { "1" }
+
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, :with_same_billing_and_shipping_address, organization:) }
 
   before do
     allow(LagoHttpClient::Client).to receive(:new)
@@ -53,7 +53,7 @@ RSpec.describe Integrations::Aggregator::Companies::CreateService do
       let(:response) { instance_double(Net::HTTPOK) }
 
       before do
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_return(response)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
         allow(response).to receive(:body).and_return(body)
       end
 
@@ -187,7 +187,7 @@ RSpec.describe Integrations::Aggregator::Companies::CreateService do
       let(:http_error) { LagoHttpClient::HttpError.new(error_code, body, nil) }
 
       before do
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_raise(http_error)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_raise(http_error)
       end
 
       context "when it is a server error" do
@@ -293,6 +293,15 @@ RSpec.describe Integrations::Aggregator::Companies::CreateService do
         end
 
         it_behaves_like "throttles!", :hubspot
+      end
+
+      context "when it is a request limit error" do
+        let(:error_code) { 429 }
+        let(:body) { {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json }
+
+        it "raises RequestLimitError" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::RequestLimitError)
+        end
       end
     end
   end

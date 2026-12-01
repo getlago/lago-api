@@ -21,8 +21,8 @@ module CatalogPlans
 
       # A contract prices against the plan by reference — it serializes the
       # plan_code through the association (so the code must stay stable) and its
-      # fees invoice in the plan currency. Once a contract is attached both are
-      # frozen; name, description and invoice display name stay editable.
+      # fees invoice in the plan currency. Once a contract that is not canceled is
+      # attached both are frozen; name, description and invoice display name stay editable.
       if catalog_plan.attached_to_contracts? && (code_change_requested? || currency_change_requested?)
         return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
       end
@@ -33,23 +33,42 @@ module CatalogPlans
         return result.single_validation_failure!(field: :currency, error_code: "not_editable_with_applied_rate_cards")
       end
 
-      catalog_plan.name = params[:name] if params.key?(:name)
-      catalog_plan.code = params[:code] if params.key?(:code)
-      catalog_plan.description = params[:description] if params.key?(:description)
-      catalog_plan.invoice_display_name = params[:invoice_display_name] if params.key?(:invoice_display_name)
-      catalog_plan.currency = params[:currency] if params.key?(:currency)
-      catalog_plan.save!
+      # Wallet templates share the plan currency, checked when they are added.
+      if currency_change_requested? && catalog_plan.wallets.exists?
+        return result.single_validation_failure!(field: :currency, error_code: "not_editable_with_wallets")
+      end
+
+      ActiveRecord::Base.transaction do
+        catalog_plan.name = params[:name] if params.key?(:name)
+        catalog_plan.code = params[:code] if params.key?(:code)
+        catalog_plan.description = params[:description] if params.key?(:description)
+        catalog_plan.invoice_display_name = params[:invoice_display_name] if params.key?(:invoice_display_name)
+        catalog_plan.currency = params[:currency] if params.key?(:currency)
+        catalog_plan.save!
+
+        apply_taxes
+      end
 
       result.catalog_plan = catalog_plan
       SendWebhookJob.perform_after_commit("plan.updated", catalog_plan) if send_webhook
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_catalog_plans_on_organization_id_and_code" => :code)
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e.result.error)
     end
 
     private
 
     attr_reader :catalog_plan, :params, :send_webhook
+
+    def apply_taxes
+      return unless params.key?(:tax_codes) && !params[:tax_codes].nil?
+
+      CatalogPlans::ApplyTaxesService.call!(catalog_plan:, tax_codes: params[:tax_codes])
+    end
 
     def code_change_requested?
       params.key?(:code) && params[:code] != catalog_plan.code

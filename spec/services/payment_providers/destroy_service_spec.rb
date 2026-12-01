@@ -7,8 +7,8 @@ RSpec.describe PaymentProviders::DestroyService do
 
   include_context "with mocked security logger"
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create(:membership) }
 
   let(:payment_provider) { create(:stripe_provider, organization:) }
 
@@ -25,7 +25,9 @@ RSpec.describe PaymentProviders::DestroyService do
     end
 
     context "with attached payment provider customers" do
-      let(:customer) { create(:customer, organization:) }
+      let(:customer) do
+        create(:customer, organization:, payment_provider: "stripe", payment_provider_code: payment_provider.code, updated_at: 1.day.ago)
+      end
       let(:payment_provider_customer) { create(:stripe_customer, customer:, organization:, payment_provider:) }
 
       before { payment_provider_customer }
@@ -41,9 +43,30 @@ RSpec.describe PaymentProviders::DestroyService do
         expect(payment_provider_customer.reload.payment_provider_id).to eq(payment_provider.id)
       end
 
+      it "detaches the provider from the customers" do
+        freeze_time do
+          expect { destroy_service.call }
+            .to change { customer.reload.payment_provider }.from("stripe").to(nil)
+            .and change(customer, :payment_provider_code).from(payment_provider.code).to(nil)
+            .and change(customer, :updated_at).to(Time.current)
+        end
+      end
+
       it "bumps updated_at on the payment provider customers" do
         expect { destroy_service.call }
           .to change { payment_provider_customer.reload.updated_at }
+      end
+    end
+
+    context "when an agent storefront uses the Stripe connection" do
+      before { create(:agent_storefront_integration, organization:, stripe_provider: payment_provider) }
+
+      it "returns an error and keeps the payment provider" do
+        result = destroy_service.call
+
+        expect(result).not_to be_success
+        expect(result.error.code).to eq("payment_provider_used_by_agent_storefront")
+        expect(payment_provider.reload).not_to be_discarded
       end
     end
 

@@ -12,5 +12,6 @@ RSpec.describe Webhooks::Invoices::PaidCreditAddedService do
 
   describe ".call" do
     it_behaves_like "creates webhook", "invoice.paid_credit_added", "invoice"
+    it_behaves_like "omits fees of large invoices", %i[customer applied_taxes applied_invoice_custom_sections], catalog: false
   end
 end

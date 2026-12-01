@@ -3,18 +3,19 @@
 source "https://rubygems.org"
 git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 
-ruby "~> 4.0.6"
+ruby "~> 4.0.10"
 
 # Core
 gem "aasm"
-gem "activejob-uniqueness", require: "active_job/uniqueness/sidekiq_patch"
+gem "activejob-uniqueness", github: "getlago/activejob-uniqueness", branch: "main", require: "active_job/uniqueness/sidekiq_patch"
 gem "redlock", "~> 2.0.6" # Used through `activejob-uniqueness`. It's pinned to 2.0.x because we patched the library to fix a bug.
 gem "active_storage_validations"
+gem "benchmark" # Bundled gem since Ruby 3.5; ActiveSupport 8.1 no longer pulls it in.
 gem "bootsnap", require: false
 gem "clockwork", require: false
 gem "parallel"
 gem "puma", "~> 7.2"
-gem "rails", "~> 8.0"
+gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 gem "redis"
 gem "sidekiq"
 gem "sidekiq-prometheus-exporter"
@@ -121,7 +122,11 @@ gem "valvat"
 # Data Export
 gem "csv", "~> 3.0"
 
-gem "lago-expression", github: "getlago/lago-expression", glob: "expression-ruby/lago-expression.gemspec", ref: "2abd2b3"
+# Signup
+gem "email_data", require: false
+gem "public_suffix"
+
+gem "lago-expression", github: "getlago/lago-expression", glob: "expression-ruby/lago-expression.gemspec", ref: "0b4fe83"
 
 group :development, :test, :staging do
   gem "factory_bot_rails"
@@ -167,6 +172,8 @@ group :test do
   # HTML testing (invoice rendering)
   gem "rspec-snapshot", "~> 2.0"
   gem "htmlbeautifier", "~> 1.4"
+
+  gem "test-prof", "~> 1.0"
 end
 
 group :development do

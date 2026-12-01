@@ -3,7 +3,7 @@
 module Api
   module V1
     module Subscriptions
-      class EntitlementsController < Api::BaseController
+      class EntitlementsController < Api::V1::BaseController
         # Shall we update BaseController to include hae active subscriptions only?
         before_action :find_subscription
 
@@ -38,7 +38,7 @@ module Api
         end
 
         def destroy
-          result = ::Entitlement::SubscriptionFeatureRemoveService.call(subscription:, feature_code: params[:code])
+          result = ::Entitlement::SubscriptionFeatureRemoveService.call(owner: subscription, feature_code: params[:code])
 
           if result.success?
             render(

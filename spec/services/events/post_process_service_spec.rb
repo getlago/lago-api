@@ -5,11 +5,11 @@ require "rails_helper"
 RSpec.describe Events::PostProcessService do
   subject(:process_service) { described_class.new(event:) }
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let(:billable_metric) { create(:billable_metric, organization:) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at:) }
-  let(:billable_metric) { create(:billable_metric, organization:) }
   let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:) }
 
   let(:started_at) { Time.current - 3.days }
@@ -146,8 +146,7 @@ RSpec.describe Events::PostProcessService do
         create(:billing_segment, organization:, customer:, contract:, contract_rate_card:,
           rate_card_rate: rate,
           started_at: effective_date.beginning_of_day,
-          ended_at: effective_date.end_of_day + 1.month,
-          status: :processing)
+          ended_at: effective_date.end_of_day + 1.month)
       end
 
       context "when the rate card is effective at the event timestamp" do
@@ -228,6 +227,57 @@ RSpec.describe Events::PostProcessService do
       end
     end
 
+    context "when the event targets a contract with an alert", :premium do
+      let(:organization) { create(:organization, feature_flags:) }
+      let(:feature_flags) { %w[product_catalog contract_alerts] }
+      let(:external_subscription_id) { contract.external_id }
+      let(:charge) { nil }
+      let(:contract) { create(:contract, organization:, customer:) }
+
+      before { create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id) }
+
+      it "tracks the contract activity" do
+        expect { process_service.call }.to change(UsageMonitoring::ContractActivity, :count).by(1)
+        expect(UsageMonitoring::ContractActivity.sole).to have_attributes(
+          organization_id: organization.id,
+          contract_id: contract.id
+        )
+      end
+
+      context "when the contract_alerts flag is off" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        it "does not track the contract activity" do
+          expect { process_service.call }.not_to change(UsageMonitoring::ContractActivity, :count)
+        end
+      end
+
+      context "when the product_catalog flag is off" do
+        let(:feature_flags) { %w[contract_alerts] }
+
+        it "does not track the contract activity" do
+          expect { process_service.call }.not_to change(UsageMonitoring::ContractActivity, :count)
+        end
+      end
+
+      context "when the only contract on the external id is pending" do
+        let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+        it "does not track the contract activity" do
+          expect { process_service.call }.not_to change(UsageMonitoring::ContractActivity, :count)
+        end
+      end
+
+      context "when a pending replacement shares the external id" do
+        before { create(:contract, :pending, organization:, customer:, external_id: contract.external_id) }
+
+        it "tracks the active contract only" do
+          expect { process_service.call }.to change(UsageMonitoring::ContractActivity, :count).by(1)
+          expect(UsageMonitoring::ContractActivity.sole.contract_id).to eq(contract.id)
+        end
+      end
+    end
+
     describe "#check_targeted_wallets", :premium do
       let(:charge) { create(:standard_charge, plan:, billable_metric:, organization:) }
       let(:accepts_target_wallet) { false }
@@ -279,6 +329,7 @@ RSpec.describe Events::PostProcessService do
         end
 
         context "when active wallet with target code does not exist" do
+          let(:organization) { create(:organization) }
           let(:wallet) { create(:wallet, customer:, code: target_wallet_code, status: :terminated) }
 
           before { wallet }

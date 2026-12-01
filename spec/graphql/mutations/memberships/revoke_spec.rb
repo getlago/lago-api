@@ -6,11 +6,6 @@ RSpec.describe Mutations::Memberships::Revoke do
   include_context "with mocked security logger"
 
   let(:required_permission) { "organization:members:update" }
-  let(:admin_role) { create(:role, :admin) }
-  let(:finance_role) { create(:role, :finance) }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-
   let(:mutation) do
     <<-GQL
       mutation($input: RevokeMembershipInput!) {
@@ -21,6 +16,11 @@ RSpec.describe Mutations::Memberships::Revoke do
       }
     GQL
   end
+  let(:admin_role) { create(:role, :admin) }
+  let(:finance_role) { create(:role, :finance) }
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create_default(:membership) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -69,9 +69,9 @@ RSpec.describe Mutations::Memberships::Revoke do
       }
     )
 
-    expect(result["errors"].first["message"]).to eq("Method Not Allowed")
+    expect(result["errors"].first["message"]).to eq("forbidden")
     expect(result["errors"].first["extensions"]["code"]).to eq("cannot_revoke_own_membership")
-    expect(result["errors"].first["extensions"]["status"]).to eq(405)
+    expect(result["errors"].first["extensions"]["status"]).to eq(403)
   end
 
   it "cannot revoke membership if it's the last admin of the organization" do

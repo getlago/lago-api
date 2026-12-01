@@ -13,19 +13,18 @@ RSpec.describe Events::Stores::Clickhouse::ReEnrichSubscriptionEventsService, :c
     )
   end
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
-  let(:plan) { create(:plan, organization:) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
+  let_it_be(:plan) { create_default(:plan, organization:) }
   let(:subscription) { create(:subscription, status:, organization:, customer:, plan:, started_at: 1.month.ago, terminated_at:) }
-  let(:billable_metric) { create(:billable_metric, organization:) }
   let(:codes) { [] }
   let(:reprocess) { true }
   let(:batch_size) { 1000 }
-
   let(:kafka_producer) { instance_double(WaterDrop::Producer) }
-
   let(:status) { :active }
   let(:terminated_at) { nil }
+
+  let_it_be(:billable_metric) { create_default(:billable_metric, organization:) }
 
   before do
     allow(Karafka).to receive(:producer).and_return(kafka_producer)
@@ -33,6 +32,7 @@ RSpec.describe Events::Stores::Clickhouse::ReEnrichSubscriptionEventsService, :c
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("LAGO_KAFKA_RAW_EVENTS_TOPIC").and_return("test-topic")
+    allow(RecurringAggregationSnapshots::InvalidateService).to receive(:call!).and_call_original
   end
 
   describe "#call" do
@@ -47,6 +47,20 @@ RSpec.describe Events::Stores::Clickhouse::ReEnrichSubscriptionEventsService, :c
         properties: {"key" => "value"},
         precise_total_amount_cents: "12.5"
       )
+    end
+
+    it "invalidates the recurring aggregation snapshots" do
+      service.call
+
+      expect(RecurringAggregationSnapshots::InvalidateService).to have_received(:call!).with(subscription:, codes:)
+    end
+
+    it "invalidates the snapshots again once the messages are enriched" do
+      freeze_time do
+        expect { service.call }.to have_enqueued_job(RecurringAggregationSnapshots::InvalidateJob)
+          .with(subscription, codes)
+          .at(described_class::SNAPSHOT_REINVALIDATION_DELAY.from_now)
+      end
     end
 
     it "produces Kafka messages with expected payload structure" do

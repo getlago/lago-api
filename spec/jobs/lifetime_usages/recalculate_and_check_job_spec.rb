@@ -3,8 +3,13 @@
 require "rails_helper"
 
 RSpec.describe LifetimeUsages::RecalculateAndCheckJob do
-  let(:organization) { create(:organization, :premium, premium_integrations:) }
+  before_all do
+    create_default(:customer)
+    create_default(:plan)
+  end
+
   let(:lifetime_usage) { create(:lifetime_usage, organization:) }
+  let(:organization) { create(:organization, :premium, premium_integrations:) }
 
   let(:premium_integrations) { ["progressive_billing"] }
 
@@ -31,6 +36,7 @@ RSpec.describe LifetimeUsages::RecalculateAndCheckJob do
 
     context "when progressive billing is disabled" do
       let(:premium_integrations) { [] }
+      let(:organization) { create(:organization, :premium, premium_integrations:) }
 
       it "delegates to the RecalculateAndCheck service" do
         allow(LifetimeUsages::CalculateService).to receive(:call!)
@@ -59,6 +65,16 @@ RSpec.describe LifetimeUsages::RecalculateAndCheckJob do
             expect do
               described_class.perform_later(lifetime_usage)
             end.to raise_error(error_class)
+          end
+        end
+
+        context "when the job runs inline with a current usage" do
+          let(:current_usage) { SubscriptionUsage.new }
+
+          it "retries without the current usage" do
+            described_class.perform_now(lifetime_usage, current_usage:)
+
+            expect(described_class).to have_been_enqueued.with(lifetime_usage)
           end
         end
       end

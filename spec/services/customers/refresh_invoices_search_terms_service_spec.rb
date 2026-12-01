@@ -15,21 +15,21 @@ RSpec.describe Customers::RefreshInvoicesSearchTermsService do
     end
 
     context "with a customer" do
-      let(:organization) { create(:organization) }
-      let(:customer) { create(:customer, organization:, name: "Acme Inc") }
-      let(:other_customer) { create(:customer, organization:, name: "Globex") }
+      let_it_be(:organization, refind: true) { create(:organization) }
+      let_it_be(:customer, refind: true) { create(:customer, organization:, name: "Acme Inc") }
+      let_it_be(:other_customer, refind: true) { create(:customer, organization:, name: "Globex") }
 
-      let!(:invoice) { create(:invoice, organization:, customer:, number: "INV-001") }
-      let!(:other_invoice) { create(:invoice, organization:, customer: other_customer, number: "INV-002") }
+      let_it_be(:invoice, refind: true) { create(:invoice, organization:, customer:, number: "INV-001") }
+      let_it_be(:other_invoice, refind: true) { create(:invoice, organization:, customer: other_customer, number: "INV-002") }
 
       before do
         Invoice.where(id: [invoice.id, other_invoice.id]).update_all(search_terms: nil) # rubocop:disable Rails/SkipsModelValidations
       end
 
-      it "refreshes every invoice of the customer" do
-        refresh_service.call
+      it "refreshes every invoice of the customer and leaves updated_at unchanged" do
+        expect { refresh_service.call }.not_to change { invoice.reload.updated_at }
 
-        expect(invoice.reload.search_terms).to include("INV-001", "Acme Inc")
+        expect(invoice.search_terms).to include("INV-001", "Acme Inc")
       end
 
       it "leaves other customers' invoices untouched" do
@@ -62,7 +62,7 @@ RSpec.describe Customers::RefreshInvoicesSearchTermsService do
         end
 
         it "rewrites the invoices with the new name" do
-          described_class.new(customer:).call
+          described_class.call(customer:)
 
           expect(invoice.reload.search_terms).to include("Acme Renamed")
         end

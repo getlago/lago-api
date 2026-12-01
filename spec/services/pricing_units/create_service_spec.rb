@@ -6,7 +6,7 @@ RSpec.describe PricingUnits::CreateService do
   describe "#call" do
     subject(:result) { described_class.call(params) }
 
-    let(:organization) { create(:organization) }
+    let_it_be(:organization) { create(:organization) }
     let(:name) { "Cloud tokens" }
     let(:short_name) { "CT" }
     let(:description) { "description" }
@@ -51,6 +51,33 @@ RSpec.describe PricingUnits::CreateService do
 
         it "does not create pricing unit" do
           expect { result }.not_to change(PricingUnit, :count)
+        end
+      end
+
+      context "when a concurrent create took the code" do
+        let(:code) { "tokens" }
+        let(:constraint) { "index_pricing_units_on_code_and_organization_id" }
+        let(:database_result) { instance_double(PG::Result, error_field: constraint) }
+        let(:database_error) { PG::UniqueViolation.new("duplicate value") }
+        let(:write_error) { ActiveRecord::RecordNotUnique.new("duplicate value") }
+
+        before do
+          allow(database_error).to receive(:result).and_return(database_result)
+          allow(PricingUnit).to receive(:create!) { raise write_error, cause: database_error }
+        end
+
+        it "fails with value_already_exist on code" do
+          expect(result).to be_failure
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(code: ["value_already_exist"])
+        end
+
+        context "with another constraint" do
+          let(:constraint) { "pricing_units_pkey" }
+
+          it "raises the database error" do
+            expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
+          end
         end
       end
     end

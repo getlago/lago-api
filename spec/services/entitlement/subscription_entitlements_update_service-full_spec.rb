@@ -5,10 +5,10 @@ require "rails_helper"
 RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
   subject(:result) { described_class.call(subscription:, entitlements_params:, partial: false) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
-  let(:plan) { create(:plan, organization:) }
-  let(:subscription) { create(:subscription, organization:, customer:, plan:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:plan) { create(:plan, organization:) }
+  let_it_be(:subscription) { create(:subscription, organization:, customer:, plan:) }
   let(:feature) { create(:feature, organization:, code: "seats") }
   let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
   let(:entitlements_params) do
@@ -206,6 +206,8 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
         expect(result).to be_success
         expect(existing_entitlement.reload.deleted_at).to be_present
         expect(existing_value.reload.deleted_at).to be_present
+        expect(existing_entitlement.updated_at).to eq(existing_entitlement.deleted_at)
+        expect(existing_value.updated_at).to eq(existing_value.deleted_at)
         expect(Entitlement::SubscriptionFeatureRemoval.where(feature:, subscription:).count).to eq(0)
 
         expect(Entitlement::SubscriptionEntitlement.for_subscription(subscription).map(&:code)).to eq([feature2.code])
@@ -233,7 +235,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
       it "removes the privilege value" do
         result
         expect(entitlement_value2.reload.deleted_at).to be_present
-        expect(entitlement_value3.reload.value).to eq("f")
+        expect(entitlement_value3.reload.value).to eq("false")
       end
     end
 
@@ -261,7 +263,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
         expect(subscription.entitlement_removals.where(privilege: privilege2)).to exist
 
         sub_ent = subscription.entitlements.where(feature: feature2).sole
-        expect(sub_ent.values.sole.value).to eq("f")
+        expect(sub_ent.values.sole.value).to eq("false")
       end
     end
 
@@ -290,8 +292,31 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
           expect(subscription.entitlements).to be_empty
           expect(privilege2_removal.reload).to be_discarded
           expect(privilege3_removal.reload).to be_discarded
+          expect(privilege2_removal.updated_at).to eq(privilege2_removal.deleted_at)
           expect(subscription.entitlement_removals.where(feature: feature2)).to exist
         end
+      end
+    end
+
+    context "when a concurrent request removes the same plan feature" do
+      let(:existing_entitlement) { create(:entitlement, organization:, plan:, feature: feature2) }
+      let(:entitlements_params) { {} }
+
+      before do
+        existing_entitlement
+
+        allow(Entitlement::SubscriptionFeatureRemoval).to receive(:create!).and_wrap_original do |original, **attributes|
+          original.call(**attributes)
+          original.call(**attributes)
+        end
+      end
+
+      it "returns the validation error of a taken feature" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(feature: ["value_already_exist"])
+        expect(subscription.entitlement_removals.count).to eq(0)
+        expect(SendWebhookJob).not_to have_been_enqueued
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated")
       end
     end
 
@@ -362,6 +387,24 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
       it "returns validation failure" do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({max_privilege_value: ["value_is_invalid"]})
+      end
+    end
+
+    context "when privilege value is not in select_options" do
+      let(:privilege) { create(:privilege, organization:, feature:, code: "invitation", value_type: "select", config: {select_options: ["email", "phone"]}) }
+      let(:entitlements_params) do
+        {
+          "seats" => {
+            "invitation" => "okta"
+          }
+        }
+      end
+
+      it "returns validation failure with the allowed values in its meta" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({invitation_privilege_value: ["value_not_in_select_options"]})
+        expect(result.error.codes).to eq({invitation_privilege_value: ["value_not_in_select_options"]})
+        expect(result.error.meta).to eq({invitation_privilege_value: {allowed_values: ["email", "phone"]}})
       end
     end
   end

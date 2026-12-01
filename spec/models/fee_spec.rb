@@ -5,6 +5,24 @@ require "rails_helper"
 RSpec.describe Fee do
   subject { build(:fee) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:billable_metric) { create_default(:billable_metric) }
+  let_it_be(:add_on) { create_default(:add_on) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:customer) { create_default(:customer) }
+
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:fee_type)
+        .with_values(charge: 0, add_on: 1, subscription: 2, credit: 3, commitment: 4, fixed_charge: 5, product: 6, credit_purchase: 7)
+      expect(subject).to define_enum_for(:payment_status)
+        .with_values(%i[pending succeeded failed refunded])
+        .with_prefix(:payment)
+      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product credit_purchase])
+      expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed refunded])
+    end
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:invoice).optional
@@ -18,6 +36,7 @@ RSpec.describe Fee do
       expect(subject).to belong_to(:product_filter).optional
       expect(subject).to belong_to(:group).optional
       expect(subject).to belong_to(:invoiceable).optional
+      expect(subject).to belong_to(:billed_product).class_name("Product").with_foreign_key(:invoiceable_id).optional
       expect(subject).to belong_to(:true_up_parent_fee).class_name("Fee").optional
       expect(subject).to belong_to(:original_fee).class_name("Fee").optional
       expect(subject).to belong_to(:organization)
@@ -101,6 +120,101 @@ RSpec.describe Fee do
 
     it "resolves a discarded pricing attachment" do
       expect(fee.reload.contract_rate_card).to eq(contract_rate_card)
+    end
+  end
+
+  describe "validations" do
+    it do
+      expect(subject).to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list)
+      expect(subject).to validate_numericality_of(:units).is_greater_than_or_equal_to(0)
+      expect(subject).to validate_numericality_of(:events_count).is_greater_than_or_equal_to(0).allow_nil
+    end
+
+    it "requires a Rate Card Rate for Product fees" do
+      fee = build(:fee, fee_type: :product, rate_card_rate: nil)
+
+      fee.validate
+
+      expect(fee.errors.of_kind?(:rate_card_rate, :blank)).to be(true)
+    end
+
+    describe "total_aggregated_units validation" do
+      subject(:fee) { build(:fee, fee_type:, total_aggregated_units: nil) }
+
+      context "when it is a charge fee" do
+        let(:fee_type) { :charge }
+
+        it "requires the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors.of_kind?(:total_aggregated_units, :blank)).to be(true)
+        end
+      end
+
+      context "when it is not a charge fee" do
+        let(:fee_type) { :subscription }
+
+        it "does not require the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors[:total_aggregated_units]).to be_empty
+        end
+      end
+    end
+  end
+
+  describe "default scope" do
+    let(:kept_fee) { create(:fee) }
+    let(:discarded_fee) { create(:fee) }
+
+    before do
+      kept_fee
+      discarded_fee.discard!
+    end
+
+    it "hides discarded fees" do
+      expect(described_class.all).to eq([kept_fee])
+      expect(described_class.with_discarded).to match_array([kept_fee, discarded_fee])
+    end
+  end
+
+  describe "money attributes" do
+    let(:fee) do
+      build(
+        :fee,
+        amount_currency: "USD",
+        amount_cents: 200,
+        precise_amount_cents: 200.6,
+        taxes_amount_cents: 20,
+        taxes_precise_amount_cents: 20.6,
+        unit_amount_cents: 150
+      )
+    end
+
+    it "builds money objects in the fee currency" do
+      expect(fee.amount).to eq(Money.new(200, "USD"))
+      expect(fee.taxes_amount).to eq(Money.new(20, "USD"))
+      expect(fee.total_amount).to eq(Money.new(220, "USD")) # 200 amount + 20 taxes
+      expect(fee.precise_amount).to eq(Money.new(201, "USD")) # 200.6 rounded, amount_cents is 200
+      expect(fee.taxes_precise_amount).to eq(Money.new(21, "USD")) # 20.6 rounded, taxes_amount_cents is 20
+      expect(fee.precise_total_amount).to eq(Money.new(221, "USD")) # 200.6 + 20.6 = 221.2 rounded, total_amount_cents is 220
+      expect(fee.unit_amount).to eq(Money.new(150, "USD"))
+    end
+
+    it "does not validate the unit amount" do
+      fee.amount = "not a number"
+      fee.unit_amount = "not a number"
+      fee.validate
+
+      expect(fee.errors[:amount]).to be_present
+      expect(fee.errors[:unit_amount]).to be_empty
+    end
+
+    it "allows a nil unit amount" do
+      fee.unit_amount = nil
+
+      expect(fee.unit_amount_cents).to be_nil
+      expect(fee.unit_amount).to be_nil
     end
   end
 
@@ -200,6 +314,39 @@ RSpec.describe Fee do
       it "returns the product code" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_code).to eq("compute")
       end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product code" do
+          expect(fee.item_code).to eq("compute")
+        end
+      end
+    end
+  end
+
+  describe "#rate_model" do
+    let(:rate_card_rate) { build_stubbed(:rate_card_rate, rate_model: "volume") }
+
+    it "reads the rate card rate" do
+      expect(build_stubbed(:fee, rate_card_rate:).rate_model).to eq("volume")
+    end
+
+    it "prefers the rate override" do
+      rate_override = build_stubbed(:rate_override, rate_model: "package")
+
+      expect(build_stubbed(:fee, rate_card_rate:, rate_override:).rate_model).to eq("package")
+    end
+
+    it "is nil without a rate" do
+      expect(build_stubbed(:fee).rate_model).to be_nil
     end
   end
 
@@ -211,6 +358,42 @@ RSpec.describe Fee do
 
       it "returns fee invoice display name" do
         expect(fee_invoice_name).to eq(fee.invoice_display_name)
+      end
+    end
+
+    context "when it is a product fee" do
+      let(:product) { create(:product, invoice_display_name: "Product invoice name") }
+
+      context "when fee invoice display name is present" do
+        let(:fee) { build(:fee, fee_type: :product, invoiceable: product, invoice_display_name: "Billed product name") }
+
+        it "returns fee invoice display name" do
+          expect(fee_invoice_name).to eq("Billed product name")
+        end
+      end
+
+      context "when fee invoice display name is blank" do
+        let(:invoice_display_name) { [nil, ""].sample }
+        let(:fee) { build(:fee, fee_type: :product, invoiceable: product, invoice_display_name:) }
+
+        it "returns product invoice name" do
+          expect(fee_invoice_name).to eq("Product invoice name")
+        end
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, invoice_display_name: nil, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns product invoice name" do
+          expect(fee_invoice_name).to eq("Product invoice name")
+        end
       end
     end
 
@@ -416,6 +599,21 @@ RSpec.describe Fee do
       it "returns the product name" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_name).to eq("Compute")
       end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product name" do
+          expect(fee.item_name).to eq("Compute")
+        end
+      end
     end
   end
 
@@ -475,6 +673,21 @@ RSpec.describe Fee do
 
       it "returns the product description" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_description).to eq("Compute usage")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product description" do
+          expect(fee.item_description).to eq("Compute usage")
+        end
       end
     end
   end
@@ -593,6 +806,21 @@ RSpec.describe Fee do
 
       it "returns the product code" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_source).to eq("compute")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product code" do
+          expect(fee.item_source).to eq("compute")
+        end
       end
     end
   end
@@ -1000,6 +1228,39 @@ RSpec.describe Fee do
         it "returns the reduced remaining amount" do
           expect(subject).to eq(700)
         end
+      end
+    end
+  end
+
+  describe "#credited_amount_cents" do
+    subject(:fee) { create(:fee) }
+
+    context "when there are no credit note items" do
+      it "returns 0" do
+        expect(fee.credited_amount_cents).to eq(0)
+      end
+    end
+
+    context "when there are credit note items" do
+      let(:credit_note) { create(:credit_note) }
+
+      before do
+        create(:credit_note_item, credit_note:, fee:, amount_cents: 100)
+        create(:credit_note_item, credit_note:, fee:, amount_cents: 200)
+      end
+
+      it "sums all the credit note items amount_cents" do
+        expect(fee.credited_amount_cents).to eq(300)
+      end
+    end
+
+    context "when the value is cached by a preloader" do
+      before do
+        fee.aggregation_cache[:credited_amount_cents] = 100
+      end
+
+      it "returns the cached value" do
+        expect(fee.credited_amount_cents).to eq(100)
       end
     end
   end

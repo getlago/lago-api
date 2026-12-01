@@ -42,6 +42,8 @@ module Integrations
         end
 
         def perform(invoice:, find_first: false)
+          return if invoice.product_catalog?
+
           # Note: Look upstream before posting in two cases:
           # - "find_first: true": caller (typically the manual SyncInvoice mutation) suspects
           #   the invoice is not in sync because a prior POST may have landed on NetSuite without
@@ -50,7 +52,8 @@ module Integrations
           #   and the safest assumption is that the record might already exist there.
           #   Skips a duplicate POST that would either fail NetSuite's tranid uniqueness
           #   or duplicate the invoice on Netsuite
-          if find_first || executions > 1
+          #   A next-window throttling retry never reached the provider, so it is not counted.
+          if find_first || provider_attempts > 1
             reconcile_result = Integrations::Aggregator::Invoices::ReconcileService.call!(invoice:)
             return if reconcile_result.external_id.present?
           end
@@ -59,6 +62,10 @@ module Integrations
         end
 
         private
+
+        def provider_attempts
+          executions - exception_executions.fetch("[BaseService::NextWindowThrottlingError]", 0)
+        end
 
         def integration_provider_key
           invoice = arguments.first[:invoice]

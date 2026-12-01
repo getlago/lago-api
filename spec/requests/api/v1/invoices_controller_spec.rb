@@ -71,6 +71,21 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "when the customer has no payment provider code and the organization has several stripe connections" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: nil) }
+
+      before do
+        create(:stripe_provider, organization:, code: "stripe_a")
+        create(:stripe_provider, organization:, code: "stripe_b")
+      end
+
+      it "creates the invoice" do
+        subject
+
+        expect(response).to have_http_status(:success)
+      end
+    end
+
     context "when add_on does not exist" do
       let(:create_params) do
         {
@@ -139,6 +154,43 @@ RSpec.describe Api::V1::InvoicesController do
 
         expect(response).to have_http_status(:success)
         expect(json[:invoice][:purchase_order_number]).to eq("PO-12345")
+      end
+    end
+
+    context "with a payment_term" do
+      let(:payment_term) { {term_type: "day_of_month", day_of_month: 10, month_offset: 1} }
+      let(:create_params) do
+        {
+          external_customer_id: customer_external_id,
+          currency: "EUR",
+          payment_term:,
+          fees: [
+            {
+              add_on_code: add_on_first.code,
+              unit_amount_cents: 1200,
+              units: 2
+            }
+          ]
+        }
+      end
+
+      it "creates an invoice with the given term" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:payment_term]).to eq(term_type: "day_of_month", day_of_month: 10, month_offset: 1)
+        expect(Invoice.find(json[:invoice][:lago_id]).payment_term_source).to eq("invoice")
+      end
+
+      context "when the payment_term is not an object" do
+        let(:payment_term) { "net 30" }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:payment_term]).to eq(["invalid_format"])
+        end
       end
     end
 
@@ -305,8 +357,6 @@ RSpec.describe Api::V1::InvoicesController do
     end
 
     context "when the invoice has a product fee" do
-      subject { get_with_token(organization, "/api/v2/invoices/#{invoice_id}") }
-
       let(:product) do
         create(:product, organization:, code: "compute", name: "Compute", description: "Compute usage")
       end
@@ -514,6 +564,244 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with per_page above the maximum page size" do
+      subject { get_with_token(organization, "/api/v1/invoices", per_page: 1_000_000_000) }
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+      end
+    end
+
+    describe "pagination params validation" do
+      subject { get_with_token(organization, "/api/v1/invoices", params) }
+
+      let(:max_page_size_env) { nil }
+
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("LAGO_API_PAGINATION_MAX_PAGE_SIZE").and_return(max_page_size_env)
+      end
+
+      [
+        [{page: 0}, {page: 1, limit: 100}],
+        [{page: -1}, {page: 1, limit: 100}],
+        [{page: "null"}, {page: 1, limit: 100}],
+        [{page: "1.5"}, {page: 1, limit: 100}],
+        [{page: "02"}, {page: 2, limit: 100}],
+        [{per_page: 0}, {page: 1, limit: 100}],
+        [{per_page: -1}, {page: 1, limit: 100}],
+        [{per_page: "abc"}, {page: 1, limit: 100}],
+        [{per_page: "0x10"}, {page: 1, limit: 100}],
+        [{per_page: "010"}, {page: 1, limit: 10}],
+        [{per_page: "+5"}, {page: 1, limit: 5}],
+        [{per_page: " 5"}, {page: 1, limit: 5}],
+        [{page: 0, per_page: 0}, {page: 1, limit: 100}]
+      ].each do |given_params, pagination|
+        context "with #{given_params}" do
+          let(:params) { given_params }
+
+          before { allow(InvoicesQuery).to receive(:call).and_call_original }
+
+          it "falls back to a valid page and page size" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(InvoicesQuery).to have_received(:call).with(hash_including(pagination:))
+          end
+        end
+      end
+
+      [{per_page: "+1000000000"}, {per_page: "1_000_000_000"}, {per_page: " 1000000000"}].each do |large_params|
+        context "with #{large_params}" do
+          let(:params) { large_params }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+          end
+        end
+      end
+
+      context "with blank page and per_page" do
+        let(:params) { {page: "", per_page: ""} }
+
+        it "returns the invoices" do
+          subject
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+
+      context "without page and per_page" do
+        let(:params) { {} }
+
+        before { allow(InvoicesQuery).to receive(:call).and_call_original }
+
+        it "uses the default page size" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(InvoicesQuery).to have_received(:call).with(hash_including(pagination: {page: 1, limit: 100}))
+        end
+      end
+
+      context "when the env var is unset" do
+        context "with per_page equal to the default limit" do
+          let(:params) { {per_page: 200} }
+
+          it "returns the invoices" do
+            subject
+
+            expect(response).to have_http_status(:success)
+          end
+        end
+
+        context "with per_page above the default limit" do
+          let(:params) { {per_page: 201} }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+          end
+        end
+      end
+
+      context "when the env var is 50" do
+        let(:max_page_size_env) { "50" }
+
+        context "with per_page equal to the limit" do
+          let(:params) { {per_page: 50} }
+
+          it "returns the invoices" do
+            subject
+
+            expect(response).to have_http_status(:success)
+          end
+        end
+
+        context "with per_page above the limit" do
+          let(:params) { {per_page: 51} }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+          end
+        end
+      end
+
+      %w[abc 0].each do |invalid_env|
+        context "when the env var is #{invalid_env.inspect}" do
+          let(:max_page_size_env) { invalid_env }
+
+          context "with per_page equal to the default limit" do
+            let(:params) { {per_page: 200} }
+
+            it "returns the invoices" do
+              subject
+
+              expect(response).to have_http_status(:success)
+            end
+          end
+
+          context "with per_page above the default limit" do
+            let(:params) { {per_page: 201} }
+
+            it "returns a validation error" do
+              subject
+
+              expect(response).to have_http_status(:unprocessable_content)
+              expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+            end
+          end
+        end
+      end
+
+      context "when the organization pagination_max_page_size is 500" do
+        let(:organization) { create(:organization, pagination_max_page_size: 500) }
+
+        context "with per_page equal to the organization limit" do
+          let(:params) { {per_page: 500} }
+
+          it "returns the invoices" do
+            subject
+
+            expect(response).to have_http_status(:success)
+          end
+        end
+
+        context "with per_page above the organization limit" do
+          let(:params) { {per_page: 501} }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+          end
+        end
+      end
+
+      context "when the organization pagination_max_page_size is 10 and the env var is 1000" do
+        let(:organization) { create(:organization, pagination_max_page_size: 10) }
+        let(:max_page_size_env) { "1000" }
+        let(:params) { {per_page: 11} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(per_page: ["value_is_out_of_range"])
+        end
+      end
+
+      context "when the organization pagination_max_page_size is below the default page size" do
+        let(:organization) { create(:organization, pagination_max_page_size: 50) }
+
+        before { allow(InvoicesQuery).to receive(:call).and_call_original }
+
+        context "without per_page" do
+          let(:params) { {} }
+
+          it "uses the organization limit as the page size" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(InvoicesQuery).to have_received(:call).with(hash_including(pagination: {page: 1, limit: 50}))
+          end
+        end
+
+        context "with a blank per_page" do
+          let(:params) { {per_page: ""} }
+
+          it "uses the organization limit as the page size" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(InvoicesQuery).to have_received(:call).with(hash_including(pagination: {page: 1, limit: 50}))
+          end
+        end
+      end
+
+      context "without authorization header" do
+        subject { get("/api/v1/invoices", params: {per_page: 1_000_000_000}) }
+
+        it "returns an unauthorized error" do
+          subject
+
+          expect(response).to have_http_status(:unauthorized)
+        end
+      end
+    end
+
     context "with unknown params" do
       before do
         allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
@@ -718,6 +1006,37 @@ RSpec.describe Api::V1::InvoicesController do
         expect(json[:invoice][:lago_id]).to eq(invoice.id)
         expect(json[:invoice][:status]).to eq("voided")
         expect(json[:invoice][:voided_at]).not_to be_nil
+      end
+
+      context "when the credit note void fails" do
+        let(:invoice) do
+          create(
+            :invoice,
+            status:,
+            payment_status:,
+            customer:,
+            organization:,
+            fees_amount_cents: 100,
+            sub_total_excluding_taxes_amount_cents: 100,
+            sub_total_including_taxes_amount_cents: 100,
+            total_amount_cents: 100
+          )
+        end
+
+        before do
+          create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+          allow(CreditNotes::VoidService).to receive(:call)
+            .and_return(CreditNotes::VoidService::Result.new.not_allowed_failure!(code: "no_voidable_amount"))
+        end
+
+        it "returns a method not allowed error and keeps the invoice finalized" do
+          subject
+
+          expect(response).to have_http_status(:method_not_allowed)
+          expect(json).to eq(status: 405, error: "Method Not Allowed", code: "no_voidable_amount")
+          expect(invoice.reload).to be_finalized
+          expect(invoice.credit_notes).to be_empty
+        end
       end
     end
   end
@@ -953,11 +1272,9 @@ RSpec.describe Api::V1::InvoicesController do
     let(:payment_params) { {} }
     let(:invoice) { create(:invoice, customer:, organization:) }
     let(:invoice_id) { invoice.id }
-    let(:retry_service) { instance_double(Invoices::Payments::RetryService) }
 
     before do
-      allow(Invoices::Payments::RetryService).to receive(:new).and_return(retry_service)
-      allow(retry_service).to receive(:call).and_return(Invoices::Payments::RetryService::Result.new)
+      allow(Invoices::Payments::RetryService).to receive(:call).and_return(Invoices::Payments::RetryService::Result.new)
     end
 
     include_examples "requires API permission", "invoice", "write"
@@ -966,7 +1283,7 @@ RSpec.describe Api::V1::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(retry_service).to have_received(:call)
+      expect(Invoices::Payments::RetryService).to have_received(:call).with(hash_including(invoice:))
     end
 
     context "with payment method" do
@@ -982,7 +1299,7 @@ RSpec.describe Api::V1::InvoicesController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(retry_service).to have_received(:call)
+        expect(Invoices::Payments::RetryService).to have_received(:call).with(hash_including(invoice:))
       end
     end
 
@@ -1011,14 +1328,12 @@ RSpec.describe Api::V1::InvoicesController do
 
     let!(:invoice) { create(:invoice, customer:, organization:) }
     let(:invoice_id) { invoice.id }
-    let(:retry_service) { instance_double(Invoices::RetryService) }
     let(:result) { Invoices::RetryService::Result.new }
 
     before do
       result.invoice = invoice
 
-      allow(Invoices::RetryService).to receive(:new).and_return(retry_service)
-      allow(retry_service).to receive(:call).and_return(result)
+      allow(Invoices::RetryService).to receive(:call).and_return(result)
     end
 
     include_examples "requires API permission", "invoice", "write"
@@ -1027,7 +1342,7 @@ RSpec.describe Api::V1::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(retry_service).to have_received(:call)
+      expect(Invoices::RetryService).to have_received(:call).with(invoice:)
     end
 
     context "when invoice does not exist" do
@@ -1127,6 +1442,116 @@ RSpec.describe Api::V1::InvoicesController do
     end
   end
 
+  describe "POST /api/v1/invoices/:id/x402_payment_url", :premium do
+    subject { post_with_token(organization, "/api/v1/invoices/#{invoice_id}/x402_payment_url", params) }
+
+    let(:organization) { create(:organization, feature_flags: ["x402_payments"]) }
+    let(:invoice) { create(:invoice, customer:, organization:, currency: "USD", total_amount_cents: 1_000) }
+    let(:invoice_id) { invoice.id }
+    let(:connection) { create(:x402_connection, organization:) }
+    let(:params) { {connection_code: connection.code} }
+
+    before { create(:wallet, customer:, currency: "USD", x402_enabled: true) }
+
+    include_examples "requires API permission", "invoice", "write"
+
+    it "returns the payment url bound to the connection" do
+      subject
+
+      expect(response).to have_http_status(:success)
+      expect(json[:invoice_x402_payment_details]).to eq(
+        lago_invoice_id: invoice.id,
+        x402_connection_code: connection.code,
+        x402_payment_url: invoice.reload.x402_payment_url
+      )
+    end
+
+    context "without x402 payments" do
+      let(:organization) { create(:organization) }
+
+      it "answers 403" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json[:code]).to eq("feature_unavailable")
+      end
+
+      context "with an unknown invoice" do
+        let(:invoice_id) { SecureRandom.uuid }
+
+        it "answers 403" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("feature_unavailable")
+        end
+      end
+    end
+
+    context "without premium", premium: false do
+      let(:invoice_id) { SecureRandom.uuid }
+
+      it "answers 403" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json[:code]).to eq("feature_unavailable")
+      end
+    end
+
+    context "with an invoice of another organization" do
+      let(:invoice) { create(:invoice, currency: "USD", total_amount_cents: 1_000) }
+
+      it "answers 404" do
+        subject
+
+        expect(response).to be_not_found_error("invoice")
+      end
+    end
+
+    context "with an open credit invoice" do
+      let(:invoice) { create(:invoice, :open, :credit, customer:, organization:, currency: "USD", total_amount_cents: 1_000) }
+
+      it "answers 404" do
+        subject
+
+        expect(response).to be_not_found_error("invoice")
+      end
+    end
+
+    context "without a connection code" do
+      let(:params) { {} }
+
+      it "answers 422 on connection_code" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(connection_code: ["value_is_mandatory"])
+      end
+    end
+
+    context "with an unknown connection code" do
+      let(:params) { {connection_code: "unknown"} }
+
+      it "answers 404" do
+        subject
+
+        expect(response).to be_not_found_error("connection")
+      end
+    end
+
+    context "with a non-USD invoice" do
+      let(:invoice) { create(:invoice, customer:, organization:, currency: "EUR", total_amount_cents: 1_000) }
+
+      it "answers 422 naming the currency rule" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(base: ["invoice_currency_not_supported"])
+      end
+    end
+  end
+
   describe "POST /api/v1/invoices/preview", :premium do
     subject { post_with_token(organization, "/api/v1/invoices/preview", preview_params) }
 
@@ -1157,6 +1582,28 @@ RSpec.describe Api::V1::InvoicesController do
         total_amount_cents: 120,
         currency: "EUR"
       )
+    end
+
+    context "with a payment_term for the new subscription" do
+      before { preview_params[:payment_term] = {term_type: "net_end_of_month", days: 2} }
+
+      it "previews the invoice with that term" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:payment_term]).to eq(term_type: "net_end_of_month", days: 2)
+      end
+
+      context "when the payment_term is invalid" do
+        before { preview_params[:payment_term] = {term_type: "net"} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:payment_term]).to eq(["invalid_days"])
+        end
+      end
     end
 
     context "with exact time" do
@@ -1748,6 +2195,63 @@ RSpec.describe Api::V1::InvoicesController do
           expect(pending_plan[:current_billing_period_ending_at]).to eq("2026-08-02T23:59:59Z")
           expect(pending_plan[:current_billing_period_started_at])
             .not_to eq(pending_plan[:current_billing_period_ending_at])
+        end
+      end
+    end
+
+    context "with a plan upgrade carrying a payment_term" do
+      let(:customer) { create(:customer, organization:) }
+      let(:current_plan) do
+        create(:plan, organization:, interval: "monthly", pay_in_advance: true, amount_cents: 500)
+      end
+      let(:target_plan) do
+        create(:plan, organization:, interval: "monthly", pay_in_advance: true, amount_cents: 1000)
+      end
+      let(:subscription) do
+        create(
+          :subscription,
+          customer:,
+          plan: current_plan,
+          status: :active,
+          billing_time: "anniversary",
+          subscription_at: Time.zone.parse("2026-03-03"),
+          started_at: Time.zone.parse("2026-03-03"),
+          payment_term: {"term_type" => "net", "days" => 30}
+        )
+      end
+      let(:preview_params) do
+        {
+          customer: {external_id: customer.external_id},
+          subscriptions: {external_ids: [subscription.external_id], plan_code: target_plan.code},
+          payment_term:
+        }
+      end
+
+      before { subscription }
+
+      context "when the term matches the current subscription's" do
+        let(:payment_term) { {term_type: "net", days: 30} }
+
+        it "previews the terminated and the new subscription on one invoice" do
+          travel_to(Time.zone.parse("2026-06-04T10:00:00Z")) do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:invoice][:payment_term]).to eq(term_type: "net", days: 30)
+          end
+        end
+      end
+
+      context "when the term differs from the current subscription's" do
+        let(:payment_term) { {term_type: "end_of_month"} }
+
+        it "rejects the preview, as the upgrade would bill them on separate invoices" do
+          travel_to(Time.zone.parse("2026-06-04T10:00:00Z")) do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_entity)
+            expect(json[:error_details]).to eq(base: ["subscription_payment_terms_do_not_match"])
+          end
         end
       end
     end

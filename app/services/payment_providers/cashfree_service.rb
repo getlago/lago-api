@@ -28,14 +28,14 @@ module PaymentProviders
       old_code = cashfree_provider.code
 
       cashfree_provider.client_id = args[:client_id] if args.key?(:client_id)
-      cashfree_provider.client_secret = args[:client_secret] if args.key?(:client_secret)
+      cashfree_provider.client_secret = args[:client_secret] if args.key?(:client_secret) && !Types::ObfuscatedStringType.obfuscated?(args[:client_secret])
       cashfree_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       cashfree_provider.code = args[:code] if args.key?(:code)
       cashfree_provider.name = args[:name] if args.key?(:name)
       cashfree_provider.save!
 
       if payment_provider_code_changed?(cashfree_provider, old_code, args)
-        cashfree_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+        cashfree_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       result.cashfree_provider = cashfree_provider

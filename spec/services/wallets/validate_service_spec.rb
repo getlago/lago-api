@@ -6,8 +6,6 @@ RSpec.describe Wallets::ValidateService do
   subject(:validate_service) { described_class.new(result, **args) }
 
   let(:result) { Wallets::CreateService::Result.new }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:) }
   let(:customer_id) { customer.external_id }
@@ -22,6 +20,13 @@ RSpec.describe Wallets::ValidateService do
       granted_credits:,
       expiration_at:
     }
+  end
+
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:membership, refind: true) { create(:membership) }
+
+  before_all do
+    create_default(:plan)
   end
 
   before { subscription }
@@ -327,6 +332,17 @@ RSpec.describe Wallets::ValidateService do
           granted_credits:,
           payment_method: payment_method_params
         }
+      end
+
+      context "when the payment method is a shared payment token row" do
+        let(:payment_method) { create(:payment_method, customer:, organization:, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+        before { result.payment_method = payment_method }
+
+        it "adds an error" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+        end
       end
 
       context "when provider payment method is valid" do

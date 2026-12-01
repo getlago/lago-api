@@ -6,11 +6,7 @@ RSpec.describe Mutations::Subscriptions::Update, :premium do
   subject { execute_query(query:, input:) }
 
   let(:required_permission) { "subscriptions:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:plan) { create(:plan, organization:) }
   let(:fixed_charge) { create(:fixed_charge, plan:) }
-
   let(:subscription) do
     create(
       :subscription,
@@ -19,7 +15,6 @@ RSpec.describe Mutations::Subscriptions::Update, :premium do
       subscription_at: Time.current + 3.days
     )
   end
-
   let(:query) do
     <<~GQL
       mutation($input: UpdateSubscriptionInput!) {
@@ -58,6 +53,12 @@ RSpec.describe Mutations::Subscriptions::Update, :premium do
     }
   end
 
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:customer, refind: true) { create_default(:customer) }
+  let_it_be(:add_on) { create_default(:add_on) }
+  let_it_be(:membership, refind: true) { create_default(:membership) }
+  let_it_be(:plan, refind: true) { create_default(:plan, organization:) }
+
   before do
     plan
     fixed_charge
@@ -65,6 +66,7 @@ RSpec.describe Mutations::Subscriptions::Update, :premium do
   end
 
   it_behaves_like "requires current user"
+  it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "subscriptions:update"
 
   it "updates an subscription" do
@@ -392,6 +394,62 @@ RSpec.describe Mutations::Subscriptions::Update, :premium do
       expect(routing["payment"]).to eq(
         {"category" => "payment", "behavior" => "specific", "code" => "stripe_default"}
       )
+    end
+  end
+
+  context "with payment_term" do
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: UpdateSubscriptionInput!) {
+          updateSubscription(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    def write_payment_term(payment_term)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: payment_term_mutation,
+        variables: {input: {id: subscription.id, paymentTerm: payment_term}}
+      )
+    end
+
+    it "persists and returns the normalized term" do
+      response = write_payment_term({termType: "day_of_month", dayOfMonth: 15})
+      data = response.dig("data", "updateSubscription")
+
+      expect(response["errors"]).to be_nil
+      expect(data["paymentTerm"]).to eq("termType" => "day_of_month", "days" => nil, "dayOfMonth" => 15, "monthOffset" => 1)
+      expect(Subscription.find(data["id"]).payment_term).to eq("term_type" => "day_of_month", "day_of_month" => 15, "month_offset" => 1)
+    end
+
+    it "ignores non-applicable fields sent as null" do
+      response = write_payment_term({termType: "net", days: 30, dayOfMonth: nil, monthOffset: nil})
+      data = response.dig("data", "updateSubscription")
+
+      expect(response["errors"]).to be_nil
+      expect(Subscription.find(data["id"]).payment_term).to eq("term_type" => "net", "days" => 30)
+    end
+
+    it "rejects a term missing required days" do
+      response = write_payment_term({termType: "net"})
+
+      expect_unprocessable_entity(response)
+    end
+
+    it "clears the override when null is sent" do
+      subscription.update!(payment_term: {term_type: "net", days: 30})
+
+      response = write_payment_term(nil)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateSubscription", "paymentTerm")).to be_nil
+      expect(subscription.reload.payment_term).to be_nil
     end
   end
 end

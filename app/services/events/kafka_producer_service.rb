@@ -6,15 +6,16 @@ module Events
 
     EVENT_SOURCE = "http_ruby"
 
-    def initialize(events:, organization:)
+    def initialize(events:, organization:, catalog_events: false)
       @events = Array.wrap(events)
       @organization = organization
+      @catalog_events = catalog_events
       super
     end
 
     def call
       return result if ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"].blank?
-      return result if ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"].blank?
+      return result if topic.blank?
 
       messages = events.map { |event| build_message(event) }
       Karafka.producer.produce_many_async(messages)
@@ -24,11 +25,23 @@ module Events
 
     private
 
-    attr_reader :events, :organization
+    attr_reader :events, :organization, :catalog_events
+
+    # Native v2 requests never fall back to the subscription pipeline.
+    # Other callers keep the existing topic selection.
+    def catalog_pipeline?
+      return @catalog_pipeline if defined?(@catalog_pipeline)
+
+      @catalog_pipeline = catalog_events || organization.product_events_pipeline?
+    end
+
+    def topic
+      catalog_pipeline? ? ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] : ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"]
+    end
 
     def build_message(event)
       {
-        topic: ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"],
+        topic:,
         payload: build_payload(event).to_json
       }
     end
@@ -37,7 +50,7 @@ module Events
       {
         organization_id: organization.id,
         external_customer_id: event.external_customer_id,
-        external_subscription_id: event.external_subscription_id,
+        **scope_key(event),
         transaction_id: event.transaction_id,
         # NOTE: Removes trailing 'Z' to allow clickhouse parsing
         timestamp: event.timestamp.to_f.to_s,
@@ -51,6 +64,16 @@ module Events
           api_post_processed: !organization.clickhouse_events_store?
         }
       }
+    end
+
+    # The create services store external_contract_id in external_subscription_id;
+    # the catalog tables key on the contract.
+    def scope_key(event)
+      if catalog_pipeline?
+        {external_contract_id: event.external_subscription_id}
+      else
+        {external_subscription_id: event.external_subscription_id}
+      end
     end
   end
 end

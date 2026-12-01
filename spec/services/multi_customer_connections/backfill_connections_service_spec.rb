@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
   subject(:result) { described_class.call(organization:, dry_run:, batch_size: 1000) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
   let(:dry_run) { false }
 
   describe "#call" do
@@ -69,6 +69,83 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
         expect(int_customer.code).to eq("netsuite_eu")
         expect(int_customer.category).to eq("accounting")
         expect(int_customer.is_default).to be(true)
+      end
+    end
+
+    context "with a QuickBooks integration_customer missing code and category" do
+      let(:integration) { create(:quickbooks_integration, organization:, code: "quickbooks_us") }
+      let(:int_customer) do
+        # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
+        build(:quickbooks_customer, customer:, organization:, integration:, category: nil, code: nil).tap do |ic|
+          ic.save!(validate: false)
+        end
+      end
+
+      before { int_customer }
+
+      it "sets the code, derives the accounting category and marks it default" do
+        expect(result.summary[:integration_codes_set]).to eq(1)
+        expect(result.summary[:integration_categories_set]).to eq(1)
+        expect(result.summary[:integration_defaults_set]).to eq(1)
+
+        int_customer.reload
+        expect(int_customer.code).to eq("quickbooks_us")
+        expect(int_customer.category).to eq("accounting")
+        expect(int_customer.is_default).to be(true)
+      end
+    end
+
+    context "with an integration_customer whose type CATEGORY_BY_TYPE maps to accounting" do
+      let(:integration) { create(:hubspot_integration, organization:, code: "hubspot_eu") }
+      let(:int_customer) do
+        # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
+        build(:hubspot_customer, customer:, organization:, integration:, category: nil).tap do |ic|
+          ic.save!(validate: false)
+        end
+      end
+
+      before do
+        int_customer
+        stub_const(
+          "IntegrationCustomers::BaseCustomer::CATEGORY_BY_TYPE",
+          IntegrationCustomers::BaseCustomer::CATEGORY_BY_TYPE.merge("IntegrationCustomers::HubspotCustomer" => "accounting")
+        )
+      end
+
+      it "derives the category from the model map" do
+        expect(result.summary[:integration_categories_set]).to eq(1)
+        expect(result.summary[:integration_defaults_set]).to eq(1)
+
+        int_customer.reload
+        expect(int_customer.category).to eq("accounting")
+        expect(int_customer.is_default).to be(true)
+      end
+    end
+
+    context "with an integration_customer whose type is absent from CATEGORY_BY_TYPE" do
+      let(:integration) { create(:netsuite_integration, organization:, code: "netsuite_eu") }
+      let(:int_customer) do
+        # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
+        build(:netsuite_customer, customer:, organization:, integration:, category: nil).tap do |ic|
+          ic.save!(validate: false)
+        end
+      end
+
+      before do
+        int_customer
+        stub_const(
+          "IntegrationCustomers::BaseCustomer::CATEGORY_BY_TYPE",
+          IntegrationCustomers::BaseCustomer::CATEGORY_BY_TYPE.except("IntegrationCustomers::NetsuiteCustomer")
+        )
+      end
+
+      it "leaves the category nil and sets no default" do
+        expect(result.summary[:integration_categories_set]).to eq(0)
+        expect(result.summary[:integration_defaults_set]).to eq(0)
+
+        int_customer.reload
+        expect(int_customer.category).to be_nil
+        expect(int_customer.is_default).to be(false)
       end
     end
 

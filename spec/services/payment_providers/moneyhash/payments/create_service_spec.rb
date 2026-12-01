@@ -3,23 +3,20 @@
 require "rails_helper"
 
 RSpec.describe PaymentProviders::Moneyhash::Payments::CreateService do
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
   let(:moneyhash_provider) { create(:moneyhash_provider, organization:) }
-  let(:customer) { create(:customer, organization:) }
   let(:moneyhash_customer) { create(:moneyhash_customer, customer:, payment_provider: moneyhash_provider) }
-
   let(:reference) { "1234567890" }
   let(:metadata) { {} }
-
   let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :subscription) }
   let(:payment) { create(:payment, payable: invoice, payment_provider: moneyhash_provider, payment_provider_customer: moneyhash_customer) }
-
   let(:failure_response) { JSON.parse(File.read("spec/fixtures/moneyhash/recurring_mit_payment_failure_response.json")) }
   let(:success_response) { JSON.parse(File.read("spec/fixtures/moneyhash/recurring_mit_payment_success_response.json")) }
-
   let(:lago_client) { instance_double(LagoHttpClient::Client) }
   let(:response) { instance_double(Net::HTTPOK) }
   let(:endpoint) { "#{PaymentProviders::MoneyhashProvider.api_base_url}/api/v1.1/payments/intent/" }
+
+  let_it_be(:customer) { create(:customer, organization:) }
 
   describe "#call" do
     before do
@@ -56,6 +53,68 @@ RSpec.describe PaymentProviders::Moneyhash::Payments::CreateService do
         expect(result).to be_failure
         expect(result.error_code).to eq(400)
         expect(result.error_message).to eq(failure_response)
+      end
+    end
+
+    context "when the amount has cents" do
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider: moneyhash_provider, payment_provider_customer: moneyhash_customer, amount_cents: 12345, amount_currency: "USD")
+      end
+
+      before do
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(success_response.to_json)
+      end
+
+      it "sends the amount with its cents as a JSON number" do
+        described_class.call(payment:, reference:, metadata:)
+
+        expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+          expect(params[:amount]).to eq(123.45) # 12345 cents of USD, 2 decimals
+          expect(params.to_json).to include('"amount":123.45')
+        end
+      end
+    end
+
+    context "when the currency has 3 decimals" do
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :subscription, currency: "KWD") }
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider: moneyhash_provider, payment_provider_customer: moneyhash_customer, amount_cents: 12345, amount_currency: "KWD")
+      end
+
+      before do
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(success_response.to_json)
+      end
+
+      it "sends the amount with 3 decimals as a JSON number" do
+        described_class.call(payment:, reference:, metadata:)
+
+        expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+          expect(params[:amount]).to eq(12.345) # 12345 fils of KWD, 3 decimals
+          expect(params.to_json).to include('"amount":12.345')
+        end
+      end
+    end
+
+    context "when the currency has no decimals" do
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :subscription, currency: "JPY") }
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider: moneyhash_provider, payment_provider_customer: moneyhash_customer, amount_cents: 12345, amount_currency: "JPY")
+      end
+
+      before do
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(success_response.to_json)
+      end
+
+      it "sends the amount without decimals as a JSON number" do
+        described_class.call(payment:, reference:, metadata:)
+
+        expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+          expect(params[:amount]).to eq(12345.0) # 12345 JPY, 0 decimals
+          expect(params.to_json).to include('"amount":12345.0')
+        end
       end
     end
 

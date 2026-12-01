@@ -4,16 +4,18 @@ require "rails_helper"
 
 RSpec.describe PaymentProviders::Gocardless::Customers::CreateService do
   let(:create_service) { described_class.new(customer:, payment_provider_id:, params:, async:) }
-
-  let(:customer) { create(:customer) }
   let(:gocardless_provider) { create(:gocardless_provider, organization: customer.organization) }
   let(:payment_provider_id) { gocardless_provider.id }
-
   let(:params) do
     {provider_customer_id: "id", sync_with_provider: true}
   end
-
   let(:async) { true }
+
+  before_all do
+    create_default(:organization)
+  end
+
+  let_it_be(:customer) { create(:customer) }
 
   describe ".call" do
     it "creates a payment_provider_customer" do
@@ -31,6 +33,23 @@ RSpec.describe PaymentProviders::Gocardless::Customers::CreateService do
 
       it "enqueues a job to create the customer on the provider" do
         expect { create_service.call }.to have_enqueued_job(PaymentProviderCustomers::GocardlessCreateJob)
+      end
+    end
+
+    context "when GoCardless refuses a synchronous creation" do
+      let(:params) { {provider_customer_id: nil, sync_with_provider: true} }
+      let(:async) { false }
+
+      before do
+        allow(GoCardlessPro::Client).to receive(:new)
+          .and_raise(GoCardlessPro::ValidationError.new("message" => "Validation failed", "code" => 422))
+      end
+
+      it "returns a third-party failure" do
+        result = create_service.call
+
+        expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(result.error).to have_attributes(third_party: "GoCardless", error_code: 422, error_message: "Validation failed")
       end
     end
 

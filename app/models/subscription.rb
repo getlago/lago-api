@@ -170,6 +170,17 @@ class Subscription < ApplicationRecord
     plan.yearly_amount_cents > next_subscription.plan.yearly_amount_cents
   end
 
+  # Memoized on the instance, which every charge of one usage or invoice computation shares.
+  # A stale copy only misses a newer previous period: the delta is read from the bounds of the snapshot it returns.
+  def previous_recurring_aggregation_snapshots
+    @previous_recurring_aggregation_snapshots ||= RecurringAggregationSnapshots::PreviousSubscriptionSnapshots.new(self)
+  end
+
+  def reload(...)
+    @previous_recurring_aggregation_snapshots = nil
+    super
+  end
+
   # The anchor a rate card inherits when it is created without one: the
   # subscription's explicit anchor, else the day the subscription started.
   def effective_billing_anchor_date
@@ -214,6 +225,11 @@ class Subscription < ApplicationRecord
 
   def next_subscription
     next_subscriptions.reject(&:canceled?).max_by(&:created_at)
+  end
+
+  # Terminated without an upgrade or a downgrade to follow it
+  def ended_without_next_subscription?
+    terminated? && next_subscription.nil?
   end
 
   def already_billed?
@@ -331,6 +347,7 @@ end
 #  on_termination_credit_note   :enum
 #  on_termination_invoice       :enum             default("generate"), not null
 #  payment_method_type          :enum             default("provider"), not null
+#  payment_term                 :jsonb
 #  progressive_billing_disabled :boolean          default(FALSE), not null
 #  purchase_order_number        :string
 #  skip_daily_usage             :boolean          default(FALSE), not null

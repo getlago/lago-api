@@ -3,8 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Entitlement::SubscriptionFeaturePrivilegeRemoveService do
-  subject(:result) { described_class.call(subscription:, feature_code:, privilege_code:) }
+  subject(:result) { described_class.call(owner: subscription, feature_code:, privilege_code:) }
 
+  # let, not let_it_be: the concurrency examples commit their rows and empty the tables.
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
@@ -93,9 +94,21 @@ RSpec.describe Entitlement::SubscriptionFeaturePrivilegeRemoveService do
       end
     end
 
+    context "when the plan grants the feature without a value for the privilege" do
+      before do
+        privilege
+        create(:entitlement, feature:, plan:)
+      end
+
+      it "still stores a subscription privilege removal" do
+        expect { result }.to change(subscription.entitlement_removals.where(privilege:), :count).from(0).to(1)
+        expect(result).to be_success
+      end
+    end
+
     context "when privilege is on subscription" do
       let(:subscription_entitlement) { create(:entitlement, feature:, subscription:, plan: nil) }
-      let(:entitlement_value) { create(:entitlement_value, entitlement: subscription_entitlement, privilege:, value: "10") }
+      let(:entitlement_value) { create(:entitlement_value, entitlement: subscription_entitlement, privilege:, value: "10", updated_at: 1.day.ago) }
 
       before do
         entitlement_value
@@ -109,10 +122,65 @@ RSpec.describe Entitlement::SubscriptionFeaturePrivilegeRemoveService do
 
       it "soft deletes the entitlement values" do
         expect { result }.to change { entitlement_value.reload.deleted_at }.from(nil)
+        expect(entitlement_value.updated_at).to eq(entitlement_value.deleted_at)
+      end
+
+      it "sets updated_at on the discarded entitlement values" do
+        freeze_time do
+          result
+
+          expect(entitlement_value.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+        end
       end
 
       it "does not discards the subscription entitlement" do
         expect { result }.not_to change { subscription_entitlement.reload.discarded? }
+      end
+    end
+
+    context "when another connection holds the subscription lock", transaction: false do
+      let(:plan_entitlement) { create(:entitlement, feature:, plan:) }
+      let(:locked) { Queue.new }
+      let(:release) { Queue.new }
+
+      before do
+        subscription
+        privilege
+        plan_entitlement
+      end
+
+      # Frees the lock holder left waiting by a failed expectation.
+      after { release << -> {} }
+
+      it "waits for the lock, then removes the privilege and the value written under it" do
+        holder = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.transaction do
+              Subscription.lock("FOR NO KEY UPDATE").find(subscription.id)
+              locked << true
+              release.pop.call
+            end
+          end
+        end
+        locked.pop
+
+        remover = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call(owner: Subscription.find(subscription.id), feature_code:, privilege_code:)
+          end
+        end
+        expect(remover.join(0.5)).to be_nil
+
+        # The holder commits an entitlement value that the remover can only see once it has the lock.
+        release << lambda {
+          sub_entitlement = create(:entitlement, organization:, feature:, subscription:, plan: nil)
+          create(:entitlement_value, entitlement: sub_entitlement, privilege:, value: "10")
+        }
+        holder.join
+
+        expect(remover.value).to be_success
+        expect(Entitlement::EntitlementValue.unscoped.where(entitlement_privilege_id: privilege.id).sole.deleted_at).to be_present
+        expect(Entitlement::SubscriptionFeatureRemoval.where(subscription:, privilege:).count).to eq(1)
       end
     end
   end

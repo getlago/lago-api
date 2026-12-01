@@ -3,6 +3,9 @@
 module Events
   module Stores
     class PostgresStore < BaseStore
+      # standard_conforming_strings is on: a backslash is a plain character, quotes are doubled
+      SQL_STRING_LITERAL = /'(?:[^']|'')*'/
+
       def events(force_from: false, ordered: false)
         scope = Event.where(external_subscription_id: billing_context.external_id)
           .where(organization_id: billing_context.organization.id)
@@ -29,12 +32,13 @@ module Events
       # last_seen_at is the created_at of the most recent event in the combination. With
       # with_last_seen_at disabled the aggregate is not computed and last_seen_at is nil, which
       # callers that never read it use to avoid scanning the column (see BillingPeriodFilterService).
-      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true)
+      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true, ingested_after: nil)
         scope = Event.where(external_subscription_id: billing_context.external_id)
           .where(organization_id: billing_context.organization_id)
           .where(code: codes)
           .to_datetime(applicable_to_datetime)
         scope = scope.from_datetime(from_datetime) unless include_all_history
+        scope = scope.where("events.created_at > ?", ingested_after) if ingested_after
 
         selects = [<<~SQL.squish]
           events.code AS code,
@@ -96,7 +100,7 @@ module Events
 
       def grouped_count(columns = grouped_by)
         results = events
-          .group(columns.map { sanitized_property_name(it) })
+          .group(columns.map { sanitized_group_name(it) })
           .count
           .map { |group, value| [group, value].flatten }
 
@@ -107,7 +111,9 @@ module Events
       #       unique property
       def active_unique_property?(event)
         previous_events = events.where.not(id: event.id)
-          .where("events.properties @> ?", {aggregation_property => event.properties[aggregation_property]}.to_json)
+          .where(
+            sanitize_sql_for_conditions(["events.properties->>? = ?", aggregation_property, event.properties[aggregation_property]&.to_s])
+          )
 
         if event.persisted? && event.id.present? && event.created_at.present?
           previous_events = previous_events.where(
@@ -226,7 +232,7 @@ module Events
       end
 
       def grouped_max(columns = grouped_by, with_count: true)
-        groups = columns.map { sanitized_property_name(it) }
+        groups = columns.map { sanitized_group_name(it) }
 
         results = events
           .group(groups)
@@ -250,8 +256,8 @@ module Events
       end
 
       def grouped_last(columns = grouped_by, with_count: true)
-        sanitized_columns = columns.map { sanitized_property_name(it) }
-        distinct_on_columns = grouped_by.present? ? grouped_by.map { sanitized_property_name(it) } : []
+        sanitized_columns = columns.map { sanitized_group_name(it) }
+        distinct_on_columns = grouped_by.present? ? sanitized_grouped_by : []
 
         sql = if distinct_on_columns.empty?
           count_select = with_count ? "COUNT(*) OVER ()" : "NULL"
@@ -294,7 +300,7 @@ module Events
       end
 
       def grouped_sum(columns = grouped_by, with_count: true)
-        groups = columns.map { sanitized_property_name(it) }
+        groups = columns.map { sanitized_group_name(it) }
 
         results = events
           .group(groups)
@@ -308,6 +314,36 @@ module Events
           )
 
         prepare_grouped_aggregated_values(results, columns: columns)
+      end
+
+      def recurring_sum(watermark:, period: nil)
+        sql = recurring_events(period)
+          .select(recurring_sum_sql(watermark))
+          .to_sql
+
+        build_recurring_aggregation_result(select_one(sql))
+      end
+
+      def late_ingestion?(period)
+        events.where(
+          "events.timestamp <= :to_datetime AND events.created_at > :watermark",
+          to_datetime: period.to_datetime,
+          watermark: period.watermark
+        ).exists?
+      end
+
+      # The unique index on the transaction_id rejects a re-sent event
+      def resent_after_watermark?(period)
+        false
+      end
+
+      def grouped_recurring_sum(watermark:, period: nil)
+        sql = recurring_events(period)
+          .group(sanitized_grouped_by)
+          .select("#{sanitized_grouped_by.join(", ")}, #{recurring_sum_sql(watermark)}")
+          .to_sql
+
+        prepare_grouped_recurring_values(select_all(sql).rows)
       end
 
       def prorated_sum(period_duration:, persisted_duration: nil)
@@ -470,6 +506,27 @@ module Events
         end
       end
 
+      def recurring_events(period)
+        return events if period.nil?
+
+        events.where(
+          "events.timestamp > :to_datetime OR events.created_at > :watermark",
+          to_datetime: period.to_datetime,
+          watermark: period.watermark
+        )
+      end
+
+      def recurring_sum_sql(watermark)
+        ingested_before_watermark = sanitize_sql_for_conditions(["events.created_at <= ?", watermark])
+
+        <<~SQL.squish
+          SUM((#{sanitized_property_name})::numeric) AS value,
+          SUM((#{sanitized_property_name})::numeric) FILTER (WHERE #{ingested_before_watermark}) AS snapshot_value,
+          COUNT(*) AS events_count,
+          COUNT(*) FILTER (WHERE #{ingested_before_watermark}) AS snapshot_events_count
+        SQL
+      end
+
       def filters_scope(scope)
         matching_filters.each do |key, values|
           scope = scope.where(
@@ -500,10 +557,11 @@ module Events
       def apply_grouped_by_values(scope)
         grouped_by_values.each do |grouped_by, grouped_by_value|
           scope = if grouped_by_value.present?
-            scope.where("events.properties @> ?", {grouped_by.to_s => grouped_by_value.to_s}.to_json)
+            # Text comparison, so a numeric value matches as it does in the grouped reads
+            scope.where(sanitize_sql_for_conditions(["events.properties->>? = ?", grouped_by.to_s, grouped_by_value.to_s]))
           else
             scope.where(
-              sanitize_sql_for_conditions(["COALESCE(events.properties->>?, '') = ''", grouped_by])
+              sanitize_sql_for_conditions(["COALESCE(events.properties->>?, '') ~ ?", grouped_by, BLANK_VALUE_PATTERN])
             )
           end
         end
@@ -529,7 +587,13 @@ module Events
       end
 
       def sanitized_grouped_by
-        grouped_by.map { sanitized_property_name(it) }
+        grouped_by.map { sanitized_group_name(it) }
+      end
+
+      # A missing, blank or whitespace-only value is one group, as the single group filter reads them
+      def sanitized_group_name(property)
+        name = sanitized_property_name(property)
+        "CASE WHEN #{name} ~ #{connection.quote(BLANK_VALUE_PATTERN)} THEN NULL ELSE #{name} END"
       end
 
       delegate :connection, to: :Event

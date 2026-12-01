@@ -37,6 +37,203 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     expect(fee2.taxes_amount_cents).to eq(84) # (379 - 100) * (10 + 20) / 100
   end
 
+  context "when the invoice contains a product fee" do
+    let(:plan) { create(:plan, organization:) }
+    let(:subscription) { create(:subscription, organization:, customer:, plan:) }
+    let(:rate_card) { create(:rate_card, organization:) }
+    let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
+    let(:fee1) do
+      create(
+        :product_fee,
+        invoice:,
+        subscription:,
+        rate_card_rate:,
+        amount_cents: 151,
+        precise_amount_cents: 151
+      )
+    end
+    let(:fee2) do
+      create(
+        :product_fee,
+        invoice:,
+        subscription:,
+        rate_card_rate:,
+        amount_cents: 379,
+        precise_amount_cents: 379,
+        precise_coupons_amount_cents: 100
+      )
+    end
+
+    before do
+      create(:rate_card_applied_tax, rate_card:, tax: tax1, organization:)
+    end
+
+    it "applies the rate card taxes through the invoice calculation entry point" do
+      compute_amounts.call
+
+      expect(fee1.reload.applied_taxes.map(&:tax_code)).to contain_exactly(tax1.code)
+      expect(fee1).to have_attributes(taxes_rate: 10, taxes_amount_cents: 15)
+      expect(invoice.applied_taxes.sole).to have_attributes(
+        tax: tax1,
+        tax_code: tax1.code,
+        tax_rate: 10,
+        amount_cents: 43,
+        fees_amount_cents: 430
+      )
+      expect(invoice).to have_attributes(
+        taxes_rate: 10,
+        taxes_amount_cents: 43,
+        sub_total_including_taxes_amount_cents: 473,
+        total_amount_cents: 473
+      )
+    end
+
+    context "with different taxes that have the same rate" do
+      let(:same_rate_tax) { create(:tax, organization:, rate: tax1.rate, code: "same-rate-tax") }
+
+      before do
+        create(:rate_card_applied_tax, rate_card:, tax: same_rate_tax, organization:)
+      end
+
+      it "keeps separate invoice tax groups" do
+        compute_amounts.call
+
+        expect(invoice.applied_taxes.order(:tax_code).pluck(:tax_code, :tax_rate, :amount_cents)).to eq(
+          [
+            [same_rate_tax.code, 10, 43],
+            [tax1.code, 10, 43]
+          ]
+        )
+      end
+    end
+
+    context "with a zero-rate tax" do
+      let(:zero_rate_tax) { create(:tax, organization:, rate: 0, code: "zero-rate-tax") }
+
+      before do
+        create(:rate_card_applied_tax, rate_card:, tax: zero_rate_tax, organization:)
+      end
+
+      it "keeps the zero-rate tax on the invoice" do
+        compute_amounts.call
+
+        expect(invoice.applied_taxes.find_by!(tax: zero_rate_tax)).to have_attributes(
+          tax_code: zero_rate_tax.code,
+          tax_rate: 0,
+          amount_cents: 0,
+          fees_amount_cents: 430
+        )
+      end
+    end
+
+    context "when fee tax amounts require rounding" do
+      let(:fee1) do
+        create(
+          :product_fee,
+          invoice:,
+          subscription:,
+          rate_card_rate:,
+          amount_cents: 55,
+          precise_amount_cents: 55
+        )
+      end
+      let(:fee2) do
+        create(
+          :product_fee,
+          invoice:,
+          subscription:,
+          rate_card_rate:,
+          amount_cents: 55,
+          precise_amount_cents: 55
+        )
+      end
+
+      before do
+        invoice.credits.destroy_all
+      end
+
+      it "rounds the combined invoice tax amount" do
+        compute_amounts.call
+
+        expect(invoice.fees.sum(&:taxes_amount_cents)).to eq(12)
+        expect(invoice.applied_taxes.sole.amount_cents).to eq(11)
+        expect(invoice.taxes_amount_cents).to eq(11)
+      end
+    end
+  end
+
+  context "when the invoice contains a credit purchase fee" do
+    subject(:compute_amounts) { described_class.new(invoice: purchase_invoice) }
+
+    let(:purchase_invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:tax_application) { "tax_on_purchase" }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application:) }
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8000)
+    end
+    let(:purchase_fee) do
+      create(
+        :credit_purchase_fee,
+        invoice: purchase_invoice,
+        wallet_transaction:,
+        amount_cents: 8000,
+        precise_amount_cents: 8000
+      )
+    end
+    let(:wallet_tax) { create(:tax, organization:, rate: 20, code: "wallet-tax") }
+
+    before do
+      purchase_fee
+      create(:catalog_wallet_applied_tax, organization:, catalog_wallet: wallet, tax: wallet_tax)
+    end
+
+    it "applies the wallet taxes through the invoice calculation entry point" do
+      compute_amounts.call
+
+      expect(purchase_fee.reload.applied_taxes.sole).to have_attributes(
+        tax: wallet_tax,
+        tax_code: wallet_tax.code,
+        tax_rate: 20,
+        amount_cents: 1600 # 8000 * 20 / 100
+      )
+      expect(purchase_fee).to have_attributes(taxes_rate: 20, taxes_amount_cents: 1600)
+      expect(purchase_invoice.applied_taxes.sole).to have_attributes(
+        tax: wallet_tax,
+        tax_code: wallet_tax.code,
+        tax_rate: 20,
+        amount_cents: 1600, # 8000 * 20 / 100
+        fees_amount_cents: 8000
+      )
+      expect(purchase_invoice).to have_attributes(
+        fees_amount_cents: 8000,
+        taxes_rate: 20,
+        taxes_amount_cents: 1600,
+        sub_total_including_taxes_amount_cents: 9600, # 8000 + 1600
+        total_amount_cents: 9600
+      )
+    end
+
+    context "when the wallet is taxed on consumption" do
+      let(:tax_application) { "tax_on_consumption" }
+
+      it "leaves the purchase untaxed" do
+        compute_amounts.call
+
+        expect(purchase_fee.reload.applied_taxes).to be_empty
+        expect(purchase_fee).to have_attributes(taxes_rate: 0, taxes_amount_cents: 0)
+        expect(purchase_invoice.applied_taxes).to be_empty
+        expect(purchase_invoice).to have_attributes(
+          fees_amount_cents: 8000,
+          taxes_rate: 0,
+          taxes_amount_cents: 0,
+          sub_total_including_taxes_amount_cents: 8000,
+          total_amount_cents: 8000
+        )
+      end
+    end
+  end
+
   it "sets fees_amount_cents from the list of fees" do
     expect { compute_amounts.call }.to change(invoice, :fees_amount_cents).from(0).to(530)
   end
@@ -121,6 +318,20 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
       compute_amounts.call
 
       expect(fee1.reload.applied_taxes).to be_empty
+    end
+  end
+
+  context "when invoice is advance_charges regenerated from a voided invoice" do
+    let(:voided_invoice) { create(:invoice, :voided, organization:, customer:, invoice_type: :advance_charges) }
+    let(:invoice) do
+      create(:invoice, organization:, customer:, invoice_type: :advance_charges, voided_invoice_id: voided_invoice.id)
+    end
+
+    it "applies taxes to fees" do
+      compute_amounts.call
+
+      expect(fee1.reload.applied_taxes.count).to eq(2)
+      expect(fee1.taxes_amount_cents).to eq(45) # 151 * (10 + 20) / 100
     end
   end
 
@@ -248,6 +459,42 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
         let(:provider_taxes) { charge_fees.map { |fee| group_taxes.with(item_key: fee.item_key, item_id: fee.id) } }
 
         include_examples "reconciled provider taxes"
+      end
+    end
+
+    context "when the invoice contains a product fee" do
+      let(:plan) { create(:plan, organization:) }
+      let(:subscription) { create(:subscription, organization:, customer:, plan:) }
+      let(:rate_card) { create(:rate_card, organization:) }
+      let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
+      let(:fee1) do
+        create(
+          :product_fee,
+          invoice:,
+          subscription:,
+          rate_card_rate:,
+          amount_cents: 151,
+          precise_amount_cents: 151
+        )
+      end
+
+      it "preserves provider tax metadata on the invoice" do
+        described_class.new(invoice:, provider_taxes: [fee_taxes]).call
+
+        expect(invoice.applied_taxes.order(:tax_code).pluck(
+          :tax_description,
+          :tax_code,
+          :tax_name,
+          :tax_rate,
+          :amount_cents,
+          :taxable_base_amount_cents
+        )).to eq(
+          [
+            ["type1", "tax_1", "tax 1", 50, 76, 151],
+            ["type2", "tax_2", "tax 2", 30, 45, 151]
+          ]
+        )
+        expect(invoice).to have_attributes(taxes_amount_cents: 121, taxes_rate: 80)
       end
     end
 

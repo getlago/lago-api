@@ -7,9 +7,9 @@ RSpec.describe BillingEntities::UpdateAppliedDunningCampaignService do
 
   include_context "with mocked security logger"
 
-  let(:billing_entity) { create(:billing_entity) }
-  let(:organization) { billing_entity.organization }
-  let(:second_billing_entity) { create(:billing_entity, organization:) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:billing_entity) { create(:billing_entity) }
+  let_it_be(:second_billing_entity) { create(:billing_entity, organization:) }
   let(:dunning_campaign_1) { create(:dunning_campaign, organization:) }
   let(:dunning_campaign_2) { create(:dunning_campaign, organization:) }
   let(:customer_1) { create(:customer, organization:, billing_entity:, last_dunning_campaign_attempt: 2, last_dunning_campaign_attempt_at: 1.day.ago) }
@@ -157,6 +157,20 @@ RSpec.describe BillingEntities::UpdateAppliedDunningCampaignService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.message).to eq("billing_entity_not_found")
+      end
+    end
+
+    context "when dunning campaign belongs to another organization" do
+      let(:applied_dunning_campaign_id) { create(:dunning_campaign, organization: create(:organization)).id }
+
+      it "returns a not found failure and does not apply the campaign" do
+        result = nil
+
+        expect { result = update_service.call }.not_to change { billing_entity.reload.applied_dunning_campaign_id }
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.message).to eq("dunning_campaign_not_found")
       end
     end
 

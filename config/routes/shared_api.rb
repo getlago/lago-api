@@ -1,9 +1,5 @@
 # frozen_string_literal: true
 
-resources :activity_logs, param: :activity_id, only: %i[index show]
-resources :api_logs, param: :request_id, only: %i[index show]
-resources :security_logs, param: :log_id, only: %i[index show]
-
 namespace :analytics do
   get :gross_revenue, to: "gross_revenues#index", as: :gross_revenue
   get :invoiced_usage, to: "invoiced_usages#index", as: :invoiced_usage
@@ -95,12 +91,6 @@ resources :credit_notes, only: %i[create update show index] do
     end
   end
 end
-get :events_enriched, to: "events#index_enriched"
-resources :events, only: %i[create show index], constraints: {id: /[^\/]+/} do
-  post :estimate_fees, on: :collection
-  post :estimate_instant_fees, on: :collection
-  post :batch_estimate_instant_fees, on: :collection
-end
 resources :applied_coupons, only: %i[create index]
 resources :fees, only: %i[show update index destroy]
 resources :invoices, only: %i[create update show index destroy] do
@@ -113,6 +103,7 @@ resources :invoices, only: %i[create update show index destroy] do
   post :retry, on: :member
   post :retry_payment, on: :member
   post :payment_url, on: :member
+  post :x402_payment_url, on: :member
   post :preview, on: :collection
   put :refresh, on: :member
   put :finalize, on: :member
@@ -142,6 +133,11 @@ end
 resources :payments, only: %i[create index show]
 resources :plans, param: :code, code: /.*/ do
   draw(:plan_nested_api)
+  resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "/api/v1/plans/entitlements" do
+    resources :privileges, only: %i[destroy], param: :code, code: /.*/, controller: "/api/v1/plans/entitlements/privileges"
+  end
+  patch :entitlements, controller: "/api/v1/plans/entitlements", action: :update
+  draw(:plan_metadata_api)
 end
 resources :taxes, param: :code, code: /.*/
 resources :usage_attribution_types, param: :code, code: /.*/, only: %i[index show create update destroy]
@@ -159,18 +155,23 @@ resources :wallets, only: %i[create update show index] do
   end
 end
 delete "/wallets/:id", to: "wallets#terminate"
-post "/events/batch", to: "events#batch"
 
 get "/organizations", to: "organizations#show"
 put "/organizations", to: "organizations#update"
-get "/organizations/grpc_token", to: "organizations#grpc_token"
 
 resources :webhook_endpoints, only: %i[create index show destroy update]
-resources :webhooks, only: %i[] do
-  get :public_key, on: :collection
-  get :json_public_key, on: :collection
-end
+
+resources :x402_connections, param: :code, code: /.*/, controller: "x402/connections", only: %i[index show create update destroy]
+
+resources :agent_storefronts, param: :code, code: /.*/, only: %i[index show create update destroy]
 
 namespace :x402 do
+  resources :gate_checks, only: :create
+  resources :credit_purchases, only: :create
+  get "invoice_payments/:token", to: "invoice_payments#show", as: :invoice_payment
+  post "invoice_payments/:token", to: "invoice_payments#create"
+end
+
+namespace :agents do
   resources :gate_checks, only: :create
 end

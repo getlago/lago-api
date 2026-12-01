@@ -14,17 +14,26 @@ module Invites
 
     def call
       return result.not_found_failure!(resource: "invite") unless invite
-      return result.forbidden_failure!(code: "cannot_update_accepted_invite") if invite.accepted?
-      return result.forbidden_failure!(code: "cannot_update_revoked_invite") if invite.revoked?
-      return result.forbidden_failure!(code: "cannot_grant_admin") if granting_admin_without_being_admin?
-      return result unless valid_roles?
 
-      invite.update!(roles: params[:roles])
+      ActiveRecord::Base.transaction do
+        # The order acceptance locks in: an acceptance committed while this waited is seen below.
+        Organizations::SandboxLockService.call!(organization: invite.organization)
+        invite.lock!
+        return result.forbidden_failure!(code: "cannot_update_accepted_invite") if invite.accepted?
+        return result.forbidden_failure!(code: "cannot_update_revoked_invite") if invite.revoked?
+        return result.forbidden_failure!(code: "cannot_grant_admin") if granting_admin_without_being_admin?
+        return result.forbidden_failure!(code: "cannot_grant_permissions") if granting_permissions_not_held?
+        return result unless valid_roles?
+
+        invite.update!(roles: params[:roles])
+      end
 
       result.invite = invite
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     private
@@ -36,6 +45,13 @@ module Invites
 
       acting_membership = invite.organization.memberships.active.find_by(user:)
       !acting_membership&.admin?
+    end
+
+    def granting_permissions_not_held?
+      added_codes = Array(params[:roles]) - invite.roles
+      added_roles = Role.with_code(*added_codes).with_organization(invite.organization_id)
+      acting_membership = invite.organization.memberships.active.find_by(user:)
+      !acting_membership&.can_grant_roles?(added_roles)
     end
 
     def valid_roles?

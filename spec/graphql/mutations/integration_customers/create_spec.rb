@@ -4,12 +4,8 @@ require "rails_helper"
 
 RSpec.describe Mutations::IntegrationCustomers::Create do
   let(:required_permission) { "customers:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
   let(:integration) { create(:netsuite_integration, organization:, code: "ns_main") }
   let(:external_customer_id) { SecureRandom.uuid }
-
   let(:mutation) do
     <<-GQL
       mutation($input: CreateIntegrationCustomerInput!) {
@@ -28,6 +24,11 @@ RSpec.describe Mutations::IntegrationCustomers::Create do
       }
     GQL
   end
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
 
   before { integration }
 
@@ -104,6 +105,53 @@ RSpec.describe Mutations::IntegrationCustomers::Create do
 
       expect(result["errors"]).to be_nil
       expect(result["data"]["createIntegrationCustomer"]).to be_nil
+    end
+  end
+
+  context "with a QuickBooks integration" do
+    let(:quickbooks_integration) { create(:quickbooks_integration, organization:, code: "qb_main") }
+    let(:mutation) do
+      <<-GQL
+        mutation($input: CreateIntegrationCustomerInput!) {
+          createIntegrationCustomer(input: $input) {
+            ... on QuickbooksCustomer {
+              id
+              code
+              category
+              isDefault
+              externalCustomerId
+              integrationCode
+              integrationType
+            }
+          }
+        }
+      GQL
+    end
+
+    it "creates a QuickBooks connection" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            customerId: customer.id,
+            integrationId: quickbooks_integration.id,
+            code: "qb_link",
+            externalCustomerId: external_customer_id
+          }
+        }
+      )
+
+      data = result["data"]["createIntegrationCustomer"]
+      expect(data["id"]).to eq(customer.reload.quickbooks_customer.id)
+      expect(data["code"]).to eq("qb_link")
+      expect(data["category"]).to eq("accounting")
+      expect(data["isDefault"]).to be(true)
+      expect(data["externalCustomerId"]).to eq(external_customer_id)
+      expect(data["integrationCode"]).to eq("qb_main")
+      expect(data["integrationType"]).to eq("quickbooks")
     end
   end
 

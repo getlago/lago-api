@@ -16,6 +16,28 @@ RSpec.describe ProductFilter do
       expect(product_filter).to have_many(:values).class_name("ProductFilterValue")
       expect(product_filter).to have_many(:billable_metric_filters).through(:values)
       expect(product_filter).to have_many(:rate_cards)
+      expect(product_filter).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
+    end
+
+    context "with contract alerts" do
+      let(:product_filter) { create(:product_filter) }
+      let(:organization) { product_filter.organization }
+      let(:product) { product_filter.product }
+      let(:alert) { create(:contract_usage_units_alert, organization:, product:, product_filter:) }
+
+      before do
+        alert
+        create(
+          :contract_usage_units_alert,
+          organization:, product:, product_filter:, code: "discarded", deleted_at: Time.current
+        )
+        create(:contract_usage_units_alert, organization:, product:)
+        create(:contract_usage_units_alert, organization: create(:organization), product:, product_filter:)
+      end
+
+      it "lists the kept alerts on the filter in its organization only" do
+        expect(product_filter.contract_alerts).to eq([alert])
+      end
     end
   end
 
@@ -85,6 +107,30 @@ RSpec.describe ProductFilter do
     it "returns empty raw and expanded hashes for a filter without values" do
       expect(product_filter.to_h).to eq({})
       expect(product_filter.to_h_with_all_values).to eq({})
+    end
+  end
+
+  describe "#attached_to_subscriptions?" do
+    let(:filter) { create(:product_filter) }
+    let(:rate_card) { create(:rate_card, organization: filter.organization, product: filter.product, product_filter: filter) }
+    let(:status) { :active }
+
+    before do
+      customer = create(:customer, organization: filter.organization)
+      contract = create(:contract, status, organization: filter.organization, customer:)
+      create(:contract_rate_card, organization: filter.organization, contract:, rate_card:)
+    end
+
+    it "is true when a contract prices the filter" do
+      expect(filter.attached_to_subscriptions?).to be(true)
+    end
+
+    context "when that contract is canceled" do
+      let(:status) { :canceled }
+
+      it "is false, as a canceled contract never took effect" do
+        expect(filter.attached_to_subscriptions?).to be(false)
+      end
     end
   end
 

@@ -3,6 +3,13 @@
 module Events
   module Stores
     class BaseStore
+      # Unicode White_Space, as Ruby's `blank?`: `[[:space:]]` is ASCII-only in RE2 and locale-dependent in PostgreSQL
+      BLANK_VALUE_CHARS = [*0x09..0x0D, 0x20, 0x85, 0xA0, 0x1680, *0x2000..0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+        .map { it.chr(Encoding::UTF_8) }.freeze
+
+      # Matches the values Ruby's `blank?` reads as missing, so SQL groups them like `build_groups`
+      BLANK_VALUE_PATTERN = "^[#{BLANK_VALUE_CHARS.join}]*$"
+
       AggregationResult = Data.define(
         :value,
         :events_count
@@ -56,7 +63,29 @@ module Events
         :events_count
       )
 
-      def initialize(billing_context:, boundaries:, code: nil, filters: {}, deduplicate: false)
+      # NOTE: result of a recurring sum. The `snapshot_*` fields only cover the events ingested up to
+      #       the watermark, as the next period counts the later ones.
+      RecurringAggregationResult = Data.define(
+        :value,
+        :snapshot_value,
+        :events_count,
+        :snapshot_events_count
+      )
+
+      # NOTE: grouped variant of RecurringAggregationResult.
+      GroupedRecurringAggregationResult = Data.define(
+        :groups,
+        :value,
+        :snapshot_value,
+        :events_count,
+        :snapshot_events_count
+      ) do
+        def to_grouped_hash
+          {groups:, value:}
+        end
+      end
+
+      def initialize(billing_context:, boundaries:, code: nil, filters: {})
         @code = code
         @billing_context = billing_context
         @boundaries = boundaries
@@ -74,7 +103,6 @@ module Events
         @aggregation_property = nil
         @numeric_property = false
         @use_from_boundary = true
-        @deduplicate = deduplicate
       end
 
       def grouped_by_values?
@@ -99,7 +127,7 @@ module Events
       #       `use_from_boundary` is left to the caller: a window with no lower bound must
       #       not apply one.
       def for_window(filters: nil, **boundaries)
-        store = self.class.new(code:, billing_context:, boundaries:, filters: filters || self.filters, deduplicate:)
+        store = self.class.new(code:, billing_context:, boundaries:, filters: filters || self.filters)
 
         store.aggregation_property = aggregation_property
         store.numeric_property = numeric_property
@@ -118,7 +146,9 @@ module Events
         raise NotImplementedError
       end
 
-      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true)
+      # `ingested_after` narrows the read to the events ingested after that time, for callers
+      # keeping an earlier answer up to date (see BillingPeriodFilters::IncrementalCombinations).
+      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true, ingested_after: nil)
         []
       end
 
@@ -166,8 +196,37 @@ module Events
         raise NotImplementedError
       end
 
+      # NOTE: sum of a recurring metric. Without a period, it covers the full history. With the period
+      #       of the latest snapshots, it only covers what they did not count: the events dated after
+      #       it, and the late events dated before it but ingested after its watermark.
+      #       `watermark` bounds the snapshot_value of the snapshot to persist for this period.
+      def recurring_sum(watermark:, period: nil)
+        raise NotImplementedError
+      end
+
+      def grouped_recurring_sum(watermark:, period: nil)
+        raise NotImplementedError
+      end
+
+      # NOTE: whether an event dated up to the end of `period` was ingested after its watermark. The
+      #       snapshots of the period missed it, so only the events can add it to the next periods.
+      def late_ingestion?(period)
+        raise NotImplementedError
+      end
+
+      # NOTE: whether an event dated up to the end of `period` and ingested after its watermark re-sends one
+      #       ingested by it. The snapshots of the period hold the first copy, so the delta would count it twice.
+      def resent_after_watermark?(period)
+        raise NotImplementedError
+      end
+
       def prorated_sum(period_duration:, persisted_duration: nil)
         raise NotImplementedError
+      end
+
+      # A store keeping its rows between computations answers a sum cheaper than a snapshot delta.
+      def incremental_sum?
+        false
       end
 
       def grouped_prorated_sum(period_duration:, persisted_duration: nil)
@@ -190,7 +249,12 @@ module Events
       end
 
       def from_datetime
-        boundaries[:from_datetime]&.to_time&.floor(3)
+        period_start_boundary(boundaries[:from_datetime])
+      end
+
+      # The first instant a window starting at `datetime` counts: events are dated to the millisecond
+      def period_start_boundary(datetime)
+        datetime&.to_time&.floor(3)
       end
 
       def to_datetime
@@ -205,9 +269,13 @@ module Events
         boundaries[:max_timestamp] || to_datetime
       end
 
+      # Values are quoted into the SQL before the named binds are replaced:
+      # escape ":word" inside string literals so Rails does not read it as a bind.
+      # SQL comments are matched too so an apostrophe in them does not open a literal.
       def sanitize_colon(query)
-        # NOTE: escape ':' to avoid ActiveRecord::PreparedStatementInvalid,
-        query.gsub("'#{code}'", "'#{code.gsub(":", "\\:")}'")
+        query.gsub(/--[^\n]*|#{self.class::SQL_STRING_LITERAL}/) do |token|
+          token.start_with?("'") ? token.gsub(/:(?=[a-zA-Z])/, "\\:") : token
+        end
       end
 
       def timezone
@@ -226,7 +294,7 @@ module Events
 
       attr_accessor :numeric_property, :aggregation_property, :use_from_boundary, :grouped_by, :charge_id, :charge_filter_id
 
-      attr_reader :code, :billing_context, :boundaries, :grouped_by_values, :filters, :matching_filters, :ignored_filters, :deduplicate
+      attr_reader :code, :billing_context, :boundaries, :grouped_by_values, :filters, :matching_filters, :ignored_filters
 
       protected
 
@@ -301,6 +369,29 @@ module Events
       # NOTE: Build the { column => value } groups hash used by grouped aggregation results.
       def build_groups(values, columns: grouped_by)
         columns.zip(values.map(&:presence)).to_h
+      end
+
+      def build_recurring_aggregation_result(row)
+        RecurringAggregationResult.new(
+          value: row["value"] || 0,
+          snapshot_value: row["snapshot_value"] || 0,
+          events_count: row["events_count"].to_i,
+          snapshot_events_count: row["snapshot_events_count"].to_i
+        )
+      end
+
+      def prepare_grouped_recurring_values(rows, columns: grouped_by)
+        rows.map do |row|
+          *groups, value, snapshot_value, events_count, snapshot_events_count = row.flatten
+
+          GroupedRecurringAggregationResult.new(
+            groups: build_groups(groups, columns:),
+            value: value || 0,
+            snapshot_value: snapshot_value || 0,
+            events_count: events_count.to_i,
+            snapshot_events_count: snapshot_events_count.to_i
+          )
+        end
       end
 
       # NOTE: grouped variant of build_weighted_aggregation_result.

@@ -5,9 +5,9 @@ require "rails_helper"
 RSpec.describe Wallets::CreateService do
   subject(:create_service) { described_class.new(params:) }
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:, external_id: "foobar", currency: customer_currency) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:membership, refind: true) { create_default(:membership) }
+  let(:customer) { create_default(:customer, organization:, external_id: "foobar", currency: customer_currency) }
   let(:customer_currency) { "EUR" }
 
   describe "#call" do
@@ -51,6 +51,21 @@ RSpec.describe Wallets::CreateService do
       expect(wallet.invoice_requires_successful_payment).to eq(false)
       expect(wallet.paid_top_up_min_amount_cents).to eq(1_00)
       expect(wallet.paid_top_up_max_amount_cents).to eq(1_000_00)
+    end
+
+    context "when recurring transaction rules are requested without Premium" do
+      let(:params) do
+        super().merge(recurring_transaction_rules: [
+          {trigger: "threshold", method: "fixed", threshold_credits: "1", paid_credits: "2"}
+        ])
+      end
+
+      it "creates the wallet and ignores the recurring transaction rules" do
+        expect { service_result }.to change(Wallet, :count).by(1)
+
+        expect(service_result).to be_success
+        expect(service_result.wallet.recurring_transaction_rules).to be_empty
+      end
     end
 
     it "sends `wallet.created` webhook" do
@@ -162,6 +177,26 @@ RSpec.describe Wallets::CreateService do
       it "returns an error" do
         expect(service_result).not_to be_success
         expect(service_result.error.messages[:paid_credits]).to eq(["invalid_paid_credits", "invalid_amount"])
+      end
+    end
+
+    context "with a payment_term" do
+      let(:params) { super().merge(payment_term: {term_type: "day_of_month", day_of_month: 5}) }
+
+      it "stores the normalized term" do
+        expect(service_result).to be_success
+        expect(service_result.wallet.payment_term).to eq("term_type" => "day_of_month", "day_of_month" => 5, "month_offset" => 1)
+      end
+
+      context "when the payment_term is invalid" do
+        let(:params) { super().merge(payment_term: {term_type: "unknown"}) }
+
+        it "returns a validation error without creating the wallet" do
+          expect { service_result }.not_to change(Wallet, :count)
+
+          expect(service_result).not_to be_success
+          expect(service_result.error.messages[:payment_term]).to eq(["invalid_term_type"])
+        end
       end
     end
 
@@ -324,6 +359,47 @@ RSpec.describe Wallets::CreateService do
 
           wallet = service_result.wallet
           expect(wallet.invoice_requires_successful_payment).to eq(false)
+        end
+      end
+    end
+
+    context "when invoice_usage_on_expiration is set", :premium do
+      let(:params) do
+        {
+          name: "New Wallet",
+          customer:,
+          organization_id: organization.id,
+          currency: "EUR",
+          rate_amount: "1.00",
+          paid_credits:,
+          invoice_usage_on_expiration: true
+        }
+      end
+
+      let(:feature_flag_enabled) { true }
+
+      before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) if feature_flag_enabled }
+
+      it "follows the value" do
+        expect(service_result).to be_success
+        expect(service_result.wallet.invoice_usage_on_expiration).to eq(true)
+      end
+
+      context "when the feature flag is disabled" do
+        let(:feature_flag_enabled) { false }
+
+        it "returns a forbidden failure" do
+          expect { service_result }.not_to change(Wallet, :count)
+
+          expect(service_result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+
+      context "without a premium license", premium: false do
+        it "returns a forbidden failure" do
+          expect { service_result }.not_to change(Wallet, :count)
+
+          expect(service_result.error).to be_a(BaseService::ForbiddenFailure)
         end
       end
     end
@@ -969,6 +1045,14 @@ RSpec.describe Wallets::CreateService do
         wallet = service_result.wallet
         expect(wallet.metadata).to be_present
         expect(wallet.metadata.value).to eq({"foo" => "bar", "baz" => "qux"})
+      end
+    end
+
+    context "with x402_enabled" do
+      let(:params) { {name: "Agent credits", customer:, organization_id: organization.id, currency: "EUR", rate_amount: "1.00", x402_enabled: true} }
+
+      it "enables x402 on the wallet" do
+        expect(service_result.wallet).to be_x402_enabled
       end
     end
 

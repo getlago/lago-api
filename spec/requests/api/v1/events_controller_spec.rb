@@ -29,11 +29,78 @@ RSpec.describe Api::V1::EventsController do
 
     include_examples "requires API permission", "event", "write"
 
+    context "with an organization waiting for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+      it "refuses the event" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_inactive")
+      end
+
+      context "when the organization is activated after its api key was cached" do
+        before do
+          ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+          Organizations::ActivateService.call!(organization:)
+        end
+
+        it "accepts the event, as activation clears the cache" do
+          subject
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
+    context "with an active organization whose api key is cached, then made to wait for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve) }
+
+      before do
+        ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+        organization.update!(activation_status: "pending_payment_method")
+        ApiKeys::CacheService.expire_all_cache(organization)
+      end
+
+      it "refuses the event" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_inactive")
+      end
+    end
+
     it "returns a success" do
       expect { subject }.to change(Event, :count).by(1)
 
       expect(response).to have_http_status(:success)
       expect(json[:event][:external_subscription_id]).to eq(subscription.external_id)
+    end
+
+    context "with a transaction id longer than the v2 limit" do
+      let(:create_params) { super().merge(transaction_id: "a" * 1_001) }
+
+      it "keeps accepting the event without truncating its transaction id" do
+        expect { subject }.to change(Event, :count).by(1)
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:event][:transaction_id]).to eq(create_params[:transaction_id])
+      end
+    end
+
+    context "when a property key contains a null byte" do
+      let(:create_params) { super().merge(properties: {"bad\u0000key" => "x"}) }
+
+      it "stores the event without the null byte instead of returning a 500" do
+        expect { subject }.to change(Event, :count).by(1)
+
+        expect(response).to have_http_status(:success)
+        expect(Event.last.properties).to eq({"badkey" => "x"})
+      end
     end
 
     it "does not create an audit log", clickhouse: true do
@@ -336,6 +403,38 @@ RSpec.describe Api::V1::EventsController do
         expect(json[:meta][:prev_page]).to eq(nil)
         expect(json[:meta][:total_pages]).to eq(2)
         expect(json[:meta][:total_count]).to eq(2)
+      end
+    end
+
+    context "with per_page equal to the maximum page size" do
+      let(:params) { {per_page: 5} }
+
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("LAGO_API_PAGINATION_MAX_PAGE_SIZE").and_return("5")
+      end
+
+      it "returns events" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:events].count).to eq(1)
+      end
+    end
+
+    context "with per_page above the maximum page size" do
+      let(:params) { {per_page: 6} }
+
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("LAGO_API_PAGINATION_MAX_PAGE_SIZE").and_return("5")
+      end
+
+      it "returns an out of range error on per_page" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({per_page: ["value_is_out_of_range"]})
       end
     end
 

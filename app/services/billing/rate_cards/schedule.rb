@@ -2,112 +2,101 @@
 
 module Billing
   module RateCards
+    # Answers when a rate card bills its priced slices, grouped by cycle or by segment.
     class Schedule
-      def initialize(rates:, terms:, phases:, starts_at:, anchor_date:, timezone:, ends_at: nil, resume_at: nil)
-        if resume_at && resume_at < starts_at.in_time_zone(timezone).beginning_of_day
-          raise ArgumentError, "resume_at #{resume_at} precedes the card's start"
-        end
-
+      def initialize(
+        rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
+        ends_at: nil, termination_billing_at: nil
+      )
         @rates = rates
         @terms = terms
-        @timezone = timezone
-        @resume_at = resume_at
+        @ends_at = ends_at
+        # When to bill the final outstanding obligation, separately from when coverage ends.
+        # Example: contract coverage ends Nov 10; termination happens Nov 15.
+        # When continuing after earlier billing, the final operation bills on Nov 15,
+        # but covers nothing beyond Nov 10.
+        @termination_billing_at = termination_billing_at
         @walker = CycleWalker.new(rates:, phases:, starts_at:, anchor_date:, timezone:, ends_at:)
       end
 
-      # A rate change can make a segment due before its cycle ends.
-      def segments_due_by(timestamp)
-        cycles = walker.walk_to(timestamp, from: resume_at)
-
-        billable_segments_of(cycles).select do |segment|
-          segment.billing_at <= timestamp
-        end
-      end
-
-      # Next billing instant strictly after the given time, or nil when billing has ended.
-      def next_billing_at(after:)
-        cycle = walker.resume(after)
-
-        while cycle
-          segment = billable_segments_of([cycle]).find do |candidate|
-            candidate.billing_at > after
-          end
-
-          if segment
-            return segment.billing_at
-          end
-
-          cycle = walker.advance
-        end
-
-        nil
-      end
-
-      # Bill the segment being served, or the first future one if pricing has not started.
-      def billing_at_covering(timestamp)
-        segment = segment_covering(timestamp)
-
-        segment&.billing_at || next_billing_at(after: timestamp)
-      end
-
-      # Find the priced slice serving this instant, regardless of which cycles
-      # have already been written to billing_segments.
-      def segment_covering(timestamp)
+      # Select by coverage, not by the instant the obligation falls due.
+      def obligation_at(timestamp)
         cycle = walker.resume(timestamp)
+        return unless cycle && (cycle.started_at...cycle.ended_at).cover?(timestamp)
 
-        if cycle
-          billable_segments_of([cycle]).find do |segment|
-            (segment.started_at...segment.ended_at).cover?(timestamp)
-          end
+        obligations_for(cycle).find do |obligation|
+          obligation.segments.any? { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
         end
       end
 
-      # Measure consumption against the original billed segment, whose end is exclusive.
-      def consumed_ratio(segment:, at:)
-        segment_days = Days.between(segment.started_at, segment.ended_at, timezone:)
+      # Delayed operations can own several natural obligations, but never another cycle.
+      def obligation_for_operation(cycle_started_at:, billing_at:, after: nil)
+        cycle = walker.resume(cycle_started_at)
+        return unless cycle&.started_at == cycle_started_at
 
-        if segment_days.zero?
-          1.0
-        else
-          consumed_until = at.clamp(segment.started_at, segment.ended_at)
-          consumed_days = Days.between(segment.started_at, consumed_until, timezone:)
+        segments = obligations_for(cycle)
+          .select { it.billing_at <= billing_at && (after.nil? || it.billing_at > after) }
+          .flat_map(&:segments)
+        return if segments.empty?
 
-          consumed_days.fdiv(segment_days)
+        Obligation.new(cycle:, segments:, billing_at:, terms:, termination_billing_at: termination_date_for(billing_at))
+      end
+
+      # `from` names the target cycle when billing belongs to an earlier cycle than its instant.
+      def next_obligation(from:, after: nil)
+        obligations(from:).find { it.selectable_from?(from, after:) }
+      end
+
+      def obligations_due_by(timestamp, from:, after: nil)
+        due = []
+        obligations(from:).each do |obligation|
+          billing_at = obligation.operation_billing_at(after: after || due.first&.billing_at)
+          break if billing_at > timestamp
+
+          due << obligation if obligation.selectable_from?(from, after:)
         end
+        due
       end
 
       private
 
-      attr_reader :rates, :terms, :timezone, :resume_at, :walker
+      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at
 
-      def billable_segments_of(cycles)
-        cycles.flat_map do |cycle|
-          Segments.within(cycle, rates:).filter_map do |segment|
-            if segment.rate
-              build_billable_segment(cycle:, segment:)
-            end
+      # Open-ended cards have no last cycle; unpriced cycles yield nothing.
+      def obligations(from:)
+        Enumerator.new do |yielder|
+          cycle = walker.resume(from)
+
+          while cycle
+            obligations_for(cycle).each { yielder << it }
+            cycle = walker.cycle_after(cycle)
           end
         end
       end
 
-      def build_billable_segment(cycle:, segment:)
-        proration_ratio = if terms.prorated
-          cycle.calendar.proration_ratio(segment.started_at, segment.ended_at)
+      def obligations_for(cycle)
+        priced = Segments.within(cycle, rates:).select(&:rate)
+        return [] if priced.empty?
+
+        groups = if terms.cycle_scope?
+          [[cycle, priced]]
         else
-          1.0
+          priced.map { |segment| [segment, [segment]] }
         end
 
-        BillableSegment.new(
-          cycle_index: cycle.index,
-          cycle_started_at: cycle.started_at,
-          started_at: segment.started_at,
-          ended_at: segment.ended_at,
-          billing_at: terms.billing_at_for(segment),
-          rate: segment.rate,
-          rate_override: cycle.phase.rate_override,
-          proration_ratio:,
-          rate_phase_code: cycle.phase.code
-        )
+        groups.map do |window, segments|
+          billing_at = terms.obligation_billing_at_for(window:, segments:)
+          Obligation.new(cycle:, segments:, billing_at:, terms:, termination_billing_at: termination_date_for(billing_at))
+        end
+      end
+
+      # Only the final natural billing date carries termination metadata; earlier closes stay unchanged.
+      # Example: coverage ends Nov 10, but the contract is terminated Nov 15.
+      # The final obligation keeps its Nov 10 billing_at and coverage end. If still outstanding
+      # after a Nov 1 billing, Obligation#operation_billing_at projects its operation date to Nov 15.
+      # Coverage already billed through Nov 10 must not become due again at termination.
+      def termination_date_for(billing_at)
+        termination_billing_at if ends_at && billing_at == ends_at
       end
     end
   end

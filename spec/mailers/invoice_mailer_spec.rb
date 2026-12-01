@@ -44,21 +44,17 @@ RSpec.describe InvoiceMailer do
     end
 
     context "with no pdf file" do
-      let(:pdf_service) { instance_double(Invoices::GeneratePdfService) }
-
       before do
         invoice.file = nil
 
-        allow(Invoices::GeneratePdfService).to receive(:new)
-          .and_return(pdf_service)
-        allow(pdf_service).to receive(:call)
+        allow(Invoices::GeneratePdfService).to receive(:call)
       end
 
       it "calls the invoice pdf generate service" do
         mailer = invoice_mailer.with(invoice:).created
 
         expect(mailer.to).not_to be_nil
-        expect(Invoices::GeneratePdfService).to have_received(:new)
+        expect(Invoices::GeneratePdfService).to have_received(:call).with(invoice:)
       end
     end
 
@@ -105,6 +101,25 @@ RSpec.describe InvoiceMailer do
         mailer = invoice_mailer.with(invoice:).created
 
         expect(mailer.to).to be_nil
+      end
+    end
+  end
+
+  describe "translations" do
+    let(:invoice) { create(:invoice, organization:, billing_entity:, customer:, fees_amount_cents: 100) }
+
+    after { I18n.locale = I18n.default_locale }
+
+    I18n.available_locales.each do |locale|
+      context "with the #{locale} document locale" do
+        let(:customer) { create(:customer, organization:, billing_entity:, document_locale: locale.to_s) }
+
+        it "renders no missing translation" do
+          mailer = invoice_mailer.with(invoice:).created
+
+          expect(mailer.subject).not_to include("Translation missing")
+          expect(mailer.body.encoded).not_to include("Translation missing")
+        end
       end
     end
   end

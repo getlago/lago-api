@@ -2,15 +2,6 @@
 
 module Clickhouse
   class SecurityLog < BaseRecord
-    self.table_name = "security_logs"
-    self.primary_key = nil
-
-    belongs_to :organization
-    belongs_to :user, optional: true
-    belongs_to :api_key, optional: true
-
-    default_scope -> { where(logged_at: Organization::SECURITY_LOGS_RETENTION_DAYS.days.ago..) }
-
     LOG_TYPES = %w[
       api_key
       billing_entity
@@ -37,6 +28,7 @@ module Clickhouse
       role.created
       role.deleted
       role.updated
+      user.added
       user.deleted
       user.new_device_logged_in
       user.invited
@@ -48,6 +40,15 @@ module Clickhouse
       webhook_endpoint.deleted
       webhook_endpoint.updated
     ].freeze
+
+    self.table_name = "security_logs"
+    self.primary_key = nil
+
+    belongs_to :organization
+    belongs_to :user, optional: true
+    belongs_to :api_key, optional: true
+
+    default_scope -> { where(logged_at: Organization::SECURITY_LOGS_RETENTION_DAYS.days.ago..) }
 
     before_save :ensure_log_id
 
@@ -68,7 +69,10 @@ module Clickhouse
     def deep_parse_map_values(hash)
       return hash unless hash.is_a?(Hash)
 
+      # ClickHouse map values are Nullable, and JSON.parse(nil) raises a TypeError.
       hash.transform_values do |v|
+        next if v.nil?
+
         JSON.parse(v)
       rescue JSON::ParserError
         v

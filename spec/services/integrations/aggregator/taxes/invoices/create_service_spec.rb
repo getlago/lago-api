@@ -6,14 +6,10 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
   subject(:service_call) { described_class.call(invoice:) }
 
   let(:integration) { create(:anrok_integration, organization:) }
-  let(:integration_customer) { create(:anrok_customer, integration:, customer:, external_customer_id: nil) }
   let(:customer) { create(:customer, organization:) }
-  let(:organization) { create(:organization) }
-  let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
-  let(:add_on) { create(:add_on, organization:) }
-  let(:add_on_two) { create(:add_on, organization:) }
+  let(:endpoint) { "https://api.nango.dev/action/trigger" }
+  let(:action_name) { "anrok-create-or-update-transaction" }
   let(:current_time) { Time.current }
-
   let(:integration_collection_mapping1) do
     create(
       :netsuite_collection_mapping,
@@ -31,7 +27,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       settings: {external_id: "m1", external_account_code: "m11", external_name: ""}
     )
   end
-
   let(:invoice) do
     create(
       :invoice,
@@ -55,7 +50,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       created_at: current_time - 2.seconds
     )
   end
-
   let(:headers) do
     {
       "Connection-Id" => integration.connection_id,
@@ -64,7 +58,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
     }
   end
   let(:response_status) { 200 }
-
   let(:params) do
     [
       {
@@ -99,6 +92,16 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       }
     ]
   end
+  let(:integration_customer) { create(:anrok_customer, integration:, customer:, external_customer_id: nil) }
+
+  let_it_be(:organization) { create_default(:organization) }
+
+  before_all do
+    create_default(:plan)
+  end
+
+  let_it_be(:add_on) { create(:add_on, organization:) }
+  let_it_be(:add_on_two) { create(:add_on, organization:) }
 
   before do
     integration_customer
@@ -107,7 +110,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
     fee_add_on
     fee_add_on_two
 
-    stub_request(:post, endpoint).with(body: params.to_json, headers:)
+    stub_request(:post, endpoint).with(body: {action_name:, input: params}.to_json, headers:)
       .and_return(status: response_status, body:)
   end
 
@@ -155,7 +158,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           it "excludes it from the request" do
             service_call
 
-            expect(WebMock).to have_requested(:post, endpoint).with(body: params.to_json)
+            expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
           end
         end
 
@@ -184,7 +187,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           it "still reports the invoice, standing it on a single fee" do
             service_call
 
-            expect(WebMock).to have_requested(:post, endpoint).with(body: params.to_json)
+            expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
           end
         end
       end
@@ -192,7 +195,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       context "when Avalara taxes are successfully fetched for finalized invoice" do
         let(:integration) { create(:avalara_integration, organization:) }
         let(:integration_customer) { create(:avalara_customer, integration:, customer:, external_customer_id: "123") }
-        let(:endpoint) { "https://api.nango.dev/v1/avalara/finalized_invoices" }
+        let(:action_name) { "request-tax-finalized-invoice" }
         let(:params) do
           [
             {
@@ -279,7 +282,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           it "excludes it from the request" do
             service_call
 
-            expect(WebMock).to have_requested(:post, endpoint).with(body: params.to_json)
+            expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
           end
         end
 
@@ -431,6 +434,15 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           expect(result.fees).to be(nil)
           expect(result.error).to be_a(BaseService::ServiceFailure)
           expect(result.error.code).to eq("action_script_runtime_error")
+        end
+      end
+
+      context "when it is a request limit error" do
+        let(:response_status) { 429 }
+        let(:body) { {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json }
+
+        it "raises RequestLimitError" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::RequestLimitError)
         end
       end
 

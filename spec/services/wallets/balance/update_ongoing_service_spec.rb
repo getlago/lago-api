@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Wallets::Balance::UpdateOngoingService do
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, awaiting_wallet_refresh: true) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, awaiting_wallet_refresh: true) }
 
   let(:wallet) do
     create(
@@ -32,6 +32,7 @@ RSpec.describe Wallets::Balance::UpdateOngoingService do
   before do
     wallet
     allow(Wallets::ThresholdTopUpService).to receive(:call).and_call_original
+    allow(UsageMonitoring::DispatchWalletAlertsService).to receive(:call).and_call_original
   end
 
   describe "#call" do
@@ -63,8 +64,9 @@ RSpec.describe Wallets::Balance::UpdateOngoingService do
         expect(Wallets::ThresholdTopUpService).to have_received(:call).with(wallet:, state_changed: true)
       end
 
-      it "enqueues a ProcessWalletAlertsJob" do
-        expect { subject }.to have_enqueued_job(UsageMonitoring::ProcessWalletAlertsJob).at_least(:once)
+      it "dispatches the wallet alerts" do
+        subject
+        expect(UsageMonitoring::DispatchWalletAlertsService).to have_received(:call).with(wallet:)
       end
     end
 
@@ -113,6 +115,11 @@ RSpec.describe Wallets::Balance::UpdateOngoingService do
         subject
 
         expect(Wallets::ThresholdTopUpService).to have_received(:call).with(wallet:, state_changed: false)
+      end
+
+      it "still dispatches the wallet alerts" do
+        subject
+        expect(UsageMonitoring::DispatchWalletAlertsService).to have_received(:call).with(wallet:)
       end
     end
 

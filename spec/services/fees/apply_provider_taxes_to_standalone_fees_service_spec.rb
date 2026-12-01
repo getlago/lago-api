@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
   subject(:service) { described_class.new(customer:, fees:, currency: "EUR") }
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
   let(:integration) { create(:anrok_integration, organization:) }
   let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
@@ -16,7 +16,7 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
 
   let(:response) { instance_double(Net::HTTPOK) }
   let(:lago_client) { instance_double(LagoHttpClient::Client) }
-  let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+  let(:endpoint) { "https://api.nango.dev/action/trigger" }
 
   let(:integration_collection_mapping) do
     create(

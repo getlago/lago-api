@@ -5,13 +5,17 @@ require "rails_helper"
 RSpec.describe Wallets::UpdateService do
   subject(:result) { described_class.call(wallet:, params:) }
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
-  let(:subscription) { create(:subscription, customer:) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:membership) { create_default(:membership) }
+  let(:customer) { create_default(:customer, organization:) }
+  let(:subscription) { create_default(:subscription, customer:) }
   let(:wallet) { create(:wallet, customer:, allowed_fee_types: []) }
   let(:expiration_at) { (Time.current + 1.year).iso8601 }
   let(:priority) { 5 }
+
+  before_all do
+    create_default(:plan)
+  end
 
   describe "#call" do
     before do
@@ -44,6 +48,33 @@ RSpec.describe Wallets::UpdateService do
       expect(Utils::ActivityLog).to have_produced("wallet.updated").after_commit.with(wallet)
     end
 
+    context "when recurring transaction rules are requested without Premium" do
+      let(:params) do
+        super().merge(recurring_transaction_rules: [
+          {trigger: "threshold", method: "fixed", threshold_credits: "1", paid_credits: "2"}
+        ])
+      end
+
+      it "updates the wallet and ignores the recurring transaction rules" do
+        expect(result).to be_success
+        expect(wallet.reload.name).to eq("new name")
+        expect(wallet.recurring_transaction_rules).to be_empty
+      end
+    end
+
+    context "when an empty rules array is sent without Premium" do
+      let(:params) { super().merge(recurring_transaction_rules: []) }
+      let(:recurring_rule) { create(:recurring_transaction_rule, wallet:) }
+
+      before { recurring_rule }
+
+      it "keeps the existing rules and still updates the wallet" do
+        expect { result }.not_to change { wallet.reload.recurring_transaction_rules.count }
+        expect(result).to be_success
+        expect(wallet.reload.name).to eq("new name")
+      end
+    end
+
     context "when purchase_order_number is present" do
       let(:params) do
         super().merge(purchase_order_number: "PO-WALLET-123")
@@ -52,6 +83,35 @@ RSpec.describe Wallets::UpdateService do
       it "updates the wallet purchase order number" do
         expect(result).to be_success
         expect(result.wallet.reload.purchase_order_number).to eq("PO-WALLET-123")
+      end
+    end
+
+    context "when a payment_term is sent" do
+      let(:params) { super().merge(payment_term: {term_type: "end_of_month"}) }
+
+      it "updates the wallet payment term" do
+        expect(result).to be_success
+        expect(result.wallet.reload.payment_term).to eq("term_type" => "end_of_month")
+      end
+
+      context "when the payment_term is null" do
+        let(:params) { super().merge(payment_term: nil) }
+
+        before { wallet.update!(payment_term: {"term_type" => "net", "days" => 30}) }
+
+        it "clears the wallet payment term" do
+          expect(result).to be_success
+          expect(result.wallet.reload.payment_term).to be_nil
+        end
+      end
+
+      context "when the payment_term is invalid" do
+        let(:params) { super().merge(payment_term: {term_type: "net", days: -1}) }
+
+        it "returns a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages[:payment_term]).to eq(["invalid_days"])
+        end
       end
     end
 
@@ -231,6 +291,163 @@ RSpec.describe Wallets::UpdateService do
       end
     end
 
+    context "with invoice_usage_on_expiration", :premium do
+      let(:params) { {id: wallet.id, invoice_usage_on_expiration: true} }
+      let(:feature_flag_enabled) { true }
+
+      before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) if feature_flag_enabled }
+
+      it "follows the value" do
+        expect(result).to be_success
+        expect(result.wallet.invoice_usage_on_expiration).to eq(true)
+      end
+
+      context "when the value is blank" do
+        let(:params) { {id: wallet.id, invoice_usage_on_expiration: ""} }
+
+        it "returns a validation failure" do
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:invoice_usage_on_expiration]).to eq(["value_is_reserved"])
+        end
+      end
+
+      context "when the feature flag is disabled" do
+        let(:feature_flag_enabled) { false }
+
+        it "returns a forbidden failure" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(wallet.reload.invoice_usage_on_expiration).to eq(false)
+        end
+      end
+
+      context "without a premium license", premium: false do
+        it "returns a forbidden failure" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(wallet.reload.invoice_usage_on_expiration).to eq(false)
+        end
+      end
+    end
+
+    context "with x402_enabled" do
+      let(:wallet) { create(:wallet, customer:, currency: "EUR", allowed_fee_types: []) }
+      let(:params) { {id: wallet.id, x402_enabled: true} }
+
+      context "without x402 payments" do
+        it "returns a forbidden failure" do
+          expect(result).to be_failure
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+
+        it "leaves the wallet unchanged" do
+          result
+
+          expect(wallet.reload).not_to be_x402_enabled
+        end
+
+        context "with a terminated wallet" do
+          let(:wallet) { create(:wallet, :terminated, customer:, allowed_fee_types: []) }
+
+          it "returns a forbidden failure" do
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          end
+        end
+
+        context "when x402_enabled is null" do
+          let(:params) { {id: wallet.id, name: "new name", x402_enabled: nil} }
+
+          it "updates the wallet" do
+            expect(result).to be_success
+            expect(wallet.reload.name).to eq("new name")
+          end
+        end
+
+        context "with an x402 wallet" do
+          let(:wallet) { create(:wallet, customer:, currency: "USD", allowed_fee_types: [], x402_enabled: true) }
+
+          context "when x402_enabled is false" do
+            let(:params) { {id: wallet.id, x402_enabled: false} }
+
+            it "disables x402 on the wallet" do
+              expect(result).to be_success
+              expect(wallet.reload).not_to be_x402_enabled
+            end
+          end
+        end
+      end
+
+      context "with x402 payments enabled", :premium do
+        let(:organization) { create(:organization, feature_flags: ["x402_payments"]) }
+        let(:wallet) { create(:wallet, customer:, currency: "USD", allowed_fee_types: []) }
+
+        before do
+          allow(ENV).to receive(:[]).and_call_original
+          allow(ENV).to receive(:[]).with("LAGO_REDIS_CACHE_URL").and_return("redis://cache:6379")
+          allow(ENV).to receive(:[]).with("LAGO_DISABLE_WALLET_REFRESH").and_return(nil)
+        end
+
+        it "enables x402 on the wallet" do
+          expect(result).to be_success
+          expect(wallet.reload).to be_x402_enabled
+        end
+
+        it "sends a wallet.updated webhook" do
+          result
+
+          expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
+        end
+
+        context "with a non-USD wallet" do
+          let(:wallet) { create(:wallet, customer:, currency: "EUR", allowed_fee_types: []) }
+
+          it "refuses with the currency rule" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq(x402_enabled: ["currency_not_supported"])
+          end
+
+          it "leaves the wallet unchanged" do
+            result
+
+            expect(wallet.reload).not_to be_x402_enabled
+          end
+        end
+
+        context "when x402_enabled is blank" do
+          let(:params) { {id: wallet.id, x402_enabled: ""} }
+
+          it "leaves the wallet unchanged" do
+            expect(result).to be_success
+            expect(wallet.reload).not_to be_x402_enabled
+          end
+        end
+
+        context "with an x402 wallet" do
+          let(:wallet) { create(:wallet, customer:, currency: "USD", allowed_fee_types: [], x402_enabled: true) }
+
+          context "when x402_enabled is false" do
+            let(:params) { {id: wallet.id, x402_enabled: false} }
+
+            it "disables x402 on the wallet" do
+              expect(result).to be_success
+              expect(wallet.reload).not_to be_x402_enabled
+            end
+          end
+
+          context "with recurring transaction rules" do
+            let(:params) { {id: wallet.id, recurring_transaction_rules: [{trigger: "interval", interval: "monthly", paid_credits: "10.0", granted_credits: "0.0"}]} }
+
+            it "refuses the rules" do
+              expect(result).to be_failure
+              expect(result.error.messages).to eq(recurring_transaction_rules: ["not_supported_for_x402_wallet"])
+            end
+
+            it "creates no rule" do
+              expect { result }.not_to change(RecurringTransactionRule, :count)
+            end
+          end
+        end
+      end
+    end
+
     context "with invalid priority" do
       let(:priority) { 55 }
 
@@ -271,6 +488,39 @@ RSpec.describe Wallets::UpdateService do
           expect(result.error.messages[:expiration_at]).to eq(["invalid_date"])
 
           expect(SendWebhookJob).not_to have_been_enqueued.with("wallet.updated", Wallet)
+        end
+      end
+    end
+
+    context "when the expiration of the expired wallet is invoiced" do
+      let(:wallet) { create(:wallet, customer:, allowed_fee_types: [], expiration_at: 1.hour.ago) }
+
+      before do
+        invoice = create(:invoice, organization:, customer:, status: :failed)
+        create(:applied_wallet_expiration, wallet:, invoice:)
+      end
+
+      it "refuses to push the expiration back" do
+        expect(result).not_to be_success
+        expect(result.error.messages[:expiration_at]).to eq(["expiration_already_invoiced"])
+        expect(wallet.reload.name).not_to eq("new name")
+      end
+
+      context "when expiration_at is removed" do
+        let(:expiration_at) { nil }
+
+        it "refuses to remove the expiration" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:expiration_at]).to eq(["expiration_already_invoiced"])
+        end
+      end
+
+      context "when expiration_at is not sent" do
+        let(:params) { {id: wallet.id, name: "new name"} }
+
+        it "updates the wallet" do
+          expect(result).to be_success
+          expect(wallet.reload.name).to eq("new name")
         end
       end
     end
@@ -829,6 +1079,15 @@ RSpec.describe Wallets::UpdateService do
       end
 
       before { payment_method }
+
+      context "when the payment method is a shared payment token row" do
+        let(:payment_method) { create(:payment_method, organization:, customer:, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+        it "refuses" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+        end
+      end
 
       it "attaches payment_method" do
         expect(result).to be_success

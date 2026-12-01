@@ -2,6 +2,23 @@
 
 module Billing
   class Context
+    delegate :external_id,
+      :applicable_billing_entity_id,
+      :organization,
+      :organization_id,
+      :customer,
+      :purchase_order_number,
+      :started_at,
+      :terminated_at,
+      :terminated?,
+      :active?,
+      :terminated_at?,
+      :date_diff_with_timezone,
+      :calendar?,
+      :anniversary?,
+      :fees,
+      to: :record
+
     def self.from(subscription: nil, contract: nil)
       new(subscription:, contract:)
     end
@@ -13,23 +30,6 @@ module Billing
         raise ArgumentError, "exactly one of subscription or contract is required"
       end
     end
-
-    delegate :external_id,
-      :applicable_billing_entity_id,
-      :organization,
-      :organization_id,
-      :customer,
-      :purchase_order_number,
-      :started_at,
-      :terminated_at,
-      :terminated?,
-      :terminated_at?,
-      :date_diff_with_timezone,
-      :calendar?,
-      :anniversary?,
-      :fees,
-      :active?,
-      to: :record
 
     def subscription_id
       return record.id if subscription?
@@ -104,9 +104,11 @@ module Billing
     end
 
     def previous_subscription_id?
-      return previous_subscription_id.present? if subscription?
-
-      raise_contract_context_not_supported(:previous_subscription_id?)
+      if subscription?
+        previous_subscription_id.present?
+      else
+        true
+      end
     end
 
     def next_subscription
@@ -125,6 +127,20 @@ module Billing
       return record.downgraded? if subscription?
 
       raise_contract_context_not_supported(:downgraded?)
+    end
+
+    # End of the latest charges period a periodic or terminating invoice billed before the time given.
+    # Loaded once per context, as every filter and group of a charge aggregates with the same one.
+    def last_billed_charges_to_datetime(before:)
+      return unless subscription?
+
+      @last_billed_charges_to_datetime ||= {}
+      return @last_billed_charges_to_datetime[before] if @last_billed_charges_to_datetime.key?(before)
+
+      @last_billed_charges_to_datetime[before] = record.invoice_subscriptions
+        .where(invoicing_reason: %i[subscription_periodic subscription_terminating])
+        .where(charges_to_datetime: ...before)
+        .maximum(:charges_to_datetime)
     end
 
     private

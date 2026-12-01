@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Events::CalculateExpressionService do
   describe "#call" do
-    subject(:service_call) { described_class.new(organization: organization, event: event).call }
+    subject(:service_call) { described_class.call(organization: organization, event: event) }
 
     let(:organization) { create(:organization) }
     let(:event) { create(:event, organization: organization, timestamp: Time.current, code: code, properties: properties) }
@@ -31,6 +31,16 @@ RSpec.describe Events::CalculateExpressionService do
       it "evaluates the expression and updates the event properties" do
         expect(service_call).to be_success
         expect(service_call.event.properties[field_name]).to eq(3)
+      end
+    end
+
+    context "when the expression divides by a property equal to zero" do
+      let(:expression) { "event.properties.left / event.properties.right" }
+      let(:properties) { {"left" => "1", "right" => "0"} }
+
+      it "returns a failure instead of raising" do
+        expect(service_call).not_to be_success
+        expect(service_call.error.code.to_s).to eq("expression_evaluation_failed")
       end
     end
   end

@@ -5,9 +5,21 @@ require "rails_helper"
 RSpec.describe CreditNoteItem do
   subject(:credit_note_item) { create(:credit_note_item) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:customer) { create_default(:customer) }
+
   it { is_expected.to belong_to(:credit_note) }
   it { is_expected.to belong_to(:fee) }
   it { is_expected.to belong_to(:organization) }
+
+  describe "monetization" do
+    let(:credit_note_item) { build(:credit_note_item, amount_cents: 100, amount_currency: "USD") }
+
+    it "reads the amount as Money in its currency" do
+      expect(credit_note_item.amount).to eq(Money.new(100, "USD"))
+    end
+  end
 
   describe "#applied_taxes" do
     subject(:applied_taxes) { credit_note_item.applied_taxes }

@@ -6,8 +6,6 @@ RSpec.describe Mutations::Entitlement::CreateFeature, :premium do
   subject { execute_query(query:, input:) }
 
   let(:required_permission) { "features:create" }
-
-  let(:organization) { create(:organization) }
   let(:query) do
     <<-GQL
       mutation($input: CreateFeatureInput!) {
@@ -25,7 +23,6 @@ RSpec.describe Mutations::Entitlement::CreateFeature, :premium do
       }
     GQL
   end
-
   let(:input) do
     {
       code: "test_feature",
@@ -34,6 +31,8 @@ RSpec.describe Mutations::Entitlement::CreateFeature, :premium do
       privileges: []
     }
   end
+
+  let_it_be(:organization) { create_default(:organization) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -76,6 +75,29 @@ RSpec.describe Mutations::Entitlement::CreateFeature, :premium do
       expect(result_data["privileges"].sole["code"]).to eq(privilege_code)
       expect(result_data["privileges"].sole["name"]).to eq(privilege_name)
       expect(result_data["privileges"].sole["valueType"]).to eq("string")
+    end
+  end
+
+  context "with 50 privileges" do
+    let(:input) { {code: "test_feature", privileges: Array.new(50) { |i| {code: "privilege_#{i}"} }} }
+
+    it "creates the feature with its 50 privileges" do
+      result = subject
+
+      expect(result["data"]["createFeature"]["privileges"].size).to eq(50)
+    end
+  end
+
+  context "with 51 privileges" do
+    let(:input) { {code: "test_feature", privileges: Array.new(51) { |i| {code: "privilege_#{i}"} }} }
+
+    it "returns too_many_privileges and creates nothing" do
+      result = nil
+      expect { result = subject }
+        .to not_change(Entitlement::Feature, :count)
+        .and not_change(Entitlement::Privilege, :count)
+
+      expect_graphql_error(result:, message: "unprocessable_entity", details: {base: ["too_many_privileges"]})
     end
   end
 end

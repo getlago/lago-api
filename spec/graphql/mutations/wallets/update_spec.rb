@@ -4,9 +4,6 @@ require "rails_helper"
 
 RSpec.describe Mutations::Wallets::Update, :premium do
   let(:required_permission) { "wallets:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
   let(:billable_metric) { create(:billable_metric, organization: membership.organization) }
   let(:subscription) { create(:subscription, customer:) }
   let(:wallet) { create(:wallet, customer:, purchase_order_number: wallet_purchase_order_number) }
@@ -16,7 +13,6 @@ RSpec.describe Mutations::Wallets::Update, :premium do
     create(:recurring_transaction_rule, wallet:, purchase_order_number: recurring_transaction_rule_purchase_order_number)
   end
   let(:recurring_transaction_rule_purchase_order_number) { nil }
-
   let(:mutation) do
     <<-GQL
       mutation($input: UpdateCustomerWalletInput!) {
@@ -65,6 +61,11 @@ RSpec.describe Mutations::Wallets::Update, :premium do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:plan, refind: true) { create_default(:plan) }
+  let_it_be(:membership, refind: true) { create_default(:membership) }
+  let_it_be(:customer, refind: true) { create_default(:customer, organization:) }
 
   before do
     subscription
@@ -414,6 +415,46 @@ RSpec.describe Mutations::Wallets::Update, :premium do
       result = update_wallet(connections: {payment: {code: "stripe_us"}})
 
       expect(result["errors"].first["extensions"]["code"]).to eq("feature_unavailable")
+    end
+  end
+
+  context "with payment_term" do
+    let(:wallet) { create(:wallet, customer:, payment_term: {"term_type" => "net", "days" => 30}) }
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerWalletInput!) {
+          updateCustomerWallet(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    def update_wallet(payment_term)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: payment_term_mutation,
+        variables: {input: {id: wallet.id, priority: wallet.priority, paymentTerm: payment_term}}
+      )
+    end
+
+    it "updates the term" do
+      response = update_wallet({termType: "end_of_month"})
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomerWallet", "paymentTerm")).to eq("termType" => "end_of_month", "days" => nil, "dayOfMonth" => nil, "monthOffset" => nil)
+      expect(wallet.reload.payment_term).to eq("term_type" => "end_of_month")
+    end
+
+    it "clears the term when null is sent" do
+      response = update_wallet(nil)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomerWallet", "paymentTerm")).to be_nil
+      expect(wallet.reload.payment_term).to be_nil
     end
   end
 end

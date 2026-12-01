@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe Role do
   subject(:role) { build(:role) }
 
+  let_it_be(:organization) { create(:organization) }
+
   it { expect(described_class).to be_soft_deletable }
 
   describe "associations" do
@@ -23,7 +25,6 @@ RSpec.describe Role do
 
   describe "scopes" do
     describe ".with_code" do
-      let(:organization) { create(:organization) }
       let!(:developer) { create(:role, code: :developer, organization:) }
 
       before { create(:role, code: :designer, organization:) }
@@ -38,8 +39,7 @@ RSpec.describe Role do
     end
 
     describe ".with_organization" do
-      let(:organization) { create(:organization) }
-      let(:other_organization) { create(:organization) }
+      let_it_be(:other_organization) { create(:organization) }
       let!(:system_role) { create(:role, :admin) }
       let!(:org_role) { create(:role, organization:) }
 
@@ -105,6 +105,37 @@ RSpec.describe Role do
         end
       end
 
+      it "is invalid with a reserved name, whatever the case" do
+        ["admin", "Admin", "ADMIN", "finance", "Finance", "manager", "Manager", "Admin\u00A0", "Admin\u200B", "Admin\u034F", "Ad\u200Bmin", "\u00A0Finance"].each do |name|
+          role.name = name
+          expect(role).not_to be_valid
+          expect(role.errors[:name]).to include("value_already_exist")
+        end
+      end
+
+      context "with an existing role already named like a reserved one" do
+        let(:existing) { create(:role, :custom) }
+
+        before { existing.update_column(:name, "Admin") } # rubocop:disable Rails/SkipsModelValidations
+
+        it "stays valid when updated without renaming" do
+          existing.description = "updated"
+          expect(existing).to be_valid
+        end
+      end
+
+      context "with an existing role whose name holds a Unicode space" do
+        let(:existing) { create(:role, :custom) }
+
+        before { existing.update_column(:name, "Admin\u00A0") } # rubocop:disable Rails/SkipsModelValidations
+
+        it "stays valid and keeps its name when updated without renaming" do
+          existing.description = "updated"
+          expect(existing).to be_valid
+          expect(existing.name).to eq("Admin\u00A0")
+        end
+      end
+
       it "is invalid without name" do
         role.name = nil
         expect(role).not_to be_valid
@@ -133,8 +164,6 @@ RSpec.describe Role do
   end
 
   describe "database constraints" do
-    let!(:organization) { create(:organization) }
-
     it "rejects empty name" do
       expect {
         described_class.connection.execute(<<~SQL)
@@ -302,6 +331,91 @@ RSpec.describe Role do
 
       it "resolves the permissions from the role code" do
         expect(permissions_hash["addons:view"]).to be(true)
+      end
+
+      it "grants read access to products, rate cards, and contracts without write access" do
+        expect(permissions_hash.slice("products:view", "rate_cards:view", "contracts:view")).to eq(
+          "products:view" => true,
+          "rate_cards:view" => true,
+          "contracts:view" => true
+        )
+        expect(permissions_hash.slice("contracts:create", "contracts:update", "contracts:terminate")).to eq(
+          "contracts:create" => false,
+          "contracts:update" => false,
+          "contracts:terminate" => false
+        )
+      end
+
+      it "grants read access to plans while keeping writes admin-only" do
+        expect(permissions_hash.slice("plans:view")).to eq("plans:view" => true)
+
+        permissions = permissions_hash.slice(
+          "products:create", "products:update", "products:delete",
+          "rate_cards:create", "rate_cards:update", "rate_cards:delete",
+          "plans:create", "plans:update", "plans:delete"
+        )
+
+        expect(permissions).to eq(
+          "products:create" => false,
+          "products:update" => false,
+          "products:delete" => false,
+          "rate_cards:create" => false,
+          "rate_cards:update" => false,
+          "rate_cards:delete" => false,
+          "plans:create" => false,
+          "plans:update" => false,
+          "plans:delete" => false
+        )
+      end
+
+      it "keeps unrelated finance permissions" do
+        expect(permissions_hash.slice("billing_entities:create", "analytics:view")).to eq(
+          "billing_entities:create" => true,
+          "analytics:view" => true
+        )
+      end
+    end
+
+    context "with the predefined manager role" do
+      let(:role) { create(:role, :manager) }
+
+      it "grants product, rate card, contract, and plan read access with contract writes" do
+        expect(permissions_hash.slice("products:view", "rate_cards:view", "contracts:view", "contracts:create", "contracts:update", "contracts:terminate", "plans:view")).to eq(
+          "products:view" => true,
+          "rate_cards:view" => true,
+          "contracts:view" => true,
+          "contracts:create" => true,
+          "contracts:update" => true,
+          "contracts:terminate" => true,
+          "plans:view" => true
+        )
+      end
+
+      it "keeps product catalog writes and plan writes admin-only" do
+        permissions = permissions_hash.slice(
+          "products:create", "products:update", "products:delete",
+          "rate_cards:create", "rate_cards:update", "rate_cards:delete",
+          "plans:create", "plans:update", "plans:delete"
+        )
+
+        expect(permissions).to eq(
+          "products:create" => false,
+          "products:update" => false,
+          "products:delete" => false,
+          "rate_cards:create" => false,
+          "rate_cards:update" => false,
+          "rate_cards:delete" => false,
+          "plans:create" => false,
+          "plans:update" => false,
+          "plans:delete" => false
+        )
+      end
+
+      it "keeps unrelated manager permissions" do
+        expect(permissions_hash.slice("payment_receipts:send", "subscriptions:create")).to eq(
+          "payment_receipts:send" => true,
+          "subscriptions:create" => true
+        )
       end
     end
   end

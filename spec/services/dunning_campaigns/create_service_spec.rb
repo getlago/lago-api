@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe DunningCampaigns::CreateService do
   subject(:create_service) { described_class.new(organization:, params:) }
 
-  let(:organization) { create :organization }
+  let_it_be(:organization) { create_default(:organization) }
   let(:billing_entity) { organization.default_billing_entity }
   let(:params) do
     {
@@ -71,7 +71,7 @@ RSpec.describe DunningCampaigns::CreateService do
 
         context "when bcc_emails" do
           it do
-            result = described_class.new(organization:, params: params.merge(bcc_emails: ["earl@example.com"])).call
+            result = described_class.call(organization:, params: params.merge(bcc_emails: ["earl@example.com"]))
 
             expect(result.dunning_campaign.bcc_emails).to eq(["earl@example.com"])
           end
@@ -111,6 +111,18 @@ RSpec.describe DunningCampaigns::CreateService do
               result = create_service.call
               expect(result).to be_success
               expect(billing_entity.reload.applied_dunning_campaign).to eq(result.dunning_campaign)
+            end
+          end
+
+          it "unsets the legacy applied_to_organization column of the previous campaign" do
+            previous_campaign = create(:dunning_campaign, organization:)
+            # The model ignores the column, so the spec writes it directly.
+            DunningCampaign.where(id: previous_campaign.id).update_all(applied_to_organization: true, updated_at: 1.day.ago) # rubocop:disable Rails/SkipsModelValidations
+
+            freeze_time do
+              expect { create_service.call }
+                .to change { DunningCampaign.where(id: previous_campaign.id, applied_to_organization: true).exists? }.from(true).to(false)
+                .and change { previous_campaign.reload.updated_at }.to(Time.current)
             end
           end
 

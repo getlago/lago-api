@@ -5,7 +5,14 @@ require "rails_helper"
 RSpec.describe Subscriptions::UpdateService do
   subject(:update_service) { described_class.new(subscription:, params:) }
 
-  let(:membership) { create(:membership) }
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+    create_default(:plan)
+    create_default(:add_on)
+  end
+
+  let_it_be(:membership, refind: true) { create(:membership) }
   let(:subscription) { create(:subscription) }
 
   describe "#call" do
@@ -46,6 +53,114 @@ RSpec.describe Subscriptions::UpdateService do
 
         expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
         expect(result.error.code).to eq("subscription_incomplete")
+      end
+    end
+
+    context "with payment_term" do
+      let(:params) { {payment_term: {term_type: "net", days: 45}} }
+
+      it "updates the payment_term" do
+        result = update_service.call
+
+        expect(result).to be_success
+        expect(result.subscription.payment_term).to eq({"term_type" => "net", "days" => 45})
+      end
+
+      context "when payment_term is nil" do
+        let(:subscription) { create(:subscription, payment_term: {term_type: "net", days: 45}) }
+        let(:params) { {payment_term: nil} }
+
+        it "clears the payment_term" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.subscription.payment_term).to be_nil
+        end
+      end
+
+      context "when payment_term is omitted" do
+        let(:subscription) { create(:subscription, payment_term: {term_type: "net", days: 30}) }
+        let(:params) { {name: "new name"} }
+
+        it "keeps the stored payment_term" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.subscription.reload.payment_term).to eq({"term_type" => "net", "days" => 30})
+        end
+      end
+
+      context "when payment_term is invalid" do
+        let(:params) { {payment_term: {term_type: "net", days: -1}} }
+
+        it "fails with a validation error" do
+          result = update_service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_term]).to eq(["invalid_days"])
+        end
+      end
+
+      context "with a pending downgrade" do
+        let(:subscription) { create(:subscription, payment_term: {term_type: "net", days: 30}) }
+        let(:successor) do
+          create(
+            :subscription,
+            :pending,
+            customer: subscription.customer,
+            previous_subscription: subscription,
+            external_id: subscription.external_id,
+            payment_term: successor_payment_term
+          )
+        end
+
+        before { successor }
+
+        context "when the successor carried the term over" do
+          let(:successor_payment_term) { {term_type: "net", days: 30} }
+
+          it "propagates the new term to the successor" do
+            result = update_service.call
+
+            expect(result).to be_success
+            expect(successor.reload.payment_term).to eq({"term_type" => "net", "days" => 45})
+          end
+
+          context "when payment_term is nil" do
+            let(:params) { {payment_term: nil} }
+
+            it "clears the successor term too" do
+              result = update_service.call
+
+              expect(result).to be_success
+              expect(successor.reload.payment_term).to be_nil
+            end
+          end
+        end
+
+        context "when the successor has its own term" do
+          let(:successor_payment_term) { {term_type: "end_of_month"} }
+
+          it "leaves the successor term unchanged" do
+            result = update_service.call
+
+            expect(result).to be_success
+            expect(successor.reload.payment_term).to eq({"term_type" => "end_of_month"})
+          end
+        end
+
+        context "when the successor is canceled" do
+          let(:successor_payment_term) { {term_type: "net", days: 30} }
+
+          before { successor.mark_as_canceled! }
+
+          it "leaves the successor term unchanged" do
+            result = update_service.call
+
+            expect(result).to be_success
+            expect(successor.reload.payment_term).to eq({"term_type" => "net", "days" => 30})
+          end
+        end
       end
     end
 
@@ -237,7 +352,7 @@ RSpec.describe Subscriptions::UpdateService do
         let(:params) { {on_termination_credit_note: "credit"} }
 
         context "with pay_in_advance plan" do
-          let(:plan) { create(:plan, :pay_in_advance) }
+          let_it_be(:plan, refind: true) { create(:plan, :pay_in_advance) }
           let(:subscription) { create(:subscription, plan:) }
 
           %w[credit skip].each do |value|
@@ -433,7 +548,7 @@ RSpec.describe Subscriptions::UpdateService do
       end
 
       context "when subscription is pay_in_advance" do
-        let(:plan) { create(:plan, :pay_in_advance) }
+        let_it_be(:plan, refind: true) { create(:plan, :pay_in_advance) }
         let(:subscription) { create(:subscription, :pending, plan:) }
 
         context "when subscription_at is set to past date" do
@@ -719,7 +834,7 @@ RSpec.describe Subscriptions::UpdateService do
     end
 
     context "when plan_overrides" do
-      let(:plan) { create(:plan, organization: membership.organization) }
+      let_it_be(:plan, refind: true) { create(:plan, organization: membership.organization) }
       let(:subscription) { create(:subscription, plan:) }
       let(:params) do
         {
@@ -759,8 +874,8 @@ RSpec.describe Subscriptions::UpdateService do
         end
 
         context "with overriden plan" do
-          let(:parent_plan) { create(:plan, organization: membership.organization) }
-          let(:plan) { create(:plan, organization: membership.organization, parent_id: parent_plan.id) }
+          let_it_be(:parent_plan, refind: true) { create(:plan, organization: membership.organization) }
+          let_it_be(:plan, refind: true) { create(:plan, organization: membership.organization, parent_id: parent_plan.id) }
 
           it "updates the plan accordingly" do
             update_service.call
@@ -900,11 +1015,9 @@ RSpec.describe Subscriptions::UpdateService do
       end
 
       context "with fixed charge overrides and apply_units_immediately true", :premium do
-        let(:organization) { membership.organization }
-        let(:plan) { create(:plan, organization:, interval: :weekly) }
+        let_it_be(:organization, refind: true) { membership.organization }
+        let_it_be(:plan, refind: true) { create(:plan, organization:, interval: :weekly) }
         let(:fixed_charge1) { create(:fixed_charge, plan:, units: 5) }
-        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
-        let(:customer) { create(:customer, organization:) }
         let(:subscription) do
           create(
             :subscription,
@@ -917,7 +1030,6 @@ RSpec.describe Subscriptions::UpdateService do
         end
         let(:subscription_at) { Date.new(2023, 9, 2) }
         let(:started_at) { Date.new(2025, 5, 17) }
-
         let(:params) do
           {
             plan_overrides: {
@@ -931,6 +1043,9 @@ RSpec.describe Subscriptions::UpdateService do
             }
           }
         end
+        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
+
+        let_it_be(:customer, refind: true) { create(:customer, organization:) }
 
         before do
           fixed_charge1
@@ -979,11 +1094,9 @@ RSpec.describe Subscriptions::UpdateService do
       end
 
       context "with fixed charge overrides and apply_units_immediately false", :premium do
-        let(:organization) { membership.organization }
-        let(:plan) { create(:plan, organization:, interval: :weekly) }
+        let_it_be(:organization, refind: true) { membership.organization }
+        let_it_be(:plan, refind: true) { create(:plan, organization:, interval: :weekly) }
         let(:fixed_charge1) { create(:fixed_charge, plan:, units: 5) }
-        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
-        let(:customer) { create(:customer, organization:) }
         let(:subscription) do
           create(
             :subscription,
@@ -996,7 +1109,6 @@ RSpec.describe Subscriptions::UpdateService do
         end
         let(:subscription_at) { Date.new(2023, 9, 2) }
         let(:started_at) { Date.new(2025, 5, 17) }
-
         let(:params) do
           {
             plan_overrides: {
@@ -1013,6 +1125,9 @@ RSpec.describe Subscriptions::UpdateService do
             }
           }
         end
+        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
+
+        let_it_be(:customer, refind: true) { create(:customer, organization:) }
 
         before do
           fixed_charge1
@@ -1063,13 +1178,10 @@ RSpec.describe Subscriptions::UpdateService do
       end
 
       context "with pending subscription, fixed charge overrides and mixed apply_units_immediately", :premium do
-        let(:organization) { membership.organization }
-        let(:plan) { create(:plan, organization:, interval: :weekly) }
+        let_it_be(:organization, refind: true) { membership.organization }
+        let_it_be(:plan, refind: true) { create(:plan, organization:, interval: :weekly) }
         let(:fixed_charge1) { create(:fixed_charge, plan:, units: 5) }
-        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
-        let(:customer) { create(:customer, organization:) }
         let(:subscription_at) { 7.days.from_now }
-
         let(:subscription) do
           create(
             :subscription,
@@ -1080,7 +1192,6 @@ RSpec.describe Subscriptions::UpdateService do
             status: :pending
           )
         end
-
         let(:params) do
           {
             plan_overrides: {
@@ -1099,6 +1210,9 @@ RSpec.describe Subscriptions::UpdateService do
             }
           }
         end
+        let(:fixed_charge2) { create(:fixed_charge, plan:, units: 10) }
+
+        let_it_be(:customer, refind: true) { create(:customer, organization:) }
 
         before do
           fixed_charge1
@@ -1156,14 +1270,15 @@ RSpec.describe Subscriptions::UpdateService do
       end
 
       context "when apply_units_immediately is true on a pay-in-advance fixed charge", :premium do
-        let(:organization) { membership.organization }
-        let(:plan) { create(:plan, organization:) }
+        let_it_be(:organization, refind: true) { membership.organization }
+        let_it_be(:plan, refind: true) { create(:plan, organization:) }
         let(:fixed_charge) { create(:fixed_charge, plan:, units: 5, pay_in_advance: true) }
-        let(:customer) { create(:customer, organization:) }
         let(:subscription) { create(:subscription, plan:, customer:) }
         let(:params) do
           {plan_overrides: {fixed_charges: [{id: fixed_charge.id, units: 25, apply_units_immediately: true}]}}
         end
+
+        let_it_be(:customer, refind: true) { create(:customer, organization:) }
 
         before do
           fixed_charge
@@ -1496,11 +1611,12 @@ RSpec.describe Subscriptions::UpdateService do
     end
 
     context "when updating billing_entity" do
-      let(:organization) { create(:organization) }
-      let(:customer) { create(:customer, organization:) }
-      let(:plan) { create(:plan, organization:) }
+      let_it_be(:organization, refind: true) { create(:organization) }
+      let_it_be(:customer, refind: true) { create(:customer, organization:) }
+      let_it_be(:plan, refind: true) { create(:plan, organization:) }
       let(:subscription) { create(:subscription, customer:, plan:, organization:) }
-      let(:new_billing_entity) { create(:billing_entity, organization:) }
+
+      let_it_be(:new_billing_entity, refind: true) { create(:billing_entity, organization:) }
 
       context "with multi_entity_billing feature flag enabled" do
         context "with billing_entity_id" do
@@ -1585,8 +1701,8 @@ RSpec.describe Subscriptions::UpdateService do
         end
 
         context "when the subscription already has a billing_entity attached" do
-          let(:current_entity) { create(:billing_entity, organization:) }
-          let(:other_entity) { create(:billing_entity, organization:) }
+          let_it_be(:current_entity, refind: true) { create(:billing_entity, organization:) }
+          let_it_be(:other_entity, refind: true) { create(:billing_entity, organization:) }
           let(:subscription) { create(:subscription, customer:, plan:, organization:, billing_entity: current_entity) }
 
           context "when billing_entity_id is nil" do

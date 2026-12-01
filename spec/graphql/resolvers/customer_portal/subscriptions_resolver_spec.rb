@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::CustomerPortal::SubscriptionsResolver do
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
   let(:query) do
     <<~GQL
       query {
@@ -13,13 +15,13 @@ RSpec.describe Resolvers::CustomerPortal::SubscriptionsResolver do
       }
     GQL
   end
-
-  let(:membership) { create(:membership) }
   let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
-  let(:plan) { create(:plan, organization:) }
   let(:active_subscription) { create(:subscription, customer:, plan:) }
   let(:terminated_subscription) { create(:subscription, :terminated, customer:, plan:) }
+
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
+  let_it_be(:plan) { create_default(:plan, organization:) }
 
   before do
     active_subscription
@@ -86,6 +88,31 @@ RSpec.describe Resolvers::CustomerPortal::SubscriptionsResolver do
       expect(response["collection"].count).to eq(1)
       expect(response["collection"].first["id"]).to eq(brl_subscription.id)
       expect(response["metadata"]["totalCount"]).to eq(1)
+    end
+  end
+
+  context "when the plan shows its organization" do
+    let(:pending_organization) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+    let(:pending_customer) { create(:customer, organization: pending_organization) }
+    let(:pending_plan) { create(:plan, organization: pending_organization) }
+
+    let(:query) do
+      <<~GQL
+        query {
+          customerPortalSubscriptions {
+            collection { plan { organization { id activationStatus } } }
+          }
+        }
+      GQL
+    end
+
+    before { create(:subscription, customer: pending_customer, plan: pending_plan) }
+
+    it "does not show the activation status to the end customer" do
+      result = execute_graphql(customer_portal_user: pending_customer, query:)
+
+      organizations = result["data"]["customerPortalSubscriptions"]["collection"].map { it["plan"]["organization"] }
+      expect(organizations).to eq([{"id" => pending_organization.id, "activationStatus" => nil}])
     end
   end
 

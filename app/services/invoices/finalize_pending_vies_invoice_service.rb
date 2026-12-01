@@ -50,7 +50,6 @@ module Invoices
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           create_payment
-          Utils::SegmentTrack.invoice_created(invoice)
         end
       end
 
@@ -92,21 +91,23 @@ module Invoices
     end
 
     def payment_due_date
-      @payment_due_date ||= issuing_date + customer.applicable_net_payment_term.days
+      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
     end
 
     def should_create_credit_note_credit?
       !invoice.one_off?
     end
 
+    # A regenerated advance_charges invoice does not use the wallets of the customer.
     def should_create_applied_prepaid_credit?
       return false if invoice.one_off?
+      return false if invoice.regenerated_advance_charges?
 
       invoice.total_amount_cents&.positive?
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice:).call!
+      credit_result = Credits::CreditNoteService.call!(invoice:)
       invoice.total_amount_cents -= credit_result.credits.sum(&:amount_cents) if credit_result.credits
     end
 

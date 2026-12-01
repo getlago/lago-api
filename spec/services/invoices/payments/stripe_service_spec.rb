@@ -54,6 +54,39 @@ RSpec.describe Invoices::Payments::StripeService do
       expect(result.provider_session_id).to eq("cs_123")
     end
 
+    it "sends the unit amount in Lago units for a currency Stripe reads the same way" do
+      described_class.call(:generate_payment_url, invoice, payment_intent)
+
+      expect(::Stripe::Checkout::Session).to have_received(:create).with(
+        hash_including(line_items: [hash_including(price_data: hash_including(unit_amount: 200, currency: "eur"))]),
+        anything
+      )
+    end
+
+    context "when the invoice is in a currency Stripe reads in hundredths" do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 50_000,
+          total_paid_amount_cents: 0,
+          currency: "HUF",
+          ready_for_payment_processing: true
+        )
+      end
+
+      it "sends the unit amount in Stripe units" do
+        described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(::Stripe::Checkout::Session).to have_received(:create).with(
+          # 50_000 HUF * 100, Stripe reads HUF in hundredths
+          hash_including(line_items: [hash_including(price_data: hash_including(unit_amount: 5_000_000, currency: "huf"))]),
+          anything
+        )
+      end
+    end
+
     describe "#payment_url_payload" do
       let(:payment_url_payload) { stripe_service.__send__(:payment_url_payload, payment_intent) }
 
@@ -557,7 +590,7 @@ RSpec.describe Invoices::Payments::StripeService do
           )
         end
 
-        it "raises a not found failure" do
+        it "ignores the event" do
           result = described_class.call(
             :update_payment_status,
             organization_id: organization.id,
@@ -565,9 +598,29 @@ RSpec.describe Invoices::Payments::StripeService do
             stripe_payment:
           )
 
-          expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::NotFoundFailure)
-          expect(result.error.message).to eq("invoice_not_found")
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+        end
+      end
+
+      context "when invoice belongs to another organization" do
+        let(:other_organization) { create(:organization) }
+
+        it "does not create a payment nor update the invoice" do
+          result = nil
+
+          expect do
+            result = described_class.call(
+              :update_payment_status,
+              organization_id: other_organization.id,
+              status: "succeeded",
+              stripe_payment:
+            )
+          end.not_to change(Payment, :count)
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(invoice.reload.payment_status).not_to eq("succeeded")
         end
       end
     end

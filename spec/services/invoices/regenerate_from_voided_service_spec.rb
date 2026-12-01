@@ -94,6 +94,39 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with the payment term" do
+      it "inherits the voided invoice's snapshotted term instead of the live customer term" do
+        voided_invoice.update!(payment_term: {term_type: "net", days: 60}, net_payment_term: 60)
+        customer.update!(payment_term: {term_type: "end_of_month"}, net_payment_term: nil)
+
+        invoice = regenerate_result.invoice
+        expect(invoice.payment_term).to eq("term_type" => "net", "days" => 60)
+        expect(invoice.net_payment_term).to eq(60)
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date + 60.days)
+      end
+
+      it "calculates a non-net snapshot from the new issuing date" do
+        voided_invoice.update!(payment_term: {term_type: "end_of_month"}, net_payment_term: nil)
+        customer.update!(payment_term: {term_type: "net", days: 60}, net_payment_term: 60)
+
+        invoice = regenerate_result.invoice
+
+        expect(invoice.payment_term).to eq("term_type" => "end_of_month")
+        expect(invoice.net_payment_term).to be_nil
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date.end_of_month)
+      end
+
+      it "derives a net term from the integer alias of a pre-feature voided invoice" do
+        voided_invoice.update!(payment_term: nil, net_payment_term: 30, payment_term_source: nil)
+
+        invoice = regenerate_result.invoice
+        expect(invoice.payment_term).to eq("term_type" => "net", "days" => 30)
+        expect(invoice.payment_term_source).to be_nil
+        expect(invoice.net_payment_term).to eq(30)
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date + 30.days)
+      end
+    end
+
     context "with the purchase order number" do
       before { voided_invoice.update!(purchase_order_number: "PO-ORIGINAL") }
 
@@ -240,6 +273,41 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           expect(regenerated_invoice.applied_usage_thresholds.pluck(:id))
             .not_to match_array(voided_invoice.applied_usage_thresholds.pluck(:id))
         end
+
+        it "keeps the progressive billing trigger" do
+          expect(regenerate_result.invoice.progressive_billing_trigger).to eq("usage_threshold")
+        end
+
+        context "when another progressive billing invoice of the subscription holds its lock" do
+          before { stub_const("Subscriptions::LockService::ACQUIRE_LOCK_TIMEOUT", 0) }
+
+          it "fails to acquire the lock and regenerates nothing" do
+            with_advisory_lock("subscription-#{subscription.id}", lock_released_after: 2.seconds) do
+              result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:)
+
+              expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+            end
+
+            expect(Invoice.where(voided_invoice_id: voided_invoice.id)).to be_empty
+          end
+        end
+
+        context "when the voided invoice was triggered by a wallet expiration" do
+          let(:wallet) { create(:wallet, customer:) }
+
+          before do
+            voided_invoice.update!(progressive_billing_trigger: "wallet_expiration")
+            create(:applied_wallet_expiration, invoice: voided_invoice, wallet:, organization:)
+          end
+
+          it "duplicates the applied wallet expiration to the regenerated invoice" do
+            regenerated_invoice = regenerate_result.invoice
+
+            expect(regenerated_invoice.progressive_billing_trigger).to eq("wallet_expiration")
+            expect(regenerated_invoice.applied_wallet_expiration.wallet).to eq(wallet)
+            expect(voided_invoice.reload.applied_wallet_expiration.wallet).to eq(wallet)
+          end
+        end
       end
 
       context "when voided invoice is one_off type" do
@@ -285,6 +353,7 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           :customer,
           organization:,
           invoice_grace_period: 30,
+          payment_term: {term_type: "net", days: 30},
           net_payment_term: 30,
           subscription_invoice_issuing_date_anchor:,
           subscription_invoice_issuing_date_adjustment:
@@ -360,14 +429,6 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       invoice = regenerate_result.invoice
 
       expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
-    end
-
-    it "produces segment event" do
-      allow(Utils::SegmentTrack).to receive(:invoice_created).and_call_original
-
-      regenerate_result
-
-      expect(Utils::SegmentTrack).to have_received(:invoice_created)
     end
 
     it "enqueues GenerateDocumentsJob with email false" do
@@ -513,6 +574,46 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           expect(regenerated_fee.units).not_to eq(original_fee.units)
           expect(regenerated_fee.presentation_breakdowns).to be_empty
         end
+      end
+    end
+
+    context "when clearing a previously set invoice_display_name" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            invoice_display_name: nil
+          }
+        ]
+      end
+
+      before { original_fee.update!(invoice_display_name: "old-custom-name") }
+
+      it "clears the display name instead of keeping the previous one" do
+        regenerated_fee = regenerate_result.invoice.fees.first
+
+        expect(regenerated_fee.invoice_display_name).to be_nil
+      end
+    end
+
+    context "when invoice_display_name is omitted and the fee already has a custom name" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: original_fee.units
+          }
+        ]
+      end
+
+      before { original_fee.update!(invoice_display_name: "old-custom-name") }
+
+      it "keeps the existing display name instead of clearing it" do
+        regenerated_fee = regenerate_result.invoice.fees.first
+
+        expect(regenerated_fee.invoice_display_name).to eq("old-custom-name")
       end
     end
 
@@ -949,6 +1050,189 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           end
         end
       end
+    end
+  end
+
+  context "when the voided invoice is advance_charges" do
+    subject(:result) { Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+
+    let(:tax) { create(:tax, :applied_to_billing_entity, organization:, rate: 8.5) }
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe") }
+    let(:plan) { create(:plan, organization:, interval: "monthly") }
+    let(:subscription) { create(:subscription, organization:, customer:, plan:) }
+    let(:charge) do
+      create(:standard_charge, plan:, pay_in_advance: true, invoiceable: false, properties: {amount: "10"})
+    end
+    let(:invoice_type) { :advance_charges }
+    let(:voided_invoice) do
+      create(
+        :invoice,
+        :voided,
+        :with_subscriptions,
+        organization:,
+        customer:,
+        subscriptions: [subscription],
+        currency: "EUR",
+        invoice_type:,
+        payment_status: :succeeded,
+        fees_amount_cents: 1_000,
+        taxes_amount_cents: 200,
+        total_amount_cents: 1_200
+      )
+    end
+    let(:charge_fee) do
+      create(
+        :charge_fee,
+        invoice: voided_invoice,
+        subscription:,
+        charge:,
+        units: 1,
+        unit_amount_cents: 1_000,
+        precise_unit_amount: 10,
+        amount_cents: 1_000,
+        precise_amount_cents: 1_000,
+        taxes_amount_cents: 200,
+        taxes_precise_amount_cents: 200,
+        taxes_rate: 20,
+        payment_status: :succeeded
+      )
+    end
+    let(:fees_params) do
+      [{id: charge_fee.id, charge_id: charge.id, subscription_id: subscription.id, units: 1, unit_amount_cents: 10}]
+    end
+    let(:wallet) do
+      create(:wallet, :with_inbound_transaction, customer:, balance_cents: 500, credits_balance: 5.0)
+    end
+
+    before { tax }
+
+    it "applies the current taxes and charges the payment provider" do
+      invoice = result.invoice
+
+      expect(result).to be_success
+      expect(invoice).to have_attributes(
+        invoice_type: "advance_charges",
+        status: "finalized",
+        fees_amount_cents: 1_000,
+        taxes_amount_cents: 85, # 1000 * 8.5% current tax, not the 20% of the voided fee
+        total_amount_cents: 1_085, # 1000 + 85
+        payment_status: "pending"
+      )
+      expect(Invoices::Payments::CreateJob).to have_been_enqueued
+        .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+      expect(Payments::ManualCreateJob).not_to have_been_enqueued
+    end
+
+    context "when the customer has a wallet and an applied coupon" do
+      let(:coupon) { create(:coupon, organization:, coupon_type: :fixed_amount, amount_cents: 300) }
+      let(:applied_coupon) do
+        create(:applied_coupon, customer:, coupon:, amount_cents: 300, frequency: :recurring, frequency_duration: 3,
+          frequency_duration_remaining: 3)
+      end
+
+      before do
+        wallet
+        applied_coupon
+      end
+
+      it "applies neither of them" do
+        invoice = result.invoice
+
+        expect(invoice).to have_attributes(
+          coupons_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 1_085, # 1000 + 1000 * 8.5%, no coupon or wallet deducted
+          payment_status: "pending"
+        )
+        expect(invoice.credits).to be_empty
+        expect(WalletTransaction.where(invoice:)).to be_empty
+        expect(wallet.reload.balance_cents).to eq(500)
+        expect(applied_coupon.reload).to have_attributes(status: "active", frequency_duration_remaining: 3)
+      end
+    end
+
+    context "when the credit note of the voided invoice covers the whole total" do
+      let(:credit_note) do
+        create(:credit_note, customer:, invoice: voided_invoice, credit_amount_cents: 1_200, balance_amount_cents: 1_200)
+      end
+
+      before { credit_note }
+
+      it "settles the invoice with the credit note" do
+        invoice = result.invoice
+
+        expect(invoice).to have_attributes(
+          credit_notes_amount_cents: 1_085, # the whole 1000 + 85 total
+          total_amount_cents: 0,
+          payment_status: "succeeded"
+        )
+        expect(credit_note.reload.balance_amount_cents).to eq(115) # 1200 - 1085
+        expect(Payments::ManualCreateJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when the credit note of the voided invoice covers part of the total" do
+      let(:credit_note) do
+        create(:credit_note, customer:, invoice: voided_invoice, credit_amount_cents: 500, balance_amount_cents: 500)
+      end
+
+      before { credit_note }
+
+      it "charges the payment provider for the total left after the credit" do
+        invoice = result.invoice
+
+        expect(invoice).to have_attributes(
+          credit_notes_amount_cents: 500,
+          total_amount_cents: 585, # 1000 + 1000 * 8.5% - 500 credit note
+          payment_status: "pending"
+        )
+        expect(credit_note.reload.balance_amount_cents).to eq(0)
+        expect(Invoices::Payments::CreateJob).to have_been_enqueued
+          .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+        expect(Payments::ManualCreateJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when the voided invoice is a subscription invoice" do
+      let(:invoice_type) { :subscription }
+
+      before { wallet }
+
+      it "applies the wallet and charges the payment provider" do
+        invoice = result.invoice
+
+        expect(invoice).to have_attributes(
+          invoice_type: "subscription",
+          prepaid_credit_amount_cents: 500,
+          total_amount_cents: 585, # 1000 + 1000 * 8.5% - 500 wallet
+          payment_status: "pending"
+        )
+        expect(WalletTransaction.where(invoice:).count).to eq(1)
+        expect(Invoices::Payments::CreateJob).to have_been_enqueued
+          .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+      end
+    end
+  end
+
+  context "when the voided invoice was billed from a contract" do
+    subject(:result) { Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+
+    let(:voided_invoice) { create(:invoice, :voided, organization:, customer:) }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract: create(:contract, organization:, customer:))
+    end
+    let(:product_fee) do
+      create(:fee, invoice: voided_invoice, subscription: nil, fee_type: :product,
+        invoiceable: contract_rate_card.rate_card.product, contract: contract_rate_card.contract, contract_rate_card:, rate_card_rate:)
+    end
+    let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card) }
+    let(:fees_params) { [{id: product_fee.id, units: 10}] }
+
+    it "refuses to regenerate it" do
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+      expect(result.error.code).to eq("product_catalog_invoice_not_regenerable")
+      expect(voided_invoice.reload.regenerated_invoice).to be_nil
     end
   end
 end

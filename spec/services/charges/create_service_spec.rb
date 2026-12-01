@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe Charges::CreateService do
   let(:create_service) { described_class.new(plan:, params:) }
 
-  let(:plan) { create(:plan) }
-  let(:organization) { plan.organization }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:plan, refind: true) { create(:plan) }
 
   describe "#call" do
     subject(:result) { create_service.call }
@@ -189,6 +189,8 @@ RSpec.describe Charges::CreateService do
 
           context "with accepts_target_wallet" do
             context "when events_targeting_wallets is enabled" do
+              let(:plan) { create(:plan) }
+
               before do
                 organization.update!(premium_integrations: ["events_targeting_wallets"])
               end
@@ -256,6 +258,21 @@ RSpec.describe Charges::CreateService do
             expect(result.charge.accepts_target_wallet).to be false
           end
         end
+      end
+    end
+
+    context "when an agent storefront sells the plan", :premium do
+      let(:plan) { create(:plan, organization:, amount_cents: 0) }
+      let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+      let(:params) { {billable_metric_id: sum_billable_metric.id, code: "hash_call", charge_model: "standard", properties: {amount: "1"}, min_amount_cents: 100} }
+
+      before { create(:agent_storefront_integration, organization:).update!(plans: [{plan_code: plan.code}]) }
+
+      it "refuses a charge minimum and creates nothing" do
+        expect { result }.not_to change(Charge, :count)
+
+        expect(result).to be_failure
+        expect(result.error.code).to eq("plan_sold_by_agent_storefront")
       end
     end
   end

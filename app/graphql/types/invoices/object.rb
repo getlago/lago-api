@@ -49,6 +49,7 @@ module Types
       field :issuing_date, GraphQL::Types::ISO8601Date, null: false
       field :payment_due_date, GraphQL::Types::ISO8601Date, null: false
       field :payment_overdue, Boolean, null: false
+      field :payment_term, Types::PaymentTerms::Object, null: false, method: :snapshotted_payment_term
 
       field :all_charges_have_fees, Boolean, null: false, method: :all_charges_have_fees?
       field :all_fixed_charges_have_fees, Boolean, null: false, method: :all_fixed_charges_have_fees?
@@ -63,16 +64,19 @@ module Types
       field :refundable_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :file_url, String, null: true
+      field :file_url_expires_at, GraphQL::Types::ISO8601DateTime, null: true
       field :xml_url, String, null: true
+      field :xml_url_expires_at, GraphQL::Types::ISO8601DateTime, null: true
 
-      field :metadata, [Types::Invoices::Metadata::Object], null: true
+      field :metadata, [Types::Invoices::Metadata::Object], null: true, permissions: %w[invoices:view invoices:update]
 
-      field :activity_logs, [Types::ActivityLogs::Object], null: true
+      field :activity_logs, [Types::ActivityLogs::Object], null: true, permission: "audit_logs:view"
       field :applied_taxes, [Types::Invoices::AppliedTaxes::Object]
       field :credit_notes, [Types::CreditNotes::Object], null: true
       field :error_details, [Types::ErrorDetails::Object], null: true
       field :fees, [Types::Fees::Object], null: true
       field :invoice_subscriptions, [Types::InvoiceSubscriptions::Object], method: :sorted_invoice_subscriptions
+      field :product_catalog_contracts, [Types::Invoices::ProductCatalog::Contract], null: true
       field :subscriptions, [Types::Subscriptions::Object], method: :sorted_subscriptions
 
       field :external_hubspot_integration_id, String, null: true
@@ -89,12 +93,19 @@ module Types
       field :voided_at, GraphQL::Types::ISO8601DateTime, null: true
       field :voided_invoice_id, String, null: true
 
+      # NOTE: Document urls read the organization expiry window
+      dataload_association_for :organization, :file_url, :file_url_expires_at, :xml_url, :xml_url_expires_at
+
       def payable_type
         "Invoice"
       end
 
       def regenerated_invoice_id
         object.regenerated_invoice&.id
+      end
+
+      def product_catalog_contracts
+        ::Invoices::ProductCatalogTreeService.call!(invoice: object).contracts if object.product_catalog?
       end
 
       def applied_taxes

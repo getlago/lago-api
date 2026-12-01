@@ -4,13 +4,8 @@ require "rails_helper"
 
 RSpec.describe Mutations::Invoices::Create do
   let(:required_permission) { "invoices:create" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:currency) { "EUR" }
-  let(:customer) { create(:customer, organization:) }
   let(:tax) { create(:tax, :applied_to_billing_entity, organization:, rate: 20) }
-  let(:add_on_first) { create(:add_on, organization:) }
-  let(:add_on_second) { create(:add_on, amount_cents: 400, organization:) }
   let(:current_time) { DateTime.new(2023, 7, 19, 12, 12) }
   let(:section_1) { create(:invoice_custom_section, organization:, code: "section_code_1") }
   let(:fees) do
@@ -45,6 +40,7 @@ RSpec.describe Mutations::Invoices::Create do
           invoiceType,
           issuingDate,
           purchaseOrderNumber,
+          paymentTerm { termType days dayOfMonth monthOffset },
           appliedTaxes { id taxCode taxRate },
           fees {
             units
@@ -58,6 +54,13 @@ RSpec.describe Mutations::Invoices::Create do
       }
     GQL
   end
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
+  let_it_be(:add_on_first) { create_default(:add_on, organization:) }
+  let_it_be(:add_on_second) { create_default(:add_on, amount_cents: 400, organization:) }
 
   before { tax }
 
@@ -134,8 +137,31 @@ RSpec.describe Mutations::Invoices::Create do
     expect(result["data"]["createInvoice"]["purchaseOrderNumber"]).to eq("PO-123")
   end
 
+  it "creates a one-off invoice with a payment term" do
+    result = execute_graphql(
+      current_user: membership.user,
+      current_organization: organization,
+      permissions: required_permission,
+      query: mutation,
+      variables: {
+        input: {
+          customerId: customer.id,
+          currency:,
+          fees:,
+          paymentTerm: {termType: "net", days: 15}
+        }
+      }
+    )
+
+    expect(result["errors"]).to be_nil
+    expect(result["data"]["createInvoice"]["paymentTerm"]).to eq(
+      "termType" => "net", "days" => 15, "dayOfMonth" => nil, "monthOffset" => nil
+    )
+    expect(Invoice.one_off.order(created_at: :desc).first.payment_term_source).to eq("invoice")
+  end
+
   context "when multi_entity_billing feature flag is enabled" do
-    let(:other_billing_entity) { create(:billing_entity, organization:) }
+    let_it_be(:other_billing_entity) { create_default(:billing_entity, organization:) }
     let(:mutation) do
       <<-GQL
         mutation($input: CreateInvoiceInput!) {

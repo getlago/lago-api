@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe PaymentRequests::Payments::FlutterwaveService do
-  let(:organization) { create(:organization, name: "Test Organization") }
+  let_it_be(:organization) { create(:organization, name: "Test Organization") }
   let(:customer) { create(:customer, organization: organization, email: "customer@example.com", name: "John Doe") }
   let(:flutterwave_provider) { create(:flutterwave_provider, organization: organization, secret_key: "FLWSECK_TEST-secret") }
   let(:flutterwave_customer) { create(:flutterwave_customer, customer: customer, payment_provider: flutterwave_provider) }
@@ -131,6 +131,25 @@ RSpec.describe PaymentRequests::Payments::FlutterwaveService do
           )
         }
           .to change { payment_request.reload.payment_attempts }.by(1)
+      end
+    end
+
+    context "when payment request belongs to another organization" do
+      it "does not create a payment nor update the payment request" do
+        result = nil
+
+        expect do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: create(:organization).id,
+            status: :succeeded,
+            flutterwave_payment:
+          )
+        end.not_to change(Payment, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(payment_request.reload).not_to be_payment_succeeded
       end
     end
 

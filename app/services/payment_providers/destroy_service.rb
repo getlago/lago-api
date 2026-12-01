@@ -12,6 +12,7 @@ module PaymentProviders
 
     def call
       return result.not_found_failure!(resource: "payment_provider") unless payment_provider
+      return result.forbidden_failure!(code: "payment_provider_used_by_agent_storefront") if used_by_agent_storefront?
 
       customer_ids = payment_provider.customer_ids
 
@@ -20,7 +21,7 @@ module PaymentProviders
         payment_provider.payment_provider_customers.update_all(updated_at: now, deleted_at: now) # rubocop:disable Rails/SkipsModelValidations
         payment_provider.discard!
 
-        Customer.where(id: customer_ids).update_all(payment_provider: nil, payment_provider_code: nil) # rubocop:disable Rails/SkipsModelValidations
+        Customer.where(id: customer_ids).update_all(payment_provider: nil, payment_provider_code: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       # TODO: Create job to unregister webhook
@@ -33,6 +34,11 @@ module PaymentProviders
     private
 
     attr_reader :payment_provider
+
+    def used_by_agent_storefront?
+      payment_provider.is_a?(PaymentProviders::StripeProvider) &&
+        payment_provider.organization.agent_storefront_integrations.with_payment_provider_code(payment_provider.code).exists?
+    end
 
     def register_security_log
       Utils::SecurityLog.produce(

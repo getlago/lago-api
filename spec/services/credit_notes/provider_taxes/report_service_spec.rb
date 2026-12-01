@@ -6,8 +6,8 @@ RSpec.describe CreditNotes::ProviderTaxes::ReportService do
   subject(:report_service) { described_class.new(credit_note:) }
 
   describe "#call" do
-    let(:organization) { create(:organization) }
-    let(:customer) { create(:customer, organization:) }
+    let_it_be(:organization) { create_default(:organization) }
+    let(:customer) { create_default(:customer, organization:) }
 
     let(:invoice) do
       create(
@@ -71,7 +71,7 @@ RSpec.describe CreditNotes::ProviderTaxes::ReportService do
     let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
     let(:response) { instance_double(Net::HTTPOK) }
     let(:lago_client) { instance_double(LagoHttpClient::Client) }
-    let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+    let(:endpoint) { "https://api.nango.dev/action/trigger" }
     let(:body) do
       path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response_multiple_fees.json")
       File.read(path)
@@ -100,7 +100,7 @@ RSpec.describe CreditNotes::ProviderTaxes::ReportService do
 
     context "when credit note does not exist" do
       it "returns an error" do
-        result = described_class.new(credit_note: nil).call
+        result = described_class.call(credit_note: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("credit_note_not_found")

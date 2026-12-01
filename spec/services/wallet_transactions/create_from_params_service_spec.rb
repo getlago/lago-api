@@ -3,8 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletTransactions::CreateFromParamsService do
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency:) }
+  let_it_be(:organization) { create_default(:organization) }
   let(:currency) { "EUR" }
   let(:subscription) { create(:subscription, customer:) }
   let(:wallet) do
@@ -22,6 +21,11 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
   end
   let(:wallet_invoice_requires_successful_payment) { false }
   let(:rate_amount) { 1 }
+  let(:customer) { create_default(:customer, organization:, currency:) }
+
+  before_all do
+    create_default(:plan)
+  end
 
   before do
     subscription
@@ -314,6 +318,55 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
           expect(transaction.payment_method_type).to eq("provider")
         end
       end
+
+      context "with a shared payment token" do
+        let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+        let(:provider_payment_methods) { %w[shared_payment_token] }
+        let(:params) do
+          {
+            wallet_id: wallet.id,
+            paid_credits:,
+            payment_method: {payment_method_type: "provider", shared_payment_token: "spt_abc_123"}
+          }
+        end
+
+        before do
+          customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+          create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1", provider_payment_methods:)
+        end
+
+        it "pays the purchased credits with a payment method row holding the token" do
+          expect(result).to be_success
+
+          row = customer.payment_methods.sole
+          expect(row).to have_attributes(provider_method_type: "shared_payment_token", provider_method_id: "spt_abc_123", is_default: false)
+          expect(result.wallet_transactions.sole).to have_attributes(payment_method_id: row.id, payment_method_type: "provider")
+        end
+
+        context "when the organization has used hosted checkout" do
+          before { create(:payment_intent, invoice: create(:invoice, organization:, customer: create(:customer, organization:))) }
+
+          it "charges the top-up without the checkout delay" do
+            freeze_time do
+              result
+
+              expect { perform_enqueued_jobs(only: BillPaidCreditJob) }
+                .to have_enqueued_job(Invoices::Payments::CreateJob).at(:no_wait)
+            end
+          end
+        end
+
+        context "when the Stripe connection also accepts cards" do
+          let(:provider_payment_methods) { %w[card] }
+
+          it "returns an error without creating anything" do
+            expect(result).not_to be_success
+            expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+            expect(WalletTransaction.where(wallet_id: wallet.id)).to be_empty
+            expect(customer.payment_methods).to be_empty
+          end
+        end
+      end
     end
 
     context "with validation error" do
@@ -472,7 +525,9 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
 
     context "with decimal value and currency without digits" do
       let(:paid_credits) { "4.39999" }
-      let(:currency) { "JPY" }
+
+      let_it_be(:currency) { "JPY" }
+      let_it_be(:customer) { create_default(:customer, organization:, currency:) }
 
       it "creates wallet transaction with rounded value" do
         expect(result.wallet_transactions.first.credit_amount).to eq(4)

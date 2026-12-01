@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe PaymentProviders::Stripe::Webhooks::CustomerUpdatedService do
   subject(:webhook_service) { described_class.new(organization_id: organization.id, event:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
 
   let(:event) { Stripe::Event.construct_from(JSON.parse(event_json)) }
   let(:provider_customer_id) { event.data.object.id }
@@ -28,6 +28,20 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::CustomerUpdatedService do
 
         expect(result).to be_success
         expect(result.stripe_customer.payment_method_id).to eq(payment_method_id)
+      end
+
+      context "when the stripe customer only uses a shared payment token" do
+        let(:stripe_customer) do
+          create(:stripe_customer, payment_provider: stripe_provider, customer:, provider_customer_id:, provider_payment_methods: %w[shared_payment_token])
+        end
+
+        it "records no payment method" do
+          result = webhook_service.call
+
+          expect(result).to be_success
+          expect(stripe_customer.reload.payment_method_id).to be_nil
+          expect(customer.payment_methods).to be_empty
+        end
       end
 
       context "when the customer has a payment method" do

@@ -6,24 +6,6 @@ class Charge < ApplicationRecord
   include ChargePropertiesValidation
   include Discard::Model
 
-  self.discard_column = :deleted_at
-
-  belongs_to :organization
-  belongs_to :plan, -> { with_discarded }, touch: true
-  belongs_to :billable_metric, -> { with_discarded }
-  belongs_to :parent, class_name: "Charge", optional: true
-
-  has_one :applied_pricing_unit, as: :pricing_unitable
-  has_one :pricing_unit, through: :applied_pricing_unit
-
-  has_many :children, class_name: "Charge", foreign_key: :parent_id, dependent: :nullify
-  has_many :fees
-  has_many :filters, dependent: :destroy, class_name: "ChargeFilter"
-  has_many :filter_values, through: :filters, class_name: "ChargeFilterValue", source: :values
-
-  has_many :applied_taxes, class_name: "Charge::AppliedTax", dependent: :destroy
-  has_many :taxes, through: :applied_taxes
-
   EVENT_TARGET_WALLET_CODE = "target_wallet_code"
 
   CHARGE_MODELS = %i[
@@ -41,10 +23,34 @@ class Charge < ApplicationRecord
 
   CASCADED_ATTRIBUTES = %w[code charge_model properties accepts_target_wallet].freeze
 
-  enum :charge_model, CHARGE_MODELS, validate: true
+  self.discard_column = :deleted_at
 
   attribute :regroup_paid_fees, :integer
+
+  enum :charge_model, CHARGE_MODELS, validate: true
+
   enum :regroup_paid_fees, REGROUPING_PAID_FEES_OPTIONS
+
+  belongs_to :organization
+  belongs_to :plan, -> { with_discarded }, touch: true
+  belongs_to :billable_metric, -> { with_discarded }
+  belongs_to :parent, class_name: "Charge", optional: true
+
+  has_one :applied_pricing_unit, as: :pricing_unitable
+  has_one :pricing_unit, through: :applied_pricing_unit
+
+  has_many :children, class_name: "Charge", foreign_key: :parent_id, dependent: :nullify
+  has_many :fees
+  has_many :filters, dependent: :destroy, class_name: "ChargeFilter"
+  has_many :filter_values, through: :filters, class_name: "ChargeFilterValue", source: :values
+
+  has_many :applied_taxes, class_name: "Charge::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
+
+  default_scope -> { kept }
+
+  scope :pay_in_advance, -> { where(pay_in_advance: true) }
+  scope :parents, -> { where(parent_id: nil) }
 
   validate :validate_properties
   validate :validate_dynamic, if: -> { dynamic? }
@@ -52,7 +58,7 @@ class Charge < ApplicationRecord
   validates :charge_model, :code, presence: true
 
   validate :validate_code_unique
-  validate :charge_model_allowance
+  validate :validate_charge_model_allowance
   validate :validate_pay_in_advance
   validate :validate_regroup_paid_fees
   validate :validate_prorated
@@ -60,11 +66,6 @@ class Charge < ApplicationRecord
   validate :validate_custom_model
   validate :validate_invoiceable_unless_pay_in_advance
   validate :validate_accepts_target_wallet, if: -> { accepts_target_wallet_changed? }
-
-  default_scope -> { kept }
-
-  scope :pay_in_advance, -> { where(pay_in_advance: true) }
-  scope :parents, -> { where(parent_id: nil) }
 
   def pricing_group_keys
     properties["pricing_group_keys"].presence || properties["grouped_by"]
@@ -184,7 +185,7 @@ class Charge < ApplicationRecord
     errors.add(:charge_model, :invalid_aggregation_type_or_charge_model)
   end
 
-  def charge_model_allowance
+  def validate_charge_model_allowance
     if graduated_percentage? && !License.premium?
       errors.add(:charge_model, :graduated_percentage_requires_premium_license)
     end

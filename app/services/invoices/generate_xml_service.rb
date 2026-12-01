@@ -46,8 +46,9 @@ module Invoices
     end
 
     def attach_xml_to_invoice(xml_file)
-      invoice.xml_file.attach(
-        io: File.open(xml_file.path),
+      Utils::DocumentAttachment.attach(
+        invoice.xml_file,
+        path: xml_file.path,
         filename: "#{invoice.number}.xml",
         content_type: "application/xml"
       )
@@ -58,6 +59,7 @@ module Invoices
     end
 
     def should_generate_xml?
+      return false if invoice.product_catalog?
       return true if context == "admin"
 
       invoice.xml_file.blank? && e_invoicing_enabled?

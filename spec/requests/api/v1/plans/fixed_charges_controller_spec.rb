@@ -3,9 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Api::V1::Plans::FixedChargesController do
-  let(:organization) { create(:organization) }
-  let(:plan) { create(:plan, organization:) }
-  let(:add_on) { create(:add_on, organization:) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:plan, refind: true) { create_default(:plan, organization:) }
+  let_it_be(:add_on, refind: true) { create_default(:add_on, organization:) }
 
   describe "GET /api/v1/plans/:plan_code/fixed_charges" do
     subject { get_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges") }
@@ -183,6 +183,22 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
         subject
 
         expect(response).to be_not_found_error("add_on")
+      end
+    end
+
+    context "when no add-on is given" do
+      let(:create_params) do
+        {
+          code: "new_fixed_charge_code",
+          charge_model: "standard"
+        }
+      end
+
+      it "returns a validation error and creates no fixed charge" do
+        expect { subject }.not_to change { plan.fixed_charges.count }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({add_on_id: ["value_is_mandatory"]})
       end
     end
 

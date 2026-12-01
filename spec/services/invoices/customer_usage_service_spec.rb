@@ -187,7 +187,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     context "when there is tax provider integration" do
       let(:integration) { create(:anrok_integration, organization:) }
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
-      let(:endpoint) { "https://api.nango.dev/v1/anrok/draft_invoices" }
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
       let(:integration_collection_mapping) do
         create(
           :netsuite_collection_mapping,
@@ -213,7 +213,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             ))
 
             # setting item_id based on the test example
-            key = JSON.parse(request.body).first["fees"].last["item_key"]
+            key = JSON.parse(request.body)["input"].first["fees"].last["item_key"]
             response["succeededInvoices"].first["fees"].last["item_key"] = key
             response["succeededInvoices"].first["fees"].last["item_id"] = charge.billable_metric.id
             response["succeededInvoices"].first["fees"].last["amount_cents"] = 2532
@@ -269,7 +269,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
         before do
           stub_request(:post, endpoint).to_return do |request|
-            line_item = JSON.parse(request.body).first["fees"].sole
+            line_item = JSON.parse(request.body)["input"].first["fees"].sole
             requested_line_items << line_item
 
             taxed = line_item.merge(
@@ -322,7 +322,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
               Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")
             ))
 
-            key = JSON.parse(request.body).first["fees"].last["item_key"]
+            key = JSON.parse(request.body)["input"].first["fees"].last["item_key"]
             response["succeededInvoices"].first["fees"].last["item_key"] = key
             response["succeededInvoices"].first["fees"].last["item_id"] = charge.billable_metric.id
             response["succeededInvoices"].first["fees"].last["amount_cents"] = 2532
@@ -341,8 +341,9 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             # both zero-amount fees (empty + free usage) stay in the usage response
             expect(result.usage.fees.map(&:amount_cents)).to match_array([0, 0, 2532])
             # only the taxable (positive-amount) fee is sent to the provider
-            expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call) do |invoice:, fees:|
+            expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call) do |invoice:, fees:, reuse_tax_rates:|
               expect(fees.map(&:amount_cents)).to match_array([2532])
+              expect(reuse_tax_rates).to be(false)
             end
           end
         end
@@ -959,7 +960,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             usage_service.call
 
             expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
-              .with(hash_including(combinations_cache_ttl: 5.seconds))
+              .with(hash_including(combinations_cache_ttl: 15.seconds))
           end
 
           context "when the cache is disabled by the caller" do
@@ -999,6 +1000,30 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           expect { usage_service.call }.not_to change { Rails.cache.exist?(charge_cache_key) }.from(false)
           expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
             .with(hash_including(with_last_seen_at: false))
+        end
+      end
+
+      context "with the incremental pre-filter" do
+        subject(:usage_service) do
+          described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false)
+        end
+
+        it "reads every event of the window without the feature flag" do
+          usage_service.call
+
+          expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
+            .with(hash_including(incremental_combinations: false))
+        end
+
+        context "with the usage_prefilter_incremental feature flag" do
+          before { organization.enable_feature_flag!(:usage_prefilter_incremental) }
+
+          it "only reads the events ingested since the previous answer, even for a caller without cache" do
+            usage_service.call
+
+            expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
+              .with(hash_including(incremental_combinations: true))
+          end
         end
       end
 
@@ -1116,6 +1141,143 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
             .with(hash_including(with_last_seen_at: false))
         end
+      end
+    end
+  end
+
+  describe "with the incremental charge cache", clickhouse: {clean_before: true} do
+    subject(:usage_service) { described_class.new(customer:, subscription:, apply_taxes: false) }
+
+    include_context "with clickhouse availability"
+
+    let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "value") }
+    let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[us eu]) }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {"amount" => "2"}) }
+    let(:now) { Time.current.beginning_of_month + 14.days + 12.hours + 7.minutes }
+    let(:filter_values) { %w[us eu] }
+
+    def ingest(transaction_id, timestamp, region, value)
+      create(
+        :clickhouse_events_enriched,
+        transaction_id:,
+        organization_id: organization.id,
+        external_subscription_id: subscription.external_id,
+        code: billable_metric.code,
+        timestamp:,
+        properties: {"region" => region, "value" => value.to_s},
+        value: value.to_s,
+        decimal_value: value,
+        enriched_at: Time.current
+      )
+    end
+
+    def usage_with_flag(enabled)
+      if enabled
+        organization.enable_feature_flag!(:incremental_charge_cache)
+      else
+        organization.disable_feature_flag!(:incremental_charge_cache)
+      end
+
+      # The fees cache would answer the second call on its own.
+      Rails.cache.delete_matched("charge-usage/*")
+
+      described_class.call(customer: customer.reload, subscription: subscription.reload, apply_taxes: false).usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
+    end
+
+    before do
+      organization.update!(clickhouse_events_store: true)
+      create(:tax, :applied_to_billing_entity, organization:, rate: 0)
+      charge
+      filter_values.each do |value|
+        charge_filter = create(:charge_filter, charge:, properties: {"amount" => "2"})
+        create(:charge_filter_value, charge_filter:, billable_metric_filter: region, values: [value])
+      end
+
+      travel_to(now - 1.hour) do
+        ingest("tr_1", now.beginning_of_month + 1.day, "us", 3)
+        ingest("tr_2", now - 2.hours, "eu", 5)
+      end
+      travel_to(now)
+    end
+
+    it "bills the usage the events store bills" do
+      expected = usage_with_flag(false)
+
+      expect(usage_with_flag(true)).to eq(expected)
+    end
+
+    context "when events are ingested between two computations" do
+      before do
+        usage_with_flag(true)
+        ingest("tr_3", now - 2.minutes, "us", 7)
+      end
+
+      it "adds them to the usage kept from the previous computation" do
+        expected = usage_with_flag(false)
+
+        expect(usage_with_flag(true)).to eq(expected)
+      end
+    end
+
+    context "with a charge without filters" do
+      let(:filter_values) { [] }
+
+      before do
+        usage_with_flag(true)
+        ingest("tr_3", now - 2.minutes, "us", 7)
+      end
+
+      it "adds the new events to the usage kept from the previous computation" do
+        expected = usage_with_flag(false)
+
+        expect(usage_with_flag(true)).to eq(expected)
+        expect(expected.first[1]).to eq(15)
+      end
+    end
+
+    context "without the cache" do
+      before do
+        organization.enable_feature_flag!(:incremental_charge_cache)
+        allow(Events::Stores::ChargeFiltersScan::IncrementalCache).to receive(:new).and_call_original
+      end
+
+      it "reads every event without keeping totals" do
+        usage = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+
+        expect(Events::Stores::ChargeFiltersScan::IncrementalCache).not_to have_received(:new)
+        expect(usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)).to eq(usage_with_flag(false))
+      end
+    end
+
+    context "with a max charge" do
+      let(:billable_metric) { create(:max_billable_metric, organization:, field_name: "value") }
+
+      before do
+        usage_with_flag(true)
+        ingest("tr_3", now - 2.minutes, "us", 1)
+      end
+
+      it "keeps the max of the previous computation" do
+        expected = usage_with_flag(false)
+
+        expect(usage_with_flag(true)).to eq(expected)
+        expect(expected.map { it[1] }).to match_array([0, 3, 5])
+      end
+    end
+
+    context "with a latest charge" do
+      let(:billable_metric) { create(:latest_billable_metric, organization:, field_name: "value") }
+
+      before do
+        usage_with_flag(true)
+        ingest("tr_3", now - 2.minutes, "us", 1)
+      end
+
+      it "answers the value of the new latest event" do
+        expected = usage_with_flag(false)
+
+        expect(usage_with_flag(true)).to eq(expected)
+        expect(expected.map { it[1] }).to match_array([0, 1, 5])
       end
     end
   end
@@ -1537,8 +1699,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "returns the same units, event count and amount either way" do
-      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
-      delegated = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      delegated = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
 
       expect(served.fees.first).to have_attributes(
         units: delegated.fees.first.units,
@@ -1548,7 +1710,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "sums every bucket of the window, rather than the one the events happen to open" do
-      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
 
       expect(served.fees.first).to have_attributes(units: 21, events_count: 4, amount_cents: 4200)
     end
@@ -1572,10 +1734,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
     end
     let(:delegated) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
     end
 
     def bucket_units(values)
@@ -1667,10 +1829,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
     end
     let(:delegated) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
     end
 
     before do
@@ -1719,6 +1881,137 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
   end
 
+  describe "the buckets and the events store agree on a charge accepting a target wallet", :premium, clickhouse: {clean_before: true} do
+    include_context "with realtime usage availability"
+
+    let(:billable_metric) { create(:sum_billable_metric, organization:) }
+    let(:pricing_group_keys) { [] }
+    let(:charge) do
+      create(
+        :standard_charge,
+        plan:, billable_metric:, accepts_target_wallet: true,
+        properties: {amount: "2", pricing_group_keys:}.compact_blank,
+        updated_at: charge_updated_at
+      )
+    end
+    let(:charge_updated_at) { window_start - 1.day }
+    let(:window_start) { Time.current.beginning_of_month }
+
+    let(:events) do
+      [
+        {at: window_start, value: "5.5", properties: {"target_wallet_code" => "W"}},
+        {at: window_start + 20.minutes, value: "4.25", properties: {}},
+        {at: window_start + 23.minutes, value: "1.25", properties: {"target_wallet_code" => "W"}},
+        {at: window_start + 3.hours, value: "10.0", properties: {}},
+        {at: window_start + 5.hours, value: "0.5", properties: {"target_wallet_code" => "  "}}
+      ]
+    end
+    let(:bucket_events) { events }
+
+    let(:served) do
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+    end
+    let(:delegated) do
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+    end
+
+    before do
+      organization.update!(clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"])
+      organization.enable_feature_flag!(:realtime_usage)
+      charge
+
+      events.each do |event|
+        create(
+          :clickhouse_events_enriched,
+          organization_id: organization.id,
+          external_subscription_id: subscription.external_id,
+          code: billable_metric.code,
+          timestamp: event[:at],
+          properties: event[:properties],
+          value: event[:value],
+          decimal_value: event[:value].to_f
+        )
+      end
+
+      bucket_events.group_by { [Time.zone.at(it[:at].to_i - (it[:at].to_i % 15.minutes.to_i)), pipeline_grouped_by(it[:properties])] }
+        .each do |(bucket, grouped_by), rows|
+          create(
+            :clickhouse_usage_bucket,
+            organization:, customer:, subscription:, charge:, billable_metric:,
+            bucket:,
+            grouped_by: grouped_by.to_json,
+            target_wallet_code: grouped_by["target_wallet_code"],
+            units: rows.sum { it[:value].to_d }.to_s,
+            events_count: rows.size,
+            aggregation_type: "sum"
+          )
+        end
+    end
+
+    # The pipeline writes every pricing key, "" when absent, and the wallet key only for an event
+    # carrying one, whitespace included.
+    def pipeline_grouped_by(properties)
+      pricing_group_keys.index_with { properties[it].to_s }.merge(properties.slice("target_wallet_code"))
+    end
+
+    def fee_values(usage)
+      usage.fees.map { [it.grouped_by, it.units, it.events_count, it.amount_cents] }
+    end
+
+    it "returns the same fee per wallet either way" do
+      expect(fee_values(served)).to match_array(fee_values(delegated))
+    end
+
+    it "prices the targeted wallet apart from the usage without one" do
+      expect(fee_values(served)).to match_array(
+        [
+          [{"target_wallet_code" => "W"}, 6.75, 2, 1350], # 5.5 + 1.25 units at 2
+          [{"target_wallet_code" => nil}, 14.75, 3, 2950] # 4.25 + 10.0 + 0.5 (blank code) units at 2
+        ]
+      )
+    end
+
+    context "when the buckets hold less than the events store" do
+      let(:bucket_events) { events.first(4) }
+
+      it "prices the buckets" do
+        expect(fee_values(served)).to match_array(
+          [
+            [{"target_wallet_code" => "W"}, 6.75, 2, 1350], # 5.5 + 1.25 units at 2
+            [{"target_wallet_code" => nil}, 14.25, 2, 2850] # 4.25 + 10.0 units at 2, the blank-code event left out
+          ]
+        )
+      end
+    end
+
+    context "when the charge was edited inside the period, as when it starts accepting a target wallet" do
+      let(:charge_updated_at) { window_start + 1.hour }
+      let(:bucket_events) { events.map { it.merge(properties: it[:properties].except("target_wallet_code")) } }
+
+      it "reads the events store, which knows the wallet of usage the buckets wrote without one" do
+        expect(fee_values(served)).to match_array(fee_values(delegated))
+        expect(fee_values(served)).to include([{"target_wallet_code" => "W"}, 6.75, 2, 1350])
+      end
+    end
+
+    context "when the charge also groups on a pricing key" do
+      let(:pricing_group_keys) { ["region"] }
+      let(:events) do
+        [
+          {at: window_start, value: "5.5", properties: {"region" => "eu", "target_wallet_code" => "W"}},
+          {at: window_start + 20.minutes, value: "4.25", properties: {"region" => "eu"}},
+          {at: window_start + 23.minutes, value: "1.25", properties: {"target_wallet_code" => "W"}},
+          {at: window_start + 3.hours, value: "10.0", properties: {"region" => "us"}}
+        ]
+      end
+
+      it "returns the same fee per region and wallet either way" do
+        expect(fee_values(served)).to match_array(fee_values(delegated))
+        expect(fee_values(served).size).to eq(4)
+      end
+    end
+  end
+
   describe "the buckets and the events store agree when the caller skips grouping", clickhouse: {clean_before: true} do
     include_context "with realtime usage availability"
 
@@ -1738,16 +2031,16 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(
+      described_class.call(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true), use_usage_buckets: true
-      ).call.usage
+      ).usage
     end
     let(:delegated) do
-      described_class.new(
+      described_class.call(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true)
-      ).call.usage
+      ).usage
     end
 
     before do

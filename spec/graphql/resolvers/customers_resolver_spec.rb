@@ -4,10 +4,8 @@ require "rails_helper"
 
 RSpec.describe Resolvers::CustomersResolver do
   let(:required_permission) { "customers:view" }
-  let(:membership) { create(:membership) }
   let(:organization) { membership.organization }
   let(:billing_entity1) { organization.default_billing_entity }
-  let(:billing_entity2) { create(:billing_entity, organization:) }
   let(:query) do
     <<~GQL
       query(
@@ -54,6 +52,10 @@ RSpec.describe Resolvers::CustomersResolver do
       }
     GQL
   end
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:billing_entity2) { create_default(:billing_entity, organization:) }
 
   def test_customers_resolver(expected_customers, variables: {})
     variables = {page: 1, limit: 5}.merge(variables)
@@ -244,7 +246,7 @@ RSpec.describe Resolvers::CustomersResolver do
   end
 
   context "when filtering by search_term" do
-    let!(:john_doe) { create(:customer, organization:, name: "John, Doe", email: "john@doe.com", legal_name: "John-Doe", firstname: "Johnnas", lastname: "Doefe", external_id: "1234567890") }
+    let(:john_doe) { create(:customer, organization:, name: "John, Doe", email: "john@doe.com", legal_name: "John-Doe", firstname: "Johnnas", lastname: "Doefe", external_id: "1234567890") }
 
     before do
       create(:customer, organization:, name: "Jane Doe", email: "jane@doe.com", legal_name: "Jane-Doe", firstname: "Janenas", lastname: "Doefae", external_id: "1234567891")
@@ -282,6 +284,212 @@ RSpec.describe Resolvers::CustomersResolver do
         customer_with_metadata,
         variables: {metadata: [{key: "key_1", value: "value_1"}, {key: "key_2", value: ""}]}
       )
+    end
+
+    context "with the capped count metadata" do
+      let(:query) do
+        <<~GQL
+          query($metadata: [CustomerMetadataFilter!]) {
+            customers(page: 1, limit: 1, metadata: $metadata) {
+              collection { id }
+              metadata { totalCount totalCountCapped hasNextPage }
+            }
+          }
+        GQL
+      end
+
+      let(:metadata_filter) { [{key: "key_1", value: "value_1"}, {key: "key_2", value: ""}] }
+      let(:metadata) { execute_query(query:, variables: {metadata: metadata_filter}).dig("data", "customers", "metadata") }
+
+      it "counts only the matching customers" do
+        expect(metadata).to eq(
+          "totalCount" => 1, # customer_with_metadata, the second customer has key_2
+          "totalCountCapped" => false,
+          "hasNextPage" => false
+        )
+      end
+
+      context "when both customers match and exceed the cap" do
+        let(:metadata_filter) { [{key: "key_1", value: "value_1"}] }
+
+        before { stub_const("BaseQuery::CappedTotalCount::MAX_COUNTED_RECORDS", 1) }
+
+        it "caps the total count" do
+          expect(metadata).to eq(
+            "totalCount" => 1, # the stubbed cap, not the 2 customers with key_1
+            "totalCountCapped" => true,
+            "hasNextPage" => true
+          )
+        end
+      end
+    end
+  end
+
+  describe "total count" do
+    let(:page) { 1 }
+    let(:metadata_fields) { "currentPage totalCount totalPages totalCountCapped hasNextPage" }
+    let(:query) do
+      <<~GQL
+        query {
+          customers(page: #{page}, limit: 1) {
+            collection { id }
+            metadata { #{metadata_fields} }
+          }
+        }
+      GQL
+    end
+
+    let(:result) { execute_query(query:) }
+    let(:metadata) { result.dig("data", "customers", "metadata") }
+
+    before do
+      stub_const("BaseQuery::CappedTotalCount::MAX_COUNTED_RECORDS", 3)
+      create_list(:customer, 2, organization:)
+    end
+
+    it "returns the exact total and advertises the next page" do
+      expect(metadata).to eq(
+        "currentPage" => 1,
+        "totalCount" => 2, # the 2 customers, below the cap of 3
+        "totalPages" => 2, # ceil(2 / 1)
+        "totalCountCapped" => false,
+        "hasNextPage" => true
+      )
+    end
+
+    it "does not count customers of another organization" do
+      create(:customer, organization: create(:organization))
+
+      expect(metadata).to eq(
+        "currentPage" => 1,
+        "totalCount" => 2, # the 2 customers of the organization, not the other one's
+        "totalPages" => 2, # ceil(2 / 1)
+        "totalCountCapped" => false,
+        "hasNextPage" => true
+      )
+    end
+
+    context "when the result set exceeds the cap" do
+      before { stub_const("BaseQuery::CappedTotalCount::MAX_COUNTED_RECORDS", 1) }
+
+      it "caps the total and keeps advertising the next page" do
+        expect(metadata).to eq(
+          "currentPage" => 1,
+          "totalCount" => 1, # the stubbed cap, not the 2 customers
+          "totalPages" => 1, # ceil(1 / 1)
+          "totalCountCapped" => true,
+          "hasNextPage" => true
+        )
+      end
+
+      context "when the app selects only the current metadata fields" do
+        let(:metadata_fields) { "currentPage totalCount totalPages" }
+
+        it "limits the count query to the cap" do
+          count_queries = []
+          callback = lambda do |*, payload|
+            count_queries << payload[:sql] if payload[:sql].match?(/SELECT COUNT/i) && payload[:sql].include?('"customers"')
+          end
+          ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { result }
+
+          expect(metadata).to eq(
+            "currentPage" => 1,
+            "totalCount" => 1, # the stubbed cap, not the 2 customers
+            "totalPages" => 1 # ceil(1 / 1)
+          )
+          expect(count_queries).not_to be_empty
+          expect(count_queries).to all(include("LIMIT"))
+        end
+      end
+
+      context "when on the last page" do
+        let(:page) { 2 }
+
+        it "reports no next page" do
+          expect(metadata).to include("totalCountCapped" => true, "hasNextPage" => false)
+        end
+      end
+    end
+
+    context "when the results land exactly on the cap" do
+      before { stub_const("BaseQuery::CappedTotalCount::MAX_COUNTED_RECORDS", 2) }
+
+      it "reports the total as exact" do
+        expect(metadata).to eq(
+          "currentPage" => 1,
+          "totalCount" => 2, # the 2 customers, equal to the cap
+          "totalPages" => 2, # ceil(2 / 1)
+          "totalCountCapped" => false,
+          "hasNextPage" => true
+        )
+      end
+
+      context "when on the last page" do
+        let(:page) { 2 }
+
+        it "reports no next page" do
+          expect(metadata).to include("totalCountCapped" => false, "hasNextPage" => false)
+        end
+      end
+
+      context "when past the last page" do
+        let(:page) { 3 }
+
+        it "reports no next page" do
+          expect(result.dig("data", "customers", "collection")).to eq([])
+          expect(metadata).to include("hasNextPage" => false)
+        end
+      end
+    end
+  end
+
+  context "when a filter is refused by the query contract" do
+    let(:query) do
+      <<~GQL
+        query($billingEntityIds: [ID!]) {
+          customers(page: 1, limit: 5, billingEntityIds: $billingEntityIds) {
+            collection { id }
+            metadata { currentPage totalCount }
+          }
+        }
+      GQL
+    end
+
+    let(:result) { execute_query(query:, variables: {billingEntityIds: ["not-a-uuid"]}) }
+
+    it "returns a validation error" do
+      expect(result["data"]).to be_nil
+      expect_graphql_error(result:, message: "Unprocessable Entity", details: {billingEntityIds: {0 => ["is in invalid format"]}})
+    end
+  end
+
+  context "with active contracts" do
+    let(:query) do
+      <<~GQL
+        query($page: Int, $limit: Int) {
+          customers(page: $page, limit: $limit) {
+            collection { id activeContractsCount }
+          }
+        }
+      GQL
+    end
+
+    let(:customers) { create_list(:customer, 3, organization:, billing_entity: billing_entity1) }
+
+    before do
+      create_pair(:contract, customer: customers.first)
+      create(:contract, :pending, customer: customers.first)
+      create(:contract, :terminated, customer: customers.second)
+      create(:contract, customer: customers.third)
+    end
+
+    it "counts the active contracts of every customer in a single query" do
+      result = nil
+      statements = capture_sql { result = execute_query(query:, variables: {page: 1, limit: 5}) }
+
+      counts = result["data"]["customers"]["collection"].to_h { [it["id"], it["activeContractsCount"]] }
+      expect(counts).to eq(customers.first.id => 2, customers.second.id => 0, customers.third.id => 1)
+      expect(statements.grep(/FROM "contracts"/).size).to eq(1)
     end
   end
 

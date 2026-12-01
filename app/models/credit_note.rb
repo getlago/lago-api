@@ -4,18 +4,51 @@ class CreditNote < ApplicationRecord
   include PaperTrailTraceable
   include Sequenced
   include RansackUuidSearch
+  include ExpiringDocumentUrl
 
   DB_PRECISION_SCALE = 5
 
-  before_save :ensure_number
+  # NOTE: Status of the credit part
+  # - available: a credit amount remain available
+  # - consumed: the credit amount was totaly consumed
+  CREDIT_STATUS = %i[available consumed voided].freeze
+
+  # NOTE: Status of the refund part
+  # - pending: the refund is pending for its execution
+  # - refunded: the refund has been executed
+  # - failed: the refund process has failed
+  REFUND_STATUS = %i[pending succeeded failed].freeze
+
+  TYPES = %w[credit refund offset].freeze
+
+  REASON = %i[duplicated_charge product_unsatisfactory order_change order_cancellation fraudulent_charge other].freeze
+  STATUS = %i[draft finalized deleted].freeze
+
+  enum :credit_status, CREDIT_STATUS
+  enum :refund_status, REFUND_STATUS, validate: {allow_nil: true}
+  enum :reason, REASON, validate: true
+  enum :status, STATUS
+
+  expiring_document_urls :file, :xml_file
+
+  monetize :credit_amount_cents
+  monetize :balance_amount_cents
+  monetize :refund_amount_cents
+  monetize :offset_amount_cents
+  monetize :total_amount_cents
+  monetize :taxes_amount_cents,
+    :coupons_adjustment_amount_cents,
+    :sub_total_excluding_taxes_amount_cents,
+    with_model_currency: :total_amount_currency
+
+  sequenced scope: ->(credit_note) { CreditNote.where(invoice_id: credit_note.invoice_id) },
+    lock_key: ->(credit_note) { credit_note.invoice_id }
 
   belongs_to :customer, -> { with_discarded }
   belongs_to :invoice
   belongs_to :organization
 
   has_one :billing_entity, through: :invoice
-
-  delegate :purchase_order_number, to: :invoice, allow_nil: true
 
   has_one :metadata,
     class_name: "Metadata::ItemMetadata",
@@ -40,39 +73,7 @@ class CreditNote < ApplicationRecord
   has_one_attached :file
   has_one_attached :xml_file
 
-  monetize :credit_amount_cents
-  monetize :balance_amount_cents
-  monetize :refund_amount_cents
-  monetize :offset_amount_cents
-  monetize :total_amount_cents
-  monetize :taxes_amount_cents,
-    :coupons_adjustment_amount_cents,
-    :sub_total_excluding_taxes_amount_cents,
-    with_model_currency: :total_amount_currency
-
-  # NOTE: Status of the credit part
-  # - available: a credit amount remain available
-  # - consumed: the credit amount was totaly consumed
-  CREDIT_STATUS = %i[available consumed voided].freeze
-
-  # NOTE: Status of the refund part
-  # - pending: the refund is pending for its execution
-  # - refunded: the refund has been executed
-  # - failed: the refund process has failed
-  REFUND_STATUS = %i[pending succeeded failed].freeze
-
-  TYPES = %w[credit refund offset].freeze
-
-  REASON = %i[duplicated_charge product_unsatisfactory order_change order_cancellation fraudulent_charge other].freeze
-  STATUS = %i[draft finalized deleted].freeze
-
-  enum :credit_status, CREDIT_STATUS
-  enum :refund_status, REFUND_STATUS, validate: {allow_nil: true}
-  enum :reason, REASON, validate: true
-  enum :status, STATUS
-
-  sequenced scope: ->(credit_note) { CreditNote.where(invoice_id: credit_note.invoice_id) },
-    lock_key: ->(credit_note) { credit_note.invoice_id }
+  delegate :purchase_order_number, to: :invoice, allow_nil: true
 
   validates :total_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :credit_amount_cents, numericality: {greater_than_or_equal_to: 0}
@@ -80,24 +81,14 @@ class CreditNote < ApplicationRecord
   validates :offset_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :balance_amount_cents, numericality: {greater_than_or_equal_to: 0}
 
+  before_save :ensure_number
+
   def self.ransackable_attributes(_auth_object = nil)
     %w[number id]
   end
 
   def self.ransackable_associations(_ = nil)
     %w[customer]
-  end
-
-  def file_url
-    return if file.blank?
-
-    Rails.application.routes.url_helpers.rails_blob_url(file, host: ENV["LAGO_API_URL"])
-  end
-
-  def xml_url
-    return if xml_file.blank?
-
-    Rails.application.routes.url_helpers.rails_blob_url(xml_file, host: ENV["LAGO_API_URL"])
   end
 
   def currency
@@ -116,38 +107,9 @@ class CreditNote < ApplicationRecord
     offset_amount_cents.positive?
   end
 
-  def subscription_ids
-    fees.pluck(:subscription_id).uniq
-  end
-
-  def subscription_item(subscription_id)
-    items.joins(:fee)
-      .merge(Fee.subscription)
-      .find_by(fees: {subscription_id:}) || Fee.new(amount_cents: 0, amount_currency: currency)
-  end
-
-  def subscription_charge_items(subscription_id)
-    items.joins(:fee)
-      .merge(Fee.charge)
-      .where(fees: {subscription_id:})
-      .includes(:fee)
-  end
-
-  def subscription_fixed_charge_items(subscription_id)
-    items.joins(:fee)
-      .merge(Fee.fixed_charge)
-      .where(fees: {subscription_id:})
-      .includes(:fee)
-  end
-
-  def add_on_items
-    items.joins(:fee)
-      .merge(Fee.add_on)
-      .includes(:fee)
-  end
-
   def should_sync_credit_note?
-    finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes }
+    finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes } &&
+      !invoice.product_catalog?
   end
 
   def voidable?
@@ -189,6 +151,10 @@ class CreditNote < ApplicationRecord
   end
 
   private
+
+  def document_url_anchor_date
+    issuing_date
+  end
 
   def ensure_number
     return if number.present? && !status_changed_to_finalized?
@@ -248,6 +214,7 @@ end
 #  index_credit_notes_on_invoice_id                    (invoice_id)
 #  index_credit_notes_on_invoice_id_and_sequential_id  (invoice_id,sequential_id) UNIQUE
 #  index_credit_notes_on_organization_id               (organization_id)
+#  index_finalized_credit_notes_by_cursor              (organization_id,created_at DESC,id DESC) WHERE (status = 1)
 #
 # Foreign Keys
 #

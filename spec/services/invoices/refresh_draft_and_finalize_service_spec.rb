@@ -104,6 +104,99 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       end
     end
 
+    context "with a billing operation invoice" do
+      let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+      let(:invoice) do
+        create(:invoice, :draft, organization:, customer:, invoice_type: :contract,
+          currency: "EUR", issuing_date: Date.new(2026, 1, 1))
+      end
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1, 5)) }
+      let(:product) { create(:product, :fixed, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "arrears") }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1), units: 1)
+      end
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1),
+          billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "10.00"})
+        create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
+          action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 2, 1, 5),
+          target_cycle_started_at: Time.utc(2026, 1, 1, 5))
+        customer.update!(timezone: "America/New_York")
+      end
+
+      it "preserves the issuing date when finalizing the linked contract invoice" do
+        expect { described_class.call!(invoice:) }.not_to change { invoice.reload.issuing_date }
+        expect(invoice.reload).to be_finalized
+      end
+
+      context "when the contract is terminated and the operation processed" do
+        let(:contract) do
+          create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 1, 1, 5), terminated_at: Time.utc(2026, 2, 1, 5))
+        end
+        let(:other_contract) { create(:contract, :terminated, organization:, customer:) }
+        let(:metered_product) { create(:product, organization:) }
+
+        before do
+          contract_rate_card.update!(next_billing_at: nil)
+          invoice.billing_operations.sole.update!(processed_at: Time.utc(2026, 2, 1, 5))
+          create(:contract_recurring_aggregation_snapshot, organization:, contract:, product: metered_product)
+          create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product: metered_product)
+        end
+
+        it "deletes the recurring snapshots of the contract only" do
+          described_class.call!(invoice:)
+
+          expect(ContractRecurringAggregationSnapshot.pluck(:contract_id)).to eq([other_contract.id])
+        end
+
+        context "with another draft of the contract" do
+          before do
+            create(:billing_operation, organization:, customer:, contract_rate_card:,
+              invoice: create(:invoice, :draft, organization:, customer:, invoice_type: :contract),
+              action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 1, 15, 5),
+              target_cycle_started_at: Time.utc(2026, 1, 1, 5), processed_at: Time.utc(2026, 1, 15, 5))
+          end
+
+          it "keeps them for that draft" do
+            described_class.call!(invoice:)
+
+            expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+          end
+        end
+      end
+    end
+
+    context "with a snapshotted payment term" do
+      before do
+        invoice.update!(payment_term: {term_type: "net", days: 10}, net_payment_term: 10)
+      end
+
+      it "computes the due date from the snapshot, ignoring a later customer term change" do
+        invoice.customer.update!(payment_term: {term_type: "net", days: 3}, net_payment_term: 3)
+
+        freeze_time do
+          expect { finalize_service.call }
+            .to change { invoice.reload.payment_due_date }.to(Time.current.to_date + 10.days)
+        end
+      end
+    end
+
+    context "with a pre-feature draft (no jsonb snapshot)" do
+      before do
+        invoice.update!(payment_term: nil, net_payment_term: 10)
+      end
+
+      it "derives the due date from the invoice's integer alias" do
+        freeze_time do
+          expect { finalize_service.call }
+            .to change { invoice.reload.payment_due_date }.to(Time.current.to_date + 10.days)
+        end
+      end
+    end
+
     context "with a recurring invoice" do
       let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment:) }
 
@@ -231,20 +324,6 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       end
     end
 
-    it "calls SegmentTrackJob" do
-      invoice = finalize_service.call.invoice
-
-      expect(SegmentTrackJob).to have_been_enqueued.with(
-        membership_id: CurrentContext.membership,
-        event: "invoice_created",
-        properties: {
-          organization_id: invoice.organization.id,
-          invoice_id: invoice.id,
-          invoice_type: invoice.invoice_type
-        }
-      )
-    end
-
     it "creates a payment" do
       allow(Invoices::Payments::CreateService).to receive(:call_async)
 
@@ -254,7 +333,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
       end
@@ -326,7 +405,6 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
 
         allow(Invoices::ApplyProviderTaxesService).to receive(:call).and_call_original
         allow(Invoices::Payments::CreateService).to receive(:new).and_call_original
-        allow(Utils::SegmentTrack).to receive(:invoice_created).and_call_original
       end
 
       context "when taxes are unknown" do
@@ -351,7 +429,6 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
           expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
           expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
           expect(Invoices::Payments::CreateService).not_to have_received(:new)
-          expect(Utils::SegmentTrack).not_to have_received(:invoice_created)
         end
 
         it "does not change issuing_date on the invoice" do

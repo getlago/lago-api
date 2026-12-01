@@ -6,12 +6,13 @@ RSpec.describe ::V1::InvoiceSerializer do
   subject(:serializer) { described_class.new(invoice, root_name: "invoice", includes:) }
 
   let(:includes) { %i[metadata error_details] }
-
-  let(:invoice) { create(:invoice) }
-
   let(:metadata) { create(:invoice_metadata, invoice:) }
   let(:error_details1) { create(:error_detail, owner: invoice) }
   let(:error_details2) { create(:error_detail, owner: invoice, deleted_at: Time.current) }
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer) }
+  let_it_be(:invoice, refind: true) { create_default(:invoice) }
 
   before do
     metadata
@@ -31,6 +32,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       "issuing_date" => invoice.issuing_date.iso8601,
       "payment_due_date" => invoice.payment_due_date.iso8601,
       "net_payment_term" => invoice.net_payment_term,
+      "payment_term" => {"term_type" => "net", "days" => invoice.net_payment_term},
       "invoice_type" => invoice.invoice_type,
       "status" => invoice.status,
       "payment_status" => invoice.payment_status,
@@ -39,6 +41,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       "currency" => invoice.currency,
       "fees_amount_cents" => invoice.fees_amount_cents,
       "progressive_billing_credit_amount_cents" => invoice.progressive_billing_credit_amount_cents,
+      "progressive_billing_trigger" => invoice.progressive_billing_trigger,
       "coupons_amount_cents" => invoice.coupons_amount_cents,
       "credit_notes_amount_cents" => invoice.credit_notes_amount_cents,
       "prepaid_credit_amount_cents" => invoice.prepaid_credit_amount_cents,
@@ -50,7 +53,9 @@ RSpec.describe ::V1::InvoiceSerializer do
       "total_amount_cents" => invoice.total_amount_cents,
       "total_due_amount_cents" => invoice.total_due_amount_cents,
       "file_url" => invoice.file_url,
+      "file_url_expires_at" => nil,
       "xml_url" => invoice.xml_url,
+      "xml_url_expires_at" => nil,
       "web_url" => invoice.web_url,
       "error_details" => [
         {
@@ -83,6 +88,22 @@ RSpec.describe ::V1::InvoiceSerializer do
 
       expect(result["invoice"]["applied_usage_thresholds"].count).to eq(1)
     end
+
+    it "reports a usage threshold trigger when none was recorded" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["progressive_billing_trigger"]).to eq("usage_threshold")
+    end
+
+    context "when the invoice was triggered by a wallet expiration" do
+      let(:invoice) { create(:invoice, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      it "serializes the recorded trigger" do
+        result = JSON.parse(serializer.to_json)
+
+        expect(result["invoice"]["progressive_billing_trigger"]).to eq("wallet_expiration")
+      end
+    end
   end
 
   context "when including billing periods" do
@@ -100,15 +121,12 @@ RSpec.describe ::V1::InvoiceSerializer do
 
   context "when including subscriptions with multiple subscriptions" do
     let(:includes) { %i[subscriptions billing_periods] }
-    let(:organization) { invoice.organization }
-    let(:customer) { invoice.customer }
-
-    let(:plan_zebra) { create(:plan, organization:, name: "Zebra Plan", invoice_display_name: nil) }
-    let(:plan_alpha) { create(:plan, organization:, name: "Alpha Plan", invoice_display_name: nil) }
-
     let(:subscription_zebra) { create(:subscription, customer:, plan: plan_zebra, name: nil) }
     let(:subscription_alpha) { create(:subscription, customer:, plan: plan_alpha, name: nil) }
     let(:subscription_custom) { create(:subscription, customer:, plan: plan_zebra, name: "AAA Custom") }
+
+    let_it_be(:plan_zebra) { create_default(:plan, organization:, name: "Zebra Plan", invoice_display_name: nil) }
+    let_it_be(:plan_alpha) { create_default(:plan, organization:, name: "Alpha Plan", invoice_display_name: nil) }
 
     before do
       create(:invoice_subscription, :boundaries, invoice:, subscription: subscription_zebra)
@@ -149,7 +167,8 @@ RSpec.describe ::V1::InvoiceSerializer do
       target = create(:invoice, organization:, customer:)
 
       3.times do
-        subscription = create(:subscription, customer:, organization:, plan:, external_id: SecureRandom.uuid)
+        billing_entity = create(:billing_entity, organization:)
+        subscription = create(:subscription, customer:, organization:, plan:, billing_entity:, external_id: SecureRandom.uuid)
         create(:invoice_subscription, :boundaries, invoice: target, subscription:)
       end
 
@@ -179,6 +198,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       queries = capture_sql { serialize(target) }
 
       expect(queries.count { |sql| sql.include?("billing_object_connections") }).to eq(1)
+      expect(queries.count { |sql| sql.include?('FROM "billing_entities"') }).to eq(2)
       expect(queries.count { |sql| sql.include?("payment_provider_customers") }).to eq(1)
       expect(queries.count { |sql| sql.include?("integration_customers") }).to eq(1)
     end
@@ -234,6 +254,59 @@ RSpec.describe ::V1::InvoiceSerializer do
       result = JSON.parse(serializer.to_json)
 
       expect(result["invoice"]["applied_taxes"].sole["lago_tax_id"]).to be_present
+    end
+  end
+
+  context "with an x402 payment link" do
+    subject(:serializer) { described_class.new(x402_invoice, root_name: "invoice") }
+
+    let(:x402_customer) { create(:customer) }
+    let(:x402_invoice) { create(:invoice, customer: x402_customer, x402_payment_token: "ab" * 32) }
+
+    context "without x402 payments" do
+      it "omits x402_payment_url" do
+        expect(JSON.parse(serializer.to_json)["invoice"]).not_to have_key("x402_payment_url")
+      end
+    end
+
+    context "with x402 payments enabled" do
+      let(:x402_customer) { create(:customer, organization: create(:organization, feature_flags: ["x402_payments"])) }
+
+      context "without premium" do
+        it "omits x402_payment_url" do
+          expect(JSON.parse(serializer.to_json)["invoice"]).not_to have_key("x402_payment_url")
+        end
+      end
+
+      context "with premium", :premium do
+        it "serializes x402_payment_url" do
+          expect(JSON.parse(serializer.to_json)["invoice"]["x402_payment_url"]).to eq(x402_invoice.x402_payment_url)
+        end
+
+        context "without a minted link" do
+          let(:x402_invoice) { create(:invoice, customer: x402_customer) }
+
+          it "serializes a null x402_payment_url" do
+            expect(JSON.parse(serializer.to_json)["invoice"]).to include("x402_payment_url" => nil)
+          end
+        end
+      end
+    end
+  end
+
+  context "with attached documents" do
+    before do
+      invoice.file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.pdf")), filename: "invoice.pdf")
+      invoice.xml_file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.xml")), filename: "invoice.xml")
+    end
+
+    it "serializes expiring urls with their expiry" do
+      result = JSON.parse(serializer.to_json)["invoice"]
+      expires_at = invoice.document_url_expires_at.iso8601
+
+      expect(result["file_url"]).to include("/documents/")
+      expect(result["xml_url"]).to include("/documents/")
+      expect(result).to include("file_url_expires_at" => expires_at, "xml_url_expires_at" => expires_at)
     end
   end
 end

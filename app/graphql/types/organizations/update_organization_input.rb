@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class UpdateOrganizationInput < BaseInputObject
+      graphql_name "UpdateOrganizationInput"
+
       description "Update Organization input arguments"
 
       argument :authentication_methods, [Types::Organizations::AuthenticationMethodsEnum], required: false, permission: "authentication_methods:update"
@@ -32,6 +34,8 @@ module Types
       argument :document_numbering, Types::Organizations::DocumentNumberingEnum, required: false
 
       argument :billing_configuration, Types::Organizations::BillingConfigurationInput, required: false, permission: "organization:invoices:update"
+      argument :customer_portal_locked_fields, [Types::Organizations::CustomerPortalFieldEnum], required: false, permission: "organization:taxes:update"
+      argument :document_url_expiration_days, Integer, required: false
       argument :email_settings, [Types::Organizations::EmailSettingsEnum], required: false, permission: "organization:emails:update"
       argument :finalize_zero_amount_invoice, Boolean, required: false
     end

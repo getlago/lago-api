@@ -5,6 +5,7 @@ class Product < ApplicationRecord
   include Discard::Model
   include CatalogAttachable
   include CatalogCodeFormat
+  include IntegrationMappable
 
   self.discard_column = :deleted_at
 
@@ -14,15 +15,18 @@ class Product < ApplicationRecord
   }.freeze
 
   belongs_to :organization
-  belongs_to :product_category, optional: true
+  belongs_to :product_category, -> { with_discarded }, optional: true, inverse_of: :products
   belongs_to :billable_metric, -> { with_discarded }, optional: true
   belongs_to :add_on, -> { with_discarded }, optional: true
   belongs_to :charge, -> { with_discarded }, optional: true
 
-  has_many :filters, class_name: "ProductFilter"
+  has_many :filters, class_name: "ProductFilter", inverse_of: :product
   has_many :rate_cards
   has_many :plan_applied_rate_cards, through: :rate_cards
   has_many :contract_applied_rate_cards, through: :rate_cards
+  has_many :contract_alerts,
+    ->(product) { where(organization_id: product.organization_id) },
+    class_name: "UsageMonitoring::ContractAlert"
 
   enum :product_type, PRODUCT_TYPES, validate: true
 

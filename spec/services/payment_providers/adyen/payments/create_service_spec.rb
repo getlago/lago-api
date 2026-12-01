@@ -5,8 +5,14 @@ require "rails_helper"
 RSpec.describe PaymentProviders::Adyen::Payments::CreateService do
   subject(:create_service) { described_class.new(payment:, reference:, metadata:) }
 
-  let(:customer) { create(:customer, payment_provider_code: code) }
-  let(:organization) { customer.organization }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:code) { "adyen_1" }
+  let_it_be(:customer) { create(:customer, payment_provider_code: code) }
+
+  before_all do
+    create_default(:plan)
+  end
+
   let(:adyen_payment_provider) { create(:adyen_provider, organization:, code:) }
   let(:adyen_customer) { create(:adyen_customer, customer:, payment_provider: adyen_payment_provider) }
   let(:adyen_client) { instance_double(Adyen::Client) }
@@ -16,7 +22,6 @@ RSpec.describe PaymentProviders::Adyen::Payments::CreateService do
   let(:checkout) { Adyen::Checkout.new(adyen_client, 70) }
   let(:payments_response) { generate(:adyen_payments_response) }
   let(:payment_methods_response) { generate(:adyen_payment_methods_response) }
-  let(:code) { "adyen_1" }
   let(:reference) { "organization.name - Invoice #{invoice.number}" }
   let(:metadata) do
     {
@@ -143,6 +148,138 @@ RSpec.describe PaymentProviders::Adyen::Payments::CreateService do
       end
     end
 
+    context "when Adyen uses fewer decimals than Money for the currency" do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 1_234_500,
+          currency: "IDR",
+          ready_for_payment_processing: true
+        )
+      end
+
+      it "sends the amount in Adyen minor units" do
+        create_service.call
+
+        # Money stores IDR with 2 decimals, Adyen with 0: 1_234_500 / 100
+        expect(payments_api).to have_received(:payments)
+          .with(hash_including(amount: {currency: "IDR", value: 12_345}), anything)
+      end
+
+      it "keeps the Lago amount on the payment" do
+        result = create_service.call
+
+        expect(result.payment.reload.amount_cents).to eq(1_234_500)
+      end
+
+      context "when the amount has a sub-unit part" do
+        let(:invoice) do
+          create(
+            :invoice,
+            organization:,
+            customer:,
+            total_amount_cents: 12_350,
+            currency: "IDR",
+            ready_for_payment_processing: true
+          )
+        end
+
+        it "rounds the Adyen amount half up and keeps the Lago amount on the payment" do
+          result = create_service.call
+
+          # 12_350 / 100 = 123.5, rounded half up
+          expect(payments_api).to have_received(:payments)
+            .with(hash_including(amount: {currency: "IDR", value: 124}), anything)
+          expect(result.payment.reload.amount_cents).to eq(12_350)
+        end
+      end
+    end
+
+    context "when Adyen uses more decimals than Money for the currency" do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 50_000,
+          currency: "HUF",
+          ready_for_payment_processing: true
+        )
+      end
+
+      it "sends the amount in Adyen minor units" do
+        create_service.call
+
+        # Money stores HUF with 0 decimals, Adyen with 2: 50_000 * 100
+        expect(payments_api).to have_received(:payments)
+          .with(hash_including(amount: {currency: "HUF", value: 5_000_000}), anything)
+      end
+    end
+
+    context "when the payable is a payment request in a currency Adyen gives fewer decimals" do
+      let(:payment_request) do
+        create(
+          :payment_request,
+          organization:,
+          customer:,
+          amount_cents: 1_234_500,
+          amount_currency: "IDR"
+        )
+      end
+      let(:reference) { "organization.name - Overdue invoices" }
+      let(:metadata) do
+        {
+          lago_customer_id: customer.id,
+          lago_payable_id: payment_request.id,
+          lago_payable_type: payment_request.class.name
+        }
+      end
+
+      let(:payment) do
+        create(
+          :payment,
+          payable: payment_request,
+          status: "pending",
+          payment_provider: adyen_payment_provider,
+          payment_provider_customer: adyen_customer,
+          amount_cents: payment_request.amount_cents,
+          amount_currency: payment_request.amount_currency
+        )
+      end
+
+      it "sends the amount in Adyen minor units and keeps the Lago amount on the payment" do
+        result = create_service.call
+
+        # Money stores IDR with 2 decimals, Adyen with 0: 1_234_500 / 100
+        expect(payments_api).to have_received(:payments)
+          .with(hash_including(amount: {currency: "IDR", value: 12_345}), anything)
+        expect(result.payment.reload.amount_cents).to eq(1_234_500)
+        expect(result.payment.payable).to eq(payment_request)
+      end
+    end
+
+    context "when Adyen and Money use the same decimals for the currency" do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 1000,
+          currency: "EUR",
+          ready_for_payment_processing: true
+        )
+      end
+
+      it "sends the amount unchanged" do
+        create_service.call
+
+        expect(payments_api).to have_received(:payments)
+          .with(hash_including(amount: {currency: "EUR", value: 1000}), anything)
+      end
+    end
+
     context "with error response from adyen" do
       let(:payments_error_response) { generate(:adyen_payments_error_response) }
 
@@ -167,13 +304,14 @@ RSpec.describe PaymentProviders::Adyen::Payments::CreateService do
     end
 
     context "with validation error on adyen" do
-      let(:customer) { create(:customer, organization:, payment_provider_code: code) }
+      let_it_be(:customer) { create(:customer, organization:, payment_provider_code: code) }
 
       let(:subscription) do
         create(:subscription, organization:, customer:)
       end
 
-      let(:organization) do
+      let_it_be(:customer) { create(:customer, organization:, payment_provider_code: code) }
+      let_it_be(:organization) do
         create(:organization, webhook_url: "https://webhook.com")
       end
 
@@ -251,6 +389,8 @@ RSpec.describe PaymentProviders::Adyen::Payments::CreateService do
 
         expect(result.error_message).to eq("error")
         expect(result.error_code).to eq("code")
+        expect(result.reraise).to be(true)
+        expect(result.should_retry).to be_nil
         expect(result.payment.payable_payment_status).to eq("failed")
       end
     end

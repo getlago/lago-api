@@ -14,21 +14,23 @@ module Customers
     def call
       reservations = capture_reservations
 
-      wallet_allocations = Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
+      allocation = Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
         customer:,
-        wallets: all_wallets,
+        wallets: allocatable_wallets,
         current_usage_fees:,
         draft_invoices_fees:,
         progressive_billing_fees:,
-        pay_in_advance_fees:
-      ).wallet_allocations
+        pay_in_advance_fees:,
+        with_billable_metric_amounts: streamed_event_types.any?
+      )
 
       # The cascade makes every wallet's allocation depend on the others' balances, so all
       # wallets must be persisted together; refreshing a subset would leave the rest stale.
       all_wallets.each do |wallet|
         Wallets::Balance::RefreshOngoingUsageService.call!(
           wallet:,
-          ongoing_usage_amount_cents: wallet_allocations[wallet],
+          ongoing_usage_amount_cents: allocation.wallet_allocations.fetch(wallet, 0),
+          ongoing_billable_metric_amounts: allocation.billable_metric_amounts.fetch(wallet, {}),
           skip_single_wallet_update: true
         )
       end
@@ -54,14 +56,14 @@ module Customers
     attr_reader :customer, :include_generating_invoices, :refresh_claim
 
     def capture_reservations
-      x402_wallets = all_wallets.select(&:x402_enabled)
+      gated_wallets = all_wallets.select { it.x402_enabled || it.code == Agents::Registration::WALLET_CODE }
 
-      if x402_wallets.any? && X402::ReservationCounter.enabled?(customer.organization)
+      if gated_wallets.any? && X402::ReservationCounter.enabled?(customer.organization)
         @refresh_claim = X402::RefreshClaim.acquire(customer)
       end
 
       if refresh_claim
-        x402_wallets.index_with { X402::ReservationCounter.new(it).capture }.reject { |_, cents| cents.zero? }
+        gated_wallets.index_with { X402::ReservationCounter.new(it).capture }.reject { |_, cents| cents.zero? }
       else
         {}
       end
@@ -156,6 +158,11 @@ module Customers
       @all_wallets ||= customer.wallets.active.includes(:recurring_transaction_rules, :wallet_targets).in_application_order.to_a
     end
 
+    # A wallet reserved for its expiration invoices pays no other usage.
+    def allocatable_wallets
+      all_wallets.reject(&:reserved_for_expiration_invoice?)
+    end
+
     def current_usage_fees
       @current_usage_fees ||= subscription_usages.flat_map { |usage| usage[:invoice].fees }
     end
@@ -177,7 +184,15 @@ module Customers
     # billed invoice subscriptions used to net already-billed amounts out of ongoing usage.
     def subscription_usages
       @subscription_usages ||= customer.active_subscriptions.map do |subscription|
-        usage_result = ::Invoices::CustomerUsageService.call!(customer:, subscription:, usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER, use_usage_buckets: true)
+        # The ongoing balance is an estimate, so the taxes may come from cached rates instead of
+        # a provider call: every refresh would otherwise call the provider for each customer.
+        usage_result = ::Invoices::CustomerUsageService.call!(
+          customer:,
+          subscription:,
+          usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER,
+          use_usage_buckets: true,
+          reuse_tax_rates: true
+        )
 
         billed_progressive_invoice_subscriptions = ::Subscriptions::ProgressiveBilledAmount
           .call(subscription:, include_generating_invoices:)

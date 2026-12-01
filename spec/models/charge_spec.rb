@@ -5,9 +5,23 @@ require "rails_helper"
 RSpec.describe Charge do
   subject(:charge) { create(:standard_charge) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:billable_metric) { create_default(:billable_metric) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:customer) { create_default(:customer) }
+
   it_behaves_like "paper_trail traceable"
 
   it { is_expected.to validate_presence_of(:code) }
+
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:charge_model)
+        .validating
+        .with_values(%i[standard graduated package percentage volume graduated_percentage custom dynamic])
+      expect(subject).to define_enum_for(:regroup_paid_fees).with_values(invoice: 0)
+    end
+  end
 
   describe "associations" do
     it do
@@ -15,6 +29,43 @@ RSpec.describe Charge do
       expect(subject).to have_many(:filters).dependent(:destroy)
       expect(subject).to have_one(:applied_pricing_unit)
       expect(subject).to have_one(:pricing_unit).through(:applied_pricing_unit)
+    end
+  end
+
+  describe "Scopes" do
+    describe ".pay_in_advance" do
+      let(:pay_in_advance_charge) { create(:standard_charge, pay_in_advance: true) }
+
+      before do
+        pay_in_advance_charge
+        create(:standard_charge, pay_in_advance: false)
+      end
+
+      it "returns the charges paid in advance" do
+        expect(described_class.pay_in_advance).to eq([pay_in_advance_charge])
+      end
+    end
+
+    describe ".parents" do
+      let(:parent_charge) { create(:standard_charge) }
+
+      before { create(:standard_charge, parent: parent_charge) }
+
+      it "returns the charges without a parent" do
+        expect(described_class.parents).to eq([parent_charge])
+      end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_charge) { create(:standard_charge) }
+
+    before { discarded_charge.discard! }
+
+    it "hides discarded charges behind the default scope" do
+      expect(discarded_charge.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_charge)
+      expect(described_class.with_discarded).to include(discarded_charge)
     end
   end
 
@@ -810,7 +861,8 @@ RSpec.describe Charge do
       end
 
       it "allows same code on different plans" do
-        create(:standard_charge, code: "my_code")
+        plan = create(:plan)
+        create(:standard_charge, code: "my_code", plan:)
         new_charge = build(:standard_charge, code: "my_code")
         expect(new_charge).to be_valid
       end
@@ -922,10 +974,6 @@ RSpec.describe Charge do
   end
 
   describe "#validate_accepts_target_wallet" do
-    let(:organization) { create(:organization) }
-    let(:plan) { create(:plan, organization:) }
-    let(:billable_metric) { create(:billable_metric, organization:) }
-
     context "when accepts_target_wallet is false" do
       it "is valid" do
         charge = build(:standard_charge, plan:, billable_metric:, accepts_target_wallet: false)
@@ -953,9 +1001,9 @@ RSpec.describe Charge do
       end
 
       context "when feature is enabled", :premium do
-        before do
-          organization.update!(premium_integrations: ["events_targeting_wallets"])
-        end
+        let(:organization) { create(:organization, premium_integrations: ["events_targeting_wallets"]) }
+        let(:billable_metric) { create(:billable_metric, organization:) }
+        let(:plan) { create(:plan, organization:) }
 
         it "is valid" do
           charge = build(:standard_charge, plan:, billable_metric:, accepts_target_wallet: true)

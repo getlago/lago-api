@@ -21,14 +21,44 @@ RSpec.describe Product do
   describe "associations" do
     it do
       expect(product).to belong_to(:organization)
-      expect(product).to belong_to(:product_category).optional
+      expect(product).to belong_to(:product_category).optional.inverse_of(:products)
       # The subject must be a fixed item: metered items validate billable_metric presence,
       # which the optional matcher would read as a non-optional association.
       expect(build(:product, :fixed, :standalone)).to belong_to(:billable_metric).optional
       expect(product).to belong_to(:add_on).optional
       expect(product).to belong_to(:charge).optional
-      expect(product).to have_many(:filters).class_name("ProductFilter")
+      expect(product).to have_many(:filters).class_name("ProductFilter").inverse_of(:product)
       expect(product).to have_many(:rate_cards)
+      expect(product).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
+      expect(product).to have_many(:integration_mappings)
+        .class_name("IntegrationMappings::BaseMapping")
+        .dependent(:destroy)
+      expect(product).to have_many(:netsuite_mappings)
+        .class_name("IntegrationMappings::NetsuiteMapping")
+        .dependent(:destroy)
+      expect(product).to have_many(:xero_mappings)
+        .class_name("IntegrationMappings::XeroMapping")
+        .dependent(:destroy)
+      expect(product).to have_many(:quickbooks_mappings)
+        .class_name("IntegrationMappings::QuickbooksMapping")
+        .dependent(:destroy)
+    end
+
+    context "with contract alerts" do
+      let(:product) { create(:product) }
+      let(:organization) { product.organization }
+      let(:alert) { create(:contract_usage_units_alert, organization:, product:) }
+
+      before do
+        alert
+        create(:contract_usage_units_alert, organization:, product:, code: "discarded", deleted_at: Time.current)
+        create(:contract_usage_units_alert, organization:, product: create(:product, organization:))
+        create(:contract_usage_units_alert, organization: create(:organization), product:)
+      end
+
+      it "lists the kept alerts on the product in its organization only" do
+        expect(product.contract_alerts).to eq([alert])
+      end
     end
   end
 

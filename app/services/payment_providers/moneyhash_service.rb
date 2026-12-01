@@ -22,7 +22,7 @@ module PaymentProviders
       end
 
       old_code = moneyhash_provider.code
-      moneyhash_provider.api_key = args[:api_key] if args.key?(:api_key)
+      moneyhash_provider.api_key = args[:api_key] if args.key?(:api_key) && !Types::ObfuscatedStringType.obfuscated?(args[:api_key])
       moneyhash_provider.code = args[:code] if args.key?(:code)
       moneyhash_provider.name = args[:name] if args.key?(:name)
       moneyhash_provider.flow_id = args[:flow_id] if args.key?(:flow_id)
@@ -36,7 +36,7 @@ module PaymentProviders
       moneyhash_provider.save(validate: false)
 
       if payment_provider_code_changed?(moneyhash_provider, old_code, args)
-        moneyhash_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+        moneyhash_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       result.moneyhash_provider = moneyhash_provider

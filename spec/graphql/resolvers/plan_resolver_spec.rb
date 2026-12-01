@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::PlanResolver do
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
   subject(:result) do
     execute_graphql(
       current_user: membership.user,
@@ -14,6 +16,11 @@ RSpec.describe Resolvers::PlanResolver do
   end
 
   let(:required_permission) { "plans:view" }
+  let(:organization) { membership.organization }
+  let(:add_on) { create(:add_on, organization:) }
+  let(:billable_metric) { create(:billable_metric, organization:) }
+  let(:minimum_commitment) { create(:commitment, :minimum_commitment, plan:) }
+  let(:usage_threshold) { create(:usage_threshold, plan:, amount_cents: 100) }
   let(:query) do
     <<~GQL
       query($planId: ID!) {
@@ -70,15 +77,9 @@ RSpec.describe Resolvers::PlanResolver do
     GQL
   end
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
-  let(:plan) { create(:plan, organization:) }
-
-  let(:add_on) { create(:add_on, organization:) }
-  let(:billable_metric) { create(:billable_metric, organization:) }
-  let(:minimum_commitment) { create(:commitment, :minimum_commitment, plan:) }
-  let(:usage_threshold) { create(:usage_threshold, plan:, amount_cents: 100) }
+  let_it_be(:membership, refind: true) { create_default(:membership) }
+  let_it_be(:customer, refind: true) { create_default(:customer, organization:) }
+  let_it_be(:plan, refind: true) { create_default(:plan, organization:) }
 
   before do
     customer
@@ -312,12 +313,25 @@ RSpec.describe Resolvers::PlanResolver do
       let(:beta_value) { create(:entitlement_value, entitlement:, privilege: beta, value: false) }
 
       it "casts boolean values to strings" do
-        expect(enabled_value.value).to eq("t")
-        expect(beta_value.value).to eq("f")
+        expect(enabled_value.read_attribute(:value)).to eq("t")
+        expect(beta_value.read_attribute(:value)).to eq("f")
 
         result = subject
         feat = result["data"]["plan"]["entitlements"].find { |e| e["code"] == feature.code }
         expect(feat["privileges"].map { |p| p["value"] }).to contain_exactly("10", "true", "false")
+      end
+
+      context "when the values are stored as words" do
+        let(:enabled_value) { create(:entitlement_value, entitlement:, privilege: enabled, value: "true") }
+        let(:beta_value) { create(:entitlement_value, entitlement:, privilege: beta, value: "false") }
+
+        it "returns them as they are" do
+          enabled_value
+          beta_value
+
+          feat = result["data"]["plan"]["entitlements"].find { |e| e["code"] == feature.code }
+          expect(feat["privileges"].map { |p| p["value"] }).to contain_exactly("10", "true", "false")
+        end
       end
     end
 

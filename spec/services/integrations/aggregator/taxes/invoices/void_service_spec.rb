@@ -6,13 +6,12 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
   subject(:service_call) { described_class.call(invoice:) }
 
   let(:integration) { create(:anrok_integration, organization:) }
-  let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
+  let(:fee) { create(:fee, invoice:, amount_cents: 1000) }
   let(:customer) { create(:customer, organization:) }
-  let(:organization) { create(:organization) }
   let(:lago_client) { instance_double(LagoHttpClient::Client) }
-  let(:endpoint) { "https://api.nango.dev/v1/anrok/void_invoices" }
+  let(:endpoint) { "https://api.nango.dev/action/trigger" }
+  let(:action_name) { "anrok-void-transaction" }
   let(:current_time) { Time.current }
-
   let(:integration_collection_mapping1) do
     create(
       :netsuite_collection_mapping,
@@ -21,7 +20,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       settings: {external_id: "1", external_account_code: "11", external_name: ""}
     )
   end
-
   let(:invoice) do
     create(
       :invoice,
@@ -29,7 +27,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       organization:
     )
   end
-
   let(:headers) do
     {
       "Connection-Id" => integration.connection_id,
@@ -37,7 +34,6 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       "Provider-Config-Key" => "anrok"
     }
   end
-
   let(:params) do
     [
       {
@@ -45,8 +41,9 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       }
     ]
   end
+  let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
 
-  let(:fee) { create(:fee, invoice:, amount_cents: 1000) }
+  let_it_be(:organization) { create_default(:organization) }
 
   before do
     allow(LagoHttpClient::Client).to receive(:new)
@@ -83,7 +80,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       before do
         create(:integration_resource, syncable: invoice, integration:, resource_type: :invoice)
 
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_return(response)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
         allow(response).to receive(:body).and_return(body)
       end
 
@@ -91,7 +88,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
         result = service_call
 
         expect(result).to be_success
-        expect(lago_client).to have_received(:post_with_response).with(params, headers)
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
       end
     end
 
@@ -104,7 +101,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       end
 
       before do
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_return(response)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
         allow(response).to receive(:body).and_return(body)
       end
 
@@ -112,7 +109,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
         result = service_call
 
         expect(result).to be_success
-        expect(lago_client).to have_received(:post_with_response).with(params, headers)
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
       end
     end
 
@@ -120,7 +117,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       let(:response) { instance_double(Net::HTTPOK) }
 
       before do
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_return(response)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
         allow(response).to receive(:body).and_return(body)
       end
 
@@ -141,7 +138,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       context "when void invoice sync is successful for avalara integration" do
         let(:integration) { create(:avalara_integration, organization:) }
         let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
-        let(:endpoint) { "https://api.nango.dev/v1/avalara/void_invoices" }
+        let(:action_name) { "void-invoice" }
         let(:body) do
           path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response_void.json")
           File.read(path)
@@ -163,7 +160,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
         end
 
         before do
-          allow(lago_client).to receive(:post_with_response).with(params, headers).and_return(response)
+          allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_return(response)
           allow(response).to receive(:body).and_return(body)
         end
 
@@ -234,7 +231,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
       let(:http_error) { LagoHttpClient::HttpError.new(error_code, body, nil) }
 
       before do
-        allow(lago_client).to receive(:post_with_response).with(params, headers).and_raise(http_error)
+        allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_raise(http_error)
       end
 
       context "when it is a server error" do
@@ -247,6 +244,15 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
           expect(result.fees).to be(nil)
           expect(result.error).to be_a(BaseService::ServiceFailure)
           expect(result.error.code).to eq("action_script_runtime_error")
+        end
+      end
+
+      context "when it is a request limit error" do
+        let(:error_code) { 429 }
+        let(:body) { {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json }
+
+        it "raises RequestLimitError" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::RequestLimitError)
         end
       end
 
@@ -281,7 +287,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::VoidService do
         let(:error_code) { 500 }
 
         before do
-          allow(lago_client).to receive(:post_with_response).with(params, headers).and_raise(Net::ReadTimeout)
+          allow(lago_client).to receive(:post_with_response).with({action_name:, input: params}, headers).and_raise(Net::ReadTimeout)
         end
 
         it "raises TimeoutError" do

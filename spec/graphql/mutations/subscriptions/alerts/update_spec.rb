@@ -4,11 +4,8 @@ require "rails_helper"
 
 RSpec.describe Mutations::Subscriptions::Alerts::Update do
   let(:required_permission) { "subscriptions:update" }
-  let(:membership) { create(:membership) }
-  let(:customer) { create(:customer, organization: membership.organization) }
   let(:subscription) { create(:subscription, customer:, organization: membership.organization) }
   let(:alert) { create(:usage_current_amount_alert, subscription_external_id: subscription.external_id, organization: membership.organization, recurring_threshold: 33, thresholds: [10, 20, 22]) }
-
   let(:mutation) do
     <<-GQL
     mutation ($input: UpdateSubscriptionAlertInput!) {
@@ -22,6 +19,11 @@ RSpec.describe Mutations::Subscriptions::Alerts::Update do
     }
     GQL
   end
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:customer) { create_default(:customer, organization: membership.organization) }
 
   before do
     subscription
@@ -92,6 +94,27 @@ RSpec.describe Mutations::Subscriptions::Alerts::Update do
       )
       expect(result_data["billableMetric"]["id"]).to eq new_billable_metric.id
       expect(result_data["billableMetric"]["code"]).to eq "new_bm"
+    end
+  end
+
+  context "when a threshold already opted in and the update leaves notifyOn out" do
+    let(:alert) { create(:usage_current_amount_alert, subscription_external_id: subscription.external_id, organization: membership.organization, thresholds: nil) }
+
+    before do
+      create(:alert_threshold, alert:, code: "warn", value: 10, notify_on: %w[triggered resolved])
+    end
+
+    it "keeps the opt-in" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {id: alert.id, thresholds: [{code: "warn", value: "20"}]}}
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(alert.reload.thresholds.sole).to have_attributes(value: 20, notify_on: %w[triggered resolved])
     end
   end
 

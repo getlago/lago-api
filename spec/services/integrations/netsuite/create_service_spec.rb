@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe Integrations::Netsuite::CreateService do
   include_context "with mocked security logger"
 
+  let(:organization) { create_default(:organization) }
   let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
 
   describe "#call" do
     subject(:service_call) { described_class.call(params: create_args) }
@@ -38,7 +38,8 @@ RSpec.describe Integrations::Netsuite::CreateService do
         result = service_call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("premium_integration_missing")
       end
     end
 
@@ -48,7 +49,8 @@ RSpec.describe Integrations::Netsuite::CreateService do
           result = service_call
 
           expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("premium_integration_missing")
         end
       end
 

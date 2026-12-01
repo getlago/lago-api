@@ -23,13 +23,13 @@ module PaymentProviders
 
       old_code = flutterwave_provider.code
 
-      flutterwave_provider.secret_key = args[:secret_key] if args.key?(:secret_key)
+      flutterwave_provider.secret_key = args[:secret_key] if args.key?(:secret_key) && !Types::ObfuscatedStringType.obfuscated?(args[:secret_key])
       flutterwave_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       flutterwave_provider.code = args[:code] if args.key?(:code)
       flutterwave_provider.name = args[:name] if args.key?(:name)
       flutterwave_provider.save!
       if payment_provider_code_changed?(flutterwave_provider, old_code, args)
-        flutterwave_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+        flutterwave_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       result.flutterwave_provider = flutterwave_provider

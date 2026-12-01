@@ -3,6 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::WebhookResolver do
+  let_it_be(:customer) { create_default(:customer) }
+  let_it_be(:user) { create_default(:user) }
+  let_it_be(:organization) { create_default(:organization) }
   let(:required_permission) { "developers:manage" }
   let(:query) do
     <<~GQL
@@ -17,7 +20,8 @@ RSpec.describe Resolvers::WebhookResolver do
   let(:webhook_endpoint) { create(:webhook_endpoint) }
   let(:webhook) { create(:webhook, :succeeded, webhook_endpoint:) }
   let(:organization) { webhook_endpoint.organization.reload }
-  let(:membership) { create(:membership, organization:) }
+
+  let_it_be(:membership) { create_default(:membership, organization:) }
 
   before { webhook }
 
@@ -41,6 +45,33 @@ RSpec.describe Resolvers::WebhookResolver do
     expect(webhook_response["webhookType"]).to eq(webhook.webhook_type)
     expect(webhook_response["payload"]).to be_a String
     expect(JSON.parse(webhook_response["payload"])).to be_a Hash
+  end
+
+  context "when the endpoint signs with Standard Webhooks and the user can manage keys" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          webhook(id: $id) { id webhookEndpoint { id signingKeys { id secretKey } } }
+        }
+      GQL
+    end
+    let(:webhook_endpoint) { create(:webhook_endpoint, signature_algo: :standard_webhooks) }
+
+    before { create(:webhook_endpoint_signing_key, webhook_endpoint:) }
+
+    it "returns null signing keys on the endpoint of the webhook" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: ["developers:manage", "developers:keys:manage"],
+        query:,
+        variables: {id: webhook.id}
+      )
+
+      expect(result["data"]["webhook"]["webhookEndpoint"]).to eq(
+        {"id" => webhook_endpoint.id, "signingKeys" => nil}
+      )
+    end
   end
 
   context "when webhook is not found" do

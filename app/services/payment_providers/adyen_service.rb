@@ -24,17 +24,17 @@ module PaymentProviders
       # api_key = adyen_provider.api_key
       old_code = adyen_provider.code
 
-      adyen_provider.api_key = args[:api_key] if args.key?(:api_key)
+      adyen_provider.api_key = args[:api_key] if args.key?(:api_key) && !Types::ObfuscatedStringType.obfuscated?(args[:api_key])
       adyen_provider.code = args[:code] if args.key?(:code)
       adyen_provider.name = args[:name] if args.key?(:name)
       adyen_provider.merchant_account = args[:merchant_account] if args.key?(:merchant_account)
       adyen_provider.live_prefix = args[:live_prefix] if args.key?(:live_prefix)
-      adyen_provider.hmac_key = args[:hmac_key] if args.key?(:hmac_key)
+      adyen_provider.hmac_key = args[:hmac_key] if args.key?(:hmac_key) && !Types::ObfuscatedStringType.obfuscated?(args[:hmac_key])
       adyen_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       adyen_provider.save!
 
       if payment_provider_code_changed?(adyen_provider, old_code, args)
-        adyen_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+        adyen_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       result.adyen_provider = adyen_provider

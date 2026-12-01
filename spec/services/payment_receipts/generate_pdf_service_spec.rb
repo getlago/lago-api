@@ -6,13 +6,18 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
   subject(:payment_receipt_generate_service) { described_class.new(payment_receipt:, context:) }
 
   let(:context) { "graphql" }
-  let(:organization) { create(:organization, name: "LAGO") }
-  let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:) }
   let(:invoice) { create(:invoice, customer:, status: :finalized, organization:) }
   let(:payment) { create(:payment, payable: invoice) }
   let(:payment_receipt) { create(:payment_receipt, payment:, organization:) }
   let(:blank_pdf_path) { Rails.root.join("spec/fixtures/blank.pdf") }
+
+  let_it_be(:organization) { create_default(:organization, name: "LAGO") }
+  let_it_be(:customer) { create_default(:customer, organization:) }
+
+  before_all do
+    create_default(:plan)
+  end
 
   before do
     billing_entity = organization.default_billing_entity
@@ -41,6 +46,24 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
       expect(Utils::ActivityLog).to have_produced("payment_receipt.generated").with(receipt)
     end
 
+    context "when the PDF generator returns a PDF" do
+      before { stub_pdf_generation(pdf: File.binread(blank_pdf_path)) }
+
+      it "attaches the PDF named after the payment receipt number" do
+        result = payment_receipt_generate_service.call
+
+        expect(result.payment_receipt.file.filename.to_s).to eq("#{payment_receipt.number}.pdf")
+        expect(result.payment_receipt.file.content_type).to eq("application/pdf")
+      end
+    end
+
+    context "when the worker stops during the storage upload" do
+      it_behaves_like "an attachment uploaded before it is attached", :file, webhook: "payment_receipt.generated" do
+        let(:record) { payment_receipt }
+        let(:generate_document) { -> { described_class.call(payment_receipt:, context:) } }
+      end
+    end
+
     context "with not found payment receipt" do
       let(:payment_receipt) { nil }
 
@@ -61,6 +84,31 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
         result = payment_receipt_generate_service.call
 
         expect(result.payment_receipt.file).to be_present
+      end
+    end
+
+    context "when related to a catalog invoice of fees paid in advance" do
+      let(:invoice) { create(:invoice, customer:, status: :finalized, organization:, invoice_type: :advance_charges) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+
+      before do
+        create(
+          :fee,
+          invoice:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: contract_rate_card.rate_card.product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
+      end
+
+      it "renders the receipt from the catalog receipt template" do
+        result = payment_receipt_generate_service.call
+
+        expect(result.payment_receipt.file.download).to include("invoice-resume-table", I18n.t("invoice.already_paid"))
       end
     end
 
@@ -155,6 +203,17 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
           expect(result.payment_receipt.file).to be_present
         end
 
+        context "when the PDF generator returns a PDF" do
+          before { stub_pdf_generation(pdf: File.binread(blank_pdf_path)) }
+
+          it "attaches the PDF named after the payment receipt number" do
+            result = described_class.call(payment_receipt:, context:)
+
+            expect(result.payment_receipt.file.filename.to_s).to eq("#{payment_receipt.number}.pdf")
+            expect(result.payment_receipt.file.content_type).to eq("application/pdf")
+          end
+        end
+
         context "when attaching the CII XML fails" do
           let(:attachment_error) do
             BaseService::ThirdPartyFailure.new(
@@ -174,6 +233,22 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
           end
         end
       end
+    end
+  end
+
+  describe "#render_html" do
+    subject(:html) { payment_receipt_generate_service.render_html }
+
+    let(:invoice) { create(:invoice, customer: create(:customer, organization:, document_locale: "fr"), status: :finalized, organization:) }
+    let(:pdf_generator) { instance_double(Utils::PdfGenerator) }
+
+    before do
+      allow(Utils::PdfGenerator).to receive(:new).and_return(pdf_generator)
+      allow(pdf_generator).to receive(:render_html) { I18n.locale.to_s }
+    end
+
+    it "renders in the customer document locale" do
+      expect(html).to eq("fr")
     end
   end
 end

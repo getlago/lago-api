@@ -28,11 +28,31 @@ RSpec.describe Mutations::CatalogPlans::Destroy do
 
   before { organization.enable_feature_flag!(:product_catalog) }
 
+  it_behaves_like "requires current user"
+  it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "plans:delete"
 
   it "soft deletes the catalog plan" do
     expect { result }.to change { catalog_plan.reload.discarded? }.from(false).to(true)
     expect(result["data"]["destroyCatalogPlan"]["id"]).to eq(catalog_plan.id)
+  end
+
+  context "with entitlements" do
+    let(:entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:) }
+    let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:) }
+    let(:other_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:)) }
+
+    before do
+      entitlement_value
+      other_entitlement
+    end
+
+    it "discards the plan's entitlements and their values only" do
+      expect(result["data"]["destroyCatalogPlan"]["id"]).to eq(catalog_plan.id)
+      expect(entitlement.reload).to be_discarded
+      expect(entitlement_value.reload).to be_discarded
+      expect(other_entitlement.reload).not_to be_discarded
+    end
   end
 
   context "when the plan is attached to contracts" do

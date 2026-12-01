@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe PaymentProviders::Stripe::HandleEventService do
   subject(:event_service) { described_class.new(organization:, event_json:) }
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
 
   let(:payment_service) { instance_double(Invoices::Payments::StripeService) }
   let(:service_result) { BaseService::Result.new }
@@ -93,6 +93,7 @@ RSpec.describe PaymentProviders::Stripe::HandleEventService do
 
       expect(CreditNotes::Refunds::StripeService).to have_received(:new)
       expect(refund_service).to have_received(:update_status)
+        .with(hash_including(organization_id: organization.id))
     end
   end
 

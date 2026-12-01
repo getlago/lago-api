@@ -3,10 +3,15 @@
 require "spec_helper"
 
 RSpec.describe Events::Stores::Clickhouse::CleanDuplicatedService, :clickhouse do
+  before_all do
+    create_default(:customer)
+    create_default(:plan)
+  end
+
   subject(:clean_service) { described_class.new(subscription:, timestamp:) }
 
-  let(:organization) { create(:organization, clickhouse_events_store: true) }
-  let(:subscription) { create(:subscription, organization:) }
+  let_it_be(:organization) { create_default(:organization, clickhouse_events_store: true) }
+  let_it_be(:subscription) { create(:subscription, organization:) }
   let(:timestamp) { Time.current }
 
   # ReplacingMergeTree dedupes rows sharing the ORDER BY tuple at merge time, which prevents
@@ -63,6 +68,7 @@ RSpec.describe Events::Stores::Clickhouse::CleanDuplicatedService, :clickhouse d
     before do
       insert_enriched_events(duplicated_rows)
       allow(Subscriptions::ChargeCacheService).to receive(:expire_for_subscription)
+      allow(UsageAttributions::RowsCacheService).to receive(:expire_for_subscription)
     end
 
     it "removes duplicated events" do
@@ -77,6 +83,7 @@ RSpec.describe Events::Stores::Clickhouse::CleanDuplicatedService, :clickhouse d
       expect(event.enriched_at).to match_datetime(base_enriched_at + 2.minutes)
 
       expect(Subscriptions::ChargeCacheService).to have_received(:expire_for_subscription).with(subscription)
+      expect(UsageAttributions::RowsCacheService).to have_received(:expire_for_subscription).with(subscription)
     end
 
     context "when events share the same transaction_id but have different codes" do

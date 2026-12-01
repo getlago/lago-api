@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageThresholds::UpdateService, premium: true do
   subject(:result) { described_class.call(model:, usage_thresholds_params:, partial:) }
 
-  let(:organization) { create(:organization, premium_integrations: ["progressive_billing"]) }
+  let_it_be(:organization) { create(:organization, premium_integrations: ["progressive_billing"]) }
   let(:model) { create(:plan, organization:) }
 
   # Helper to build threshold attributes for comparison
@@ -140,6 +140,22 @@ RSpec.describe UsageThresholds::UpdateService, premium: true do
           expect(threshold_attrs(model.usage_thresholds.reload)).to match_array(tc[:expected])
         end
       end
+    end
+  end
+
+  describe "full update" do
+    let(:partial) { false }
+    let(:usage_thresholds_params) { [{amount_cents: 100}] }
+    let(:removed_threshold) { create(:usage_threshold, plan: model, organization:, amount_cents: 200) }
+
+    before { removed_threshold }
+
+    it "sets updated_at to deleted_at on the removed thresholds" do
+      expect(result).to be_success
+
+      removed_threshold.reload
+      expect(removed_threshold).to be_discarded
+      expect(removed_threshold.updated_at).to eq(removed_threshold.deleted_at)
     end
   end
 end

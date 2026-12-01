@@ -6,8 +6,6 @@ class BillingEntity < ApplicationRecord
   include Currencies
   include Discard::Model
 
-  self.discard_column = :deleted_at
-
   EMAIL_SETTINGS = [
     "invoice.finalized",
     "credit_note.created",
@@ -25,6 +23,20 @@ class BillingEntity < ApplicationRecord
     keep_anchor: "keep_anchor",
     align_with_finalization_date: "align_with_finalization_date"
   }.freeze
+
+  DOCUMENT_NUMBERINGS = {
+    per_customer: "per_customer",
+    per_billing_entity: "per_billing_entity"
+  }.freeze
+
+  self.discard_column = :deleted_at
+
+  enum :document_numbering, DOCUMENT_NUMBERINGS
+
+  enum :subscription_invoice_issuing_date_anchor, SUBSCRIPTION_INVOICE_ISSUING_DATE_ANCHORS, prefix: true, validate: true
+  enum :subscription_invoice_issuing_date_adjustment, SUBSCRIPTION_INVOICE_ISSUING_DATE_ADJUSTMENTS, prefix: true, validate: true
+
+  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
   belongs_to :organization
   belongs_to :applied_dunning_campaign, class_name: "DunningCampaign", optional: true
@@ -70,16 +82,6 @@ class BillingEntity < ApplicationRecord
 
   has_one_attached :logo
 
-  DOCUMENT_NUMBERINGS = {
-    per_customer: "per_customer",
-    per_billing_entity: "per_billing_entity"
-  }.freeze
-
-  enum :document_numbering, DOCUMENT_NUMBERINGS
-
-  enum :subscription_invoice_issuing_date_anchor, SUBSCRIPTION_INVOICE_ISSUING_DATE_ANCHORS, prefix: true, validate: true
-  enum :subscription_invoice_issuing_date_adjustment, SUBSCRIPTION_INVOICE_ISSUING_DATE_ADJUSTMENTS, prefix: true, validate: true
-
   default_scope -> { kept }
   scope :active, -> { where(archived_at: nil).order(created_at: :asc) }
 
@@ -96,7 +98,9 @@ class BillingEntity < ApplicationRecord
   validates :document_number_prefix, length: {minimum: 1, maximum: 10}, allow_nil: true, on: :create
   validates :document_number_prefix, length: {minimum: 1, maximum: 10}, on: :update
   validates :invoice_grace_period, numericality: {greater_than_or_equal_to: 0}
-  validates :net_payment_term, numericality: {greater_than_or_equal_to: 0}
+  validates :net_payment_term, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
+  # Rows stored above 365 before the cap stay valid until net_payment_term changes
+  validates :net_payment_term, numericality: {less_than_or_equal_to: 365}, allow_nil: true, if: :will_save_change_to_net_payment_term?
   validates :logo,
     image: {authorized_content_type: %w[image/png image/jpg image/jpeg], max_size: 800.kilobytes},
     if: :logo?
@@ -106,8 +110,6 @@ class BillingEntity < ApplicationRecord
 
   validate :validate_email_settings
   validate :validate_einvoicing
-
-  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
   after_create :generate_document_number_prefix
 
@@ -150,7 +152,8 @@ class BillingEntity < ApplicationRecord
       .update_all( # rubocop:disable Rails/SkipsModelValidations
         dunning_currency_attempts: {},
         last_dunning_campaign_attempt: 0,
-        last_dunning_campaign_attempt_at: nil
+        last_dunning_campaign_attempt_at: nil,
+        updated_at: Time.current
       )
   end
 
@@ -161,7 +164,9 @@ class BillingEntity < ApplicationRecord
   private
 
   def generate_document_number_prefix
-    update!(document_number_prefix: "#{name.first(3).upcase}-#{id.last(4).upcase}") if document_number_prefix.nil?
+    return unless document_number_prefix.nil?
+
+    update!(document_number_prefix: Organization.document_number_prefix_for(name, id))
   end
 
   def validate_email_settings
@@ -209,7 +214,7 @@ end
 #  legal_number                                 :string
 #  logo                                         :string
 #  name                                         :string           not null
-#  net_payment_term                             :integer          default(0), not null
+#  net_payment_term                             :integer          default(0)
 #  payment_term                                 :jsonb
 #  phone                                        :string
 #  state                                        :string

@@ -3,9 +3,13 @@
 require "rails_helper"
 
 RSpec.describe ProductsQuery do
+  before_all do
+    create_default(:billable_metric)
+  end
+
   subject(:result) { described_class.call(organization:, search_term:, pagination:, filters:) }
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
   let(:search_term) { nil }
   let(:pagination) { nil }
   let(:filters) { {} }
@@ -52,6 +56,16 @@ RSpec.describe ProductsQuery do
 
     it "returns only items of that type" do
       expect(result.products).to eq([fixed_item])
+    end
+  end
+
+  context "with an unknown product_type" do
+    let(:filters) { {product_type: "bogus"} }
+
+    it "fails with the product types allowed" do
+      expect(result).to be_failure
+      expect(result.error.messages).to eq(product_type: ["value_is_invalid"])
+      expect(result.error.meta).to eq(product_type: {allowed_values: %w[metered fixed]})
     end
   end
 

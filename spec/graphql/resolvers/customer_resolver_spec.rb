@@ -4,6 +4,16 @@ require "rails_helper"
 
 RSpec.describe Resolvers::CustomerResolver do
   let(:required_permission) { "customers:view" }
+  let(:customer) do
+    create(:customer, billing_entity:, organization:, currency: "EUR", skip_invoice_custom_sections: false)
+  end
+  let(:organization) { membership.organization }
+  let(:subscription) { create(:subscription, customer:) }
+  let(:applied_add_on) { create(:applied_add_on, customer:) }
+  let(:applied_tax) { create(:customer_applied_tax, customer:) }
+  let(:credit_note) { create(:credit_note, customer:) }
+  let(:credit_note_item) { create(:credit_note_item, credit_note:) }
+  let(:invoice_custom_sections) { create_list(:invoice_custom_section, 3, organization:) }
   let(:query) do
     <<~GQL
       query($customerId: ID, $externalId: ID) {
@@ -56,18 +66,11 @@ RSpec.describe Resolvers::CustomerResolver do
     GQL
   end
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/New_York") }
-  let(:customer) do
-    create(:customer, billing_entity:, organization:, currency: "EUR", skip_invoice_custom_sections: false)
-  end
-  let(:subscription) { create(:subscription, customer:) }
-  let(:applied_add_on) { create(:applied_add_on, customer:) }
-  let(:applied_tax) { create(:customer_applied_tax, customer:) }
-  let(:credit_note) { create(:credit_note, customer:) }
-  let(:credit_note_item) { create(:credit_note_item, credit_note:) }
-  let(:invoice_custom_sections) { create_list(:invoice_custom_section, 3, organization:) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:billing_entity) { create_default(:billing_entity, organization:, timezone: "America/New_York") }
+  let_it_be(:add_on) { create_default(:add_on) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:membership) { create_default(:membership) }
 
   before do
     create_list(:invoice, 2, customer:)
@@ -210,6 +213,63 @@ RSpec.describe Resolvers::CustomerResolver do
 
       expect(subscription_ids.count).to eq(2)
       expect(subscription_ids).not_to include(third_subscription.id)
+    end
+  end
+
+  context "when the customer has a QuickBooks and a Xero link" do
+    let(:quickbooks_integration) { create(:quickbooks_integration, organization:, code: "qb_main") }
+    let(:xero_integration) { create(:xero_integration, organization:) }
+    let(:quickbooks_customer) do
+      create(:quickbooks_customer, integration: quickbooks_integration, customer:, organization:, external_customer_id: "58", code: "qb_link")
+    end
+    let(:xero_customer) do
+      create(:xero_customer, integration: xero_integration, customer:, organization:, category: "accounting", is_default: false)
+    end
+    let(:query) do
+      <<~GQL
+        query($customerId: ID!) {
+          customer(id: $customerId) {
+            id
+            integrationCustomers {
+              ... on QuickbooksCustomer {
+                id externalCustomerId integrationId integrationCode integrationType category code isDefault syncWithProvider
+              }
+              ... on XeroCustomer { id integrationType }
+            }
+          }
+        }
+      GQL
+    end
+
+    before do
+      quickbooks_customer
+      xero_customer
+    end
+
+    it "returns the QuickBooks link apart from the Xero link" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {customerId: customer.id}
+      )
+
+      links = result["data"]["customer"]["integrationCustomers"]
+      expect(links).to contain_exactly(
+        {
+          "id" => quickbooks_customer.id,
+          "externalCustomerId" => "58",
+          "integrationId" => quickbooks_integration.id,
+          "integrationCode" => "qb_main",
+          "integrationType" => "quickbooks",
+          "category" => "accounting",
+          "code" => "qb_link",
+          "isDefault" => quickbooks_customer.is_default,
+          "syncWithProvider" => true
+        },
+        {"id" => xero_customer.id, "integrationType" => "xero"}
+      )
     end
   end
 

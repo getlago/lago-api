@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe Sources::CountByForeignKey do
   subject(:source) { described_class.new(ProductFilter, :product_id) }
 
-  let(:organization) { create(:organization) }
-  let(:billable_metric) { create(:billable_metric, organization:) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:billable_metric) { create_default(:billable_metric, organization:) }
   let(:product) { create(:product, organization:, billable_metric:) }
 
   describe "#fetch" do
@@ -17,6 +17,22 @@ RSpec.describe Sources::CountByForeignKey do
       result = source.fetch([product.id, empty_product.id])
 
       expect(result).to eq([2, 0])
+    end
+
+    context "with a scope" do
+      subject(:source) { described_class.new(Contract, :catalog_plan_id, :not_canceled) }
+
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+
+      before do
+        customer = create(:customer, organization:)
+        create(:contract, organization:, customer:, catalog_plan:)
+        create(:contract, :canceled, organization:, customer:, catalog_plan:)
+      end
+
+      it "counts only the rows the scope keeps" do
+        expect(source.fetch([catalog_plan.id])).to eq([1])
+      end
     end
 
     it "does not count discarded rows" do

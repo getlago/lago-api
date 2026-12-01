@@ -22,6 +22,11 @@ require:
   - ./dev/cops/active_job_perform_all_later_cop.rb
   - ./dev/cops/stub_perform_all_later_cop.rb
   - ./dev/cops/no_expect_receive_on_job_cop.rb
+  - ./dev/cops/v2_timestamp_format_cop.rb
+  - ./dev/cops/model_settings_after_constants_cop.rb
+  - ./dev/cops/validate_method_prefix_cop.rb
+  - ./dev/cops/update_all_updated_at_cop.rb
+  - ./dev/cops/service_new_call_cop.rb
 
 inherit_gem:
   standard: config/base.yml
@@ -45,6 +50,50 @@ Lago/LagoPremiumAround:
 Lago/NoExpectReceiveOnJob:
   Include:
     - "spec/**/*.rb"
+
+GraphQL/GraphqlName:
+  EnforcedStyle: required
+  Exclude:
+    # Not schema members: they have no `graphql_name`.
+    - "app/graphql/types/base_argument.rb"
+    - "app/graphql/types/base_field.rb"
+    - "app/graphql/types/fees/presentation_breakdown_builder.rb"
+
+Lago/V2TimestampFormat:
+  Include:
+    - "app/serializers/v2/**/*.rb"
+
+Lago/ModelSettingsAfterConstants:
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Models not reordered yet.
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan/applied_tax.rb"
+    - "app/models/product.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card/applied_tax.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/x402/connection.rb"
+
+Lago/ValidateMethodPrefix:
+  Include:
+    - "app/**/*.rb"
+    - "lib/**/*.rb"
 
 Lago/NoDropColumnOrTable:
   Include:
@@ -90,6 +139,83 @@ Lago/MigrationsIfNotExists:
     - "db/migrate/202[0-5]*.rb"
     - "db/migrate/20260[0-8]*.rb"
     - "db/migrate/202609[0-2]*.rb"
+
+# Specs force test state with `update_all`. Existing migrations and backfill jobs are not changed;
+# check migrations dated November 28, 2026 or later. The autocorrection breaks on a table without `updated_at`.
+Lago/UpdateAllUpdatedAt:
+  SafeAutoCorrect: false
+  Exclude:
+    - "spec/**/*.rb"
+    - "db/migrate/202[0-5]*.rb"
+    - "db/migrate/20260*.rb"
+    - "db/migrate/202610*.rb"
+    - "db/migrate/202611[01]*.rb"
+    - "db/migrate/2026112[0-7]*.rb"
+    - "app/jobs/database_migrations/backfill_child_charge_filter_codes_job.rb"
+    - "app/jobs/database_migrations/backfill_customers_payment_term_job.rb"
+    - "app/jobs/database_migrations/backfill_invoices_search_terms_job.rb"
+    - "app/jobs/database_migrations/fix_invoices_organization_sequential_id_job.rb"
+    - "app/jobs/database_migrations/populate_add_ons_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_adjusted_fees_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_applied_coupons_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_applied_invoice_custom_sections_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_applied_usage_thresholds_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_billable_metric_filters_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_billing_entities_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_charge_filters_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_charges_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_charges_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_commitments_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_commitments_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_coupon_targets_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_credit_note_items_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_credit_notes_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_credit_notes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_credits_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_customer_metadata_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_customers_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_data_export_parts_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_dunning_campaign_thresholds_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_fees_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_fees_with_billing_entity_id_job.rb"
+    - "app/jobs/database_migrations/populate_fees_with_organization_from_invoice_job.rb"
+    - "app/jobs/database_migrations/populate_fees_with_organization_from_subscription_job.rb"
+    - "app/jobs/database_migrations/populate_idempotency_records_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_integration_collection_mappings_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_integration_customers_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_integration_items_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_integration_mappings_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_integration_resources_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_invoice_metadata_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_invoice_subscriptions_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_invoices_billing_entity_sequential_id_job.rb"
+    - "app/jobs/database_migrations/populate_invoices_payment_requests_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_invoices_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_payment_provider_customers_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_payments_with_customer_id.rb"
+    - "app/jobs/database_migrations/populate_payments_with_organization_from_invoice_job.rb"
+    - "app/jobs/database_migrations/populate_payments_with_organization_from_payment_request_job.rb"
+    - "app/jobs/database_migrations/populate_plans_taxes_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_recurring_transaction_rules_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_refunds_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_subscriptions_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_usage_thresholds_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_wallet_transactions_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_wallets_with_organization_job.rb"
+    - "app/jobs/database_migrations/populate_webhooks_with_organization_job.rb"
+
+# The autocorrection runs the service middlewares, such as the activity log, that `new(...).call` skips.
+# Webhook services and the allowed receivers do not inherit `BaseService` and have no class-level `call`.
+Lago/ServiceNewCall:
+  SafeAutoCorrect: false
+  AllowedReceivers:
+    # Dates services return a dates object, not a result, which the middlewares cannot read.
+    - Subscriptions::TerminatedDatesService
+    - Commitments::DatesService
+    - Commitments::Minimum::InAdvance::DatesService
+    - Commitments::Minimum::InArrears::DatesService
+  Exclude:
+    - "spec/services/webhooks/**/*.rb"
 
 # TODO: Fix these services
 Lago/ServiceCall:
@@ -213,3 +339,179 @@ ThreadSafety/NewThread:
 ThreadSafety/DirChdir:
   Exclude:
     - "spec/**/*"
+
+# Declarative macros stay grouped at the top of a model, in this order.
+# Settings such as `self.table_name =` come right after the constants (cop `Lago/ModelSettingsAfterConstants`).
+# Calls without a category are not checked.
+Layout/ClassStructure:
+  Enabled: true
+  Include:
+    - "app/models/**/*.rb"
+  Exclude:
+    # Its constants call `new`, so they come after `initialize`.
+    - "app/models/usage_filters.rb"
+    # Models not reordered yet.
+    - "app/models/payment.rb"
+    - "app/models/payment_intent.rb"
+    - "app/models/payment_method.rb"
+    - "app/models/payment_provider_customers/base_customer.rb"
+    - "app/models/payment_provider_customers/stripe_customer.rb"
+    - "app/models/payment_providers/adyen_provider.rb"
+    - "app/models/payment_providers/base_provider.rb"
+    - "app/models/payment_providers/cashfree_provider.rb"
+    - "app/models/payment_providers/flutterwave_provider.rb"
+    - "app/models/payment_providers/gocardless_provider.rb"
+    - "app/models/payment_providers/moneyhash_provider.rb"
+    - "app/models/payment_providers/stripe_provider.rb"
+    - "app/models/payment_receipt.rb"
+    - "app/models/payment_request.rb"
+    - "app/models/pending_signup_token.rb"
+    - "app/models/plan.rb"
+    - "app/models/plan_rate_card.rb"
+    - "app/models/product.rb"
+    - "app/models/product_category.rb"
+    - "app/models/product_filter.rb"
+    - "app/models/product_filter_value.rb"
+    - "app/models/quantified_event.rb"
+    - "app/models/quote.rb"
+    - "app/models/quote_version.rb"
+    - "app/models/rate_card.rb"
+    - "app/models/rate_card_rate.rb"
+    - "app/models/rate_override.rb"
+    - "app/models/rate_phase.rb"
+    - "app/models/recurring_transaction_rule.rb"
+    - "app/models/refund.rb"
+    - "app/models/role.rb"
+    - "app/models/streaming_destinations/base_destination.rb"
+    - "app/models/subscription.rb"
+    - "app/models/subscription/activation_rule.rb"
+    - "app/models/subscription/fixed_charge_units_override.rb"
+    - "app/models/tax.rb"
+    - "app/models/usage_attribution_type.rb"
+    - "app/models/usage_attribution_value.rb"
+    - "app/models/usage_monitoring/alert.rb"
+    - "app/models/usage_monitoring/catalog_wallet_triggered_alert.rb"
+    - "app/models/usage_monitoring/contract_alert.rb"
+    - "app/models/usage_threshold.rb"
+    - "app/models/user.rb"
+    - "app/models/wallet.rb"
+    - "app/models/wallet_transaction.rb"
+    - "app/models/webhook.rb"
+    - "app/models/webhook_endpoint.rb"
+    - "app/models/webhook_endpoint_signing_key.rb"
+    - "app/models/x402/connection.rb"
+    - "app/models/x402/settlement.rb"
+    - "app/models/x402/sign_in_nonce.rb"
+  Categories:
+    module_inclusion:
+      - include
+      - prepend
+      - extend
+    enums:
+      - enum
+    associations:
+      - belongs_to
+      - has_one
+      - has_many
+      - has_and_belongs_to_many
+      - has_one_attached
+      - has_many_attached
+      - accepts_nested_attributes_for
+    attribute_types:
+      - attribute
+    attributes:
+      - alias_attribute
+      - attr_readonly
+      - encrypts
+      - expiring_document_urls
+      - has_secure_password
+      - monetize
+      - normalizes
+      - sanitize_null_bytes
+      - secrets_accessors
+      - sequenced
+      - serialize
+      - settings_accessors
+      - store
+      - store_accessor
+    validations:
+      - validate
+      - validates
+      - validates_with
+      - validates_absence_of
+      - validates_acceptance_of
+      - validates_associated
+      - validates_comparison_of
+      - validates_confirmation_of
+      - validates_exclusion_of
+      - validates_format_of
+      - validates_inclusion_of
+      - validates_length_of
+      - validates_numericality_of
+      - validates_presence_of
+      - validates_size_of
+      - validates_uniqueness_of
+    scopes:
+      - default_scope
+      - ransacker
+      - scope
+    callbacks:
+      - after_commit
+      - after_create
+      - after_create_commit
+      - after_destroy
+      - after_destroy_commit
+      - after_discard
+      - after_find
+      - after_initialize
+      - after_rollback
+      - after_save
+      - after_save_commit
+      - after_touch
+      - after_undiscard
+      - after_update
+      - after_update_commit
+      - after_validation
+      - around_create
+      - around_destroy
+      - around_save
+      - around_update
+      - before_commit
+      - before_create
+      - before_destroy
+      - before_discard
+      - before_save
+      - before_undiscard
+      - before_update
+      - before_validation
+    # A macro below `private` or `protected` reads like a private method: the keywords come after every macro.
+    protected:
+      - protected
+    private:
+      - private
+    # A private delegation uses `private: true`, so it stays with the other macros.
+    delegations:
+      - delegate
+    aggregations:
+      - preloadable_aggregation
+      - preloadable_associated_aggregation
+  ExpectedOrder:
+    - module_inclusion
+    - constants
+    - attribute_types
+    - enums
+    - attributes
+    - associations
+    - delegations
+    - scopes
+    - aggregations
+    - validations
+    - callbacks
+    - public_class_methods
+    - class_singleton
+    - initializer
+    - public_methods
+    - protected
+    - protected_methods
+    - private
+    - private_methods

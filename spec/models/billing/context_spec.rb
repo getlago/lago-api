@@ -28,11 +28,12 @@ RSpec.describe Billing::Context do
       expect(context.subscription?).to be(true)
       expect(context.contract?).to be(false)
       expect(context).not_to respond_to(:id)
+      expect(context).not_to respond_to(:billing_entity)
       expect(context.organization_id).to eq(subscription.organization_id)
       expect(context.customer).to eq(subscription.customer)
       expect(context.external_id).to eq(subscription.external_id)
-      expect(context.applicable_billing_entity_id).to eq(subscription.applicable_billing_entity_id)
       expect(context.purchase_order_number).to eq(subscription.purchase_order_number)
+      expect(context.applicable_billing_entity_id).to eq(subscription.applicable_billing_entity_id)
       expect(context.subscription_at).to eq(subscription.subscription_at)
       expect(context.organization).to eq(subscription.organization)
       expect(context.currency).to eq(subscription.plan.amount_currency)
@@ -63,6 +64,55 @@ RSpec.describe Billing::Context do
     end
   end
 
+  describe "#last_billed_charges_to_datetime" do
+    subject(:context) { described_class.from(subscription:) }
+
+    let(:subscription) { create(:subscription) }
+    let(:before) { Time.zone.parse("2026-06-01") }
+    let(:may_end) { Time.zone.parse("2026-05-31").end_of_day.floor(6) }
+    let(:april_end) { Time.zone.parse("2026-04-30").end_of_day.floor(6) }
+
+    def invoice_period(charges_to_datetime, invoicing_reason: :subscription_periodic)
+      create(:invoice_subscription, subscription:, invoicing_reason:,
+        charges_from_datetime: charges_to_datetime.beginning_of_month, charges_to_datetime:)
+    end
+
+    before do
+      invoice_period(april_end - 1.month)
+      invoice_period(april_end)
+      invoice_period(may_end, invoicing_reason: :progressive_billing)
+      invoice_period(before.end_of_month.floor(6))
+    end
+
+    it "returns the end of the latest period billed before the time, progressive billing aside" do
+      expect(context.last_billed_charges_to_datetime(before:)).to eq(april_end)
+    end
+
+    it "loads it once per time" do
+      context.last_billed_charges_to_datetime(before:)
+      invoice_period(may_end)
+
+      expect(context.last_billed_charges_to_datetime(before:)).to eq(april_end)
+      expect(context.last_billed_charges_to_datetime(before: before + 1.second)).to eq(may_end)
+    end
+
+    context "with a terminating invoice" do
+      before { invoice_period(may_end, invoicing_reason: :subscription_terminating) }
+
+      it "counts it as billed" do
+        expect(context.last_billed_charges_to_datetime(before:)).to eq(may_end)
+      end
+    end
+
+    context "with a contract" do
+      subject(:context) { described_class.from(contract: build_stubbed(:contract)) }
+
+      it "returns nil" do
+        expect(context.last_billed_charges_to_datetime(before:)).to be_nil
+      end
+    end
+  end
+
   context "with a contract" do
     subject(:context) { described_class.from(contract:) }
 
@@ -75,6 +125,7 @@ RSpec.describe Billing::Context do
       expect(context.contract?).to be(true)
       expect(context.subscription?).to be(false)
       expect(context).not_to respond_to(:id)
+      expect(context).not_to respond_to(:billing_entity)
       expect(context.organization_id).to eq(contract.organization_id)
       expect(context.customer).to eq(contract.customer)
       expect(context.external_id).to eq(contract.external_id)
@@ -118,12 +169,15 @@ RSpec.describe Billing::Context do
       end
     end
 
+    it "allows recurring aggregation to recover opening balances from contract events" do
+      expect(context.previous_subscription_id?).to be(true)
+    end
+
     it "rejects subscription-only lifecycle methods" do
       %i[
         invoice_subscriptions
         previous_subscription
         previous_subscription_id
-        previous_subscription_id?
         next_subscription
         upgraded?
         downgraded?

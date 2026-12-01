@@ -3,9 +3,14 @@
 require "rails_helper"
 
 RSpec.describe QuoteVersions::ApproveService do
+  before_all do
+    create_default(:customer)
+    create_default(:plan)
+  end
+
   subject(:approve_service) { described_class.new(quote_version:) }
 
-  let(:organization) { create(:organization, feature_flags: ["order_forms"]) }
+  let_it_be(:organization) { create_default(:organization, feature_flags: ["order_forms"]) }
   let(:quote) { create(:quote, organization:) }
   let(:quote_version) do
     create(
@@ -98,6 +103,8 @@ RSpec.describe QuoteVersions::ApproveService do
       subject(:approve_service) { described_class.new(quote_version:, expires_at:) }
 
       let(:expires_at) { 1.month.from_now }
+
+      before { travel_to(Time.zone.parse("2026-06-01T00:00:00")) }
 
       it "sets expires_at on the created order form" do
         expect(result).to be_success

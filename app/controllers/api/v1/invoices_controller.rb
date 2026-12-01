@@ -2,8 +2,11 @@
 
 module Api
   module V1
-    class InvoicesController < Api::BaseController
+    class InvoicesController < Api::V1::BaseController
       include InvoiceIndex
+      include RawPaymentTermParams
+
+      before_action :ensure_x402_payments_enabled, only: [:x402_payment_url]
 
       def create
         result = Invoices::CreateOneOffService.call(
@@ -15,7 +18,8 @@ module Api
           invoice_custom_section: create_params[:invoice_custom_section] || {},
           payment_method_params: create_params[:payment_method],
           billing_entity_code: create_params[:billing_entity_code],
-          purchase_order_number: create_params[:purchase_order_number]
+          purchase_order_number: create_params[:purchase_order_number],
+          payment_term: create_params[:payment_term]
         )
 
         if result.success?
@@ -30,11 +34,11 @@ module Api
 
         return method_not_allowed_error(code: "update_on_voided_invoice") if invoice&.voided?
 
-        result = Invoices::UpdateService.new(
+        result = Invoices::UpdateService.call(
           invoice:,
           params: update_params.to_h.deep_symbolize_keys,
           webhook_notification: true
-        ).call
+        )
 
         if result.success?
           render_invoice(result.invoice)
@@ -156,10 +160,10 @@ module Api
         invoice = current_organization.invoices.visible.find_by(id: params[:id])
         return not_found_error(resource: "invoice") unless invoice
 
-        result = Invoices::Payments::RetryService.new(
+        result = Invoices::Payments::RetryService.call(
           invoice:,
           payment_method_params: retry_payment_params[:payment_method]
-        ).call
+        )
         return render_error_response(result) unless result.success?
 
         head(:ok)
@@ -169,7 +173,7 @@ module Api
         invoice = current_organization.invoices.visible.find_by(id: params[:id])
         return not_found_error(resource: "invoice") unless invoice
 
-        result = Invoices::RetryService.new(invoice:).call
+        result = Invoices::RetryService.call(invoice:)
         if result.success?
           render_invoice(result.invoice)
         else
@@ -208,6 +212,30 @@ module Api
               root_name: "invoice_payment_details",
               payment_url: result.payment_url
             )
+          )
+        else
+          render_error_response(result)
+        end
+      end
+
+      def x402_payment_url
+        invoice = current_organization.invoices.visible.find_by(id: params[:id])
+        return not_found_error(resource: "invoice") unless invoice
+
+        result = ::X402::Invoices::MintPaymentLinkService.call(
+          invoice:,
+          connection_code: x402_payment_url_params[:connection_code]
+        )
+
+        if result.success?
+          render(
+            json: {
+              invoice_x402_payment_details: {
+                lago_invoice_id: invoice.id,
+                x402_connection_code: invoice.x402_connection.code,
+                x402_payment_url: invoice.x402_payment_url
+              }
+            }
           )
         else
           render_error_response(result)
@@ -257,7 +285,7 @@ module Api
         result = Invoices::PreviewContextService.call(
           organization: current_organization,
           billing_entity: billing_entity,
-          params: preview_params.to_h.deep_symbolize_keys
+          params: with_raw_payment_term(preview_params, params).to_h.deep_symbolize_keys
         )
         return render_error_response(result) unless result.success?
 
@@ -284,7 +312,7 @@ module Api
       def create_params
         return @create_params if defined? @create_params
 
-        @create_params =
+        permitted =
           params.require(:invoice)
             .permit(
               :external_customer_id,
@@ -310,7 +338,9 @@ module Api
                 :payment_method_type,
                 :payment_method_id
               ]
-            ).to_h.deep_symbolize_keys
+            )
+
+        @create_params = with_raw_payment_term(permitted, params[:invoice]).to_h.deep_symbolize_keys
       end
 
       def update_params
@@ -331,6 +361,14 @@ module Api
             :payment_method_id
           ]
         ).to_h.deep_symbolize_keys
+      end
+
+      def x402_payment_url_params
+        params.permit(:connection_code)
+      end
+
+      def ensure_x402_payments_enabled
+        forbidden_error(code: "feature_unavailable") unless current_organization.x402_payments_enabled?
       end
 
       def preview_params

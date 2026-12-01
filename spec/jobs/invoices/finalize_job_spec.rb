@@ -3,7 +3,12 @@
 require "rails_helper"
 
 RSpec.describe Invoices::FinalizeJob do
-  let(:invoice) { create(:invoice) }
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+  end
+
+  let_it_be(:invoice) { create(:invoice) }
 
   let(:result) { Invoices::RefreshDraftAndFinalizeService::Result.new }
 
@@ -21,7 +26,7 @@ RSpec.describe Invoices::FinalizeJob do
     let(:integration_customer) { create(:anrok_customer, customer: invoice.customer) }
     let(:response) { instance_double(Net::HTTPOK) }
     let(:lago_client) { instance_double(LagoHttpClient::Client) }
-    let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+    let(:endpoint) { "https://api.nango.dev/action/trigger" }
     let(:integration_collection_mapping) do
       create(
         :netsuite_collection_mapping,

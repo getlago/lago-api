@@ -12,7 +12,7 @@ input AcceptInviteInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
-  email: String!
+  email: String @deprecated(reason: "The email is resolved from the invitation token.")
   password: String!
 
   """
@@ -72,7 +72,7 @@ type ActivityLogCollection {
 """
 Activity log resource
 """
-union ActivityLogResourceObject = BillableMetric | BillingEntity | CatalogPlan | Coupon | CreditNote | Customer | FeatureObject | Invoice | Order | OrderForm | PaymentReceipt | PaymentRequest | Plan | Product | ProductCategory | ProductFilter | Quote | RateCard | Subscription | Wallet
+union ActivityLogResourceObject = BillableMetric | BillingEntity | CatalogPlan | Contract | ContractAppliedRateCard | Coupon | CreditNote | Customer | FeatureObject | Invoice | Order | OrderForm | PaymentReceipt | PaymentRequest | Plan | PlanAppliedRateCard | Product | ProductCategory | ProductFilter | Quote | RateCard | RateCardRate | Subscription | Wallet
 
 """
 Activity Logs source enums
@@ -96,6 +96,11 @@ enum ActivityTypeEnum {
   applied_coupon.deleted
   """
   applied_coupon_deleted
+
+  """
+  billable_metric.copied_to_production
+  """
+  billable_metric_copied_to_production
 
   """
   billable_metric.created
@@ -126,6 +131,86 @@ enum ActivityTypeEnum {
   billing_entities.updated
   """
   billing_entities_updated
+
+  """
+  contract.canceled
+  """
+  contract_canceled
+
+  """
+  contract.created
+  """
+  contract_created
+
+  """
+  contract_entitlement.created
+  """
+  contract_entitlement_created
+
+  """
+  contract_entitlement.deleted
+  """
+  contract_entitlement_deleted
+
+  """
+  contract_entitlement.updated
+  """
+  contract_entitlement_updated
+
+  """
+  contract.published
+  """
+  contract_published
+
+  """
+  contract_rate_card.created
+  """
+  contract_rate_card_created
+
+  """
+  contract_rate_card.deleted
+  """
+  contract_rate_card_deleted
+
+  """
+  contract_rate_card.updated
+  """
+  contract_rate_card_updated
+
+  """
+  contract.started
+  """
+  contract_started
+
+  """
+  contract.terminated
+  """
+  contract_terminated
+
+  """
+  contract.updated
+  """
+  contract_updated
+
+  """
+  contract_wallet.created
+  """
+  contract_wallet_created
+
+  """
+  contract_wallet.deleted
+  """
+  contract_wallet_deleted
+
+  """
+  contract_wallet.updated
+  """
+  contract_wallet_updated
+
+  """
+  coupon.copied_to_production
+  """
+  coupon_copied_to_production
 
   """
   coupon.created
@@ -176,6 +261,11 @@ enum ActivityTypeEnum {
   email.sent
   """
   email_sent
+
+  """
+  feature.copied_to_production
+  """
+  feature_copied_to_production
 
   """
   feature.created
@@ -313,6 +403,11 @@ enum ActivityTypeEnum {
   payment_request_created
 
   """
+  plan.copied_to_production
+  """
+  plan_copied_to_production
+
+  """
   plan.created
   """
   plan_created
@@ -323,9 +418,64 @@ enum ActivityTypeEnum {
   plan_deleted
 
   """
+  plan_entitlement.created
+  """
+  plan_entitlement_created
+
+  """
+  plan_entitlement.deleted
+  """
+  plan_entitlement_deleted
+
+  """
+  plan_entitlement.updated
+  """
+  plan_entitlement_updated
+
+  """
+  plan_rate_card.copied_to_production
+  """
+  plan_rate_card_copied_to_production
+
+  """
+  plan_rate_card.created
+  """
+  plan_rate_card_created
+
+  """
+  plan_rate_card.deleted
+  """
+  plan_rate_card_deleted
+
+  """
+  plan_rate_card.updated
+  """
+  plan_rate_card_updated
+
+  """
   plan.updated
   """
   plan_updated
+
+  """
+  plan_wallet.created
+  """
+  plan_wallet_created
+
+  """
+  plan_wallet.deleted
+  """
+  plan_wallet_deleted
+
+  """
+  plan_wallet.updated
+  """
+  plan_wallet_updated
+
+  """
+  product_category.copied_to_production
+  """
+  product_category_copied_to_production
 
   """
   product_category.created
@@ -341,6 +491,11 @@ enum ActivityTypeEnum {
   product_category.updated
   """
   product_category_updated
+
+  """
+  product.copied_to_production
+  """
+  product_copied_to_production
 
   """
   product.created
@@ -398,6 +553,11 @@ enum ActivityTypeEnum {
   quote_voided
 
   """
+  rate_card.copied_to_production
+  """
+  rate_card_copied_to_production
+
+  """
   rate_card.created
   """
   rate_card_created
@@ -406,6 +566,21 @@ enum ActivityTypeEnum {
   rate_card.deleted
   """
   rate_card_deleted
+
+  """
+  rate_card_rate.created
+  """
+  rate_card_rate_created
+
+  """
+  rate_card_rate.deleted
+  """
+  rate_card_rate_deleted
+
+  """
+  rate_card_rate.updated
+  """
+  rate_card_rate_updated
 
   """
   rate_card.updated
@@ -615,6 +790,7 @@ input AddStripePaymentProviderInput {
   name: String!
   requireTermsOfServiceConsent: Boolean
   secretKey: String
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -634,6 +810,11 @@ enum AdminActionEnum {
   Change was rolled back
   """
   rollback
+
+  """
+  Organization was linked as a sandbox
+  """
+  sandbox_linked
 
   """
   Feature was disabled
@@ -660,6 +841,12 @@ type AdminAuditLog {
   organizationName: String!
   reason: String!
   rollbackOfId: ID
+
+  """
+  False for a rollback, an entry already rolled back, an organization creation,
+  or an entry of a sandbox, whose settings follow its production
+  """
+  rollbackable: Boolean!
   rolledBack: Boolean!
 }
 
@@ -691,12 +878,18 @@ input AdminCreateOrganizationInput {
   ownerEmail: String!
   premiumIntegrations: [String!]
   reason: String!
+
+  """
+  Also create the organization's sandbox
+  """
+  selfServe: Boolean
   timezone: TimezoneEnum
 }
 
 type AdminCreateOrganizationPayload {
   inviteUrl: String!
   organization: AdminOrganization!
+  sandboxOrganization: AdminOrganization
 }
 
 enum AdminFeatureTypeEnum {
@@ -716,13 +909,36 @@ enum AdminFeatureTypeEnum {
   premium_integration
 }
 
+"""
+Link sandbox organization input arguments
+"""
+input AdminLinkSandboxOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  productionOrganizationId: ID!
+  reason: String!
+  sandboxOrganizationId: ID!
+}
+
+type AdminLinkSandboxOrganizationPayload {
+  organization: AdminOrganization!
+  sandboxOrganization: AdminOrganization!
+}
+
 type AdminOrganization {
+  activationStatus: OrganizationActivationStatusEnum!
   createdAt: ISO8601DateTime!
   email: String
+  environment: OrganizationEnvironmentEnum!
   featureFlags: [String!]!
   id: ID!
   name: String!
   premiumIntegrations: [String!]!
+  productionOrganization: LinkedOrganization
+  sandboxOrganization: LinkedOrganization
+  selfServe: Boolean!
 }
 
 """
@@ -778,6 +994,50 @@ type AdyenProvider {
   merchantAccount: String
   name: String!
   successRedirectUrl: String
+}
+
+"""
+The names shown on the public claim page of an agent storefront
+"""
+type AgentClaimPage {
+  organizationName: String!
+  storefrontName: String!
+}
+
+type AgentStorefrontIntegration {
+  agentUrl: String!
+  authDocumentUrl: String!
+  billingDocumentUrl: String!
+  claimUrl: String!
+  code: String!
+  hasAgentsWithStripeCustomer: Boolean!
+  hasEnrolledAgents: Boolean!
+  id: ID!
+  name: String!
+  paymentProvider: StripeProvider
+  paymentProviderCode: String!
+  plans: [AgentStorefrontPlan!]!
+  resourceEndpoint: String
+  resourceInstructions: String
+  scope: String!
+}
+
+"""
+A plan sold to agents by an Agent Storefront
+"""
+type AgentStorefrontPlan {
+  freeCreditsCents: BigInt
+  maximumTopupCents: BigInt
+  minimumTopupCents: BigInt
+  plan: Plan
+  planCode: String!
+}
+
+input AgentStorefrontPlanInput {
+  freeCreditsCents: BigInt
+  maximumTopupCents: BigInt
+  minimumTopupCents: BigInt
+  planCode: String!
 }
 
 enum AggregationTypeEnum {
@@ -1105,6 +1365,8 @@ type AttributedUsage {
   groupBy: String!
   metadata: CollectionMetadata!
   rows: [AttributedUsageRow!]!
+  splitFiltersCount: Int
+  splitFiltersLimit: Int
   subscriptionId: ID!
   toDatetime: ISO8601DateTime!
   totals: AttributedUsageAggregate!
@@ -1123,6 +1385,11 @@ type AttributedUsageAggregate {
   Null with the units basis
   """
   preciseAmountCents: Float
+
+  """
+  Units of the split charge over all its filters. Null without a split charge
+  """
+  splitChargeUnits: Float
 }
 
 enum AttributedUsageBasisEnum {
@@ -1175,10 +1442,19 @@ type AttributedUsageRow {
   Position of the value in the whole level
   """
   rank: Int!
+
+  """
+  Units of the split charge over all its filters. Null without a split charge
+  """
+  splitChargeUnits: Float
   value: String!
 }
 
 type AuthUrl {
+  """
+  Kept by the tab that starts the flow and sent back with the code. Set when self-serve is enabled
+  """
+  stateSecret: String
   url: String!
 }
 
@@ -1312,8 +1588,9 @@ type BillingEntity {
   legalNumber: String
   logoUrl: String
   name: String!
-  netPaymentTerm: Int!
+  netPaymentTerm: Int
   organization: Organization!
+  paymentTerm: PaymentTerm
   phone: String
   selectedInvoiceCustomSections: [InvoiceCustomSection!]
   state: String
@@ -1426,7 +1703,7 @@ enum CancellationReasonEnum {
 
 type CashfreeProvider {
   clientId: String
-  clientSecret: String
+  clientSecret: ObfuscatedString
   code: String!
   id: ID!
   name: String!
@@ -1455,6 +1732,7 @@ type CatalogPlan {
   invoiceDisplayName: String
   name: String!
   organization: Organization
+  taxes: [Tax!]!
   updatedAt: ISO8601DateTime!
 }
 
@@ -1681,6 +1959,7 @@ type CollectionMapping {
   integrationId: ID!
   mappingType: MappingTypeEnum!
   taxCode: String
+  taxCodeError: String
   taxNexus: String
   taxType: String
 }
@@ -1748,6 +2027,25 @@ enum CommitmentTypeEnum {
   minimum_commitment
 }
 
+"""
+Confirm a self-serve signup link
+"""
+input ConfirmSignupEmailInput {
+  captchaToken: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  The Step 1 password, when the signup secret of this link's attempt is not known
+  """
+  password: String
+  signupSecret: String
+  token: String!
+}
+
 enum ConnectionBehaviorEnum {
   inherit
   skip
@@ -1809,10 +2107,16 @@ type Contract {
   billingAnchorDate: ISO8601Date
   billingEntity: BillingEntity
   billingEntityId: ID
-  billingTime: ContractBillingTimeEnum!
   canceledAt: ISO8601DateTime
+  code: String
   consolidateInvoice: Boolean!
   createdAt: ISO8601DateTime!
+
+  """
+  The currency fees bill in: the plan's when there is one, otherwise the
+  customer's, falling back to the organization default
+  """
+  currency: CurrencyEnum!
   customer: Customer!
 
   """
@@ -1835,11 +2139,75 @@ type Contract {
   updatedAt: ISO8601DateTime!
 }
 
+type ContractAlert {
+  alertType: ContractAlertTypeEnum!
+  code: String!
+  contractExternalId: String!
+  createdAt: ISO8601DateTime!
+  deletedAt: ISO8601DateTime
+  direction: DirectionEnum!
+  id: ID!
+
+  """
+  When the alert was last evaluated. Null means it never has been.
+  """
+  lastProcessedAt: ISO8601DateTime
+  name: String
+
+  """
+  Last observed value, judged against the threshold values and carrying the same scale.
+  """
+  previousValue: String!
+  scope: [ContractAlertScope!]!
+  thresholds: [AlertThreshold!]!
+  updatedAt: ISO8601DateTime!
+}
+
+"""
+ContractAlertCollection type
+"""
+type ContractAlertCollection {
+  """
+  A collection of paginated ContractAlertCollection
+  """
+  collection: [ContractAlert!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+type ContractAlertScope {
+  product: Product!
+  productFilters: [ProductFilter!]
+  type: ContractAlertScopeTypeEnum!
+  withProductFilters: Boolean
+}
+
+input ContractAlertScopeInput {
+  productCode: String!
+  productFilterCodes: [String!]
+  type: ContractAlertScopeTypeEnum!
+  withProductFilters: Boolean
+}
+
+enum ContractAlertScopeTypeEnum {
+  contract
+}
+
+enum ContractAlertTypeEnum {
+  usage_amount
+  usage_units
+}
+
 """
 Rate card applied to a contract
 """
 type ContractAppliedRateCard {
   billingAnchorDate: ISO8601Date!
+  billingScope: ContractAppliedRateCardBillingScopeEnum!
+  contract: Contract!
   createdAt: ISO8601DateTime!
   effectiveDate: ISO8601Date!
   id: ID!
@@ -1850,6 +2218,11 @@ type ContractAppliedRateCard {
   ratePhasesCount: Int!
   units: Float
   updatedAt: ISO8601DateTime!
+}
+
+enum ContractAppliedRateCardBillingScopeEnum {
+  cycle
+  segment
 }
 
 """
@@ -1867,11 +2240,6 @@ type ContractAppliedRateCardCollection {
   metadata: CollectionMetadata!
 }
 
-enum ContractBillingTimeEnum {
-  anniversary
-  calendar
-}
-
 """
 ContractCollection type
 """
@@ -1887,11 +2255,142 @@ type ContractCollection {
   metadata: CollectionMetadata!
 }
 
+"""
+The share of a contract's current usage total priced by one product category
+"""
+type ContractCurrentUsageCategoryTotal {
+  amountCents: BigInt!
+
+  """
+  Earliest billing window start across the category's rate cards
+  """
+  fromDatetime: ISO8601DateTime!
+
+  """
+  Null for the products that belong to no category
+  """
+  productCategory: ProductCategory
+  taxesAmountCents: BigInt!
+
+  """
+  Latest billing window end across the category's rate cards
+  """
+  toDatetime: ISO8601DateTime!
+  totalAmountCents: BigInt!
+}
+
+"""
+The contract's total computed usage for the current billing period, unfiltered
+"""
+type ContractCurrentUsageTotal {
+  amountCents: BigInt!
+
+  """
+  Earliest billing window start across the contract's rate cards, null with no usage
+  """
+  fromDatetime: ISO8601DateTime
+
+  """
+  The total split by product category, each one priced and taxed in the same pass as the total
+  """
+  productCategoryTotals: [ContractCurrentUsageCategoryTotal!]!
+  taxesAmountCents: BigInt!
+
+  """
+  True when the tax provider failed and amount/total above are the untaxed fallback
+  """
+  taxesUnavailable: Boolean!
+
+  """
+  Latest billing window end across the contract's rate cards, null with no usage
+  """
+  toDatetime: ISO8601DateTime
+  totalAmountCents: BigInt!
+}
+
+type ContractEntitlement {
+  code: String!
+  description: String
+  name: String
+  privileges: [ContractEntitlementPrivilege!]!
+  source: ContractEntitlementSourceEnum!
+}
+
+"""
+ContractEntitlementCollection type
+"""
+type ContractEntitlementCollection {
+  """
+  A collection of paginated ContractEntitlementCollection
+  """
+  collection: [ContractEntitlement!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+type ContractEntitlementPrivilege {
+  code: String!
+  config: PrivilegeConfigObject!
+  name: String
+  planValue: String
+  source: ContractEntitlementSourceEnum!
+  value: String
+  valueType: PrivilegeValueTypeEnum!
+}
+
+enum ContractEntitlementSourceEnum {
+  contract
+  plan
+}
+
 enum ContractStatusEnum {
   active
   canceled
+  draft
   pending
   terminated
+}
+
+"""
+Copy to production input arguments
+"""
+input CopyToProductionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  ID of the item in the sandbox
+  """
+  id: ID!
+  itemType: CopyToProductionItemTypeEnum!
+}
+
+"""
+A production item created by Copy to production
+"""
+type CopyToProductionItem {
+  code: String
+  id: ID!
+  itemType: CopyToProductionItemTypeEnum!
+  name: String
+}
+
+"""
+Item types a user can copy from a sandbox to its production organization
+"""
+enum CopyToProductionItemTypeEnum {
+  billable_metric
+  catalog_plan
+  coupon
+  feature
+  plan_rate_card
+  product
+  product_category
 }
 
 enum CountryCode {
@@ -3254,6 +3753,22 @@ input CreateAdjustedFeeInput {
 }
 
 """
+Autogenerated input type of CreateAgentStorefrontIntegration
+"""
+input CreateAgentStorefrontIntegrationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  name: String!
+  paymentProviderCode: String!
+  plans: [AgentStorefrontPlanInput!]
+  resourceEndpoint: String
+  resourceInstructions: String
+}
+
+"""
 Autogenerated input type of CreateAiConversation
 """
 input CreateAiConversationInput {
@@ -3377,6 +3892,7 @@ input CreateBillingEntityInput {
   logo: String
   name: String!
   netPaymentTerm: Int
+  paymentTerm: PaymentTermInput
   phone: String
   state: String
   taxIdentificationNumber: String
@@ -3397,6 +3913,24 @@ input CreateCatalogPlanInput {
   description: String
   invoiceDisplayName: String
   name: String!
+  taxCodes: [String!]
+}
+
+"""
+Autogenerated input type of CreateContractAlert
+"""
+input CreateContractAlertInput {
+  alertType: ContractAlertTypeEnum!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  contractId: ID!
+  name: String
+  scope: [ContractAlertScopeInput!]!
+  thresholds: [ThresholdInput!]!
 }
 
 """
@@ -3404,16 +3938,13 @@ Attach rate card to contract input arguments
 """
 input CreateContractAppliedRateCardInput {
   billingAnchorDate: ISO8601Date
+  billingScope: ContractAppliedRateCardBillingScopeEnum
 
   """
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
-
-  """
-  External id of the contract
-  """
-  externalId: String!
+  contractId: ID!
   rateCardCode: String!
   ratePhases: [PhaseInput!]
   units: Float
@@ -3425,12 +3956,12 @@ Create contract input arguments
 input CreateContractInput {
   billingAnchorDate: ISO8601Date
   billingEntityId: ID
-  billingTime: ContractBillingTimeEnum
 
   """
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  code: String!
   consolidateInvoice: Boolean
   endedAt: ISO8601DateTime
   externalCustomerId: String!
@@ -3441,6 +3972,7 @@ input CreateContractInput {
   planCode: String
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
+  status: CreateContractStatusEnum
 }
 
 """
@@ -3458,6 +3990,10 @@ input CreateContractRatePhaseInput {
   name: String
   position: Int
   rateOverride: RateOverrideInput
+}
+
+enum CreateContractStatusEnum {
+  draft
 }
 
 """
@@ -3537,6 +4073,7 @@ input CreateCustomerInput {
   paymentProvider: ProviderTypeEnum
   paymentProviderCode: String
   paymentProviderCustomers: [PaymentProviderCustomerInput!]
+  paymentTerm: PaymentTermInput
   phone: String
   providerCustomer: ProviderCustomerInput
   shippingAddress: CustomerAddressInput
@@ -3594,21 +4131,22 @@ input CreateCustomerWalletInput {
   currency: CurrencyEnum!
   customerId: ID!
   expirationAt: ISO8601DateTime
-  grantedCredits: String!
-  ignorePaidTopUpLimitsOnCreation: Boolean
+  grantedCredits: String @deprecated(reason: "The app no longer creates a transaction on wallet creation. Use createCustomerWalletTransaction.")
+  ignorePaidTopUpLimitsOnCreation: Boolean @deprecated(reason: "The app no longer creates a transaction on wallet creation. Use createCustomerWalletTransaction.")
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   invoiceRequiresSuccessfulPayment: Boolean
   metadata: [MetadataInput!]
   name: String
-  paidCredits: String!
+  paidCredits: String @deprecated(reason: "The app no longer creates a transaction on wallet creation. Use createCustomerWalletTransaction.")
   paidTopUpMaxAmountCents: BigInt
   paidTopUpMinAmountCents: BigInt
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   priority: Int!
   purchaseOrderNumber: String
   rateAmount: String!
   recurringTransactionRules: [CreateRecurringTransactionRuleInput!]
-  transactionName: String
+  transactionName: String @deprecated(reason: "The app no longer creates a transaction on wallet creation. Use createCustomerWalletTransaction.")
 }
 
 """
@@ -3839,6 +4377,7 @@ input CreateInvoiceInput {
   fees: [FeeInput!]!
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   purchaseOrderNumber: String
   voidedInvoiceId: ID
 }
@@ -4054,6 +4593,23 @@ input CreateProductInput {
 }
 
 """
+Autogenerated input type of CreateQuickbooksIntegration
+"""
+input CreateQuickbooksIntegrationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  connectionId: String!
+  name: String!
+  sandbox: Boolean
+  syncCreditNotes: Boolean
+  syncInvoices: Boolean
+  syncPayments: Boolean
+}
+
+"""
 Autogenerated input type of CreateQuote
 """
 input CreateQuoteInput {
@@ -4181,6 +4737,29 @@ input CreateSalesforceIntegrationInput {
 }
 
 """
+Signup Step 3 answers: the organization name, and the role and source sent to analytics only
+"""
+input CreateSelfServeOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  name: String!
+  role: SignupRoleEnum!
+  source: SignupSourceEnum
+}
+
+type CreateSelfServeOrganizationPayload {
+  """
+  The organization to open after Step 3: the sandbox
+  """
+  landingOrganization: Organization!
+  productionOrganization: Organization!
+  sandboxOrganization: Organization!
+  user: User!
+}
+
+"""
 Autogenerated input type of CreateSubscriptionAlert
 """
 input CreateSubscriptionAlertInput {
@@ -4234,6 +4813,7 @@ input CreateSubscriptionInput {
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   name: String
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   planId: ID!
   planOverrides: PlanOverridesInput
   progressiveBillingDisabled: Boolean
@@ -4277,6 +4857,25 @@ input CreateUsageAttributionTypeInput {
 }
 
 """
+Autogenerated input type of CreateX402Connection
+"""
+input CreateX402ConnectionInput {
+  allowedOrigins: [String!]!
+  autoCreateCustomers: Boolean
+  cdpApiKeyId: String!
+  cdpApiKeySecret: String!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  name: String!
+  networks: [String!]!
+  payoutAddresses: X402PayoutAddressesInput!
+}
+
+"""
 Autogenerated input type of CreateXeroIntegration
 """
 input CreateXeroIntegrationInput {
@@ -4315,6 +4914,7 @@ type CreditNote {
   errorDetails: [ErrorDetail!]
   externalIntegrationId: String
   fileUrl: String
+  fileUrlExpiresAt: ISO8601DateTime
   id: ID!
   integrationSyncable: Boolean!
   invoice: Invoice
@@ -4337,6 +4937,7 @@ type CreditNote {
   updatedAt: ISO8601DateTime!
   voidedAt: ISO8601DateTime
   xmlUrl: String
+  xmlUrlExpiresAt: ISO8601DateTime
 }
 
 type CreditNoteAppliedTax implements AppliedTax {
@@ -5174,6 +5775,12 @@ Current Organization Type
 """
 type CurrentOrganization {
   accessibleByCurrentSession: Boolean!
+
+  """
+  Always active when reachable: an organization waiting for a payment method is
+  refused with organization_inactive. Clients read the waiting status from currentUser.
+  """
+  activationStatus: OrganizationActivationStatusEnum!
   addressLine1: String
   addressLine2: String
   adyenPaymentProviders: [AdyenProvider!]
@@ -5187,11 +5794,14 @@ type CurrentOrganization {
   city: String
   country: CountryCode
   createdAt: ISO8601DateTime!
+  customerPortalLockedFields: [CustomerPortalFieldEnum!]!
   defaultCurrency: CurrencyEnum!
   documentNumberPrefix: String!
   documentNumbering: DocumentNumberingEnum!
+  documentUrlExpirationDays: Int!
   email: String
   emailSettings: [EmailSettingsEnum!]
+  environment: OrganizationEnvironmentEnum!
   euTaxManagement: Boolean!
   eventsStore: EventsStoreEnum!
   featureFlags: [FeatureFlagEnum!]!
@@ -5203,8 +5813,16 @@ type CurrentOrganization {
   legalNumber: String
   logoUrl: String
   name: String!
-  netPaymentTerm: Int!
+  netPaymentTerm: Int
   premiumIntegrations: [PremiumIntegrationTypeEnum!]!
+  productionOrganization: LinkedOrganization
+
+  """
+  True when usage reports can be served from the real-time usage buckets
+  """
+  realtimeUsageEnabled: Boolean!
+  sandboxOrganization: LinkedOrganization
+  selfServe: Boolean!
   slug: String!
   state: String
   stripePaymentProviders: [StripeProvider!]
@@ -5216,6 +5834,11 @@ type CurrentOrganization {
   taxes(appliedToOrganization: Boolean, autoGenerated: Boolean, limit: Int, order: String, page: Int, searchTerm: String): [Tax!]
   timezone: TimezoneEnum
   updatedAt: ISO8601DateTime!
+
+  """
+  True when the deployment refreshes wallet balances in real time, a requirement of the Agent Storefront
+  """
+  walletRefreshEnabled: Boolean!
   webhookUrl: String
   zipcode: String
 }
@@ -5227,6 +5850,11 @@ type CurrentVersion {
 
 type Customer {
   accountType: CustomerAccountTypeEnum!
+
+  """
+  Number of active contracts per customer
+  """
+  activeContractsCount: Int!
 
   """
   Number of active subscriptions per customer
@@ -5335,6 +5963,7 @@ type Customer {
   paymentProvider: ProviderTypeEnum
   paymentProviderCode: String
   paymentProviderCustomers: [ProviderCustomer!]!
+  paymentTerm: PaymentTerm
   phone: String
   providerCustomer: ProviderCustomer @deprecated(reason: "Use paymentProviderCustomers instead")
   salesforceCustomer: SalesforceCustomer @deprecated(reason: "Use integrationCustomers instead")
@@ -5362,6 +5991,7 @@ type Customer {
   timezone: TimezoneEnum
   updatedAt: ISO8601DateTime!
   url: String
+  x402AgentAddress: String
   xeroCustomer: XeroCustomer @deprecated(reason: "Use integrationCustomers instead")
   zipcode: String
 }
@@ -5414,7 +6044,7 @@ type CustomerCollection {
   """
   Pagination Metadata for navigating the Pagination
   """
-  metadata: CollectionMetadata!
+  metadata: InvoiceCollectionMetadata!
 }
 
 type CustomerCreditNotesBalance {
@@ -5477,11 +6107,34 @@ type CustomerPortalCustomer {
 }
 
 """
+Customer fields that can be sent from the customer portal
+"""
+enum CustomerPortalFieldEnum {
+  address_line1
+  address_line2
+  city
+  country
+  customer_type
+  document_locale
+  email
+  firstname
+  lastname
+  legal_name
+  name
+  shipping_address
+  state
+  tax_identification_number
+  zipcode
+}
+
+"""
 CustomerPortalOrganization
 """
 type CustomerPortalOrganization {
   billingConfiguration: OrganizationBillingConfiguration
+  customerPortalLockedFields: [CustomerPortalFieldEnum!]!
   defaultCurrency: CurrencyEnum!
+  environment: OrganizationEnvironmentEnum!
   id: ID!
   logoUrl: String
   name: String!
@@ -5648,7 +6301,12 @@ type DataApiMrrPlan {
   planCode: String!
   planDeletedAt: ISO8601DateTime
   planId: ID!
-  planInterval: PlanInterval!
+
+  """
+  Interval of the plan. Null for product catalog plans and contracts without a
+  plan, whose rate cards each have their own interval
+  """
+  planInterval: PlanInterval
   planName: String!
 }
 
@@ -5742,7 +6400,12 @@ type DataApiRevenueStreamPlan {
   planCode: String!
   planDeletedAt: ISO8601DateTime
   planId: ID!
-  planInterval: PlanInterval!
+
+  """
+  Interval of the plan. Null for product catalog plans and contracts without a
+  plan, whose rate cards each have their own interval
+  """
+  planInterval: PlanInterval
   planName: String!
 }
 
@@ -6067,6 +6730,17 @@ type DestroyChargePayload {
   """
   clientMutationId: String
   id: ID
+}
+
+"""
+Autogenerated input type of DestroyContractAlert
+"""
+input DestroyContractAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
 }
 
 """
@@ -6641,6 +7315,28 @@ type DestroyWebhookEndpointPayload {
   id: ID
 }
 
+"""
+Autogenerated input type of DestroyX402Connection
+"""
+input DestroyX402ConnectionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+}
+
+"""
+Autogenerated return type of DestroyX402Connection.
+"""
+type DestroyX402ConnectionPayload {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID
+}
+
 enum DirectionEnum {
   decreasing
   increasing
@@ -6893,6 +7589,7 @@ type Event {
   matchCustomer: Boolean
   matchSubscription: Boolean
   payload: JSON!
+  preciseTotalAmountCents: String
   receivedAt: ISO8601DateTime
   timestamp: ISO8601DateTime
   timestampMs: BigInt
@@ -6900,8 +7597,11 @@ type Event {
 }
 
 enum EventCategoryEnum {
+  ADD_ONS
   ALERTS
   BILLABLE_METRICS
+  CONTRACTS
+  COUPONS
   CREDIT_NOTES
   CUSTOMERS
   DUNNING_CAMPAIGNS
@@ -6912,6 +7612,7 @@ enum EventCategoryEnum {
   PAYMENTS
   PAYMENT_RECEIPTS
   PLANS
+  PRODUCT_CATALOG
   QUOTES
   SUBSCRIPTIONS_AND_FEES
   WALLETS_AND_CREDITS
@@ -6933,11 +7634,31 @@ type EventCollection {
 }
 
 enum EventTypeEnum {
+  add_on_created
+  add_on_deleted
+  add_on_updated
+  alert_resolved
   alert_triggered
   all
   billable_metric_created
   billable_metric_deleted
   billable_metric_updated
+  contract_canceled
+  contract_created
+  contract_entitlement_created
+  contract_entitlement_deleted
+  contract_entitlement_updated
+  contract_published
+  contract_rate_card_created
+  contract_rate_card_deleted
+  contract_rate_card_updated
+  contract_started
+  contract_terminated
+  contract_updated
+  coupon_created
+  coupon_deleted
+  coupon_terminated
+  coupon_updated
   credit_note_created
   credit_note_generated
   credit_note_provider_refund_failure
@@ -6990,10 +7711,31 @@ enum EventTypeEnum {
   payment_succeeded
   plan_created
   plan_deleted
+  plan_entitlement_created
+  plan_entitlement_deleted
+  plan_entitlement_updated
+  plan_rate_card_created
+  plan_rate_card_deleted
+  plan_rate_card_updated
   plan_updated
+  product_category_created
+  product_category_deleted
+  product_category_updated
+  product_created
+  product_deleted
+  product_filter_created
+  product_filter_deleted
+  product_filter_updated
+  product_updated
   quote_approved
   quote_created
   quote_voided
+  rate_card_created
+  rate_card_deleted
+  rate_card_rate_created
+  rate_card_rate_deleted
+  rate_card_rate_updated
+  rate_card_updated
   subscription_canceled
   subscription_incomplete
   subscription_started
@@ -7027,6 +7769,17 @@ enum EventsStoreEnum {
 }
 
 """
+Autogenerated input type of ExchangeSignupSecret
+"""
+input ExchangeSignupSecretInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  signupSecret: String!
+}
+
+"""
 Execute Order input arguments
 """
 input ExecuteOrderInput {
@@ -7053,17 +7806,32 @@ Organization Feature Flag Values
 """
 enum FeatureFlagEnum {
   account_tree
+  agent_storefront
+  catalog_wallets
   charge_filters_single_scan
+  contract_alerts
+  entitlement_events
   fixed_charge_usage_delta_migration
+  incremental_charge_cache
+  invoice_usage_on_wallet_expiration
   multi_connection
+  omit_large_invoice_webhook_fees
   order_forms
+  persisted_recurring_values
   postgres_enriched_events
   product_catalog
   realtime_usage
+  realtime_usage_alerts
+  realtime_usage_recurring_sum
+  recurring_aggregation_snapshots
   skip_credit_invoice_auto_payment_delay
+  sso_cross_organization_sessions
+  standard_webhooks_signature
   stripe_shared_payment_token
+  usage_prefilter_incremental
   usage_prefilter_short_cache
   wallet_traceability
+  x402_mainnet
   x402_payments
   x402_reservation_counter_disabled
 }
@@ -7103,6 +7871,8 @@ type Fee implements InvoiceItem {
   appliedTaxes: [FeeAppliedTax!]
   charge: Charge
   chargeFilter: ChargeFilter
+  contract: Contract
+  contractRateCard: ContractAppliedRateCard
   creditableAmountCents: BigInt!
   currency: CurrencyEnum!
   description: String
@@ -7113,11 +7883,13 @@ type Fee implements InvoiceItem {
   id: ID!
   invoiceDisplayName: String
   invoiceId: ID
+  invoiceIsRegeneration: Boolean!
   invoiceName: String
   itemCode: String!
   itemName: String!
   itemType: String!
   offsettableAmountCents: BigInt!
+  originalFeeId: ID
   payInAdvance: Boolean!
   preciseAmountCents: Float!
   preciseCouponsAmountCents: Float!
@@ -7125,7 +7897,12 @@ type Fee implements InvoiceItem {
   preciseUnitAmount: Float!
   presentationBreakdowns: [PresentationBreakdownUsage!]
   pricingUnitUsage: PricingUnitUsage
+  product: Product
+  productFilter: ProductFilter
   properties: FeeProperties
+  rateCardRate: RateCardRate
+  rateModel: RateCardRateModelEnum
+  rateOverride: RateOverride
   subTotalExcludingTaxesAmountCents: BigInt!
   subTotalExcludingTaxesPreciseAmountCents: Float!
   subscription: Subscription
@@ -7194,6 +7971,21 @@ type FeeAppliedTax implements AppliedTax {
 }
 
 """
+FeeCollection type
+"""
+type FeeCollection {
+  """
+  A collection of paginated FeeCollection
+  """
+  collection: [Fee!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+"""
 Fee input for creating invoice
 """
 input FeeInput {
@@ -7218,6 +8010,7 @@ enum FeeTypesEnum {
   charge
   commitment
   credit
+  credit_purchase
   fixed_charge
   product
   subscription
@@ -7238,6 +8031,7 @@ input FetchDraftInvoiceTaxesInput {
   fees: [FeeInput!]!
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   purchaseOrderNumber: String
   voidedInvoiceId: ID
 }
@@ -7254,9 +8048,31 @@ input FetchIntegrationAccountsInput {
 }
 
 """
+Autogenerated input type of FetchIntegrationCustomers
+"""
+input FetchIntegrationCustomersInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  integrationId: ID!
+}
+
+"""
 Autogenerated input type of FetchIntegrationItems
 """
 input FetchIntegrationItemsInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  integrationId: ID!
+}
+
+"""
+Autogenerated input type of FetchIntegrationTaxCodes
+"""
+input FetchIntegrationTaxCodesInput {
   """
   A unique identifier for the client performing the mutation.
   """
@@ -7517,7 +8333,7 @@ type GocardlessProvider {
 }
 
 """
-Autogenerated input type of GoogleAcceptInvite
+Accept a membership invite with Google Oauth
 """
 input GoogleAcceptInviteInput {
   """
@@ -7526,10 +8342,20 @@ input GoogleAcceptInviteInput {
   clientMutationId: String
   code: String!
   inviteToken: String!
+
+  """
+  Required when self-serve is enabled
+  """
+  state: String
+
+  """
+  Required when self-serve is enabled
+  """
+  stateSecret: String
 }
 
 """
-Autogenerated input type of GoogleLoginUser
+Log in with Google Oauth
 """
 input GoogleLoginUserInput {
   """
@@ -7537,6 +8363,16 @@ input GoogleLoginUserInput {
   """
   clientMutationId: String
   code: String!
+
+  """
+  Required when self-serve is enabled
+  """
+  state: String
+
+  """
+  Required when self-serve is enabled
+  """
+  stateSecret: String
 }
 
 """
@@ -7549,6 +8385,25 @@ input GoogleRegisterUserInput {
   clientMutationId: String
   code: String!
   organizationName: String!
+}
+
+"""
+Sign up for self-serve Lago with a company Google account
+"""
+input GoogleSignUpInput {
+  captchaToken: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  state: String!
+
+  """
+  The secret googleAuthUrl returned to this tab
+  """
+  stateSecret: String!
 }
 
 type GraduatedPercentageRange {
@@ -7618,42 +8473,6 @@ type GroupedChargeUsage {
 }
 
 """
-Usage of a single charge filter within one hour
-"""
-type HourlyUsageBreakdown {
-  chargeFilterId: ID
-  eventsCount: Int!
-  other: Boolean!
-  units: Float!
-}
-
-"""
-A charge filter with usage in the window, and its window totals
-"""
-type HourlyUsageFilter {
-  chargeFilterId: ID
-  eventsCount: Int!
-  invoiceDisplayName: String
-
-  """
-  True for the series folding every filter past the biggest ones
-  """
-  other: Boolean!
-  units: Float!
-  values: ChargeFilterValues!
-}
-
-"""
-One hour of the window, broken down by charge filter
-"""
-type HourlyUsagePoint {
-  breakdown: [HourlyUsageBreakdown!]!
-  eventsCount: Int!
-  time: ISO8601DateTime!
-  units: Float!
-}
-
-"""
 Api Logs http method enums
 """
 enum HttpMethodEnum {
@@ -7709,7 +8528,7 @@ An ISO 8601-encoded datetime
 """
 scalar ISO8601DateTime @specifiedBy(url: "https://tools.ietf.org/html/rfc3339")
 
-union Integration = AnrokIntegration | AvalaraIntegration | EntraIdIntegration | HubspotIntegration | NetsuiteIntegration | OktaIntegration | SalesforceIntegration | XeroIntegration
+union Integration = AgentStorefrontIntegration | AnrokIntegration | AvalaraIntegration | EntraIdIntegration | HubspotIntegration | NetsuiteIntegration | OktaIntegration | QuickbooksIntegration | SalesforceIntegration | XeroIntegration
 
 """
 IntegrationCollection type
@@ -7733,7 +8552,7 @@ enum IntegrationConnectionCategoryEnum {
   tax
 }
 
-union IntegrationCustomer = AnrokCustomer | AvalaraCustomer | HubspotCustomer | NetsuiteCustomer | SalesforceCustomer | XeroCustomer
+union IntegrationCustomer = AnrokCustomer | AvalaraCustomer | HubspotCustomer | NetsuiteCustomer | QuickbooksCustomer | SalesforceCustomer | XeroCustomer
 
 input IntegrationCustomerInput {
   code: String
@@ -7754,6 +8573,7 @@ type IntegrationItem {
   id: ID!
   integrationId: ID!
   itemType: IntegrationItemTypeEnum!
+  taxRate: Float
 }
 
 """
@@ -7773,11 +8593,13 @@ type IntegrationItemCollection {
 
 enum IntegrationItemTypeEnum {
   account
+  customer
   standard
   tax
 }
 
 enum IntegrationTypeEnum {
+  agent_storefront
   analytics_dashboards
   anrok
   api_permissions
@@ -7802,6 +8624,7 @@ enum IntegrationTypeEnum {
   preview
   progressive_billing
   projected_usage
+  quickbooks
   remove_branding_watermark
   revenue_analytics
   revenue_recognition
@@ -7814,6 +8637,7 @@ enum IntegrationTypeEnum {
 type Invite {
   acceptedAt: ISO8601DateTime
   email: String!
+  existingUser: Boolean!
   id: ID!
   organization: Organization!
   recipient: Membership!
@@ -7871,6 +8695,7 @@ type Invoice {
   fees: [Fee!]
   feesAmountCents: BigInt!
   fileUrl: String
+  fileUrlExpiresAt: ISO8601DateTime
   id: ID!
   integrationHubspotSyncable: Boolean!
   integrationSalesforceSyncable: Boolean!
@@ -7887,10 +8712,12 @@ type Invoice {
   paymentDueDate: ISO8601Date!
   paymentOverdue: Boolean!
   paymentStatus: InvoicePaymentStatusTypeEnum!
+  paymentTerm: PaymentTerm!
   payments: [Payment!]
   prepaidCreditAmountCents: BigInt!
   prepaidGrantedCreditAmountCents: BigInt
   prepaidPurchasedCreditAmountCents: BigInt
+  productCatalogContracts: [InvoiceProductCatalogContract!]
   progressiveBillingCreditAmountCents: BigInt!
   purchaseOrderNumber: String
   readyForPaymentProcessing: Boolean!
@@ -7917,6 +8744,7 @@ type Invoice {
   voidedAt: ISO8601DateTime
   voidedInvoiceId: String
   xmlUrl: String
+  xmlUrlExpiresAt: ISO8601DateTime
 }
 
 type InvoiceAppliedTax implements AppliedTax {
@@ -8070,6 +8898,29 @@ enum InvoicePaymentStatusTypeEnum {
   succeeded
 }
 
+type InvoiceProductCatalogContract {
+  contract: Contract!
+  productCatalogSections: [InvoiceProductCatalogSection!]!
+}
+
+type InvoiceProductCatalogFilterGroup {
+  amountCents: BigInt!
+  feesCount: Int!
+  productFilter: ProductFilter!
+}
+
+type InvoiceProductCatalogProductGroup {
+  amountCents: BigInt!
+  feesCount: Int!
+  filters: [InvoiceProductCatalogFilterGroup!]!
+  product: Product!
+}
+
+type InvoiceProductCatalogSection {
+  productCategory: ProductCategory
+  products: [InvoiceProductCatalogProductGroup!]!
+}
+
 enum InvoiceSettlementTypeEnum {
   credit_note
 }
@@ -8111,7 +8962,9 @@ enum InvoiceTaxStatusTypeEnum {
 enum InvoiceTypeEnum {
   add_on
   advance_charges
+  contract
   credit
+  credit_purchase
   one_off
   progressive_billing
   subscription
@@ -8152,9 +9005,33 @@ Represents untyped JSON
 """
 scalar JSON
 
+"""
+Autogenerated input type of JoinOrganization
+"""
+input JoinOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Unique token of the Invite
+  """
+  token: String!
+}
+
 input LimitationInput {
   billableMetricIds: [ID!]
   planIds: [ID!]
+}
+
+"""
+Production organization of a sandbox, or sandbox of a production organization
+"""
+type LinkedOrganization {
+  id: ID!
+  name: String!
+  slug: String!
 }
 
 """
@@ -8230,6 +9107,11 @@ enum LogEventEnum {
   role.updated
   """
   role_updated
+
+  """
+  user.added
+  """
+  user_added
 
   """
   user.deleted
@@ -8328,6 +9210,10 @@ enum LogTypeEnum {
 }
 
 type LoginUser {
+  """
+  True for a self-serve user who must create an organization (signup Step 3)
+  """
+  needsOrganization: Boolean!
   token: String!
   user: User!
 }
@@ -8358,6 +9244,7 @@ input LoseInvoiceDisputeInput {
 enum MappableTypeEnum {
   AddOn
   BillableMetric
+  Product
 }
 
 type Mapping {
@@ -8465,7 +9352,7 @@ input MetadataInput {
 }
 
 type MoneyhashProvider {
-  apiKey: String
+  apiKey: ObfuscatedString
   code: String!
   flowId: String
   id: ID!
@@ -8586,6 +9473,16 @@ type Mutation {
   ): AdminCreateOrganizationPayload
 
   """
+  Turns an existing organization into the sandbox of a production organization
+  """
+  adminLinkSandboxOrganization(
+    """
+    Parameters for AdminLinkSandboxOrganization
+    """
+    input: AdminLinkSandboxOrganizationInput!
+  ): AdminLinkSandboxOrganizationPayload
+
+  """
   Rollback a single admin audit log entry
   """
   adminRollbackChange(
@@ -8658,6 +9555,26 @@ type Mutation {
   ): QuoteVersion
 
   """
+  Confirms a self-serve signup link, creates the user and opens a session
+  """
+  confirmSignupEmail(
+    """
+    Parameters for ConfirmSignupEmail
+    """
+    input: ConfirmSignupEmailInput!
+  ): LoginUser
+
+  """
+  Copies a sandbox item, with the items it references, to the sandbox's production organization
+  """
+  copyToProduction(
+    """
+    Parameters for CopyToProduction
+    """
+    input: CopyToProductionInput!
+  ): CopyToProductionItem
+
+  """
   Creates a new add-on
   """
   createAddOn(
@@ -8676,6 +9593,16 @@ type Mutation {
     """
     input: CreateAdjustedFeeInput!
   ): Fee
+
+  """
+  Create Agent Storefront integration
+  """
+  createAgentStorefrontIntegration(
+    """
+    Parameters for CreateAgentStorefrontIntegration
+    """
+    input: CreateAgentStorefrontIntegrationInput!
+  ): AgentStorefrontIntegration
 
   """
   Creates an AI conversation and appends a message to it
@@ -8786,6 +9713,16 @@ type Mutation {
     """
     input: CreateContractInput!
   ): Contract
+
+  """
+  Creates an alert on a pending or active contract
+  """
+  createContractAlert(
+    """
+    Parameters for CreateContractAlert
+    """
+    input: CreateContractAlertInput!
+  ): ContractAlert
 
   """
   Attaches a rate card to a pending contract
@@ -9138,6 +10075,16 @@ type Mutation {
   ): ProductFilter
 
   """
+  Create QuickBooks integration
+  """
+  createQuickbooksIntegration(
+    """
+    Parameters for CreateQuickbooksIntegration
+    """
+    input: CreateQuickbooksIntegrationInput!
+  ): QuickbooksIntegration
+
+  """
   Create a new quote
   """
   createQuote(
@@ -9196,6 +10143,16 @@ type Mutation {
     """
     input: CreateSalesforceIntegrationInput!
   ): SalesforceIntegration
+
+  """
+  Signup Step 3: creates the production organization of a self-serve user, with its sandbox
+  """
+  createSelfServeOrganization(
+    """
+    Parameters for CreateSelfServeOrganization
+    """
+    input: CreateSelfServeOrganizationInput!
+  ): CreateSelfServeOrganizationPayload
 
   """
   Create a new Subscription
@@ -9266,6 +10223,16 @@ type Mutation {
     """
     input: WebhookEndpointCreateInput!
   ): WebhookEndpoint
+
+  """
+  Creates an x402 connection
+  """
+  createX402Connection(
+    """
+    Parameters for CreateX402Connection
+    """
+    input: CreateX402ConnectionInput!
+  ): X402ConnectionObject
 
   """
   Create Xero integration
@@ -9366,6 +10333,16 @@ type Mutation {
     """
     input: DestroyChargeFilterInput!
   ): DestroyChargeFilterPayload
+
+  """
+  Deletes a contract alert
+  """
+  destroyContractAlert(
+    """
+    Parameters for DestroyContractAlert
+    """
+    input: DestroyContractAlertInput!
+  ): ContractAlert
 
   """
   Removes a rate card from a pending contract
@@ -9668,6 +10645,16 @@ type Mutation {
   ): DestroyWebhookEndpointPayload
 
   """
+  Deletes an x402 connection
+  """
+  destroyX402Connection(
+    """
+    Parameters for DestroyX402Connection
+    """
+    input: DestroyX402ConnectionInput!
+  ): DestroyX402ConnectionPayload
+
+  """
   Download a Credit Note PDF
   """
   downloadCreditNote(
@@ -9760,6 +10747,16 @@ type Mutation {
   ): LoginUser
 
   """
+  Opens a session in the tab that started a self-serve signup, once its email is confirmed
+  """
+  exchangeSignupSecret(
+    """
+    Parameters for ExchangeSignupSecret
+    """
+    input: ExchangeSignupSecretInput!
+  ): LoginUser
+
+  """
   Execute an order
   """
   executeOrder(
@@ -9800,6 +10797,16 @@ type Mutation {
   ): IntegrationItemCollection!
 
   """
+  Fetch integration customers
+  """
+  fetchIntegrationCustomers(
+    """
+    Parameters for FetchIntegrationCustomers
+    """
+    input: FetchIntegrationCustomersInput!
+  ): IntegrationItemCollection!
+
+  """
   Fetch integration items
   """
   fetchIntegrationItems(
@@ -9807,6 +10814,16 @@ type Mutation {
     Parameters for FetchIntegrationItems
     """
     input: FetchIntegrationItemsInput!
+  ): IntegrationItemCollection!
+
+  """
+  Fetch integration tax codes
+  """
+  fetchIntegrationTaxCodes(
+    """
+    Parameters for FetchIntegrationTaxCodes
+    """
+    input: FetchIntegrationTaxCodesInput!
   ): IntegrationItemCollection!
 
   """
@@ -9890,6 +10907,26 @@ type Mutation {
   ): RegisterUser
 
   """
+  Signs up with a company Google account, or logs in when the account already has a user
+  """
+  googleSignUp(
+    """
+    Parameters for GoogleSignUp
+    """
+    input: GoogleSignUpInput!
+  ): LoginUser
+
+  """
+  Joins the organization of an Invite as the authenticated user
+  """
+  joinOrganization(
+    """
+    Parameters for JoinOrganization
+    """
+    input: JoinOrganizationInput!
+  ): Membership
+
+  """
   Opens a session for an existing user
   """
   loginUser(
@@ -9952,6 +10989,16 @@ type Mutation {
   ): Fee
 
   """
+  Publishes a draft contract so billing can start
+  """
+  publishContract(
+    """
+    Parameters for PublishContract
+    """
+    input: PublishContractInput!
+  ): Contract
+
+  """
   Refresh a draft invoice
   """
   refreshInvoice(
@@ -9980,6 +11027,16 @@ type Mutation {
     """
     input: RegisterUserInput!
   ): RegisterUser
+
+  """
+  Removes a feature entitlement from a contract
+  """
+  removeContractEntitlement(
+    """
+    Parameters for RemoveContractEntitlement
+    """
+    input: RemoveContractEntitlementInput!
+  ): RemoveContractEntitlementPayload
 
   """
   Removes a feature entitlement from a subscription
@@ -10020,6 +11077,16 @@ type Mutation {
     """
     input: ResendPaymentReceiptEmailInput!
   ): PaymentReceipt
+
+  """
+  Sends a new self-serve signup link, which replaces the previous one of the same signup
+  """
+  resendSignupEmail(
+    """
+    Parameters for ResendSignupEmail
+    """
+    input: ResendSignupEmailInput!
+  ): ResendSignupEmailPayload
 
   """
   Reset password for user and log in
@@ -10162,6 +11229,26 @@ type Mutation {
   ): ProviderCustomer
 
   """
+  Starts a self-serve signup: emails a verification link and returns the secret that proves this browser started it
+  """
+  signUp(
+    """
+    Parameters for SignUp
+    """
+    input: SignUpInput!
+  ): SignUpPayload
+
+  """
+  Mails a verification code to the owner who typed an agent's claim code
+  """
+  startAgentClaim(
+    """
+    Parameters for StartAgentClaim
+    """
+    input: StartAgentClaimInput!
+  ): StartAgentClaimPayload
+
+  """
   Sync hubspot integration invoice
   """
   syncHubspotIntegrationInvoice(
@@ -10272,6 +11359,16 @@ type Mutation {
   ): AdyenProvider
 
   """
+  Update Agent Storefront integration
+  """
+  updateAgentStorefrontIntegration(
+    """
+    Parameters for UpdateAgentStorefrontIntegration
+    """
+    input: UpdateAgentStorefrontIntegrationInput!
+  ): AgentStorefrontIntegration
+
+  """
   Update Anrok integration
   """
   updateAnrokIntegration(
@@ -10366,6 +11463,16 @@ type Mutation {
     """
     input: UpdateContractInput!
   ): Contract
+
+  """
+  Updates the name and the thresholds of a contract alert
+  """
+  updateContractAlert(
+    """
+    Parameters for UpdateContractAlert
+    """
+    input: UpdateContractAlertInput!
+  ): ContractAlert
 
   """
   Updates a rate card attached to a pending contract
@@ -10714,6 +11821,16 @@ type Mutation {
   ): ProductFilter
 
   """
+  Update QuickBooks integration
+  """
+  updateQuickbooksIntegration(
+    """
+    Parameters for UpdateQuickbooksIntegration
+    """
+    input: UpdateQuickbooksIntegrationInput!
+  ): QuickbooksIntegration
+
+  """
   Update a quote
   """
   updateQuote(
@@ -10874,6 +11991,16 @@ type Mutation {
   ): WebhookEndpoint
 
   """
+  Updates an x402 connection
+  """
+  updateX402Connection(
+    """
+    Parameters for UpdateX402Connection
+    """
+    input: UpdateX402ConnectionInput!
+  ): X402ConnectionObject
+
+  """
   Update Xero integration
   """
   updateXeroIntegration(
@@ -10882,6 +12009,26 @@ type Mutation {
     """
     input: UpdateXeroIntegrationInput!
   ): XeroIntegration
+
+  """
+  Verifies the code mailed to the owner and claims the agent
+  """
+  verifyAgentClaim(
+    """
+    Parameters for VerifyAgentClaim
+    """
+    input: VerifyAgentClaimInput!
+  ): VerifyAgentClaimPayload
+
+  """
+  Checks that the QuickBooks connection still points at the company of the integration
+  """
+  verifyQuickbooksIntegrationConnection(
+    """
+    Parameters for VerifyQuickbooksIntegrationConnection
+    """
+    input: VerifyQuickbooksIntegrationConnectionInput!
+  ): QuickbooksIntegration
 
   """
   Voids a Credit Note
@@ -11094,6 +12241,7 @@ type OrderForm {
   quote: Quote!
   signedAt: ISO8601DateTime
   signedDocumentUrl: String
+  signedDocumentUrlExpiresAt: ISO8601DateTime
   status: OrderFormStatusEnum!
   updatedAt: ISO8601DateTime!
   voidReason: OrderFormVoidReasonEnum
@@ -11145,14 +12293,34 @@ Safe Organization Type
 """
 type Organization {
   accessibleByCurrentSession: Boolean!
+  activationStatus: OrganizationActivationStatusEnum
   billingConfiguration: OrganizationBillingConfiguration
   canCreateBillingEntity: Boolean!
   defaultCurrency: CurrencyEnum!
+  environment: OrganizationEnvironmentEnum!
   id: ID!
   logoUrl: String
   name: String!
+  productionOrganization: LinkedOrganization
+  sandboxOrganization: LinkedOrganization
+  selfServe: Boolean!
   slug: String!
   timezone: TimezoneEnum
+}
+
+"""
+Whether an organization is open, or a self-serve production organization waiting for a payment method
+"""
+enum OrganizationActivationStatusEnum {
+  """
+  Open
+  """
+  active
+
+  """
+  Waiting for a payment method before it opens
+  """
+  pending_payment_method
 }
 
 type OrganizationBillingConfiguration {
@@ -11166,6 +12334,21 @@ input OrganizationBillingConfigurationInput {
   documentLocale: String
   invoiceFooter: String
   invoiceGracePeriod: Int
+}
+
+"""
+Whether an organization is a production organization or the sandbox of one
+"""
+enum OrganizationEnvironmentEnum {
+  """
+  Production organization
+  """
+  production
+
+  """
+  Sandbox organization
+  """
+  sandbox
 }
 
 type OverdueBalance {
@@ -11216,6 +12399,7 @@ type Payment {
   providerPaymentId: String
   reference: String
   updatedAt: ISO8601DateTime
+  x402Settlement: X402Settlement
 }
 
 """
@@ -11320,11 +12504,13 @@ PaymentReceipt
 type PaymentReceipt {
   createdAt: ISO8601DateTime!
   fileUrl: String
+  fileUrlExpiresAt: ISO8601DateTime
   id: ID!
   number: String!
   organization: Organization!
   payment: Payment!
   xmlUrl: String
+  xmlUrlExpiresAt: ISO8601DateTime
 }
 
 type PaymentRequest {
@@ -11369,6 +12555,38 @@ input PaymentRequestCreateInput {
   paymentMethod: PaymentMethodReferenceInput
 }
 
+"""
+Structured payment term
+"""
+type PaymentTerm {
+  dayOfMonth: Int
+  days: Int
+  monthOffset: Int
+  termType: PaymentTermTypeEnum!
+}
+
+"""
+Structured payment term input
+"""
+input PaymentTermInput {
+  dayOfMonth: Int
+  days: Int
+  monthOffset: Int
+  termType: PaymentTermTypeEnum!
+}
+
+"""
+Payment term type
+"""
+enum PaymentTermTypeEnum {
+  day_of_month
+  days_end_of_month
+  due_on_receipt
+  end_of_month
+  net
+  net_end_of_month
+}
+
 enum PaymentTypeEnum {
   manual
   provider
@@ -11405,6 +12623,7 @@ enum PermissionEnum {
   contracts_terminate
   contracts_update
   contracts_view
+  copy_to_production_create
   coupons_attach
   coupons_create
   coupons_delete
@@ -11480,14 +12699,6 @@ enum PermissionEnum {
   pricing_units_create
   pricing_units_update
   pricing_units_view
-  product_categories_create
-  product_categories_delete
-  product_categories_update
-  product_categories_view
-  product_filters_create
-  product_filters_delete
-  product_filters_update
-  product_filters_view
   products_create
   products_delete
   products_update
@@ -11550,6 +12761,7 @@ type Permissions {
   contractsTerminate: Boolean!
   contractsUpdate: Boolean!
   contractsView: Boolean!
+  copyToProductionCreate: Boolean!
   couponsAttach: Boolean!
   couponsCreate: Boolean!
   couponsDelete: Boolean!
@@ -11625,14 +12837,14 @@ type Permissions {
   pricingUnitsCreate: Boolean!
   pricingUnitsUpdate: Boolean!
   pricingUnitsView: Boolean!
-  productCategoriesCreate: Boolean!
-  productCategoriesDelete: Boolean!
-  productCategoriesUpdate: Boolean!
-  productCategoriesView: Boolean!
-  productFiltersCreate: Boolean!
-  productFiltersDelete: Boolean!
-  productFiltersUpdate: Boolean!
-  productFiltersView: Boolean!
+  productCategoriesCreate: Boolean! @deprecated(reason: "Use productsCreate instead.")
+  productCategoriesDelete: Boolean! @deprecated(reason: "Use productsDelete instead.")
+  productCategoriesUpdate: Boolean! @deprecated(reason: "Use productsUpdate instead.")
+  productCategoriesView: Boolean! @deprecated(reason: "Use productsView instead.")
+  productFiltersCreate: Boolean! @deprecated(reason: "Use productsCreate instead.")
+  productFiltersDelete: Boolean! @deprecated(reason: "Use productsDelete instead.")
+  productFiltersUpdate: Boolean! @deprecated(reason: "Use productsUpdate instead.")
+  productFiltersView: Boolean! @deprecated(reason: "Use productsView instead.")
   productsCreate: Boolean!
   productsDelete: Boolean!
   productsUpdate: Boolean!
@@ -11735,6 +12947,7 @@ type Plan {
 Rate card applied to a plan
 """
 type PlanAppliedRateCard {
+  catalogPlan: CatalogPlan!
   createdAt: ISO8601DateTime!
   id: ID!
   product: Product!
@@ -11782,6 +12995,21 @@ type PlanEntitlement {
   privileges: [PlanEntitlementPrivilegeObject!]!
 }
 
+"""
+PlanEntitlementCollection type
+"""
+type PlanEntitlementCollection {
+  """
+  A collection of paginated PlanEntitlementCollection
+  """
+  collection: [PlanEntitlement!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
 type PlanEntitlementPrivilegeObject {
   code: String!
   config: PrivilegeConfigObject!
@@ -11812,6 +13040,7 @@ input PlanOverridesInput {
 }
 
 enum PremiumIntegrationTypeEnum {
+  agent_storefront
   analytics_dashboards
   api_permissions
   auto_dunning
@@ -11835,6 +13064,7 @@ enum PremiumIntegrationTypeEnum {
   preview
   progressive_billing
   projected_usage
+  quickbooks
   remove_branding_watermark
   revenue_analytics
   revenue_recognition
@@ -11972,6 +13202,7 @@ type Product {
   description: String
   filtersCount: Int!
   id: ID!
+  integrationMappings(integrationId: ID): [Mapping!]
   invoiceDisplayName: String
   name: String!
   organization: Organization
@@ -12194,6 +13425,7 @@ enum ProviderPaymentMethodsEnum {
   customer_balance
   link
   sepa_debit
+  shared_payment_token
   us_bank_account
 }
 
@@ -12204,6 +13436,17 @@ enum ProviderTypeEnum {
   gocardless
   moneyhash
   stripe
+}
+
+"""
+Publish contract input arguments
+"""
+input PublishContractInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
 }
 
 type Query {
@@ -12256,6 +13499,11 @@ type Query {
   Search organizations (admin only)
   """
   adminOrganizations(limit: Int, page: Int, searchTerm: String): AdminOrganizationCollection!
+
+  """
+  Query the names shown on the public claim page of an agent storefront
+  """
+  agentClaimPage(storefrontId: ID!): AgentClaimPage
 
   """
   Query a single ai conversation of an organization
@@ -12355,6 +13603,11 @@ type Query {
     page: Int
     searchTerm: String
     splitChargeId: ID
+
+    """
+    Index of the first filter of the split charge to list
+    """
+    splitFiltersOffset: Int
     subscriptionId: ID!
 
     """
@@ -12414,6 +13667,11 @@ type Query {
   ): CatalogPlan
 
   """
+  Query entitlements of a catalog plan
+  """
+  catalogPlanEntitlements(catalogPlanId: ID!): PlanEntitlementCollection!
+
+  """
   Query catalog plans of an organization
   """
   catalogPlans(limit: Int, page: Int, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], rateCardIds: [ID!], searchTerm: String): CatalogPlanCollection!
@@ -12429,9 +13687,61 @@ type Query {
   ): Contract
 
   """
+  Query a single contract alert
+  """
+  contractAlert(
+    """
+    Unique ID of the alert
+    """
+    id: ID!
+  ): ContractAlert
+
+  """
+  Query the alerts of a contract, which follow its external id
+  """
+  contractAlerts(
+    """
+    Unique ID of the contract, in any status
+    """
+    contractId: ID!
+    limit: Int
+    page: Int
+  ): ContractAlertCollection!
+
+  """
+  Query a single rate card applied to a contract
+  """
+  contractAppliedRateCard(
+    """
+    Uniq ID of the applied rate card
+    """
+    id: ID!
+  ): ContractAppliedRateCard
+
+  """
   Query rate cards applied to a contract
   """
   contractAppliedRateCards(contractId: ID, hasRateOverrides: Boolean, limit: Int, page: Int, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): ContractAppliedRateCardCollection!
+
+  """
+  Query a contract's total computed usage for the current billing period, unfiltered
+  """
+  contractCurrentUsageTotal(contractId: ID!): ContractCurrentUsageTotal!
+
+  """
+  Retrieve the effective entitlement of a feature on a contract
+  """
+  contractEntitlement(contractId: ID!, featureCode: String!): ContractEntitlement!
+
+  """
+  Query the effective entitlements of a contract
+  """
+  contractEntitlements(contractId: ID!): ContractEntitlementCollection!
+
+  """
+  Query a contract's computed usage for the current billing period, paginated
+  """
+  contractUsages(contractId: ID!, limit: Int, page: Int, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): RateCardUsageCollection!
 
   """
   Query contracts of an organization
@@ -12722,6 +14032,16 @@ type Query {
   features(limit: Int, page: Int, searchTerm: String): FeatureObjectCollection!
 
   """
+  Query a single fee of an organization
+  """
+  fee(
+    """
+    Uniq ID of the fee
+    """
+    id: ID!
+  ): Fee
+
+  """
   Get Google auth url.
   """
   googleAuthUrl: AuthUrl!
@@ -12827,6 +14147,11 @@ type Query {
   Query invoice_custom_sections
   """
   invoiceCustomSections(limit: Int, page: Int): InvoiceCustomSectionCollection
+
+  """
+  Query the product fees of an invoice, in the order of the invoice PDF
+  """
+  invoiceProductFees(contractId: ID, invoiceId: ID!, limit: Int, page: Int, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): FeeCollection!
 
   """
   Query invoiced usage of an organization
@@ -12989,6 +14314,16 @@ type Query {
   ): Plan
 
   """
+  Query a single rate card applied to a plan
+  """
+  planAppliedRateCard(
+    """
+    Uniq ID of the applied rate card
+    """
+    id: ID!
+  ): PlanAppliedRateCard
+
+  """
   Query rate cards applied to a plan
   """
   planAppliedRateCards(hasRateOverrides: Boolean, limit: Int, page: Int, planId: ID, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): PlanAppliedRateCardCollection!
@@ -13106,7 +14441,32 @@ type Query {
   """
   Query rate cards of an organization
   """
-  rateCards(code: String, limit: Int, page: Int, productCategoryIds: [ID!], productCode: String, productFilterCode: String, productFilterIds: [ID!], productIds: [ID!], searchTerm: String, withoutProductCategory: Boolean): RateCardCollection!
+  rateCards(code: String, currency: CurrencyEnum, excludePricedOnContractId: ID, excludePricedOnPlanId: ID, limit: Int, page: Int, productCategoryIds: [ID!], productCode: String, productFilterCode: String, productFilterIds: [ID!], productIds: [ID!], searchTerm: String, withoutProductCategory: Boolean): RateCardCollection!
+
+  """
+  Query the real-time usage of a billable metric, per period and per dimension
+  """
+  realtimeUsageBillableMetric(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetric!
+
+  """
+  Query the real-time usage of the billable metrics of the organization, per period and per dimension
+  """
+  realtimeUsageBillableMetrics(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetricCollection!
+
+  """
+  Query the dimensions of a billable metric, biggest first, over the longest window by default
+  """
+  realtimeUsageDimensionNames(billableMetricCode: String!, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, toDatetime: ISO8601DateTime): [RealtimeUsageDimensionName!]!
+
+  """
+  Query every dimension of a billable metric, with its real-time usage per period
+  """
+  realtimeUsageDimensions(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageDimensionRowCollection!
+
+  """
+  Query the events counted on the usage-based charges of the organization, per period
+  """
+  realtimeUsageEvents(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageEvents!
 
   """
   Query a single role
@@ -13157,6 +14517,21 @@ type Query {
   selectablePlans(limit: Int, page: Int, searchTerm: String): SelectablePlanCollection!
 
   """
+  Checks the format and the company domain of a self-serve signup email
+  """
+  signupEmailCheck(email: String!): SignupEmailCheck!
+
+  """
+  Tells the tab that started a self-serve signup whether its email was confirmed
+  """
+  signupStatus(signupSecret: String!): SignupStatus!
+
+  """
+  Reads the state of a self-serve signup verification link without confirming it
+  """
+  signupVerification(signupSecret: String, token: String!): SignupVerification!
+
+  """
   Query a single subscription of an organization
   """
   subscription(
@@ -13203,11 +14578,6 @@ type Query {
   Query entitlements of a subscriptions
   """
   subscriptionEntitlements(subscriptionId: ID!): SubscriptionEntitlementCollection!
-
-  """
-  Query the hourly usage of a subscription charge, broken down by charge filter
-  """
-  subscriptionHourlyUsage(chargeId: ID!, fromDatetime: ISO8601DateTime, subscriptionId: ID!, toDatetime: ISO8601DateTime): SubscriptionHourlyUsage!
 
   """
   Query subscriptions of an organization
@@ -13385,6 +14755,46 @@ type Query {
   Query Webhooks
   """
   webhooks(eventTypes: [String!], fromDate: ISO8601DateTime, httpStatuses: [String!], limit: Int, page: Int, searchTerm: String, status: WebhookStatusEnum, statuses: [WebhookStatusEnum!], toDate: ISO8601DateTime, webhookEndpointId: String!): WebhookCollection!
+
+  """
+  Query a single x402 connection
+  """
+  x402Connection(
+    """
+    Uniq ID of the x402 connection
+    """
+    id: ID!
+  ): X402ConnectionObject
+
+  """
+  Query the x402 connections of an organization
+  """
+  x402Connections(limit: Int, page: Int): X402ConnectionObjectCollection!
+}
+
+type QuickbooksCustomer {
+  category: IntegrationConnectionCategoryEnum
+  code: String
+  externalCustomerId: String
+  id: ID!
+  integrationCode: String
+  integrationId: ID
+  integrationType: IntegrationTypeEnum
+  isDefault: Boolean!
+  syncWithProvider: Boolean
+}
+
+type QuickbooksIntegration {
+  code: String!
+  connectionId: ID!
+  hasMappingsConfigured: Boolean
+  id: ID!
+  name: String!
+  realmId: String
+  sandbox: Boolean!
+  syncCreditNotes: Boolean
+  syncInvoices: Boolean
+  syncPayments: Boolean
 }
 
 type Quote {
@@ -13454,6 +14864,12 @@ type RateCard {
   displayOnInvoice: Boolean!
   id: ID!
   name: String!
+  nextPendingRate(
+    """
+    Perspective to resolve the soonest pending rate from. Defaults to now.
+    """
+    effectiveFrom: ISO8601DateTime
+  ): RateCardRate
   organization: Organization
   product: Product!
   productFilter: ProductFilter
@@ -13557,6 +14973,52 @@ enum RateCardRateStatusEnum {
 
 enum RateCardRegroupPaidFeesEnum {
   invoice
+}
+
+"""
+One rate card's computed usage on a contract's current billing window
+"""
+type RateCardUsage {
+  amountCents: BigInt!
+  billableMetricCode: String
+  billingTiming: RateCardBillingTimingEnum!
+  eventsCount: Int!
+  fromDatetime: ISO8601DateTime!
+  invoiceDisplayName: String!
+  productCategoryCode: String
+  productCategoryName: String
+  productCode: String!
+  productFilterCode: String
+  productFilterName: String
+  productName: String!
+  productType: ProductTypeEnum!
+  rateCardCode: String!
+  rateCardName: String!
+  ratePhaseCode: String
+  ratePhaseName: String
+  rateSource: RateCardUsageRateSourceEnum!
+  toDatetime: ISO8601DateTime!
+  units: Float!
+}
+
+"""
+RateCardUsageCollection type
+"""
+type RateCardUsageCollection {
+  """
+  A collection of paginated RateCardUsageCollection
+  """
+  collection: [RateCardUsage!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+enum RateCardUsageRateSourceEnum {
+  phase_override
+  rate
 }
 
 """
@@ -13674,6 +15136,157 @@ input RateTierInput {
   toValue: String
 }
 
+"""
+Units of a billable metric over the window, per period and per dimension
+"""
+type RealtimeUsageBillableMetric {
+  aggregationType: AggregationTypeEnum!
+  billableMetricCode: String!
+  billableMetricId: ID!
+  billableMetricName: String!
+  dimensions: [RealtimeUsageDimension!]!
+  fromDatetime: ISO8601DateTime!
+  points: [RealtimeUsagePoint!]!
+  timeGranularity: RealtimeUsageTimeGranularityEnum!
+  timezone: TimezoneEnum!
+  toDatetime: ISO8601DateTime!
+  units: Float!
+}
+
+"""
+RealtimeUsageBillableMetricCollection type
+"""
+type RealtimeUsageBillableMetricCollection {
+  """
+  A collection of paginated RealtimeUsageBillableMetricCollection
+  """
+  collection: [RealtimeUsageBillableMetric!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+"""
+A charge filter or pricing group value a usage is split on, and its window total
+"""
+type RealtimeUsageDimension {
+  """
+  Opaque key, to pass back as a dimension filter, except on the folded series
+  """
+  key: String!
+
+  """
+  Null for the usage of no charge filter or pricing group
+  """
+  name: String
+
+  """
+  True for the series folding every dimension past the biggest ones
+  """
+  other: Boolean!
+  units: Float!
+}
+
+"""
+A dimension of a billable metric, without its usage
+"""
+type RealtimeUsageDimensionName {
+  """
+  Opaque key, to pass back as a dimension filter
+  """
+  key: String!
+
+  """
+  Null for the usage of no charge filter or pricing group
+  """
+  name: String
+}
+
+"""
+Units of a dimension within one period
+"""
+type RealtimeUsageDimensionPoint {
+  time: ISO8601DateTime!
+  units: Float!
+}
+
+"""
+A dimension of a billable metric, with its units per period
+"""
+type RealtimeUsageDimensionRow {
+  """
+  Opaque key, to pass back as a dimension filter
+  """
+  key: String!
+
+  """
+  Null for the usage of no charge filter or pricing group
+  """
+  name: String
+  points: [RealtimeUsageDimensionPoint!]!
+  units: Float!
+}
+
+"""
+RealtimeUsageDimensionRowCollection type
+"""
+type RealtimeUsageDimensionRowCollection {
+  """
+  A collection of paginated RealtimeUsageDimensionRowCollection
+  """
+  collection: [RealtimeUsageDimensionRow!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+"""
+Events counted on the usage-based charges of the organization, per period
+"""
+type RealtimeUsageEvents {
+  eventsCount: BigInt!
+  fromDatetime: ISO8601DateTime!
+  lastIngestedAt: ISO8601DateTime
+  points: [RealtimeUsageEventsPoint!]!
+  timeGranularity: RealtimeUsageTimeGranularityEnum!
+  timezone: TimezoneEnum!
+  toDatetime: ISO8601DateTime!
+}
+
+"""
+Events counted in one period of the window
+"""
+type RealtimeUsageEventsPoint {
+  eventsCount: BigInt!
+  time: ISO8601DateTime!
+}
+
+"""
+One period of the window, broken down by dimension
+"""
+type RealtimeUsagePoint {
+  breakdown: [RealtimeUsagePointBreakdown!]!
+  time: ISO8601DateTime!
+  units: Float!
+}
+
+"""
+Units of a single dimension within one period
+"""
+type RealtimeUsagePointBreakdown {
+  dimensionKey: String!
+  units: Float!
+}
+
+enum RealtimeUsageTimeGranularityEnum {
+  day
+  hour
+}
+
 enum RecurringTransactionIntervalEnum {
   monthly
   quarterly
@@ -13763,6 +15376,29 @@ input RegisterUserInput {
 
 enum RegroupPaidFeesEnum {
   invoice
+}
+
+"""
+Autogenerated input type of RemoveContractEntitlement
+"""
+input RemoveContractEntitlementInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  contractId: ID!
+  featureCode: String!
+}
+
+"""
+Autogenerated return type of RemoveContractEntitlement.
+"""
+type RemoveContractEntitlementPayload {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  featureCode: String
 }
 
 """
@@ -13903,6 +15539,40 @@ input ResendPaymentReceiptEmailInput {
 }
 
 """
+Autogenerated input type of ResendSignupEmail
+"""
+input ResendSignupEmailInput {
+  captchaToken: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  signupSecret: String
+
+  """
+  A link of the signup, when its signup secret is not known
+  """
+  token: String
+}
+
+"""
+Autogenerated return type of ResendSignupEmail.
+"""
+type ResendSignupEmailPayload {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Null when this signup cannot send more emails
+  """
+  resendAvailableInSeconds: Int
+  resendLimitReached: Boolean!
+}
+
+"""
 ResetPassword type
 """
 type ResetPassword {
@@ -13942,6 +15612,21 @@ enum ResourceTypeEnum {
   CatalogPlan
   """
   catalog_plan
+
+  """
+  Contract
+  """
+  contract
+
+  """
+  ContractRateCard
+  """
+  contract_rate_card
+
+  """
+  CatalogWallet
+  """
+  contract_wallet
 
   """
   Coupon
@@ -13994,6 +15679,16 @@ enum ResourceTypeEnum {
   plan
 
   """
+  PlanRateCard
+  """
+  plan_rate_card
+
+  """
+  PlanWallet
+  """
+  plan_wallet
+
+  """
   Product
   """
   product
@@ -14017,6 +15712,11 @@ enum ResourceTypeEnum {
   RateCard
   """
   rate_card
+
+  """
+  RateCardRate
+  """
+  rate_card_rate
 
   """
   Subscription
@@ -14132,6 +15832,11 @@ type Role {
   code: String!
   createdAt: ISO8601DateTime!
   description: String
+
+  """
+  Whether the current member can assign this role
+  """
+  grantable: Boolean!
   id: ID!
   memberships: [Membership!]!
   name: String!
@@ -14311,6 +16016,138 @@ input SetPaymentProviderCustomerAsDefaultInput {
   id: ID!
 }
 
+"""
+Autogenerated input type of SignUp
+"""
+input SignUpInput {
+  captchaToken: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  email: String!
+  password: String!
+}
+
+"""
+Autogenerated return type of SignUp.
+"""
+type SignUpPayload {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  signupSecret: String!
+}
+
+"""
+Whether self-serve signup accepts an email address
+"""
+type SignupEmailCheck {
+  """
+  Why the address is refused: value_is_mandatory, invalid_email_format or email_domain_not_allowed
+  """
+  code: String
+  valid: Boolean!
+}
+
+"""
+The role a user gives at signup Step 3, sent to analytics only
+"""
+enum SignupRoleEnum {
+  data
+  engineering
+  finance
+  founder
+  leadership
+  other
+  product_management
+}
+
+"""
+Where a user heard about Lago, asked at signup Step 3 and sent to analytics only
+"""
+enum SignupSourceEnum {
+  ai_search
+  github
+  hacker_news
+  other
+  reference
+  search_engine
+  y_combinator
+}
+
+"""
+The state of a self-serve signup, for the tab that started it
+"""
+type SignupStatus {
+  """
+  Null when this signup cannot send more emails
+  """
+  resendAvailableInSeconds: Int
+  resendLimitReached: Boolean!
+  status: SignupStatusEnum!
+}
+
+enum SignupStatusEnum {
+  expired
+  invalid
+  pending
+  verified
+}
+
+"""
+The state of a self-serve signup verification link
+"""
+type SignupVerification {
+  """
+  Set only when the link is valid
+  """
+  email: String
+
+  """
+  True unless the signup secret of the attempt that sent this link is given
+  """
+  passwordRequired: Boolean!
+  status: SignupVerificationStatusEnum!
+}
+
+enum SignupVerificationStatusEnum {
+  already_verified
+  expired
+  invalid
+  locked
+  replaced
+  valid
+}
+
+"""
+Autogenerated input type of StartAgentClaim
+"""
+input StartAgentClaimInput {
+  claimCode: String!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  email: String!
+  storefrontId: ID!
+}
+
+"""
+Autogenerated return type of StartAgentClaim.
+"""
+type StartAgentClaimPayload {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  expiresIn: Int!
+  status: String!
+}
+
 enum StatusEnum {
   approved
   draft
@@ -14331,6 +16168,7 @@ type StripeProvider {
   name: String!
   requireTermsOfServiceConsent: Boolean
   secretKey: ObfuscatedString
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -14367,6 +16205,7 @@ type Subscription {
   onTerminationInvoice: OnTerminationInvoiceEnum!
   paymentMethod: PaymentMethod
   paymentMethodType: PaymentMethodTypeEnum
+  paymentTerm: PaymentTerm
   periodEndDate: ISO8601Date
   plan: Plan!
   previousPlan: Plan
@@ -14442,19 +16281,6 @@ type SubscriptionEntitlementPrivilegeObject {
   name: String
   value: String
   valueType: PrivilegeValueTypeEnum!
-}
-
-"""
-Realtime usage of a charge, per hour and per charge filter
-"""
-type SubscriptionHourlyUsage {
-  aggregationType: AggregationTypeEnum!
-  filters: [HourlyUsageFilter!]!
-  fromDatetime: ISO8601DateTime!
-  hours: [HourlyUsagePoint!]!
-  lastIngestedAt: ISO8601DateTime
-  timezone: TimezoneEnum!
-  toDatetime: ISO8601DateTime!
 }
 
 type SubscriptionLifetimeUsage {
@@ -14715,11 +16541,7 @@ input TerminateContractInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
-
-  """
-  External id of the contract to terminate
-  """
-  externalId: String!
+  id: ID!
 }
 
 """
@@ -14816,6 +16638,11 @@ enum TimezoneEnum {
   America/Argentina/Buenos_Aires
   """
   TZ_AMERICA_ARGENTINA_BUENOS_AIRES
+
+  """
+  America/Asuncion
+  """
+  TZ_AMERICA_ASUNCION
 
   """
   America/Bogota
@@ -15495,8 +17322,26 @@ input UpdateAdyenPaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
+}
+
+"""
+Autogenerated input type of UpdateAgentStorefrontIntegration
+"""
+input UpdateAgentStorefrontIntegrationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  id: ID!
+  name: String
+  paymentProviderCode: String
+  plans: [AgentStorefrontPlanInput!]
+  resourceEndpoint: String
+  resourceInstructions: String
 }
 
 """
@@ -15597,6 +17442,7 @@ input UpdateBillingEntityInput {
   logo: String
   name: String
   netPaymentTerm: Int
+  paymentTerm: PaymentTermInput
   phone: String
   state: String
   taxIdentificationNumber: String
@@ -15617,6 +17463,7 @@ input UpdateCashfreePaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -15635,6 +17482,20 @@ input UpdateCatalogPlanInput {
   id: ID!
   invoiceDisplayName: String
   name: String
+  taxCodes: [String!]
+}
+
+"""
+Autogenerated input type of UpdateContractAlert
+"""
+input UpdateContractAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+  name: String
+  thresholds: [ThresholdInput!]
 }
 
 """
@@ -15642,6 +17503,7 @@ Update contract applied rate card input arguments
 """
 input UpdateContractAppliedRateCardInput {
   billingAnchorDate: ISO8601Date
+  billingScope: ContractAppliedRateCardBillingScopeEnum
 
   """
   A unique identifier for the client performing the mutation.
@@ -15657,7 +17519,6 @@ Update contract input arguments
 input UpdateContractInput {
   billingAnchorDate: ISO8601Date
   billingEntityId: ID
-  billingTime: ContractBillingTimeEnum
 
   """
   A unique identifier for the client performing the mutation.
@@ -15665,11 +17526,7 @@ input UpdateContractInput {
   clientMutationId: String
   consolidateInvoice: Boolean
   endedAt: ISO8601DateTime
-
-  """
-  External id of the contract to update
-  """
-  externalId: String!
+  id: ID!
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   name: String
   paymentMethod: PaymentMethodReferenceInput
@@ -15773,6 +17630,7 @@ input UpdateCustomerInput {
   paymentProvider: ProviderTypeEnum
   paymentProviderCode: String
   paymentProviderCustomers: [PaymentProviderCustomerInput!]
+  paymentTerm: PaymentTermInput
   phone: String
   providerCustomer: ProviderCustomerInput
   shippingAddress: CustomerAddressInput
@@ -15861,6 +17719,7 @@ input UpdateCustomerWalletInput {
   paidTopUpMaxAmountCents: BigInt
   paidTopUpMinAmountCents: BigInt
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   priority: Int!
   purchaseOrderNumber: String
   recurringTransactionRules: [UpdateRecurringTransactionRuleInput!]
@@ -15947,6 +17806,7 @@ input UpdateFlutterwavePaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -15964,6 +17824,7 @@ input UpdateGocardlessPaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -16104,6 +17965,7 @@ input UpdateMoneyhashPaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -16177,9 +18039,11 @@ input UpdateOrganizationInput {
   """
   clientMutationId: String
   country: CountryCode
+  customerPortalLockedFields: [CustomerPortalFieldEnum!]
   defaultCurrency: CurrencyEnum
   documentNumberPrefix: String
   documentNumbering: DocumentNumberingEnum
+  documentUrlExpirationDays: Int
   email: String
   emailSettings: [EmailSettingsEnum!]
   euTaxManagement: Boolean
@@ -16323,6 +18187,22 @@ input UpdateProductInput {
   invoiceDisplayName: String
   name: String
   productCategoryId: ID
+}
+
+"""
+Autogenerated input type of UpdateQuickbooksIntegration
+"""
+input UpdateQuickbooksIntegrationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  id: ID!
+  name: String
+  syncCreditNotes: Boolean
+  syncInvoices: Boolean
+  syncPayments: Boolean
 }
 
 """
@@ -16476,6 +18356,7 @@ input UpdateStripePaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
 }
@@ -16567,6 +18448,7 @@ input UpdateSubscriptionInput {
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
   name: String
   paymentMethod: PaymentMethodReferenceInput
+  paymentTerm: PaymentTermInput
   planOverrides: PlanOverridesInput
   progressiveBillingDisabled: Boolean
   purchaseOrderNumber: String
@@ -16590,6 +18472,26 @@ input UpdateUsageAttributionTypeInput {
   name: String
   parentId: ID
   role: UsageAttributionTypeRoleEnum
+}
+
+"""
+Autogenerated input type of UpdateX402Connection
+"""
+input UpdateX402ConnectionInput {
+  allowedOrigins: [String!]
+  autoCreateCustomers: Boolean
+  cdpApiKeyId: String
+  cdpApiKeySecret: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  id: ID!
+  name: String
+  networks: [String!]
+  payoutAddresses: X402PayoutAddressesInput
 }
 
 """
@@ -16669,9 +18571,52 @@ type User {
   email: String
   id: ID!
   memberships: [Membership!]!
+
+  """
+  True for a self-serve user who must create an organization (signup Step 3)
+  """
+  needsOrganization: Boolean!
   organizations: [Organization!]!
   premium: Boolean!
   updatedAt: ISO8601DateTime!
+}
+
+"""
+Autogenerated input type of VerifyAgentClaim
+"""
+input VerifyAgentClaimInput {
+  claimCode: String!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  storefrontId: ID!
+  verificationCode: String!
+}
+
+"""
+Autogenerated return type of VerifyAgentClaim.
+"""
+type VerifyAgentClaimPayload {
+  claimedAt: ISO8601DateTime!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  status: String!
+}
+
+"""
+Autogenerated input type of VerifyQuickbooksIntegrationConnection
+"""
+input VerifyQuickbooksIntegrationConnectionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
 }
 
 """
@@ -16792,6 +18737,7 @@ type Wallet {
   paidTopUpMinCredits: BigInt
   paymentMethod: PaymentMethod
   paymentMethodType: PaymentMethodTypeEnum
+  paymentTerm: PaymentTerm
   priority: Int!
   purchaseOrderNumber: String
   rateAmount: Float!
@@ -16957,6 +18903,7 @@ enum WalletTransactionSourceEnum {
   interval
   manual
   threshold
+  x402
 }
 
 enum WalletTransactionStatusEnum {
@@ -17015,6 +18962,7 @@ type WebhookEndpoint {
   name: String
   organization: Organization
   signatureAlgo: WebhookEndpointSignatureAlgoEnum
+  signingKeys: [WebhookEndpointSigningKey!]
   updatedAt: ISO8601DateTime!
   webhookUrl: String!
 }
@@ -17051,6 +18999,13 @@ input WebhookEndpointCreateInput {
 enum WebhookEndpointSignatureAlgoEnum {
   hmac
   jwt
+  standard_webhooks
+}
+
+type WebhookEndpointSigningKey {
+  createdAt: ISO8601DateTime!
+  id: ID!
+  secretKey: String!
 }
 
 """
@@ -17085,6 +19040,78 @@ enum WebhookStatusEnum {
 
 enum WeightedIntervalEnum {
   seconds
+}
+
+enum X402AssetEnum {
+  usdc
+}
+
+type X402ConnectionObject {
+  allowedOrigins: [String!]!
+  asset: X402AssetEnum!
+  autoCreateCustomers: Boolean!
+  cdpApiKeyId: ObfuscatedString
+  cdpApiKeySecret: ObfuscatedString
+  code: String!
+  createdAt: ISO8601DateTime!
+  facilitator: X402FacilitatorEnum!
+  id: ID!
+  name: String!
+  networks: [String!]!
+  payoutAddresses: X402PayoutAddresses!
+  updatedAt: ISO8601DateTime!
+}
+
+"""
+X402ConnectionObjectCollection type
+"""
+type X402ConnectionObjectCollection {
+  """
+  A collection of paginated X402ConnectionObjectCollection
+  """
+  collection: [X402ConnectionObject!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+enum X402FacilitatorEnum {
+  coinbase_cdp
+}
+
+type X402PayoutAddresses {
+  evm: String
+  svm: String
+}
+
+input X402PayoutAddressesInput {
+  evm: String
+  svm: String
+}
+
+type X402Settlement {
+  asset: X402AssetEnum!
+  creditAmount: String
+  id: ID!
+  kind: X402SettlementKindEnum!
+  network: String!
+  payeeAddress: String!
+  payerAddress: String!
+  settledAmountCents: BigInt!
+  status: X402SettlementStatusEnum!
+}
+
+enum X402SettlementKindEnum {
+  credit_purchase
+  invoice_payment
+}
+
+enum X402SettlementStatusEnum {
+  failed
+  pending
+  settled
 }
 
 type XeroCustomer {

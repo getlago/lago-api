@@ -7,17 +7,16 @@ RSpec.describe AppliedCouponsQuery do
     described_class.call(organization:, pagination:, filters:)
   end
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
   let(:pagination) { nil }
-  let(:filters) { {} }
-
-  let(:customer_1) { create(:customer, organization:) }
   let(:coupon_1) { create(:coupon, organization:) }
-  let(:customer_2) { create(:customer, organization:) }
   let(:coupon_2) { create(:coupon, organization:) }
-
   let!(:applied_coupon_1) { create(:applied_coupon, coupon: coupon_1, customer: customer_1) }
   let!(:applied_coupon_2) { create(:applied_coupon, coupon: coupon_2, customer: customer_2) }
+  let(:filters) { {} }
+
+  let_it_be(:customer_1) { create(:customer, organization:) }
+  let_it_be(:customer_2) { create(:customer, organization:) }
 
   it "returns a list of applied_coupons" do
     expect(result).to be_success
@@ -48,7 +47,16 @@ RSpec.describe AppliedCouponsQuery do
 
     it "filters the applied_coupons" do
       expect(result).to be_success
-      expect(result.applied_coupons.count).to eq(1)
+      expect(result.applied_coupons).to eq([applied_coupon_2])
+    end
+
+    context "with a filter on the deleted customer" do
+      let(:filters) { {external_customer_id: customer_1.external_id} }
+
+      it "returns an empty list" do
+        expect(result).to be_success
+        expect(result.applied_coupons).to eq([])
+      end
     end
   end
 

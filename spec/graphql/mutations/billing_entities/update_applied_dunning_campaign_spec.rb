@@ -4,9 +4,7 @@ require "rails_helper"
 
 RSpec.describe Mutations::BillingEntities::UpdateAppliedDunningCampaign do
   let(:required_permission) { "billing_entities:update" }
-  let(:membership) { create(:membership, organization:) }
-  let(:organization) { create(:organization) }
-  let(:billing_entity) { create(:billing_entity, organization:, applied_dunning_campaign:) }
+  let(:billing_entity) { create_default(:billing_entity, organization:, applied_dunning_campaign:) }
   let(:dunning_campaign) { create(:dunning_campaign, organization:) }
   let(:applied_dunning_campaign) { create(:dunning_campaign, organization:) }
   let(:mutation) do
@@ -21,6 +19,10 @@ RSpec.describe Mutations::BillingEntities::UpdateAppliedDunningCampaign do
       }
     GQL
   end
+
+  let_it_be(:user) { create_default(:user) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create_default(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -108,6 +110,32 @@ RSpec.describe Mutations::BillingEntities::UpdateAppliedDunningCampaign do
 
       expect(errors).not_to be_empty
       expect(errors.first["message"]).to eq("Resource not found")
+    end
+  end
+
+  context "when the dunning campaign belongs to another organization" do
+    # Created before the default billing entity: the organization factory would otherwise move it to the new organization.
+    let!(:dunning_campaign) { create(:dunning_campaign, organization: create(:organization)) }
+
+    it "returns an error and does not apply the campaign" do
+      result = nil
+
+      expect {
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: membership.organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {
+            input: {
+              billingEntityId: billing_entity.id,
+              appliedDunningCampaignId: dunning_campaign.id
+            }
+          }
+        )
+      }.not_to change { billing_entity.reload.applied_dunning_campaign_id }
+
+      expect_graphql_error(result:, message: "Resource not found")
     end
   end
 

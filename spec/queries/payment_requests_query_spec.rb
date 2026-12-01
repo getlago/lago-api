@@ -8,15 +8,15 @@ RSpec.describe PaymentRequestsQuery do
   end
 
   let(:returned_ids) { result.payment_requests.pluck(:id) }
+  let(:payment_request_first) { create(:payment_request, organization:) }
+  let(:payment_request_second) { create(:payment_request, organization:, customer:) }
 
   let(:pagination) { nil }
   let(:filters) { {} }
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
-  let(:payment_request_first) { create(:payment_request, organization:) }
-  let(:payment_request_second) { create(:payment_request, organization:, customer:) }
+  let_it_be(:membership) { create(:membership) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
 
   before do
     payment_request_first
@@ -65,7 +65,7 @@ RSpec.describe PaymentRequestsQuery do
     end
   end
 
-  context "when filtering by customer_id" do
+  context "when filtering by external_customer_id" do
     let(:filters) { {external_customer_id: customer.external_id} }
 
     it "returns all payment_requests of the customer" do
@@ -73,6 +73,20 @@ RSpec.describe PaymentRequestsQuery do
       expect(result.payment_requests.pluck(:id)).to contain_exactly(
         payment_request_second.id
       )
+    end
+  end
+
+  context "when filtering by customer_id" do
+    let(:filters) { {customer_id: customer.id} }
+
+    before do
+      deleted_customer = create(:customer, organization:, external_id: customer.external_id, deleted_at: Time.current)
+      create(:payment_request, organization:, customer: deleted_customer)
+    end
+
+    it "returns only the payment requests of that customer, not of a deleted one sharing its external id" do
+      expect(result).to be_success
+      expect(result.payment_requests.pluck(:id)).to contain_exactly(payment_request_second.id)
     end
   end
 
@@ -97,14 +111,14 @@ RSpec.describe PaymentRequestsQuery do
   end
 
   context "when filtering by billing_entity_ids" do
-    let(:billing_entity_eu) { create(:billing_entity, organization:, code: "EU") }
-    let(:billing_entity_us) { create(:billing_entity, organization:, code: "US") }
+    let_it_be(:billing_entity_eu) { create(:billing_entity, organization:, code: "EU") }
+    let_it_be(:billing_entity_us) { create(:billing_entity, organization:, code: "US") }
 
-    let(:customer_first) { create(:customer, organization:) }
-    let(:customer_second) { create(:customer, organization:) }
+    let_it_be(:customer_first) { create(:customer, organization:) }
+    let_it_be(:customer_second) { create(:customer, organization:) }
 
-    let(:invoice_eu) { create(:invoice, organization:, customer: customer_first, billing_entity: billing_entity_eu) }
-    let(:invoice_us) { create(:invoice, organization:, customer: customer_second, billing_entity: billing_entity_us) }
+    let_it_be(:invoice_eu) { create(:invoice, organization:, customer: customer_first, billing_entity: billing_entity_eu) }
+    let_it_be(:invoice_us) { create(:invoice, organization:, customer: customer_second, billing_entity: billing_entity_us) }
 
     let(:payment_request_first) do
       create(:payment_request, organization:, customer: customer_first, invoices: [invoice_eu])

@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe PaymentRequests::Payments::CashfreeService do
+  let_it_be(:organization) { create_default(:organization) }
   let(:customer) { create(:customer, payment_provider_code: code) }
-  let(:organization) { customer.organization }
   let(:cashfree_payment_provider) { create(:cashfree_provider, organization:, code:) }
   let(:cashfree_customer) { create(:cashfree_customer, customer:) }
   let(:cashfree_client) { instance_double(LagoHttpClient::Client) }
@@ -74,6 +74,48 @@ RSpec.describe PaymentRequests::Payments::CashfreeService do
 
     before do
       payment
+    end
+
+    context "when payment belongs to another organization" do
+      let(:result) do
+        described_class.call(
+          :update_payment_status,
+          organization_id: create(:organization).id,
+          status: cashfree_payment.status,
+          cashfree_payment:
+        )
+      end
+
+      it "does not update the payment nor the payment request" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(payment.reload.status).to eq("pending")
+        expect(payment_request.reload).not_to be_payment_succeeded
+      end
+    end
+
+    context "when one-time payment references a payment request from another organization" do
+      let(:payment) { nil }
+      let(:cashfree_payment) do
+        PaymentProviders::CashfreeProvider::CashfreePayment.new(
+          id: payment_request.id,
+          status: "PAID",
+          metadata: {payment_type: "one-time", lago_payable_id: payment_request.id}
+        )
+      end
+
+      it "does not create a payment" do
+        expect do
+          described_class.call(
+            :update_payment_status,
+            organization_id: create(:organization).id,
+            status: cashfree_payment.status,
+            cashfree_payment:
+          )
+        end.not_to change(Payment, :count)
+
+        expect(payment_request.reload).not_to be_payment_succeeded
+      end
     end
 
     it "updates the payment and invoice payment_status" do
@@ -330,6 +372,63 @@ RSpec.describe PaymentRequests::Payments::CashfreeService do
       result = described_class.call(:generate_payment_url, payment_request)
 
       expect(result.payment_url).to be_present
+    end
+
+    context "with a payment request of 12345 subunits" do
+      let(:payment_request) do
+        create(
+          :payment_request,
+          organization:,
+          customer:,
+          amount_cents: 12_345,
+          amount_currency: currency,
+          invoices: [invoice]
+        )
+      end
+
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 12_345,
+          currency:,
+          ready_for_payment_processing: true
+        )
+      end
+
+      context "when the currency has two decimals" do
+        let(:currency) { "INR" }
+
+        it "sends the amount in major units" do
+          described_class.call(:generate_payment_url, payment_request)
+
+          expect(cashfree_client).to have_received(:post_with_response)
+            .with(hash_including(link_amount: 123.45, link_currency: "INR"), anything) # 12345 paise / 100
+        end
+      end
+
+      context "when the currency has no decimals" do
+        let(:currency) { "JPY" }
+
+        it "sends the amount in major units" do
+          described_class.call(:generate_payment_url, payment_request)
+
+          expect(cashfree_client).to have_received(:post_with_response)
+            .with(hash_including(link_amount: 12_345.0, link_currency: "JPY"), anything) # 12345 yen, 1 subunit per yen
+        end
+      end
+
+      context "when the currency has three decimals" do
+        let(:currency) { "KWD" }
+
+        it "sends the amount in major units" do
+          described_class.call(:generate_payment_url, payment_request)
+
+          expect(cashfree_client).to have_received(:post_with_response)
+            .with(hash_including(link_amount: 12.345, link_currency: "KWD"), anything) # 12345 fils / 1000
+        end
+      end
     end
 
     context "when payment url failed to generate" do

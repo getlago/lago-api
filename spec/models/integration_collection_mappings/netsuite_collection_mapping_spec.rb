@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe IntegrationCollectionMappings::NetsuiteCollectionMapping do
   subject(:mapping) { build(:netsuite_collection_mapping) }
 
+  let_it_be(:organization) { create_default(:organization) }
+
   describe "#external_id" do
     let(:external_id) { SecureRandom.uuid }
 
@@ -126,7 +128,7 @@ RSpec.describe IntegrationCollectionMappings::NetsuiteCollectionMapping do
     end
   end
 
-  describe "organization_level_only_mapping validation" do
+  describe "validate_organization_level_only_mapping validation" do
     context "when mapping type is currencies" do
       subject(:mapping) do
         build(:netsuite_collection_mapping,

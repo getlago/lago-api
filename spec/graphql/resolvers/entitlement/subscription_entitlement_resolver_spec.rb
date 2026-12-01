@@ -5,8 +5,9 @@ require "rails_helper"
 RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementResolver, :premium do
   subject { execute_query(query:, variables:) }
 
-  let(:organization) { create(:organization) }
-  let(:plan) { create(:plan, organization:) }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:plan) { create_default(:plan, organization:) }
+  let(:customer) { create(:customer) }
   let(:subscription) { create(:subscription, organization:, plan:) }
   let(:required_permission) { "subscriptions:view" }
   let(:query) do
@@ -84,8 +85,8 @@ RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementResolver, :premium
       let(:beta_value) { create(:entitlement_value, entitlement:, privilege: beta, value: false) }
 
       it "casts boolean values to strings" do
-        expect(enabled_value.value).to eq("t")
-        expect(beta_value.value).to eq("f")
+        expect(enabled_value.read_attribute(:value)).to eq("t")
+        expect(beta_value.read_attribute(:value)).to eq("f")
 
         result = subject
         data = result["data"]["subscriptionEntitlement"]

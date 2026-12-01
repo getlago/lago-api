@@ -3,6 +3,8 @@
 module Types
   module ProductCategories
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create product_category input arguments"
 
       argument :code, String, required: true

@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe IntegrationCustomers::UpdateConnectionService do
   subject(:update_service) { described_class.new(integration_customer:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
   let(:integration) { create(:netsuite_integration, organization:) }
   let(:integration_customer) { create(:netsuite_customer, integration:, customer:, code: "old_code") }
   let(:params) { {} }
@@ -105,6 +105,38 @@ RSpec.describe IntegrationCustomers::UpdateConnectionService do
       end
     end
 
+    context "with a quickbooks connection" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, code: "old_code") }
+      let(:params) { {code: "new_code", external_customer_id: "58"} }
+
+      before do
+        allow(Integrations::Aggregator::Contacts::UpdateService)
+          .to receive(:call).and_return(Integrations::Aggregator::Contacts::UpdateService::Result.new)
+      end
+
+      it "enqueues the update job with the integration customer params" do
+        expect { update_service.call }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+          integration_customer_params: {
+            external_customer_id: "58",
+            integration_type: "quickbooks",
+            integration_code: integration.code
+          },
+          integration:,
+          integration_customer:
+        )
+      end
+
+      it "stores the new external customer id and updates the customer in the provider" do
+        update_service.call
+        perform_enqueued_jobs(only: IntegrationCustomers::UpdateJob)
+
+        expect(integration_customer.reload).to have_attributes(external_customer_id: "58", code: "new_code")
+        expect(Integrations::Aggregator::Contacts::UpdateService)
+          .to have_received(:call).with(integration:, integration_customer:)
+      end
+    end
+
     context "with a salesforce connection" do
       let(:integration) { create(:salesforce_integration, organization:) }
       let(:integration_customer) { create(:salesforce_customer, integration:, customer:, code: "old_code") }
@@ -136,7 +168,7 @@ RSpec.describe IntegrationCustomers::UpdateConnectionService do
     end
 
     context "when the customer is a partner account" do
-      let(:customer) { create(:customer, organization:, account_type: "partner") }
+      let_it_be(:customer) { create(:customer, organization:, account_type: "partner") }
       let(:params) { {code: "new_code", external_customer_id: "external-123"} }
 
       it "updates the code" do

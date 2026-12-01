@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::SecurityLogsResolver, clickhouse: true do
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
   let(:query) do
     <<~GQL
       query($toDatetime: ISO8601DateTime!) {
@@ -18,9 +20,10 @@ RSpec.describe Resolvers::SecurityLogsResolver, clickhouse: true do
       }
     GQL
   end
-  let(:variables) { {toDatetime: Time.current.iso8601} }
-  let(:membership) { create(:membership) }
   let(:organization) { membership.organization }
+  let(:variables) { {toDatetime: Time.current.iso8601} }
+
+  let_it_be(:membership, refind: true) { create_default(:membership) }
 
   before { organization.update!(premium_integrations: ["security_logs"]) }
 
@@ -110,6 +113,54 @@ RSpec.describe Resolvers::SecurityLogsResolver, clickhouse: true do
       expect(security_logs["collection"].size).to eq(1)
       expect(security_logs["collection"].first["logId"]).to eq(security_log.log_id)
       expect(security_logs["metadata"]["totalCount"]).to eq(1)
+    end
+  end
+
+  context "when a log has NULL map values", :premium do
+    let(:query) do
+      <<~GQL
+        query($toDatetime: ISO8601DateTime!) {
+          securityLogs(toDatetime: $toDatetime) {
+            collection {
+              logId
+              resources
+              deviceInfo
+            }
+          }
+        }
+      GQL
+    end
+
+    let(:security_log) do
+      create(
+        :clickhouse_security_log,
+        membership:,
+        logged_at: 1.hour.ago,
+        log_type: "api_key",
+        log_event: "api_key.rotated",
+        resources: {"name" => nil, "value_ending" => '{"deleted":"A","added":"B"}'},
+        device_info: {"os" => nil, "browser" => "Chrome"}
+      )
+    end
+
+    before { security_log }
+
+    it "returns the log with null for the NULL values" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: "security_logs:view",
+        query:,
+        variables:
+      )
+
+      expect(result["errors"]).to be_nil
+      entry = result.dig("data", "securityLogs", "collection").find { it["logId"] == security_log.log_id }
+      expect(entry).to eq(
+        "logId" => security_log.log_id,
+        "resources" => {"name" => nil, "value_ending" => {"deleted" => "A", "added" => "B"}},
+        "deviceInfo" => {"os" => nil, "browser" => "Chrome"}
+      )
     end
   end
 end

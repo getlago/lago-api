@@ -3,7 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Customers::ViesCheckJob do
-  let(:customer) { create(:customer, tax_identification_number: "IE6388047V") }
+  before_all do
+    create_default(:organization)
+  end
+
+  let_it_be(:customer, refind: true) { create(:customer, tax_identification_number: "IE6388047V") }
   let(:vies_response) do
     {
       country_code: "FR"
@@ -39,13 +43,13 @@ RSpec.describe Customers::ViesCheckJob do
     end
 
     context "when customer has pending invoices blocked by VIES" do
-      let(:pending_invoice) do
+      let_it_be(:pending_invoice, refind: true) do
         create(:invoice, :pending, customer:, organization: customer.organization, tax_status: :pending)
       end
-      let(:finalized_invoice) do
+      let_it_be(:finalized_invoice, refind: true) do
         create(:invoice, :finalized, customer:, organization: customer.organization)
       end
-      let(:pending_but_tax_succeeded_invoice) do
+      let_it_be(:pending_but_tax_succeeded_invoice, refind: true) do
         create(:invoice, :pending, customer:, organization: customer.organization, tax_status: :succeeded)
       end
 
@@ -91,8 +95,25 @@ RSpec.describe Customers::ViesCheckJob do
     end
   end
 
+  context "when a customer outside the EU with a tax identification number has a custom tax" do
+    let(:customer) { create(:customer, country: "GB", tax_identification_number: "GB123456789") }
+    let(:vies_response) { false }
+
+    before do
+      create(:tax, organization: customer.organization, code: "lago_eu_tax_exempt", rate: 0.0)
+      custom_tax = create(:tax, organization: customer.organization, code: "uk_vat", rate: 20.0)
+      create(:customer_applied_tax, customer:, tax: custom_tax)
+    end
+
+    it "replaces the custom tax with the EU exemption" do
+      described_class.perform_now(customer)
+
+      expect(customer.reload.taxes.pluck(:code)).to eq(["lago_eu_tax_exempt"])
+    end
+  end
+
   context "when valvat has an error" do
-    let(:pending_invoice) do
+    let_it_be(:pending_invoice, refind: true) do
       create(:invoice, :pending, customer:, organization: customer.organization, tax_status: :pending)
     end
 

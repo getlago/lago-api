@@ -2,27 +2,10 @@
 
 module Clickhouse
   class ActivityLog < BaseRecord
-    self.table_name = "activity_logs"
-    self.primary_key = nil
-
-    belongs_to :organization
-    belongs_to :resource, polymorphic: true
-
-    belongs_to :customer,
-      -> { with_discarded },
-      primary_key: :external_id,
-      foreign_key: :external_customer_id,
-      optional: true
-
-    belongs_to :subscription,
-      primary_key: :external_id,
-      foreign_key: :external_subscription_id,
-      optional: true
-
-    belongs_to :user, optional: true
-    belongs_to :api_key, optional: true
-
-    RESOURCE_TYPES_WITH_DISCARDED = %w[BillableMetric Plan CatalogPlan Customer BillingEntity Coupon ProductCategory Product ProductFilter RateCard].freeze
+    RESOURCE_TYPES_WITH_DISCARDED = %w[
+      BillableMetric Plan CatalogPlan Customer BillingEntity Coupon ProductCategory Product ProductFilter RateCard
+      RateCardRate PlanRateCard ContractRateCard PlanWallet CatalogWallet
+    ].freeze
 
     RESOURCE_TYPES = {
       billable_metric: "BillableMetric",
@@ -42,6 +25,12 @@ module Clickhouse
       product: "Product",
       product_filter: "ProductFilter",
       rate_card: "RateCard",
+      rate_card_rate: "RateCardRate",
+      plan_rate_card: "PlanRateCard",
+      plan_wallet: "PlanWallet",
+      contract_rate_card: "ContractRateCard",
+      contract_wallet: "CatalogWallet",
+      contract: "Contract",
       quote: "Quote",
       order_form: "OrderForm",
       order: "Order"
@@ -51,9 +40,11 @@ module Clickhouse
       billable_metric_created: "billable_metric.created",
       billable_metric_updated: "billable_metric.updated",
       billable_metric_deleted: "billable_metric.deleted",
+      billable_metric_copied_to_production: "billable_metric.copied_to_production",
       plan_created: "plan.created",
       plan_updated: "plan.updated",
       plan_deleted: "plan.deleted",
+      plan_copied_to_production: "plan.copied_to_production",
       customer_created: "customer.created",
       customer_updated: "customer.updated",
       customer_deleted: "customer.deleted",
@@ -92,6 +83,7 @@ module Clickhouse
       coupon_created: "coupon.created",
       coupon_updated: "coupon.updated",
       coupon_deleted: "coupon.deleted",
+      coupon_copied_to_production: "coupon.copied_to_production",
       applied_coupon_created: "applied_coupon.created",
       applied_coupon_deleted: "applied_coupon.deleted",
       payment_request_created: "payment_request.created",
@@ -99,18 +91,50 @@ module Clickhouse
       feature_created: "feature.created",
       feature_deleted: "feature.deleted",
       feature_updated: "feature.updated",
+      feature_copied_to_production: "feature.copied_to_production",
       product_category_created: "product_category.created",
       product_category_updated: "product_category.updated",
       product_category_deleted: "product_category.deleted",
+      product_category_copied_to_production: "product_category.copied_to_production",
       product_created: "product.created",
       product_updated: "product.updated",
       product_deleted: "product.deleted",
+      product_copied_to_production: "product.copied_to_production",
       product_filter_created: "product_filter.created",
       product_filter_updated: "product_filter.updated",
       product_filter_deleted: "product_filter.deleted",
       rate_card_created: "rate_card.created",
       rate_card_updated: "rate_card.updated",
       rate_card_deleted: "rate_card.deleted",
+      rate_card_copied_to_production: "rate_card.copied_to_production",
+      rate_card_rate_created: "rate_card_rate.created",
+      rate_card_rate_updated: "rate_card_rate.updated",
+      rate_card_rate_deleted: "rate_card_rate.deleted",
+      plan_rate_card_created: "plan_rate_card.created",
+      plan_rate_card_updated: "plan_rate_card.updated",
+      plan_rate_card_deleted: "plan_rate_card.deleted",
+      plan_rate_card_copied_to_production: "plan_rate_card.copied_to_production",
+      plan_wallet_created: "plan_wallet.created",
+      plan_wallet_updated: "plan_wallet.updated",
+      plan_wallet_deleted: "plan_wallet.deleted",
+      plan_entitlement_created: "plan_entitlement.created",
+      plan_entitlement_updated: "plan_entitlement.updated",
+      plan_entitlement_deleted: "plan_entitlement.deleted",
+      contract_entitlement_created: "contract_entitlement.created",
+      contract_entitlement_updated: "contract_entitlement.updated",
+      contract_entitlement_deleted: "contract_entitlement.deleted",
+      contract_rate_card_created: "contract_rate_card.created",
+      contract_rate_card_updated: "contract_rate_card.updated",
+      contract_rate_card_deleted: "contract_rate_card.deleted",
+      contract_wallet_created: "contract_wallet.created",
+      contract_wallet_updated: "contract_wallet.updated",
+      contract_wallet_deleted: "contract_wallet.deleted",
+      contract_created: "contract.created",
+      contract_updated: "contract.updated",
+      contract_published: "contract.published",
+      contract_started: "contract.started",
+      contract_terminated: "contract.terminated",
+      contract_canceled: "contract.canceled",
       quote_created: "quote.created",
       quote_updated: "quote.updated",
       quote_approved: "quote.approved",
@@ -124,6 +148,26 @@ module Clickhouse
       order_created: "order.created",
       order_executed: "order.executed"
     }
+
+    self.table_name = "activity_logs"
+    self.primary_key = nil
+
+    belongs_to :organization
+    belongs_to :resource, polymorphic: true
+
+    belongs_to :customer,
+      -> { with_discarded },
+      primary_key: :external_id,
+      foreign_key: :external_customer_id,
+      optional: true
+
+    belongs_to :subscription,
+      primary_key: :external_id,
+      foreign_key: :external_subscription_id,
+      optional: true
+
+    belongs_to :user, optional: true
+    belongs_to :api_key, optional: true
 
     before_save :ensure_activity_id
 

@@ -5,17 +5,17 @@ RSpec.describe Customers::RefreshWalletsService do
     subject(:result) { described_class.call(customer:, include_generating_invoices:) }
 
     let(:include_generating_invoices) { false }
-    let(:customer) { create(:customer, awaiting_wallet_refresh: true) }
-    let(:organization) { customer.organization }
-    let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
-    let(:pay_in_advance_billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
-
     let(:subscriptions) do
       [
         create(:subscription, organization:, customer:, started_at: Time.zone.now - 2.years),
         create(:subscription, organization:, customer:, started_at: Time.zone.now - 1.year)
       ]
     end
+    let(:customer) { create(:customer, awaiting_wallet_refresh: true) }
+
+    let_it_be(:organization) { create_default(:organization) }
+    let_it_be(:billable_metric) { create_default(:billable_metric, aggregation_type: "count_agg") }
+    let_it_be(:pay_in_advance_billable_metric) { create_default(:billable_metric, aggregation_type: "count_agg") }
 
     before do
       create(
@@ -93,6 +93,34 @@ RSpec.describe Customers::RefreshWalletsService do
       expect(wallet.credits_ongoing_usage_balance).to eq 9.0
       expect(wallet.ongoing_balance_cents).to eq 100
       expect(wallet.credits_ongoing_balance).to eq 1.0
+    end
+
+    it "keeps the per-metric split empty when the organization streams nothing, so its wallets get no extra write" do
+      expect(result.wallets.first.ongoing_billable_metric_amounts).to eq({})
+    end
+
+    context "when the organization streams nothing" do
+      before { allow(Wallets::Balance::AllocateOngoingUsageByWalletsService).to receive(:call!).and_call_original }
+
+      it "does not ask for the per-metric split, keeping the refresh as cheap as before" do
+        result
+
+        expect(Wallets::Balance::AllocateOngoingUsageByWalletsService)
+          .to have_received(:call!).with(hash_including(with_billable_metric_amounts: false))
+      end
+    end
+
+    context "when the organization streams usage" do
+      before { create(:kinesis_destination, organization:) }
+
+      it "records what the wallet absorbs per subscription, period and billable metric, net of what pay in advance already billed" do
+        period = Time.current.beginning_of_month.utc.iso8601
+
+        expect(result.wallets.first.ongoing_billable_metric_amounts).to eq({
+          subscriptions.first.id => {period => {billable_metric.id => 600}},
+          subscriptions.second.id => {period => {billable_metric.id => 300}}
+        })
+      end
     end
 
     it "marks customer as not awaiting wallet refresh" do
@@ -265,7 +293,8 @@ RSpec.describe Customers::RefreshWalletsService do
             customer:,
             subscription:,
             usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER,
-            use_usage_buckets: true
+            use_usage_buckets: true,
+            reuse_tax_rates: true
           )
         end
       end
@@ -408,6 +437,25 @@ RSpec.describe Customers::RefreshWalletsService do
       it "returns all active wallets in the result" do
         expect(result).to be_success
         expect(result.wallets).to match_array(customer.wallets.active)
+      end
+
+      context "when a wallet is reserved for its expiration invoices" do
+        before do
+          first_wallet.update!(expiration_at: 1.hour.ago)
+          create(:applied_wallet_expiration, wallet: first_wallet)
+        end
+
+        it "allocates no ongoing usage to it" do
+          allow(Wallets::Balance::AllocateOngoingUsageByWalletsService).to receive(:call!).and_call_original
+          allow(Wallets::Balance::RefreshOngoingUsageService).to receive(:call!).and_call_original
+
+          subject
+
+          expect(Wallets::Balance::AllocateOngoingUsageByWalletsService)
+            .to have_received(:call!).with(hash_including(wallets: satisfy { |wallets| wallets.exclude?(first_wallet) }))
+          expect(Wallets::Balance::RefreshOngoingUsageService)
+            .to have_received(:call!).with(hash_including(wallet: first_wallet, ongoing_usage_amount_cents: 0))
+        end
       end
     end
 
@@ -726,6 +774,16 @@ RSpec.describe Customers::RefreshWalletsService do
           result
 
           expect(Rails.cache.read(key, raw: true)).to eq("7")
+        end
+      end
+
+      context "with the wallet of an agent storefront" do
+        let(:wallet) { create(:wallet, customer:, code: Agents::Registration::WALLET_CODE, x402_enabled: false) }
+
+        it "releases the captured amount" do
+          result
+
+          expect(Rails.cache.read(key, raw: true)).to eq("0")
         end
       end
 

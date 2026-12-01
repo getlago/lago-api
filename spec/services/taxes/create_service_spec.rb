@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Taxes::CreateService do
   subject(:create_service) { described_class.new(organization:, params:) }
 
-  let(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization) }
   let(:billing_entity) { organization.default_billing_entity }
   let(:code) { "tax_code" }
   let(:params) do
@@ -67,6 +67,18 @@ RSpec.describe Taxes::CreateService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::ValidationFailure)
         expect(result.error.messages[:code]).to eq(["value_already_exist"])
+      end
+    end
+
+    context "when a concurrent request creates the same code" do
+      before do
+        create(:tax, organization:, code:)
+        # The uniqueness validation ran before the concurrent request committed.
+        allow_any_instance_of(ActiveRecord::Validations::UniquenessValidator).to receive(:validate_each) # rubocop:disable RSpec/AnyInstance
+      end
+
+      it "returns the validation error of a taken value" do
+        expect(create_service.call.error.messages).to eq(code: ["value_already_exist"])
       end
     end
   end

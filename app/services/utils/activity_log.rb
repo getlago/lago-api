@@ -3,18 +3,24 @@
 module Utils
   class ActivityLog
     IGNORED_FIELDS = %i[updated_at].freeze
-    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature ProductCategory Product ProductFilter RateCard].freeze
+    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet].freeze
     MAX_SERIALIZED_FEES = 25
     MAX_SERIALIZED_CHARGES = 50
     MAX_SERIALIZED_CHARGE_FILTERS = 100
 
     SERIALIZED_INCLUDED_OBJECTS = {
       billing_entity: %i[taxes],
+      catalog_plan: %i[taxes],
+      catalog_wallet: %i[taxes metadata],
+      # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
+      contract_rate_card: %i[rate_phases],
       credit_note: %i[items applied_taxes error_details],
       customer: %i[taxes integration_customers applicable_invoice_custom_sections],
       invoice: %i[customer integration_customers billing_periods subscriptions fees credits metadata applied_taxes error_details applied_invoice_custom_sections],
       plan: %i[charges usage_thresholds taxes minimum_commitment],
+      plan_rate_card: %i[rate_phases],
+      plan_wallet: %i[taxes metadata],
       quote: %i[owners],
       # content is an unbounded rich-text document and produce serializes the record three times
       # per log, so only the billing state is auditable here.
@@ -36,17 +42,23 @@ module Utils
     # This method is used to produce an activity log after a commit.
     #
     # It is meant to avoid race-conditions where a asynchronous post-processing run before changes are commited to the DB.
-    def self.produce_after_commit(object, activity_type, activity_id: nil, &)
-      kwargs = {after_commit: true, activity_id:}.compact
+    def self.produce_after_commit(object, activity_type, activity_id: nil, changes: nil, activity_object: nil, &)
+      kwargs = {after_commit: true, activity_id:, changes:, activity_object:}.compact
       produce(object, activity_type, **kwargs, &)
     end
 
-    def initialize(object, activity_type, activity_id: SecureRandom.uuid, after_commit: false, &block)
+    # changes: a diff the caller computed, logged as given for any activity type, in place of the one
+    # a block computes from the object.
+    # activity_object: a render the caller built, logged in place of the object serialized when the log is sent,
+    # for a record whose state at that time is not the one to log (a deleted record with its last values).
+    def initialize(object, activity_type, activity_id: SecureRandom.uuid, after_commit: false, changes: nil, activity_object: nil, &block)
       @object = object
       @activity_type = activity_type
       @activity_id = activity_id
       @block = block
       @after_commit = after_commit
+      @given_changes = changes
+      @given_activity_object = activity_object
     end
 
     def produce
@@ -76,7 +88,7 @@ module Utils
 
     private
 
-    attr_reader :object, :activity_type, :activity_id, :block, :after_commit
+    attr_reader :object, :activity_type, :activity_id, :block, :after_commit, :given_changes, :given_activity_object
 
     def run_maybe_after_commit(&block)
       if after_commit
@@ -105,7 +117,7 @@ module Utils
           resource_id: resource.id,
           resource_type: resource.class.name,
           organization_id: organization_id,
-          activity_object: object_serialized,
+          activity_object: given_activity_object || object_serialized,
           activity_object_changes: object_changes(changes),
           external_customer_id: external_customer_id,
           external_subscription_id: external_subscription_id
@@ -128,9 +140,18 @@ module Utils
 
     def object_serialized
       name = "#{object.class.name}Serializer"
-      # V1-first so legacy records (Plan, Subscription, …) keep today's shape;
-      # catalog-only classes, whose serializers live under V2, fall through.
-      serializer = "V1::#{name}".safe_constantize || "V2::#{name}".constantize
+      # Applied-card model names differ from their public V2 serializer names.
+      serializer = case object
+      when PlanRateCard then V2::PlanRateCardSerializer
+      when ::Entitlement::Entitlement then V2::PlanEntitlementSerializer
+      when ContractRateCard then V2::ContractAppliedRateCardSerializer
+      when CatalogWallet then V2::ContractWalletSerializer
+      # A catalog invoice logs the body its webhooks send.
+      when Invoice then object.product_catalog? ? V2::InvoiceSerializer : V1::InvoiceSerializer
+      else
+        # V1-first keeps legacy records' existing shapes.
+        "V1::#{name}".safe_constantize || "V2::#{name}".constantize
+      end
       root_name = object.class.name.underscore.to_sym
 
       serializer.new(object, root_name:, includes: serializer_includes(root_name)).serialize
@@ -138,8 +159,16 @@ module Utils
 
     def serializer_includes(root_name)
       case root_name
+      when :plan_rate_card, :contract_rate_card
+        if activity_type.include?("updated")
+          SERIALIZED_INCLUDED_OBJECTS[root_name]
+        else
+          []
+        end
       when :invoice
-        if object.fees.count > MAX_SERIALIZED_FEES
+        if object.product_catalog?
+          V2::InvoiceSerializer.webhook_includes
+        elsif object.fees.count > MAX_SERIALIZED_FEES
           SERIALIZED_INCLUDED_OBJECTS[:invoice] - [:fees]
         else
           SERIALIZED_INCLUDED_OBJECTS[:invoice]
@@ -162,9 +191,10 @@ module Utils
     end
 
     def object_changes(changes)
+      return given_changes if given_changes
       return {} unless activity_type.include?("updated")
 
-      changes.except(*IGNORED_FIELDS)
+      changes.except(*IGNORED_FIELDS, *IGNORED_FIELDS.map(&:to_s))
     end
 
     def organization_id
@@ -188,6 +218,9 @@ module Utils
         # The quote lifecycle events are named quote.*: anchor them on the quote so a single
         # resource carries the whole timeline, while activity_object keeps the version payload.
         object.quote
+      when "Entitlement::Entitlement"
+        # A plan entitlement change is filed under its catalog plan, while activity_object keeps the entitlement.
+        object.catalog_plan
       else
         object
       end
@@ -196,6 +229,7 @@ module Utils
     def external_customer_id
       return nil if IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES.include?(object.class.name)
       return object.external_id if object.is_a?(Customer)
+      return object.contract.customer&.external_id if object.is_a?(ContractRateCard)
 
       object.customer&.external_id
     end

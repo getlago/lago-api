@@ -39,7 +39,6 @@ module Invoices
       end
 
       if invoice.finalized?
-        Utils::SegmentTrack.invoice_created(result.invoice)
         SendWebhookJob.perform_later("invoice.paid_credit_added", result.invoice)
         Utils::ActivityLog.produce(invoice, "invoice.paid_credit_added")
         GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
@@ -73,11 +72,18 @@ module Invoices
         currency:,
         datetime: Time.zone.at(timestamp),
         billing_entity: wallet_transaction.billing_entity || wallet_transaction.wallet.billing_entity || customer.billing_entity,
-        purchase_order_number: wallet_transaction.purchase_order_number || wallet_transaction.wallet.purchase_order_number
+        purchase_order_number: wallet_transaction.purchase_order_number || wallet_transaction.wallet.purchase_order_number,
+        **wallet_payment_term
       )
       invoice_result.raise_if_error!
 
       @invoice = invoice_result.invoice
+    end
+
+    def wallet_payment_term
+      return {} if wallet_transaction.wallet.payment_term.blank?
+
+      {payment_term: PaymentTerm.from_h(wallet_transaction.wallet.payment_term), payment_term_source: "wallet"}
     end
 
     def compute_amounts(invoice)
@@ -101,7 +107,11 @@ module Invoices
     end
 
     def create_payment(invoice)
-      Invoices::Payments::CreateService.call_async(invoice:)
+      if wallet_transaction.x402?
+        X402::CreditPurchases::CreatePaymentJob.perform_later(invoice, wallet_transaction)
+      else
+        Invoices::Payments::CreateService.call_async(invoice:)
+      end
     end
 
     def should_deliver_email?

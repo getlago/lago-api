@@ -5,8 +5,14 @@ require "rails_helper"
 RSpec.describe Webhooks::Invoices::CreatedService do
   subject(:webhook_service) { described_class.new(object: invoice) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
+
+  before_all do
+    create_default(:billable_metric)
+    create_default(:plan)
+  end
+
   let(:subscription) { create(:subscription, organization:) }
   let(:invoice) { create(:invoice, customer:, organization:) }
 
@@ -25,6 +31,7 @@ RSpec.describe Webhooks::Invoices::CreatedService do
 
   describe ".call" do
     it_behaves_like "creates webhook", "invoice.created", "invoice", {"fees" => Array, "credits" => Array}
+    it_behaves_like "sends the catalog invoice on v2"
 
     it "includes presentation_breakdowns in fees" do
       webhook_service.call
@@ -41,5 +48,7 @@ RSpec.describe Webhooks::Invoices::CreatedService do
         hash_including("presentation_breakdowns" => [])
       )
     end
+
+    it_behaves_like "omits fees of large invoices", %i[customer subscriptions billing_periods credits applied_taxes applied_invoice_custom_sections]
   end
 end

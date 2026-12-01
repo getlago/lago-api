@@ -39,11 +39,27 @@ RSpec.describe CursorPagination::Cursor do
     end
   end
 
-  context "with a sort on other columns" do
-    subject(:cursor) { described_class.new(table: "products", sort: {name: :asc, id: :asc}) }
+  context "with a two-column sort on a time column and a string tiebreak" do
+    subject(:cursor) { described_class.new(table: "activity_logs", sort: {logged_at: :desc, activity_id: :desc}) }
 
-    it "raises an argument error, until cursor keys are typed" do
-      expect { cursor }.to raise_error(ArgumentError, /created_at then id/)
+    it "accepts it" do
+      expect(cursor.sort).to eq(logged_at: :desc, activity_id: :desc)
+    end
+  end
+
+  context "with a sort without a date or time column" do
+    subject(:cursor) { described_class.new(table: "products", sort: {name: :desc, id: :desc}) }
+
+    it "raises an argument error" do
+      expect { cursor }.to raise_error(ArgumentError, /date or time columns/)
+    end
+  end
+
+  context "with a sort not ending with a tiebreak" do
+    subject(:cursor) { described_class.new(table: "products", sort: {created_at: :desc}) }
+
+    it "raises an argument error" do
+      expect { cursor }.to raise_error(ArgumentError, /then a tiebreak/)
     end
   end
 
@@ -52,6 +68,18 @@ RSpec.describe CursorPagination::Cursor do
 
     it "raises an argument error" do
       expect { cursor }.to raise_error(ArgumentError, /single direction/)
+    end
+  end
+
+  context "with a sort on the issuing date" do
+    subject(:cursor) { described_class.from_params(params, table: "invoices", sort:) }
+
+    let(:sort) { {issuing_date: :desc, created_at: :desc, id: :desc} }
+    let(:invoice) { build_stubbed(:invoice, issuing_date: Date.new(2026, 9, 27), created_at: product.created_at) }
+    let(:params) { {after: CursorPagination::Token.encode(table: "invoices", record: invoice, sort:)} }
+
+    it "pages forward from the typed key" do
+      expect(cursor).to have_attributes(sort:, direction: :forward, key: [Date.new(2026, 9, 27), invoice.created_at.utc, invoice.id])
     end
   end
 
@@ -82,37 +110,37 @@ RSpec.describe CursorPagination::Cursor do
   context "with a limit of 0" do
     let(:params) { {limit: "0"} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "0", allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "0", min: 1, max: 100}}
   end
 
   context "with a limit above the maximum" do
     let(:params) { {limit: "101"} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "101", allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "101", min: 1, max: 100}}
   end
 
   context "with a non-integer limit" do
     let(:params) { {limit: "1.5"} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "1.5", allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "1.5", min: 1, max: 100}}
   end
 
   context "with a negative limit" do
     let(:params) { {limit: "-1"} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "-1", allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {value: "-1", min: 1, max: 100}}
   end
 
   context "with a limit too long to be echoed back" do
     let(:params) { {limit: "1" * 21} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {min: 1, max: 100}}
   end
 
   context "with a limit that is not a string" do
     let(:params) { {limit: ["1"]} }
 
-    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {allowed_range: "1..100"}}
+    it_behaves_like "a pagination error", "invalid_pagination_limit", {limit: {min: 1, max: 100}}
   end
 
   context "with offset pagination parameters" do
@@ -209,5 +237,59 @@ RSpec.describe CursorPagination::Cursor do
     let(:params) { {include_total_count: "true", after: token} }
 
     it_behaves_like "a pagination error", "total_count_first_page_only", {include_total_count: {reason: "first_page_only"}}
+  end
+
+  describe ".reject_offset_params!" do
+    subject(:reject) { described_class.reject_offset_params!(params) }
+
+    context "with cursor parameters only" do
+      let(:params) { {limit: "1"} }
+
+      it "accepts them" do
+        expect { reject }.not_to raise_error
+      end
+    end
+
+    context "with an offset page and a limit" do
+      let(:params) { {page: "1", limit: "1"} }
+
+      it "refuses the offset page only" do
+        expect { reject }.to raise_error(CursorPagination::Error) { |error|
+          expect(error.code).to eq("invalid_pagination_parameter")
+          expect(error.details).to eq(page: {reason: "replaced_by_cursor"})
+        }
+      end
+    end
+  end
+
+  describe ".reject_pagination_params!" do
+    subject(:reject) { described_class.reject_pagination_params!(params) }
+
+    context "with every pagination parameter" do
+      let(:params) { {include_total_count: "true", before: "b", after: "a", cursor: "c", limit: "1", per_page: "5", page: "2"} }
+
+      it "refuses each one, in a fixed order" do
+        expect { reject }.to raise_error(CursorPagination::Error) { |error|
+          expect(error.code).to eq("invalid_pagination_parameter")
+          expect(error.details.to_a).to eq([
+            [:page, {reason: "not_paginated"}],
+            [:per_page, {reason: "not_paginated"}],
+            [:limit, {reason: "not_paginated"}],
+            [:cursor, {reason: "not_paginated"}],
+            [:after, {reason: "not_paginated"}],
+            [:before, {reason: "not_paginated"}],
+            [:include_total_count, {reason: "not_paginated"}]
+          ])
+        }
+      end
+    end
+
+    context "without pagination parameters" do
+      let(:params) { {search_term: "seats"} }
+
+      it "accepts the request" do
+        expect { reject }.not_to raise_error
+      end
+    end
   end
 end

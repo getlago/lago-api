@@ -46,15 +46,18 @@ class Wallet < ApplicationRecord
 
   REFRESH_RELEVANT_ATTRIBUTES = %w[code priority allowed_fee_types].freeze
 
+  LIMITATION_FEE_TYPES = (Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s).freeze
+
   validates :rate_amount, numericality: {greater_than: 0}
   validates :currency, inclusion: {in: currency_list}
   validates :invoice_requires_successful_payment, exclusion: [nil]
+  validates :invoice_usage_on_expiration, exclusion: [nil]
   validates :paid_top_up_min_amount_cents, numericality: {greater_than: 0}, allow_nil: true
   validates :paid_top_up_max_amount_cents, numericality: {greater_than: 0}, allow_nil: true
   validates :priority, inclusion: {in: 1..LOWEST_PRIORITY}
   validates :balance_cents, numericality: {greater_than_or_equal_to: 0}, if: :traceable?
-  validate :paid_top_up_max_greater_than_or_equal_min
-  validate :unique_code_per_customer, if: :code_changed?
+  validate :validate_paid_top_up_max_greater_than_or_equal_min
+  validate :validate_unique_code_per_customer, if: :code_changed?
 
   STATUSES = [
     :active,
@@ -109,9 +112,24 @@ class Wallet < ApplicationRecord
     billable_metrics.any?
   end
 
+  def expiration_invoicing_enabled?
+    License.premium? &&
+      invoice_usage_on_expiration? &&
+      organization.feature_flag_enabled?(:invoice_usage_on_wallet_expiration)
+  end
+
+  def expired?
+    expiration_at.present? && expiration_at <= Time.current
+  end
+
+  # Once its expiration is invoiced, an expired wallet only pays its expiration invoices until it is terminated.
+  def reserved_for_expiration_invoice?
+    expired? && AppliedWalletExpiration.exists?(wallet_id: id)
+  end
+
   private
 
-  def paid_top_up_max_greater_than_or_equal_min
+  def validate_paid_top_up_max_greater_than_or_equal_min
     return if paid_top_up_min_amount_cents.nil?
     return if paid_top_up_max_amount_cents.nil?
 
@@ -120,7 +138,7 @@ class Wallet < ApplicationRecord
     end
   end
 
-  def unique_code_per_customer
+  def validate_unique_code_per_customer
     return unless active?
 
     if code && Wallet.where(customer_id: customer_id, code: code, status: "active").where.not(id: id).exists?
@@ -148,16 +166,19 @@ end
 #  depleted_ongoing_balance            :boolean          default(FALSE), not null
 #  expiration_at                       :datetime
 #  invoice_requires_successful_payment :boolean          default(FALSE), not null
+#  invoice_usage_on_expiration         :boolean          default(FALSE), not null
 #  last_balance_sync_at                :datetime
 #  last_consumed_credit_at             :datetime
 #  last_ongoing_balance_sync_at        :datetime
 #  lock_version                        :integer          default(0), not null
 #  name                                :string
 #  ongoing_balance_cents               :bigint           default(0), not null
+#  ongoing_billable_metric_amounts     :jsonb            not null
 #  ongoing_usage_balance_cents         :bigint           default(0), not null
 #  paid_top_up_max_amount_cents        :bigint
 #  paid_top_up_min_amount_cents        :bigint
 #  payment_method_type                 :enum             default("provider"), not null
+#  payment_term                        :jsonb
 #  priority                            :integer          default(50), not null
 #  purchase_order_number               :string
 #  rate_amount                         :decimal(30, 5)   default(0.0), not null

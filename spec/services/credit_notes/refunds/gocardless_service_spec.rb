@@ -5,14 +5,11 @@ require "rails_helper"
 RSpec.describe CreditNotes::Refunds::GocardlessService do
   subject(:gocardless_service) { described_class.new(credit_note) }
 
-  let(:customer) { create(:customer, payment_provider_code: code) }
-  let(:invoice) { create(:invoice, organization:, customer:) }
-  let(:organization) { customer.organization }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:code) { "gocardless_1" }
+  let_it_be(:customer) { create(:customer, payment_provider_code: code) }
+  let_it_be(:invoice) { create(:invoice, organization:, customer:) }
   let(:gocardless_payment_provider) { create(:gocardless_provider, organization:, code:) }
-  let(:gocardless_customer) { create(:gocardless_customer, customer:) }
-  let(:gocardless_client) { instance_double(GoCardlessPro::Client) }
-  let(:gocardless_refunds_service) { instance_double(GoCardlessPro::Services::RefundsService) }
-  let(:code) { "gocardless_1" }
   let(:payment) do
     create(
       :payment,
@@ -24,7 +21,6 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
       payable: credit_note.invoice
     )
   end
-
   let(:credit_note) do
     create(
       :credit_note,
@@ -35,6 +31,9 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
       refund_status: :pending
     )
   end
+  let(:gocardless_customer) { create(:gocardless_customer, customer:) }
+  let(:gocardless_client) { instance_double(GoCardlessPro::Client) }
+  let(:gocardless_refunds_service) { instance_double(GoCardlessPro::Services::RefundsService) }
 
   describe "#create" do
     before do
@@ -124,7 +123,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
         expect(SendWebhookJob).to have_been_enqueued
           .with(
-            "credit_note.provider_refund_failure",
+            "credit_note.refund_failure",
             credit_note,
             provider_customer_id: gocardless_customer.provider_customer_id,
             provider_error: {
@@ -153,7 +152,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
         expect(SendWebhookJob).to have_been_enqueued
           .with(
-            "credit_note.provider_refund_failure",
+            "credit_note.refund_failure",
             credit_note,
             provider_customer_id: gocardless_customer.provider_customer_id,
             provider_error: {
@@ -270,6 +269,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
     it "updates the refund status" do
       result = gocardless_service.update_status(
+        organization_id: organization.id,
         provider_refund_id: refund.provider_refund_id,
         status: "paid"
       )
@@ -284,6 +284,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
     it "calls SegmentTrackJob" do
       gocardless_service.update_status(
+        organization_id: organization.id,
         provider_refund_id: refund.provider_refund_id,
         status: "paid"
       )
@@ -299,9 +300,25 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
       )
     end
 
+    context "when refund belongs to another organization" do
+      it "does not update the refund nor the credit note" do
+        result = gocardless_service.update_status(
+          organization_id: create(:organization).id,
+          provider_refund_id: refund.provider_refund_id,
+          status: "succeeded"
+        )
+
+        expect(result).to be_success
+        expect(result.refund).to be_nil
+        expect(refund.reload.status).not_to eq("succeeded")
+        expect(credit_note.reload).not_to be_succeeded
+      end
+    end
+
     context "when refund is not found" do
       it "returns an empty result" do
         result = gocardless_service.update_status(
+          organization_id: organization.id,
           provider_refund_id: "foo",
           status: "paid"
         )
@@ -314,6 +331,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
     context "when status is not valid" do
       it "fails" do
         result = gocardless_service.update_status(
+          organization_id: organization.id,
           provider_refund_id: refund.provider_refund_id,
           status: "invalid"
         )
@@ -332,6 +350,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
       it "delivers an error webhook" do
         result = gocardless_service.update_status(
+          organization_id: organization.id,
           provider_refund_id: refund.provider_refund_id,
           status: "failed"
         )
@@ -344,7 +363,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
         expect(SendWebhookJob).to have_been_enqueued
           .with(
-            "credit_note.provider_refund_failure",
+            "credit_note.refund_failure",
             credit_note,
             provider_customer_id: gocardless_customer.provider_customer_id,
             provider_error: {
@@ -356,6 +375,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
 
       it "produces an activity log" do
         gocardless_service.update_status(
+          organization_id: organization.id,
           provider_refund_id: refund.provider_refund_id,
           status: "failed"
         )

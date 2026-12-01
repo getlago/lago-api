@@ -21,10 +21,22 @@ RSpec.describe Wallets::RecurringTransactionRules::UpdateService do
   end
   let(:transaction_metadata) { [] }
 
-  describe "#call" do
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+  end
+
+  describe "#call", :premium do
     subject(:result) { described_class.call(wallet:, params:) }
 
     before { recurring_transaction_rule }
+
+    context "when freemium", premium: false do
+      it "does not update the recurring transaction rules" do
+        expect { result }.not_to change { recurring_transaction_rule.reload.paid_credits }
+        expect(result).to be_success
+      end
+    end
 
     it "updates an existing active recurring transaction rule" do
       rule = result.wallet.reload.recurring_transaction_rules.active.first
@@ -399,6 +411,15 @@ RSpec.describe Wallets::RecurringTransactionRules::UpdateService do
       end
 
       before { payment_method }
+
+      context "when the payment method is a shared payment token row" do
+        let(:payment_method) { create(:payment_method, organization: wallet.organization, customer: wallet.customer, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+        it "refuses" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+        end
+      end
 
       context "with valid payment method" do
         it "updates existing recurring transaction rule with new payment method" do

@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe Invites::RevokeService do
   subject(:revoke_service) { described_class.new(invite) }
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create(:membership) }
   let(:invite) { create(:invite, organization:) }
 
   describe "#call" do
@@ -40,6 +40,18 @@ RSpec.describe Invites::RevokeService do
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invite_not_found")
+      end
+    end
+
+    context "when an acceptance committed after the invite was loaded" do
+      before { Invite.find(invite.id).update!(status: :accepted, accepted_at: Time.current) }
+
+      it "returns an error and keeps the invite accepted" do
+        result = revoke_service.call
+
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("invite_not_found")
+        expect(Invite.find(invite.id)).to have_attributes(status: "accepted", revoked_at: nil)
       end
     end
 

@@ -3,7 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::IntegrationResolver do
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
   let(:required_permission) { "organization:integrations:view" }
+  let(:organization) { membership.organization }
+  let(:netsuite_integration) { create(:netsuite_integration, organization:) }
   let(:query) do
     <<~GQL
       query($integrationId: ID!) {
@@ -20,10 +24,8 @@ RSpec.describe Resolvers::IntegrationResolver do
     GQL
   end
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer) { create(:customer, organization:) }
-  let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+  let_it_be(:membership) { create_default(:membership) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
 
   before do
     customer
@@ -64,6 +66,54 @@ RSpec.describe Resolvers::IntegrationResolver do
       expect_graphql_error(
         result:,
         message: "Resource not found"
+      )
+    end
+  end
+
+  context "with a persisted QuickBooks integration" do
+    let(:quickbooks_integration) do
+      create(
+        :quickbooks_integration,
+        organization:,
+        settings: {realm_id: "1234567890", sandbox: true, sync_invoices: true, sync_credit_notes: false, sync_payments: true}
+      )
+    end
+    let(:query) do
+      <<~GQL
+        query($integrationId: ID!) {
+          integration(id: $integrationId) {
+            __typename
+            ... on QuickbooksIntegration {
+              id code name connectionId realmId sandbox syncInvoices syncCreditNotes syncPayments
+            }
+          }
+        }
+      GQL
+    end
+
+    it "returns the QuickBooks integration" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {integrationId: quickbooks_integration.id}
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["integration"]).to eq(
+        {
+          "__typename" => "QuickbooksIntegration",
+          "id" => quickbooks_integration.id,
+          "code" => "quickbooks",
+          "name" => "QuickBooks Integration",
+          "connectionId" => "quickbooks-test-connection",
+          "realmId" => "1234567890",
+          "sandbox" => true,
+          "syncInvoices" => true,
+          "syncCreditNotes" => false,
+          "syncPayments" => true
+        }
       )
     end
   end

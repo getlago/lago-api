@@ -8,12 +8,13 @@ RSpec.describe Integrations::EntraId::UpdateService do
   let(:integration) do
     create(:entra_id_integration, organization:, secrets: {client_secret: stored_client_secret}.to_json)
   end
-  let(:organization) { membership.organization }
-  let(:membership) { create(:membership) }
   let(:stored_client_secret) { "stored-client-secret" }
   let(:domain) { "foo.bar" }
   let(:tenant_id) { SecureRandom.uuid }
   let(:host) { "login.microsoftonline.us" }
+
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:membership, refind: true) { create(:membership) }
 
   describe "#call" do
     subject(:service_call) { described_class.call(integration:, params: update_args) }
@@ -33,7 +34,8 @@ RSpec.describe Integrations::EntraId::UpdateService do
         result = service_call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("premium_integration_missing")
       end
     end
 
@@ -43,7 +45,18 @@ RSpec.describe Integrations::EntraId::UpdateService do
           result = service_call
 
           expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("premium_integration_missing")
+        end
+      end
+
+      context "when the organization is a sandbox" do
+        let(:sandbox) { create(:organization, :sandbox, premium_integrations: ["entra_id"]) }
+        let(:integration) { create(:entra_id_integration, organization: sandbox) }
+
+        it "refuses the update" do
+          expect { expect(service_call.error.code).to eq("sandbox_managed_by_production") }
+            .not_to change { integration.reload.domain }
         end
       end
 

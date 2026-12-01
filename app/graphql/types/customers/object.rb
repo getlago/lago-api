@@ -5,6 +5,8 @@ module Types
     class Object < Types::BaseObject
       graphql_name "Customer"
 
+      dataload_association :organization
+
       field :id, ID, null: false
 
       field :account_type, Types::Customers::AccountTypeEnum, null: false
@@ -32,11 +34,13 @@ module Types
       field :net_payment_term, Integer, null: true
       field :payment_provider, Types::PaymentProviders::ProviderTypeEnum, null: true
       field :payment_provider_code, String, null: true
+      field :payment_term, Types::PaymentTerms::Object, null: true
       field :phone, String, null: true
       field :state, String, null: true
       field :tax_identification_number, String, null: true
       field :timezone, Types::TimezoneEnum, null: true
       field :url, String, null: true
+      field :x402_agent_address, String, null: true
       field :zipcode, String, null: true
 
       field :shipping_address, Types::Customers::Address, null: true
@@ -74,7 +78,7 @@ module Types
       field :billing_entity, Types::BillingEntities::Object, null: false
       field :invoices, [Types::Invoices::Object]
 
-      field :activity_logs, [Types::ActivityLogs::Object], null: true
+      field :activity_logs, [Types::ActivityLogs::Object], null: true, permission: "audit_logs:view"
       field :applied_add_ons, [Types::AppliedAddOns::Object], null: true
       field :applied_coupons, [Types::AppliedCoupons::Object], null: true
       field :taxes, [Types::Taxes::Object], null: true
@@ -90,6 +94,10 @@ module Types
       field :deleted_at, GraphQL::Types::ISO8601DateTime, null: true
       field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
 
+      field :active_contracts_count,
+        Integer,
+        null: false,
+        description: "Number of active contracts per customer"
       field :active_subscriptions_count,
         Integer,
         null: false,
@@ -148,10 +156,18 @@ module Types
         object.invoices.payment_overdue.any?
       end
 
+      def x402_agent_address
+        object.x402_agent_address if organization.x402_payments_enabled?
+      end
+
       def overdue_balances
         object.overdue_balances.map do |currency, amount_cents|
           {currency:, amount_cents:}
         end
+      end
+
+      def active_contracts_count
+        dataloader.with(Sources::CustomerActiveContractsCount).load(object.id)
       end
 
       def active_subscriptions_count
@@ -205,6 +221,12 @@ module Types
 
       def has_overwritten_invoice_custom_sections_selection
         !object.skip_invoice_custom_sections && object.manual_selected_invoice_custom_sections.any?
+      end
+
+      def payment_term
+        if object.payment_term.present?
+          PaymentTerm.from_h(object.payment_term)
+        end
       end
     end
   end

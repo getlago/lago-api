@@ -17,6 +17,11 @@ RSpec.describe Wallets::Balance::DecreaseService do
     create(:wallet_transaction, wallet:, amount: "4.5", credit_amount: BigDecimal("4.5"))
   end
 
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+  end
+
   before do
     wallet
     wallet_transaction
@@ -52,8 +57,12 @@ RSpec.describe Wallets::Balance::DecreaseService do
       expect { subject }.to have_enqueued_job(SendWebhookJob).with("wallet.updated", Wallet)
     end
 
-    it "enqueues a ProcessWalletAlertsJob" do
-      expect { subject }.to have_enqueued_job(UsageMonitoring::ProcessWalletAlertsJob).at_least(:once)
+    it "dispatches the wallet alerts" do
+      allow(UsageMonitoring::DispatchWalletAlertsService).to receive(:call)
+
+      subject
+
+      expect(UsageMonitoring::DispatchWalletAlertsService).to have_received(:call).with(wallet:)
     end
 
     context "when skip refresh flag is set" do

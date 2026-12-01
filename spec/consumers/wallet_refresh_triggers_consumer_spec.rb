@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletRefreshTriggersConsumer do
-  subject(:consumer) { karafka.consumer_for(ENV["LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC"]) }
+  subject(:consumer) { karafka.consumer_for(ENV["LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC"], :lago_wallet_refresh_triggers_consumer) }
 
   include_context "with realtime usage availability"
 
@@ -153,23 +153,6 @@ RSpec.describe WalletRefreshTriggersConsumer do
       consumer.consume
 
       expect(Wallets::RealtimeRefreshService).not_to have_received(:call)
-    end
-  end
-
-  context "when the organization deduplicates its events" do
-    let(:organization) do
-      create(
-        :organization,
-        clickhouse_events_store: true,
-        clickhouse_deduplication_enabled: true,
-        feature_flags: ["realtime_usage"]
-      )
-    end
-
-    it "refreshes, as the stream deduplicates as well" do
-      consumer.consume
-
-      expect(Wallets::RealtimeRefreshService).to have_received(:call)
     end
   end
 

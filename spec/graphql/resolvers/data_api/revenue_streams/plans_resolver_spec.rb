@@ -3,7 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::DataApi::RevenueStreams::PlansResolver, :premium do
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:user) { create_default(:user) }
   let(:required_permission) { "data_api:view" }
+  let(:organization) { membership.organization }
+  let(:body_response) { File.read("spec/fixtures/lago_data_api/revenue_streams_plans.json") }
   let(:query) do
     <<~GQL
       query($currency: CurrencyEnum, $orderBy: OrderByEnum, $limit: Int, $page: Int) {
@@ -34,9 +38,7 @@ RSpec.describe Resolvers::DataApi::RevenueStreams::PlansResolver, :premium do
     GQL
   end
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:body_response) { File.read("spec/fixtures/lago_data_api/revenue_streams_plans.json") }
+  let_it_be(:membership) { create_default(:membership) }
 
   before do
     stub_request(:get, "#{ENV["LAGO_DATA_API_URL"]}/revenue_streams/#{organization.id}/plans/")
@@ -79,5 +81,26 @@ RSpec.describe Resolvers::DataApi::RevenueStreams::PlansResolver, :premium do
       "totalCount" => 100,
       "totalPages" => 5
     )
+  end
+
+  context "with a plan without interval" do
+    # Product catalog plans and contracts without a plan have no plan interval
+    let(:body_response) do
+      data = JSON.parse(File.read("spec/fixtures/lago_data_api/revenue_streams_plans.json"))
+      data["revenue_streams_plans"].first["plan_interval"] = nil
+      data.to_json
+    end
+
+    it "returns a null interval" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["dataApiRevenueStreamsPlans"]["collection"].first["planInterval"]).to be_nil
+    end
   end
 end

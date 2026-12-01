@@ -72,6 +72,16 @@ Sentry.init do |config|
   config.transport.transport_class = Sentry::DummyTransport
 end
 
+require "test_prof/recipes/rspec/sample"
+require "test_prof/recipes/rspec/let_it_be"
+require "test_prof/recipes/rspec/factory_default"
+
+# Records shared through `let_it_be` are frozen, so an example that modifies one raises a `FrozenError`
+# instead of leaking its changes into the next examples. Use `refind: true` when an example must update it.
+TestProf::LetItBe.configure do |config|
+  config.default_modifiers[:freeze] = true
+end
+
 RSpec.configure do |config|
   config.include ActiveJob::TestHelper
   config.include FactoryBot::Syntax::Methods
@@ -82,10 +92,18 @@ RSpec.configure do |config|
   config.include LicenseHelper
   config.include PdfHelper
   config.include StripeHelper
+  config.include GocardlessHelper
+  config.include AdyenHelper
+  config.include AnrokHelper
+  config.include ViesHelper
   config.include QueuesHelper
   config.include XMLHelper
   config.include AdvisoryLockHelper
+  config.include EmailLockHelper
+  config.include EntitlementHelper
+  config.include RecaptchaHelper
   config.include SqlCaptureHelper
+  config.include LockWaitHelper
   config.include ActiveSupport::Testing::TimeHelpers
   config.include ActiveStorageValidations::Matchers
   config.include Karafka::Testing::RSpec::Helpers
@@ -109,6 +127,10 @@ RSpec.configure do |config|
   end
   config.define_derived_metadata(file_path: Regexp.new("/spec/scenarios/")) do |metadata|
     metadata[:type] = :request
+  end
+  # Native v2 renders datetimes to the microsecond: see the `:v2_timestamps` hook below.
+  config.define_derived_metadata(file_path: Regexp.new("/spec/requests/api/v2/")) do |metadata|
+    metadata[:v2_timestamps] = true unless metadata.key?(:v2_timestamps)
   end
 
   config.expect_with :rspec do |expectations|
@@ -164,6 +186,9 @@ RSpec.configure do |config|
 
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
     allow(Utils::ActivityLog).to receive(:produce).and_call_original
+    # Like Rails.cache, auth attempts are not counted unless a spec sets a store, so that examples
+    # do not share counters through the Redis.
+    Auth::AttemptsThrottle.store = ActiveSupport::Cache::NullStore.new
 
     if (clickhouse = metadata[:clickhouse])
       WebMock.disable_net_connect!(allow: ENV.fetch("LAGO_CLICKHOUSE_HOST", "clickhouse"))
@@ -249,5 +274,19 @@ RSpec.configure do |config|
     end
 
     example.run
+  end
+
+  # WebMock.reset! keeps after_request callbacks, so a callback of an earlier example would still run,
+  # with records that no longer exist.
+  config.after { WebMock.reset_callbacks }
+
+  # The last JSON response of the example: datetimes to the microsecond, dates as days. A spec of
+  # an endpoint that renders a v1 payload opts out with `v2_timestamps: false`.
+  config.after(:each, :v2_timestamps) do
+    # The session itself, as a spec may name its subject `request` or `response`.
+    session = @integration_session
+    next unless session&.response&.media_type == "application/json" && session.response.body.present?
+
+    expect(session.response.parsed_body).to have_normalized_timestamps
   end
 end

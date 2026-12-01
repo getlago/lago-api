@@ -5,6 +5,10 @@ require "rails_helper"
 RSpec.describe PaymentProviders::Gocardless::HandleEventService do
   subject(:event_service) { described_class.new(payment_provider:, event_json:) }
 
+  before_all do
+    create_default(:organization)
+  end
+
   let(:event_json) do
     path = Rails.root.join("spec/fixtures/gocardless/events.json")
     JSON.parse(File.read(path))["events"].first.to_json
@@ -23,7 +27,7 @@ RSpec.describe PaymentProviders::Gocardless::HandleEventService do
         event_service.call
 
         expect(Invoices::Payments::GocardlessService).to have_received(:call)
-          .with(:update_payment_status, provider_payment_id: "PM0068WBTXDQ0Q", status: "paid_out")
+          .with(:update_payment_status, organization_id: payment_provider.organization_id, provider_payment_id: "PM0068WBTXDQ0Q", status: "paid_out")
       end
     end
 
@@ -42,7 +46,7 @@ RSpec.describe PaymentProviders::Gocardless::HandleEventService do
         event_service.call
 
         expect(PaymentRequests::Payments::GocardlessService).to have_received(:call)
-          .with(:update_payment_status, provider_payment_id: "PM0068WBTXDQ0Q", status: "paid_out")
+          .with(:update_payment_status, organization_id: payment_provider.organization_id, provider_payment_id: "PM0068WBTXDQ0Q", status: "paid_out")
       end
     end
 
@@ -76,6 +80,7 @@ RSpec.describe PaymentProviders::Gocardless::HandleEventService do
 
         expect(CreditNotes::Refunds::GocardlessService).to have_received(:new)
         expect(refund_service).to have_received(:update_status)
+          .with(hash_including(organization_id: payment_provider.organization_id))
       end
     end
 

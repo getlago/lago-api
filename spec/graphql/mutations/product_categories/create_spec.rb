@@ -13,10 +13,8 @@ RSpec.describe Mutations::ProductCategories::Create do
     )
   end
 
-  let(:required_permission) { "product_categories:create" }
-  let(:membership) { create(:membership) }
+  let(:required_permission) { "products:create" }
   let(:organization) { membership.organization }
-
   let(:input) do
     {
       name: "Cards",
@@ -25,7 +23,6 @@ RSpec.describe Mutations::ProductCategories::Create do
       invoiceDisplayName: "Cards"
     }
   end
-
   let(:mutation) do
     <<-GQL
       mutation($input: CreateProductCategoryInput!) {
@@ -36,9 +33,12 @@ RSpec.describe Mutations::ProductCategories::Create do
     GQL
   end
 
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let_it_be(:membership, refind: true) { create_default(:membership) }
+
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
-  it_behaves_like "requires permission", "product_categories:create"
+  it_behaves_like "requires permission", "products:create"
 
   it "creates a product_category" do
     result_data = execution["data"]["createProductCategory"]

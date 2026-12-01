@@ -28,11 +28,17 @@ module Invoices
         )
       end
 
+      if (expiry_error = expire_top_up_payment_links)
+        return result.service_failure!(code: "payment_link_expiration_failed", message: expiry_error)
+      end
+
       invoice.with_lock do
         return result.not_allowed_failure!(code: "not_voidable") if invoice.voided?
 
         invoice.void!
         flag_lifetime_usage_for_refresh
+        cancel_open_provider_payment
+        fail_pending_top_ups
 
         invoice.credits.each do |credit|
           AppliedCoupons::RecreditService.call!(credit:) if credit.applied_coupon_id.present?
@@ -61,6 +67,8 @@ module Invoices
       result
     rescue AASM::InvalidTransition => _e
       result.not_allowed_failure!(code: "not_voidable")
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     private
@@ -74,6 +82,56 @@ module Invoices
 
     def flag_lifetime_usage_for_refresh
       LifetimeUsages::FlagRefreshFromInvoiceService.call(invoice:).raise_if_error!
+    end
+
+    # an open provider payment keeps collecting after the void, e.g. a Stripe bank transfer intent
+    # still receives the customer's next wire
+    def cancel_open_provider_payment
+      payment = invoice.payments.where(payable_payment_status: %w[pending processing]).first
+
+      if payment
+        PaymentProviders::CancelPaymentJob.perform_after_commit(payment)
+      end
+    end
+
+    # A payment link opened before the void could still pay the invoice, and settle the top-up failed
+    # below. Expired first, outside the lock since it calls the provider.
+    # Returns an error message when the provider cannot be reached: the void then fails, and can be retried.
+    def expire_top_up_payment_links
+      return unless invoice.credit? && invoice.finalized?
+
+      PaymentIntents::ExpireService.call!(invoice:)
+      nil
+    rescue NotImplementedError, ArgumentError => e
+      # ArgumentError: the customer's new provider cannot expire links (not declared in its RESULTS)
+      raise if e.is_a?(ArgumentError) && !e.message.include?("is not declared in RESULTS")
+
+      # The customer's provider was removed or changed, so it cannot expire the link, and Lago no
+      # longer receives that provider's payments: the link is expired on Lago's side only
+      PaymentIntent.active.where(invoice:).find_each do |payment_intent|
+        payment_intent.update!(status: :expired, expires_at: Time.current)
+      end
+      nil
+    rescue ::Stripe::StripeError => e
+      e.message
+    end
+
+    # A voided top-up invoice will never be paid, so its pending top-up must fail.
+    # Left pending, it keeps counting in the wallet's threshold check and blocks the auto top-up.
+    # Found through the credit fee, as Invoices::PrepaidCreditJob does.
+    # A payment still processing (a SEPA or ACH debit) cannot be cancelled: the top-up stays pending
+    # and the provider's webhook settles or fails it, so the wallet cannot be topped up twice.
+    def fail_pending_top_ups
+      return unless invoice.credit?
+      return if invoice.payments.where(payable_payment_status: :processing).exists?
+
+      invoice.fees.where(fee_type: :credit).includes(:invoiceable).find_each do |fee|
+        wallet_transaction = fee.invoiceable
+        next unless wallet_transaction.is_a?(WalletTransaction)
+        next unless wallet_transaction.inbound? && wallet_transaction.pending?
+
+        WalletTransactions::MarkAsFailedService.call!(wallet_transaction:)
+      end
     end
 
     def valid_credit_note_amounts?

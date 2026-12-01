@@ -3,18 +3,21 @@
 require "rails_helper"
 
 RSpec.describe CreditNotesQuery do
+  before_all do
+    create_default(:invoice)
+  end
+
   subject(:result) do
     described_class.call(organization:, search_term:, pagination:, filters:)
   end
 
   let(:returned_ids) { result.credit_notes.pluck(:id) }
-
-  let(:organization) { customer.organization }
-  let(:customer) { create(:customer) }
-
   let(:pagination) { nil }
   let(:search_term) { nil }
   let(:filters) { {} }
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer) }
 
   context "when no filters applied" do
     let!(:credit_notes) { create_pair(:credit_note, customer:) }
@@ -37,6 +40,18 @@ RSpec.describe CreditNotesQuery do
       expect(result.credit_notes.current_page).to eq 2
       expect(result.credit_notes.total_pages).to eq 3
       expect(result.credit_notes.total_count).to eq 3
+    end
+  end
+
+  context "when cursor pagination is provided" do
+    let(:pagination) { CursorPagination::Cursor.new(table: "credit_notes", limit: 2) }
+    let!(:credit_notes) { create_list(:credit_note, 3, customer:) }
+
+    it "returns a keyset page in deterministic order" do
+      expect(result).to be_success
+      expected = credit_notes.sort_by { |credit_note| [-credit_note.created_at.to_f, credit_note.id] }.first(2).map(&:id)
+      page = CursorPagination::Page.new(records: result.credit_notes, cursor: pagination)
+      expect(page.records.map(&:id)).to eq(expected)
     end
   end
 
@@ -423,13 +438,13 @@ RSpec.describe CreditNotesQuery do
   end
 
   context "when filtering by self_billed" do
-    let(:credit_note_first) do
+    let_it_be(:credit_note_first) do
       invoice = create(:invoice, :self_billed, organization:, customer:)
 
       create(:credit_note, customer:, invoice:)
     end
 
-    let(:credit_note_second) do
+    let_it_be(:credit_note_second) do
       invoice = create(:invoice, organization:, customer:)
 
       create(:credit_note, customer:, invoice:)
@@ -469,11 +484,11 @@ RSpec.describe CreditNotesQuery do
   end
 
   context "when billing entity ids filter applied" do
-    let(:billing_entity) { create(:billing_entity, organization:) }
+    let_it_be(:billing_entity) { create(:billing_entity, organization:) }
     let(:filters) { {billing_entity_ids: [billing_entity.id]} }
 
-    let(:matching_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, billing_entity:)) }
-    let(:other_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:)) }
+    let_it_be(:matching_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, billing_entity:)) }
+    let_it_be(:other_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:)) }
 
     before do
       matching_credit_note

@@ -4,7 +4,7 @@ module Invoices
   class CustomerUsageService < BaseService
     Result = BaseResult[:invoice, :usage, :fees_taxes]
 
-    PREFILTER_CACHE_TTL = 5.seconds
+    PREFILTER_CACHE_TTL = 15.seconds
 
     def initialize(
       customer:,
@@ -17,7 +17,8 @@ module Invoices
       with_zero_units_filters: true,
       usage_filters: UsageFilters::NONE,
       use_usage_buckets: false,
-      cache_prefilter: false
+      cache_prefilter: false,
+      reuse_tax_rates: false
     )
       super
 
@@ -31,6 +32,7 @@ module Invoices
       @usage_filters = usage_filters
       @use_usage_buckets = use_usage_buckets
       @cache_prefilter = cache_prefilter
+      @reuse_tax_rates = reuse_tax_rates
 
       # NOTE: used to force charges_to_datetime boundary
       @max_timestamp = max_timestamp
@@ -69,7 +71,7 @@ module Invoices
     private
 
     attr_reader :customer, :invoice, :subscription, :timestamp, :apply_taxes, :with_cache, :max_timestamp, :with_projection, :with_zero_units_filters
-    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter
+    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter, :reuse_tax_rates
 
     delegate :plan, to: :subscription
     delegate :billing_entity, to: :customer
@@ -190,7 +192,10 @@ module Invoices
         boundaries:,
         serve_current_usage_from_buckets: use_usage_buckets,
         usage_filters:,
-        charges:
+        charges:,
+        # Its stored totals are a cache like the fees one: a caller asking for none, such as the
+        # usage buckets comparison or the daily usage backfill run at a frozen time, reads every event.
+        incremental_charge_cache: with_cache && organization.feature_flag_enabled?(:incremental_charge_cache)
       )
     end
 
@@ -256,7 +261,7 @@ module Invoices
       #       count-based branch, which would dilute the rate with the excluded non-taxable fees.
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
 
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees)
+      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
 
       return result.validation_failure!(errors: {tax_error: [taxes_result.error.message]}) unless taxes_result.success?
 
@@ -328,7 +333,8 @@ module Invoices
         codes: filtered_metric_codes,
         with_last_seen_at: charge_cache_enabled?,
         precomputed_filters:,
-        combinations_cache_ttl: (PREFILTER_CACHE_TTL if prefilter_cache_enabled?)
+        combinations_cache_ttl: (PREFILTER_CACHE_TTL if prefilter_cache_enabled?),
+        incremental_combinations: organization.feature_flag_enabled?(:usage_prefilter_incremental)
       )
     end
 

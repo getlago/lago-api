@@ -4,12 +4,13 @@ require "rails_helper"
 
 RSpec.describe IntegrationCollectionMappings::CreateService do
   let(:integration) { create(:netsuite_integration, organization:) }
-  let(:organization) { membership.organization }
-  let(:membership) { create(:membership) }
   let(:add_on) { create(:add_on, organization:) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create(:membership) }
+
   describe "#call" do
-    subject(:service_call) { described_class.call(params: create_args) }
+    subject(:service_call) { described_class.call(organization:, params: create_args) }
 
     let(:create_args) do
       {
@@ -63,6 +64,17 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
           IntegrationCollectionMappings::NetsuiteCollectionMapping.order(:created_at).last
 
         expect(integration_collection_mapping.billing_entity).to eq(billing_entity)
+      end
+    end
+
+    context "when the integration belongs to another organization" do
+      let(:other_organization) { create(:organization) }
+      let(:integration) { create(:netsuite_integration, organization: other_organization) }
+
+      it "returns a not found error" do
+        expect(service_call).not_to be_success
+        expect(service_call.error).to be_a(BaseService::NotFoundFailure)
+        expect(service_call.error.message).to eq("integration_not_found")
       end
     end
 
@@ -134,6 +146,61 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
         result = service_call
 
         expect(result.error.messages[:currencies]).to eq ["invalid_format"]
+      end
+    end
+
+    context "with a QuickBooks tax mapping" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate:) }
+      let(:tax_rate) { "0" }
+      let(:create_args) do
+        {
+          mapping_type: :tax,
+          integration_id: integration.id,
+          external_id: tax_code.external_id,
+          external_name: "Lago Tax"
+        }
+      end
+
+      context "when the tax code has a 0% rate" do
+        it "stores the tax code id" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(result.integration_collection_mapping.reload).to have_attributes(
+            mapping_type: "tax",
+            external_id: tax_code.external_id
+          )
+        end
+      end
+
+      context "when the tax code has a non-zero rate" do
+        let(:tax_rate) { "8.0" }
+
+        it "returns a validation error and creates nothing" do
+          tax_code
+
+          expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
+          expect(service_call.error.messages[:external_id]).to eq(["tax_rate_must_be_zero"])
+        end
+      end
+
+      context "when the id is not a stored tax code" do
+        let(:create_args) { {mapping_type: :tax, integration_id: integration.id, external_id: "unknown-id"} }
+
+        it "returns a validation error and creates nothing" do
+          expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
+          expect(service_call.error.messages[:external_id]).to eq(["tax_code_not_found"])
+        end
+      end
+    end
+
+    context "with a Netsuite tax mapping on an id that is not stored" do
+      let(:create_args) { {mapping_type: :tax, integration_id: integration.id, external_id: "unknown-id"} }
+
+      it "creates the mapping without checking tax codes" do
+        expect { service_call }.to change(IntegrationCollectionMappings::NetsuiteCollectionMapping, :count).by(1)
+        expect(service_call.error).to be_nil
       end
     end
   end

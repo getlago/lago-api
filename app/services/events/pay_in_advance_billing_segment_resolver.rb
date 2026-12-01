@@ -40,11 +40,7 @@ module Events
       return [] if cards.empty?
 
       event_date = event.timestamp.in_time_zone(cards.first.contract.customer.applicable_timezone).to_date
-      selected_cards = cards.group_by { |card| [card.contract_id, card.rate_card.product_id, card.rate_card.product_filter_id] }
-        .filter_map do |_key, versions|
-          first_later_index = versions.bsearch_index { |card| card.effective_date > event_date } || versions.length
-          versions[first_later_index - 1] unless first_later_index.zero?
-        end
+      selected_cards = ContractRateCards::SelectEffectiveService.call!(contract_rate_cards: cards, date: event_date).contract_rate_cards
 
       # An effective arrears replacement must supersede the older advance card.
       selected_cards.select! { |card| card.rate_card.advance? }
@@ -58,20 +54,25 @@ module Events
       pricing_unit_codes = selected_cards.filter_map { |card| card.rate_card.applied_pricing_unit_code }.uniq
       pricing_units = organization.pricing_units.where(code: pricing_unit_codes).index_by(&:code) if pricing_unit_codes.any?
 
-      selected_cards.filter_map { |card| segment_for(card, pricing_units || {}) }
+      selected_cards.filter_map { |card| billing_segment_for(card, pricing_units || {}) }
     end
 
-    def segment_for(card, pricing_units)
+    def billing_segment_for(card, pricing_units)
       return if card.rate_card.rates.empty?
 
       schedule = Billing::RateCards::BuildScheduleService.call!(
-        contract_rate_card: card, resume_from_billing_segments: false
+        contract_rate_card: card
       ).schedule
-      segment = schedule.segment_covering(event.timestamp)
+      obligation = schedule.obligation_at(event.timestamp)
+      return unless obligation
+
+      segment = obligation.segments.find do |segment|
+        (segment.started_at...segment.ended_at).cover?(event.timestamp)
+      end
 
       if segment
-        BillingSegments::BuildEventSegmentService.call!(
-          contract_rate_card: card, billable_segment: segment, pricing_units_by_code: pricing_units
+        BillingSegments::BuildService.call!(
+          contract_rate_card: card, obligation:, segment:, pricing_units_by_code: pricing_units
         ).billing_segment
       end
     end

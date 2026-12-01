@@ -30,12 +30,24 @@ realtime_usage:
   description: "Serve count and sum current usage from the pre-aggregated ClickHouse usage buckets instead of aggregating raw events"
   owners: ["@vincent-pochet"]
 
+realtime_usage_recurring_sum:
+  description: "Serve the current usage of recurring sum charges from the latest snapshot plus the current-period usage buckets, on top of realtime_usage"
+  owners: ["@vincent-pochet"]
+
+realtime_usage_alerts:
+  description: "Evaluate current usage alerts from the realtime usage triggers topic as soon as the usage buckets land, on top of realtime_usage"
+  owners: ["@vincent-pochet"]
+
 charge_filters_single_scan:
   description: "Aggregate every filter of a count or sum charge in one ClickHouse read instead of one read per filter"
   owners: ["@jdenquin"]
 
+persisted_recurring_values:
+  description: "Start recurring sum and weighted sum aggregations from the snapshot of the latest closed billing period instead of scanning the full event history"
+  owners: ["@vincent-pochet"]
+
 skip_credit_invoice_auto_payment_delay:
-  description: "Trigger the auto-payment of credit invoices (wallet top-ups) immediately instead of delaying it behind a possible hosted checkout payment"
+  description: "Trigger the auto-payment of credit invoices (wallet top-ups) and one-off invoices immediately instead of delaying it behind a possible hosted checkout payment"
   owners: ["@brunomiguelpinto"]
 
 account_tree:
@@ -50,6 +62,54 @@ x402_reservation_counter_disabled:
   description: "Switch off the x402 reservation counter for an organization; the gate check then applies the static per-call floor. Operated by Lago"
   owners: ["@osmarluz"]
 
+x402_mainnet:
+  description: "Run the x402 connections of an organization on mainnet networks; without it they run on testnet networks only. Operated by Lago"
+  owners: ["@osmarluz"]
+
 usage_prefilter_short_cache:
-  description: "Reuse the ClickHouse pre-filter result of the current usage API for 5 seconds, bounding how often polling clients scan the events of a subscription"
+  description: "Reuse the ClickHouse pre-filter result of the current usage API for 15 seconds, bounding how often polling clients scan the events of a subscription"
   owners: ["@jdenquin"]
+
+usage_prefilter_incremental:
+  description: "Keep the current usage pre-filter result of each subscription and only read the events ingested since, instead of every event of the billing period"
+  owners: ["@jdenquin"]
+
+incremental_charge_cache:
+  description: "Keep the count, sum, max and latest totals of past events between current usage computations and only read the events of the last half hour, instead of every event of the billing period"
+  owners: ["@jdenquin"]
+
+sso_cross_organization_sessions:
+  description: "Keep the former Okta and Entra ID scope between flagged organizations: each accepts SSO sessions from the others' integrations, and its own integration signs in users who are not members yet, even when it does not allow the login method itself"
+  owners: ["@jdenquin", "@vincent-pochet"]
+
+recurring_aggregation_snapshots:
+  description: "Persist the units of recurring sum and weighted sum charges at the end of each billed period, so later periods can start from them instead of the full event history"
+  owners: ["@vincent-pochet"]
+
+catalog_wallets:
+  description: "Enable contract wallets (prepaid credit owned by a contract) on the v2 API, on top of product_catalog"
+  owners: ["@osmarluz"]
+
+standard_webhooks_signature:
+  description: "Allow webhook endpoints to sign deliveries with Standard Webhooks on v1 REST, GraphQL and the app"
+  owners: ["@groyoh"]
+
+invoice_usage_on_wallet_expiration:
+  description: "When a wallet with invoice_usage_on_expiration expires, invoice the usage until its expiration so its remaining credits pay for it"
+  owners: ["@annvelents"]
+
+contract_alerts:
+  description: "Enable usage alerts on contracts (alerts v2) on the v2 API and GraphQL, on top of product_catalog"
+  owners: ["@lovrocolic"]
+
+agent_storefront:
+  description: "Enable the Agent Storefront: storefront connections, agent signup, enrollment, gate checks, funding and claims"
+  owners: ["@anassg-lago"]
+
+entitlement_events:
+  description: "Send per-entitlement activity logs and webhooks (plan_entitlement.*, contract_entitlement.*) for catalog plans and contracts"
+  owners: ["@groyoh"]
+
+omit_large_invoice_webhook_fees:
+  description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
+  owners: ["@mikeh-lago"]

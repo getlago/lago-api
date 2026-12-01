@@ -9,6 +9,9 @@ RSpec.describe EInvoices::Invoices::Ubl::Builder do
     end
   end
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:plan) { create_default(:plan) }
+  let_it_be(:customer) { create_default(:customer) }
   let(:invoice) { create(:invoice, invoice_type:, currency: "USD", total_amount_cents: 3000, payment_due_date: "20250316".to_date, taxes_amount_cents: 2500) }
   let(:invoice_type) { :one_off }
   let(:invoice_fee1) { create(:fee, invoice:, units: 5, amount: 10, precise_unit_amount: 2, amount_currency: "EUR") }
@@ -230,8 +233,18 @@ RSpec.describe EInvoices::Invoices::Ubl::Builder do
 
         it "contains the payment information on note" do
           expect(subject).to contains_xml_node("//cac:PaymentTerms/cbc:Note").with_value(
-            "Payment term 2 days, Prepaid credits of USD 10.00 applied, and Credit notes of USD 20.00 applied"
+            "Payment due within 2 days, Prepaid credits of USD 10.00 applied, and Credit notes of USD 20.00 applied"
           )
+        end
+      end
+
+      context "with a snapshotted structured payment term" do
+        before do
+          invoice.update(payment_term: {term_type: "end_of_month"}, net_payment_term: nil)
+        end
+
+        it "renders the term sentence from the snapshot" do
+          expect(subject).to contains_xml_node("//cac:PaymentTerms/cbc:Note").with_value("Due at end of month")
         end
       end
     end

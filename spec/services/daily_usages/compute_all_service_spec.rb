@@ -6,14 +6,15 @@ RSpec.describe DailyUsages::ComputeAllService do
   subject(:compute_service) { described_class.new(timestamp:) }
 
   let(:timestamp) { Time.zone.parse("2024-10-22 00:05:00") }
-
-  let(:organization) { create(:organization, premium_integrations:) }
-  let(:billing_entity) { create(:billing_entity, organization:) }
   let(:customer) { create(:customer, organization:, billing_entity:) }
   let(:subscriptions) { create_list(:subscription, 5, customer:, last_received_event_on: timestamp.to_date - 1.day) }
 
-  let(:premium_integrations) do
-    ["revenue_analytics"]
+  let_it_be(:premium_integrations) { ["revenue_analytics"] }
+  let_it_be(:organization) { create_default(:organization, premium_integrations:) }
+  let_it_be(:billing_entity) { create_default(:billing_entity, organization:) }
+
+  before_all do
+    create_default(:plan)
   end
 
   before { subscriptions }
@@ -95,6 +96,7 @@ RSpec.describe DailyUsages::ComputeAllService do
 
     context "when the organization has a timezone" do
       let(:organization) { create(:organization, timezone: "America/Sao_Paulo", premium_integrations:) }
+      let(:billing_entity) { create_default(:billing_entity, organization:) }
 
       before do
         billing_entity.update(timezone: "America/Sao_Paulo")
@@ -284,8 +286,99 @@ RSpec.describe DailyUsages::ComputeAllService do
       end
     end
 
+    context "with a contract" do
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:product) { create(:product, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+
+      before do
+        contract_rate_card
+        create(:rate_card_rate, organization:, rate_card:)
+      end
+
+      it "enqueues a job to compute the daily usage of the contract" do
+        expect(compute_service.call).to be_success
+        expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:).at(a_value_between(0.minutes.from_now, 30.minutes.from_now))
+      end
+
+      context "when the contract usage was already computed" do
+        before { create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: timestamp.to_date - 1.day) }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "with a customer timezone ahead of UTC by 3 hours or more" do
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Asia/Tokyo") }
+        # Oct 22, 00:05 in Tokyo: the day to compute is Oct 21, while the UTC date is still Oct 21.
+        let(:timestamp) { Time.zone.parse("2024-10-21 15:05:00") }
+
+        it "enqueues the contract when only the day before was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 20))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "does not enqueue the contract when its previous day was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 21))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the contract was terminated during the previous day" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, terminated_at: timestamp - 12.hours) }
+
+        it "enqueues a job to compute its last day" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:).at(a_value_between(0.minutes.from_now, 30.minutes.from_now))
+        end
+      end
+
+      context "when the contract was terminated before the previous run" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, terminated_at: timestamp - 3.days) }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the contract is not active" do
+        let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the contract has no metered card" do
+        let(:product) { create(:product, :fixed, organization:) }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the customer is not entering a new day" do
+        let(:timestamp) { Time.zone.parse("2024-10-22 12:05:00") }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+    end
+
     context "when revenue_analytics premium integration flag is not present" do
-      let(:premium_integrations) { [] }
+      let(:organization) { create_default(:organization, premium_integrations: []) }
 
       it "does not enqueue any job" do
         expect(compute_service.call).to be_success

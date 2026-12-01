@@ -3,13 +3,17 @@
 require "rails_helper"
 
 RSpec.describe Integrations::Hubspot::Companies::DeployPropertiesService do
+  before_all do
+    create_default(:organization)
+  end
+
   subject(:deploy_properties_service) { described_class.new(integration:) }
 
   let(:integration) { create(:hubspot_integration) }
 
   describe ".call" do
     let(:http_client) { instance_double(LagoHttpClient::Client) }
-    let(:endpoint) { "https://api.nango.dev/v1/hubspot/properties" }
+    let(:endpoint) { "https://api.nango.dev/action/trigger" }
     let(:response) { instance_double("Response", success?: true) }
 
     before do
@@ -27,7 +31,8 @@ RSpec.describe Integrations::Hubspot::Companies::DeployPropertiesService do
 
       expect(LagoHttpClient::Client).to have_received(:new).with(endpoint, retries_on: [OpenSSL::SSL::SSLError])
       expect(http_client).to have_received(:post_with_response) do |payload, headers|
-        expect(payload[:objectType]).to eq("companies")
+        expect(payload[:action_name]).to eq("create-properties")
+        expect(payload[:input][:objectType]).to eq("companies")
         expect(headers["Authorization"]).to include("Bearer")
       end
       expect(integration.reload.companies_properties_version).to eq(described_class::VERSION)

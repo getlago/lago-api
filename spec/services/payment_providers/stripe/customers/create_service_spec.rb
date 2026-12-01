@@ -4,14 +4,17 @@ require "rails_helper"
 
 RSpec.describe PaymentProviders::Stripe::Customers::CreateService do
   let(:create_service) { described_class.new(customer:, payment_provider_id:, params:, async:) }
-
-  let(:customer) { create(:customer) }
   let(:stripe_provider) { create(:stripe_provider, organization: customer.organization) }
   let(:payment_provider_id) { stripe_provider.id }
   let(:params) { {provider_customer_id: "id", sync_with_provider: true, provider_payment_methods:} }
   let(:async) { true }
-
   let(:provider_payment_methods) { %w[card] }
+
+  before_all do
+    create_default(:organization)
+  end
+
+  let_it_be(:customer) { create(:customer) }
 
   describe ".call" do
     it "creates a payment_provider_customer" do
@@ -188,6 +191,38 @@ RSpec.describe PaymentProviders::Stripe::Customers::CreateService do
 
         it "does not enqueue a job to create the customer on the provider" do
           expect { create_service.call }.not_to have_enqueued_job(PaymentProviderCustomers::StripeCreateJob)
+        end
+      end
+    end
+
+    context "when the connection pays with a shared payment token" do
+      let(:create_service) { described_class.new(customer:, payment_provider_id:, params:, async:, allow_shared_payment_token: true) }
+      let(:params) { {provider_customer_id: "id", provider_payment_methods: %w[shared_payment_token]} }
+
+      it "does not fetch a payment method from Stripe" do
+        expect { create_service.call }
+          .not_to have_enqueued_job(PaymentProviders::Stripe::Customers::FetchDefaultPaymentMethodJob)
+      end
+
+      context "when the caller does not allow it" do
+        let(:create_service) { described_class.new(customer:, payment_provider_id:, params:, async:) }
+
+        it "returns an error without saving the connection" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages[:provider_payment_methods]).to eq(["value_is_invalid"])
+          expect(PaymentProviderCustomers::StripeCustomer.where(customer:)).to be_empty
+        end
+
+        context "when the connection already pays with a shared payment token" do
+          before do
+            create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_payment_methods: %w[shared_payment_token])
+          end
+
+          it "keeps it" do
+            expect(create_service.call).to be_success
+          end
         end
       end
     end

@@ -18,10 +18,12 @@ RSpec.describe Fees::ChargeService do
     create(:rate_card_rate, organization:, rate_card:, rate_properties: {"amount" => "9"}, min_amount_cents:)
   end
   let(:min_amount_cents) { 0 }
+  let(:proration_ratio) { BigDecimal("1.0") }
+  let(:pricing_unit) { nil }
   let(:billing_segment) do
-    create(
+    build(
       :billing_segment, organization:, customer:, contract:, contract_rate_card:, rate_card_rate:,
-      currency: "USD", rate_properties:,
+      currency: "USD", rate_properties:, pricing_unit:, proration_ratio:,
       cycle_started_at: Time.utc(2026, 8, 1), started_at: Time.utc(2026, 8, 1),
       ended_at: BillingSegment.inclusive_end(Time.utc(2026, 9, 1)), billing_at: Time.utc(2026, 9, 1)
     )
@@ -44,9 +46,17 @@ RSpec.describe Fees::ChargeService do
       invoice:, invoiceable: product, fee_type: "product", charge_id: nil, subscription_id: nil,
       contract:, contract_rate_card:,
       product_filter_id: nil, charge_filter_id: nil, rate_card_rate:, rate_override_id: nil,
-      amount_cents: 400, units: 2, events_count: 2
+      amount_cents: 400, units: 2, events_count: 2, pay_in_advance: false
     )
     expect(result.fees.sole.properties).to eq(metered_item.filtered_for_charge_boundaries.as_json)
+  end
+
+  context "with an advance rate card shown on the invoice" do
+    let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "USD") }
+
+    it "stores the advance billing timing on the fee" do
+      expect(result.fees.sole.pay_in_advance).to be(true)
+    end
   end
 
   context "when the interval was already billed" do
@@ -246,12 +256,13 @@ RSpec.describe Fees::ChargeService do
   end
 
   it "prices distinct windows independently on the same invoice" do
-    billing_segment.update!(ended_at: BillingSegment.inclusive_end(Time.utc(2026, 8, 15)))
+    billing_segment.ended_at = BillingSegment.inclusive_end(Time.utc(2026, 8, 15))
     first_fee = result.fees.sole
-    later_segment = create(
+    later_segment = build(
       :billing_segment, organization:, customer:, contract:, contract_rate_card:, rate_card_rate:,
       currency: "USD", rate_properties: {"amount" => "3"}, cycle_started_at: billing_segment.cycle_started_at,
-      started_at: Time.utc(2026, 8, 15), ended_at: BillingSegment.inclusive_end(Time.utc(2026, 9, 1))
+      started_at: Time.utc(2026, 8, 15), ended_at: BillingSegment.inclusive_end(Time.utc(2026, 9, 1)),
+      proration_ratio: BigDecimal("1.0")
     )
     later_item = described_class::MeteredItem.from_billing_segment(billing_segment: later_segment)
 
@@ -357,6 +368,7 @@ RSpec.describe Fees::ChargeService do
     it "only prices unmatched events for an unscoped rate card" do
       expect(result).to be_success
       expect(result.fees.sole).to have_attributes(product_filter_id: nil, units: 1, amount_cents: 200)
+      expect(result.fees.sole.properties["product_filter_values"]).to be_nil
       expect(invoice.fees.pluck(:product_filter_id, :charge_filter_id)).to eq([[nil, nil]])
     end
 
@@ -365,6 +377,23 @@ RSpec.describe Fees::ChargeService do
 
       it "only prices the rate card's selected bucket" do
         expect(result.fees.sole.reload).to have_attributes(product_filter_id: eu_filter.id, charge_filter_id: nil, units: 1, amount_cents: 200)
+      end
+
+      it "stores the selected filter values on the fee" do
+        expect(result.fees.sole.reload.properties["product_filter_values"]).to eq("region" => ["eu"])
+      end
+
+      context "when the filter selects every value of a key" do
+        let(:all_regions_filter) { create(:product_filter, organization:, product:) }
+        let(:product_filter) { all_regions_filter }
+
+        before do
+          create(:product_filter_value, organization:, product_filter: all_regions_filter, billable_metric_filter: region, value: nil)
+        end
+
+        it "keeps the all-values marker" do
+          expect(result.fees.sole.reload.properties["product_filter_values"]).to eq("region" => [nil])
+        end
       end
 
       context "with a minimum amount" do
@@ -379,6 +408,7 @@ RSpec.describe Fees::ChargeService do
             invoiceable: product, fee_type: "product", product_filter_id: nil,
             charge_filter_id: nil, true_up_parent_fee: fees.first, contract:, contract_rate_card:
           )
+          expect(fees.last.properties).not_to have_key("product_filter_values")
         end
       end
     end
@@ -446,11 +476,401 @@ RSpec.describe Fees::ChargeService do
       allow(BillableMetrics::AggregationFactory).to receive(:new_instance).and_return(aggregator)
     end
 
-    it "does not persist charge-shaped cached aggregations" do
-      expect { result }.not_to change(CachedAggregation, :count)
+    it "persists the contract closing balance at the segment boundary" do
+      expect { result }.to change(CachedAggregation, :count).by(1)
       expect(result).to be_success
       expect(result.fees.sole.amount_cents).to eq(400)
-      expect(result.cached_aggregations).to be_nil
+      expect(result.cached_aggregations.sole).to have_attributes(
+        contract:, product:, charge_id: nil, product_filter_id: nil,
+        current_aggregation: 2, timestamp: billing_segment.ended_at
+      )
+    end
+
+    context "when the closing snapshot already exists alongside an event cache" do
+      let!(:closing_snapshot) do
+        create(
+          :cached_aggregation,
+          organization:,
+          charge: nil,
+          contract:,
+          product:,
+          external_subscription_id: contract.external_id,
+          event_transaction_id: nil,
+          timestamp: billing_segment.ended_at,
+          current_aggregation: 1,
+          current_amount: 50,
+          presentation_breakdowns: [{groups: {region: "stale"}, units: 1}]
+        )
+      end
+      let!(:event_cache) do
+        create(
+          :cached_aggregation,
+          organization:,
+          charge: nil,
+          contract:,
+          product:,
+          external_subscription_id: contract.external_id,
+          event_transaction_id: "event-cache-entry",
+          timestamp: billing_segment.ended_at,
+          current_aggregation: 100,
+          current_amount: 75,
+          presentation_breakdowns: [{groups: {region: "event"}, units: 100}]
+        )
+      end
+
+      it "updates the closing snapshot without duplicating it or changing the event cache" do
+        expect { result }.not_to change(CachedAggregation, :count)
+        expect(result).to be_success
+        expect(result.cached_aggregations).to eq([closing_snapshot])
+        expect(closing_snapshot.reload).to have_attributes(
+          current_aggregation: 2,
+          current_amount: nil,
+          presentation_breakdowns: []
+        )
+        expect(event_cache.reload).to have_attributes(
+          current_aggregation: 100,
+          current_amount: 75,
+          presentation_breakdowns: [{"groups" => {"region" => "event"}, "units" => 100}]
+        )
+      end
+    end
+
+    context "with an invoice preview" do
+      let(:options) { described_class::Options.new(context: :invoice_preview) }
+
+      it "does not persist a closing snapshot" do
+        expect { result }.not_to change(CachedAggregation, :count)
+        expect(result.cached_aggregations).to be_nil
+      end
+    end
+
+    context "with a renewal cutoff" do
+      let(:metered_item) do
+        described_class::MeteredItem.new(
+          source: described_class::Sources::BillingSegment.new(
+            billing_segment:,
+            max_timestamp: BillingSegment.inclusive_end(billing_segment.started_at)
+          )
+        )
+      end
+
+      it "persists a closing snapshot when the charge context is not an advance renewal" do
+        expect { result }.to change(CachedAggregation, :count).by(1)
+        expect(result).to be_success
+        expect(result.cached_aggregations.sole).to have_attributes(
+          current_aggregation: 2,
+          timestamp: billing_segment.ended_at
+        )
+      end
+
+      context "with an advance-renewal context" do
+        let(:options) { described_class::Options.new(context: :advance_renewal) }
+
+        it "does not persist a closing snapshot" do
+          expect { result }.not_to change(CachedAggregation, :count)
+          expect(result).to be_success
+          expect(result.cached_aggregations).to be_nil
+        end
+      end
+    end
+  end
+
+  describe "recurring aggregation snapshots" do
+    let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "value") }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 8, 1)) }
+    let(:snapshots) { ContractRecurringAggregationSnapshot.where(contract:, product:) }
+    let(:now) { Time.utc(2026, 9, 1, 1) }
+    let(:watermark) { now - RecurringAggregationSnapshot::WATERMARK_LAG }
+
+    around { |example| travel_to(now) { example.run } }
+
+    before do
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: billable_metric.code,
+        timestamp: Time.utc(2026, 7, 10), created_at: watermark - 1.minute, properties: {value: 4, region: "eu"})
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: billable_metric.code,
+        timestamp: Time.utc(2026, 8, 12), created_at: watermark - 1.minute, properties: {value: 6, region: "us"})
+    end
+
+    it "persists the cumulative units under the contract at the segment end" do
+      expect(result.fees.sole.units).to eq(10) # 4 from July + 6 from August, recurring
+      expect(snapshots.sole).to have_attributes(
+        organization_id: organization.id,
+        product_filter_id: nil,
+        billable_metric_id: billable_metric.id,
+        grouped_by: {},
+        to_datetime: billing_segment.ended_at,
+        watermark:,
+        units: 10,
+        events_count: 2,
+        presentation_breakdowns: [],
+        priced_product_filter_ids: []
+      )
+      expect(RecurringAggregationSnapshot.count).to eq(0)
+    end
+
+    context "without the recurring_aggregation_snapshots feature flag" do
+      let(:organization) { create(:organization) }
+
+      it "bills the units without persisting snapshots" do
+        expect(result.fees.sole.units).to eq(10)
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with a weighted sum metric" do
+      let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+
+      it "persists the units at the segment end" do
+        expect(result).to be_success
+        expect(snapshots.sole).to have_attributes(units: 10, to_datetime: billing_segment.ended_at)
+      end
+    end
+
+    context "with pricing group keys" do
+      let(:rate_properties) { {"amount" => "2", "pricing_group_keys" => ["region"]} }
+
+      it "persists one snapshot per group" do
+        expect(result).to be_success
+        expect(snapshots.pluck(:grouped_by, :units, :events_count)).to contain_exactly([{"region" => "eu"}, 4, 1], [{"region" => "us"}, 6, 1])
+      end
+    end
+
+    context "with a rate card scoped to a product filter" do
+      let(:region) { create(:billable_metric_filter, organization:, billable_metric:, key: "region", values: %w[eu us]) }
+      let(:eu_filter) { create(:product_filter, organization:, product:) }
+      let(:us_filter) { create(:product_filter, organization:, product:) }
+      let(:product_filter) { eu_filter }
+
+      before do
+        create(:product_filter_value, organization:, product_filter: eu_filter, billable_metric_filter: region, value: "eu")
+        create(:product_filter_value, organization:, product_filter: us_filter, billable_metric_filter: region, value: "us")
+      end
+
+      it "persists the filter's bucket and the filters priced in the segment" do
+        expect(result).to be_success
+        expect(snapshots.sole).to have_attributes(product_filter_id: eu_filter.id, units: 4, events_count: 1, priced_product_filter_ids: [eu_filter.id])
+      end
+
+      context "with another priced filter of the product" do
+        before do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
+            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+        end
+
+        it "stores every priced filter of the product" do
+          expect(result).to be_success
+          expect(snapshots.sole.priced_product_filter_ids).to eq([eu_filter.id, us_filter.id].sort)
+        end
+      end
+
+      context "without events in the bucket" do
+        let(:product_filter) { us_filter }
+
+        before { Event.where(organization:).where("properties->>'region' = 'us'").delete_all }
+
+        it "persists a zero units snapshot as the marker of the period" do
+          expect(result).to be_success
+          expect(snapshots.pluck(:product_filter_id, :grouped_by, :units)).to eq([[us_filter.id, {}, 0]])
+        end
+      end
+    end
+
+    context "without events" do
+      before { Event.where(organization:).delete_all }
+
+      it "persists a zero units snapshot as the marker of the period" do
+        expect(result).to be_success
+        expect(snapshots.pluck(:product_filter_id, :units, :events_count)).to eq([[nil, 0, 0]])
+      end
+    end
+
+    context "with an advance renewal" do
+      let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "USD") }
+      let(:metered_item) do
+        described_class::MeteredItem.from_billing_segment(billing_segment:, max_timestamp: BillingSegment.inclusive_end(billing_segment.started_at))
+      end
+      let(:options) { described_class::Options.new(context: :advance_renewal) }
+
+      it "bills the units up to the segment start without persisting snapshots" do
+        expect(result.fees.sole.units).to eq(4)
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with a max timestamp" do
+      let(:metered_item) do
+        described_class::MeteredItem.from_billing_segment(billing_segment:, max_timestamp: Time.utc(2026, 8, 5))
+      end
+
+      it "persists no snapshot, as the units stop before the segment end" do
+        expect(result.fees.sole.units).to eq(4)
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with current usage" do
+      let(:invoice) { nil }
+      let(:options) { described_class::Options.new(context: :current_usage) }
+
+      it "persists no snapshot" do
+        expect(result).to be_success
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with an invoice preview" do
+      let(:options) { described_class::Options.new(context: :invoice_preview) }
+
+      it "persists no snapshot" do
+        expect(result).to be_success
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with a count metric" do
+      let(:billable_metric) { create(:billable_metric, :recurring, organization:, aggregation_type: :unique_count_agg, field_name: "value") }
+
+      it "persists no snapshot" do
+        expect(result).to be_success
+        expect(snapshots).to be_empty
+      end
+    end
+
+    context "with a snapshot of the previous segment" do
+      let(:organization) { create(:organization, feature_flags: %w[recurring_aggregation_snapshots persisted_recurring_values]) }
+      let(:previous_watermark) { watermark - 30.seconds } # after both events were ingested
+      let(:previous_priced_ids) { [] }
+      let(:previous_to_datetime) { BillingSegment.inclusive_end(billing_segment.started_at) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 8, 1), created_at: previous_watermark - 1.day)
+      end
+
+      before do
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, product_filter:, units: 100,
+          events_count: 1, to_datetime: previous_to_datetime, watermark: previous_watermark,
+          priced_product_filter_ids: previous_priced_ids)
+      end
+
+      it "bills the snapshot units plus the events after it, and persists them at the segment end" do
+        expect(result.fees.sole.units).to eq(100 + 6) # snapshot + August event
+        expect(snapshots.order(:to_datetime).last).to have_attributes(to_datetime: billing_segment.ended_at, units: 106, events_count: 2)
+      end
+
+      context "with an event dated in the snapshot period and ingested after its watermark" do
+        before do
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: billable_metric.code,
+            timestamp: Time.utc(2026, 7, 20), created_at: previous_watermark + 1.second, properties: {value: 3})
+        end
+
+        it "adds the late event to the snapshot units" do
+          expect(result.fees.sole.units).to eq(100 + 3 + 6) # snapshot + late July event + August event
+        end
+      end
+
+      context "without the persisted_recurring_values feature flag" do
+        let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+
+        it "reads the full history" do
+          expect(result.fees.sole.units).to eq(4 + 6)
+        end
+      end
+
+      context "with current usage" do
+        let(:invoice) { nil }
+        let(:options) { described_class::Options.new(context: :current_usage) }
+
+        it "reads the snapshot" do
+          expect(result.fees.sole.units).to eq(100 + 6)
+        end
+      end
+
+      context "when the period was closed with other priced filters" do
+        let(:previous_priced_ids) { [create(:product_filter, organization:, product:, created_at: previous_watermark - 1.day).id] }
+
+        it "reads the full history" do
+          expect(result.fees.sole.units).to eq(4 + 6)
+        end
+      end
+
+      context "when a rate card of the product was added to the contract since the snapshot" do
+        # The filter predates the snapshot and the card starts before the segment, so only the card changed since it
+        before do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
+            rate_card: create(:rate_card, organization:, product:, currency: "USD",
+              product_filter: create(:product_filter, organization:, product:, created_at: previous_watermark - 1.day)))
+        end
+
+        it "reads the full history" do
+          expect(result.fees.sole.units).to eq(4 + 6)
+        end
+      end
+
+      context "with two priced filters of the product" do
+        let(:region) { create(:billable_metric_filter, organization:, billable_metric:, key: "region", values: %w[eu us]) }
+        let(:eu_filter) { create(:product_filter, organization:, product:, created_at: previous_watermark - 1.day) }
+        let(:us_filter) { create(:product_filter, organization:, product:, created_at: previous_watermark - 1.day) }
+        let(:product_filter) { eu_filter }
+        let(:previous_priced_ids) { [eu_filter.id, us_filter.id].sort }
+
+        before do
+          [[eu_filter, "eu"], [us_filter, "us"]].each do |filter, value|
+            create(:product_filter_value, organization:, product_filter: filter, billable_metric_filter: region, value:,
+              created_at: previous_watermark - 1.day, updated_at: previous_watermark - 1.day)
+          end
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1), created_at: previous_watermark - 1.day,
+            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+        end
+
+        it "reads the snapshot of the filter's bucket" do
+          expect(result.fees.sole.units).to eq(100) # snapshot, the August event being in the us bucket
+        end
+
+        context "when the period was closed with only the filter priced" do
+          let(:previous_priced_ids) { [eu_filter.id] }
+
+          it "reads the full history" do
+            expect(result.fees.sole.units).to eq(4) # July eu event
+          end
+        end
+      end
+
+      context "with a weighted sum metric" do
+        let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+
+        it "starts from the snapshot units" do
+          # 100 for the 11 days before the August event, 106 for the 20 days after it, over 31 days
+          expect(result.fees.sole.units.round(5)).to eq(BigDecimal("103.87097")) # (100 * 11 + 106 * 20) / 31
+        end
+
+        context "when the snapshot closes an older period" do
+          let(:previous_to_datetime) { BillingSegment.inclusive_end(Time.utc(2026, 7, 1)) }
+
+          it "reads the full history" do
+            # 4 from the July event for the 11 days before the August event, 4 + 6 for the 20 days after it, over 31 days
+            expect(result.fees.sole.units.round(5)).to eq(BigDecimal("7.87097")) # (4 * 11 + 10 * 20) / 31
+          end
+        end
+      end
+
+      context "with a prorated rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, currency: "USD", proration: true) }
+
+        it "bills the snapshot units for the whole segment and the event from its date" do
+          fee = result.fees.sole
+          expect(fee.units).to eq(100 + 6) # snapshot + August event
+          expect(fee.precise_amount_cents.round(3)).to eq(BigDecimal("20774.194")) # 2 USD * (100 + 6 * 20 / 31) units, the August event over 20 of 31 days
+        end
+
+        context "with a partial segment" do
+          let(:proration_ratio) { BigDecimal("0.5") }
+
+          it "applies the segment ratio to the snapshot units" do
+            # 2 USD * 0.5 * (100 + 6 * 20 / 31) units, units ceiled to 5 decimals; the full scan bills from 4 instead of 100
+            expect(result.fees.sole.precise_amount_cents.round(3)).to eq(BigDecimal("10387.098"))
+          end
+        end
+      end
     end
   end
 
@@ -458,27 +878,28 @@ RSpec.describe Fees::ChargeService do
     let(:min_amount_cents) { 1000 }
 
     it "uses the segment proration ratio" do
-      billing_segment.update!(proration_ratio: 0.5)
+      billing_segment.proration_ratio = 0.5
 
       expect(result.fees.map(&:amount_cents)).to eq([400, 100])
       expect(result.fees.last).to have_attributes(fee_type: "product", rate_card_rate:, true_up_parent_fee: result.fees.first)
     end
 
     it "does not create a true-up at or above the minimum" do
-      billing_segment.update!(rate_properties: {"amount" => "5"})
+      billing_segment.rate_properties = {"amount" => "5"}
 
       expect(result.fees.sole.amount_cents).to eq(1000)
     end
 
     it "bills the minimum even when no events match" do
-      billing_segment.update!(started_at: Time.utc(2026, 8, 25))
+      billing_segment.started_at = Time.utc(2026, 8, 25)
 
       expect(result.fees.map(&:amount_cents)).to eq([0, 1000])
     end
 
     it "uses the override minimum and preserves pricing identity" do
       override = create(:rate_override, organization:, min_amount_cents: 1400)
-      billing_segment.update!(rate_override: override, proration_ratio: 0.5)
+      billing_segment.rate_override = override
+      billing_segment.proration_ratio = 0.5
 
       expect(result.fees.map(&:amount_cents)).to eq([400, 300])
       expect(result.fees.map(&:rate_override)).to eq([override, override])
@@ -491,7 +912,7 @@ RSpec.describe Fees::ChargeService do
         create(:rate_card_rate, organization:, rate_card:, min_amount_cents:, applied_pricing_unit_conversion_rate: 0.5)
       end
 
-      before { billing_segment.update!(pricing_unit:, proration_ratio: 0.5) }
+      before { billing_segment.proration_ratio = 0.5 }
 
       it "converts the prorated minimum and usage with the segment conversion rate" do
         expect(result.fees.map(&:amount_cents)).to eq([200, 300])
@@ -501,7 +922,7 @@ RSpec.describe Fees::ChargeService do
 
       it "uses the override conversion rate rather than the catalog rate" do
         override = create(:rate_override, organization:, min_amount_cents: 1000, pricing_unit_conversion_rate: 0.25)
-        billing_segment.update!(rate_override: override)
+        billing_segment.rate_override = override
 
         expect(result.fees.map(&:amount_cents)).to eq([100, 400])
         expect(result.fees.map { |fee| fee.pricing_unit_usage.conversion_rate }).to eq([0.25, 0.25])

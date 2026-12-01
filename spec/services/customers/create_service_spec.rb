@@ -62,16 +62,140 @@ RSpec.describe Customers::CreateService do
     expect(customer.shipping_country).to eq(shipping_address[:country])
   end
 
+  context "when net_payment_term is provided" do
+    before { create_args[:net_payment_term] = 30 }
+
+    it "writes the structured payment term alias" do
+      expect(result.customer.reload).to have_attributes(
+        net_payment_term: 30,
+        payment_term: {"term_type" => "net", "days" => 30}
+      )
+    end
+  end
+
+  context "when net_payment_term is not provided" do
+    it "leaves both the alias and the structured payment term unset" do
+      expect(result.customer.reload).to have_attributes(net_payment_term: nil, payment_term: nil)
+    end
+  end
+
+  context "when payment_term is provided" do
+    before { create_args[:payment_term] = {term_type: "end_of_month"} }
+
+    it "writes the structured term with a null alias" do
+      expect(result.customer.reload).to have_attributes(
+        net_payment_term: nil,
+        payment_term: {"term_type" => "end_of_month"}
+      )
+    end
+  end
+
+  context "when payment_term has an invalid shape" do
+    before { create_args[:payment_term] = {term_type: "net", days: -1} }
+
+    it "returns a validation failure" do
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages[:payment_term]).to eq(["invalid_days"])
+    end
+  end
+
   it "calls SendWebhookJob with customer.created" do
     result
 
     expect(SendWebhookJob).to have_been_enqueued.with("customer.created", result.customer)
   end
 
+  context "when the caller holds a transaction" do
+    it "sends customer.created only once the caller commits" do
+      ActiveRecord::Base.transaction do
+        result
+
+        expect(SendWebhookJob).not_to have_been_enqueued.with("customer.created", anything)
+      end
+
+      expect(SendWebhookJob).to have_been_enqueued.with("customer.created", result.customer)
+    end
+
+    it "sends no customer.created when the caller rolls back" do
+      ActiveRecord::Base.transaction do
+        result
+        raise ActiveRecord::Rollback
+      end
+
+      expect(SendWebhookJob).not_to have_been_enqueued.with("customer.created", anything)
+    end
+  end
+
   it "produces an activity log" do
     result
 
     expect(Utils::ActivityLog).to have_produced("customer.created").after_commit.with(result.customer)
+  end
+
+  context "when the provider lookup has an unexpected failure" do
+    let(:create_args) { super().merge(payment_provider: "stripe") }
+    let(:lookup_result) do
+      PaymentProviders::FindService::Result.new.service_failure!(code: "unexpected_provider_error", message: "Lookup failed")
+    end
+
+    before do
+      allow(CurrentContext).to receive(:source).and_return("api")
+      allow(PaymentProviders::FindService).to receive(:call).and_return(lookup_result)
+    end
+
+    it "preserves the service failure without creating a customer" do
+      expect { result }.not_to change(Customer, :count)
+      expect(result.error).to eq(lookup_result.error)
+    end
+  end
+
+  context "with a database uniqueness conflict" do
+    let(:customer) { build(:customer, organization:, billing_entity:) }
+    let(:constraint) { "index_customers_on_external_id_and_organization_id" }
+    let(:database_result) { instance_double(PG::Result, error_field: constraint) }
+    let(:database_error) { PG::UniqueViolation.new("duplicate value") }
+    let(:write_error) { ActiveRecord::RecordNotUnique.new("duplicate value") }
+
+    before do
+      allow(database_error).to receive(:result).and_return(database_result)
+      allow(customer).to receive(:save!) { raise write_error, cause: database_error }
+      allow(Customer).to receive(:new).and_return(customer)
+    end
+
+    it "returns a validation error for an external ID collision" do
+      expect { result }.not_to change(Customer, :count)
+      expect(result.error.messages).to eq(external_id: ["value_already_exist"])
+      expect(SendWebhookJob).not_to have_been_enqueued.with("customer.created", anything)
+    end
+
+    context "with another constraint" do
+      let(:constraint) { "customers_pkey" }
+
+      it "does not hide the database error" do
+        expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
+      end
+    end
+  end
+
+  context "with invoice custom section codes" do
+    let(:section) { create(:invoice_custom_section, organization:) }
+    let(:create_args) { super().merge(invoice_custom_section_codes: [section.code]) }
+
+    it "assigns the organization's sections" do
+      expect(result).to be_success
+      expect(result.customer.manual_selected_invoice_custom_sections).to eq([section])
+    end
+
+    context "with conflicting section settings" do
+      let(:create_args) { super().merge(skip_invoice_custom_sections: true) }
+
+      it "rolls back customer creation" do
+        expect { result }.not_to change(Customer, :count)
+        expect(result).to be_failure
+        expect(SendWebhookJob).not_to have_been_enqueued.with("customer.created", anything)
+      end
+    end
   end
 
   context "when organization has multiple billing entities" do
@@ -181,6 +305,38 @@ RSpec.describe Customers::CreateService do
     end
   end
 
+  context "with an x402 agent address" do
+    let(:create_args) { {organization_id: organization.id, external_id:, x402_agent_address: "0xf4a43b9cc729c9e4e139cb86808f48e3ed09dcb2"} }
+
+    it "stores the checksummed address" do
+      expect(result.customer.x402_agent_address).to eq("0xf4a43B9cc729c9E4E139CB86808f48e3eD09Dcb2")
+    end
+  end
+
+  context "with a malformed x402 agent address" do
+    let(:create_args) { {organization_id: organization.id, external_id:, x402_agent_address: "0x1234"} }
+
+    it "returns a validation failure" do
+      expect(result.error.messages).to eq(x402_agent_address: ["invalid_format"])
+    end
+  end
+
+  context "with exclude_from_dunning_campaign" do
+    let(:create_args) { {organization_id: organization.id, external_id:, exclude_from_dunning_campaign: true} }
+
+    it "excludes the customer from dunning campaigns" do
+      expect(result.customer).to be_exclude_from_dunning_campaign
+    end
+
+    context "with revenue share enabled", :premium do
+      let(:organization) { create(:organization, premium_integrations: ["revenue_share"]) }
+
+      it "keeps the exclusion" do
+        expect(result.customer).to be_exclude_from_dunning_campaign
+      end
+    end
+  end
+
   context "with metadata" do
     let(:create_args) do
       {
@@ -230,6 +386,22 @@ RSpec.describe Customers::CreateService do
 
     it "return a failed result" do
       expect(result).to be_failure
+    end
+  end
+
+  context "with a provider customer id but no payment provider" do
+    let(:create_args) do
+      {
+        external_id: SecureRandom.uuid,
+        name: "Foo Bar",
+        organization_id: organization.id,
+        provider_customer: {provider_customer_id: "cus_12345"}
+      }
+    end
+
+    it "creates the customer without a provider customer" do
+      expect(result).to be_success
+      expect(result.customer).to have_attributes(payment_provider: nil, provider_customer: nil)
     end
   end
 
@@ -331,6 +503,7 @@ RSpec.describe Customers::CreateService do
       organization.update(eu_tax_management: true)
 
       eu_tax_result.tax_code = tax_code
+      eu_tax_result.tax_codes = [tax_code]
       allow(Customers::EuAutoTaxesService).to receive(:call).and_return(eu_tax_result)
     end
 
@@ -347,6 +520,33 @@ RSpec.describe Customers::CreateService do
       it "does not apply tax" do
         expect(result).to be_success
         expect(result.customer.taxes).to eq([])
+      end
+    end
+  end
+
+  context "when a non EU customer without tax identification number is created" do
+    let(:billing_entity) { create(:billing_entity, country: "FR", eu_tax_management: true) }
+    let(:create_args) do
+      {organization_id: organization.id, external_id:, name: "Foo Bar", currency: "EUR", country: "GB", tax_codes:}
+    end
+    let(:tax_codes) { ["uk_vat"] }
+
+    before do
+      create(:tax, organization:, code: "lago_eu_tax_exempt", rate: 0.0)
+      create(:tax, organization:, code: "uk_vat", rate: 20.0)
+    end
+
+    it "applies the custom tax only" do
+      expect(result).to be_success
+      expect(result.customer.taxes.pluck(:code)).to eq(["uk_vat"])
+    end
+
+    context "without tax codes" do
+      let(:tax_codes) { nil }
+
+      it "applies the EU exemption" do
+        expect(result).to be_success
+        expect(result.customer.taxes.pluck(:code)).to eq(["lago_eu_tax_exempt"])
       end
     end
   end

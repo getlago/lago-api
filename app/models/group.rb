@@ -12,11 +12,11 @@ class Group < ApplicationRecord
   has_many :properties, class_name: "GroupProperty"
   has_many :fees
 
-  validates :key, :value, presence: true
-
   default_scope -> { kept }
   scope :parents, -> { where(parent_group_id: nil) }
   scope :children, -> { where.not(parent_group_id: nil) }
+
+  validates :key, :value, presence: true
 
   def name
     parent ? "#{parent.value} • #{value}" : value
@@ -24,7 +24,8 @@ class Group < ApplicationRecord
 
   # NOTE: Discard group and children with properties.
   def discard_with_properties!
-    children.each { |c| c.properties&.update_all(deleted_at: Time.current) && c.discard! } && properties.update_all(deleted_at: Time.current) && discard! # rubocop:disable Rails/SkipsModelValidations
+    now = Time.current
+    children.each { |c| c.properties&.update_all(deleted_at: now, updated_at: now) && c.discard! } && properties.update_all(deleted_at: now, updated_at: now) && discard! # rubocop:disable Rails/SkipsModelValidations
   end
 end
 

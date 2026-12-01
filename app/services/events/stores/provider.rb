@@ -3,14 +3,18 @@
 module Events
   module Stores
     class Provider
+      # `incremental_charge_cache` lets the single scan keep the rows of past events between
+      # computations (see ChargeFiltersScan::IncrementalCache). Only current usage asks for it:
+      # an invoice reads its events once.
       def initialize(organization:, billing_context:, serve_current_usage_from_buckets: false,
-        boundaries: nil, usage_filters: UsageFilters::NONE, charges: [])
+        boundaries: nil, usage_filters: UsageFilters::NONE, charges: [], incremental_charge_cache: false)
         @organization = organization
         @billing_context = billing_context
         @serve_current_usage_from_buckets = serve_current_usage_from_buckets
         @boundaries = boundaries
         @usage_filters = usage_filters
         @charges = charges
+        @incremental_charge_cache = incremental_charge_cache
       end
 
       attr_reader :billing_context
@@ -22,15 +26,25 @@ module Events
           code: metered_item.billable_metric.code,
           billing_context:,
           boundaries:,
-          filters:,
-          deduplicate:
+          filters:
         )
         if served_from_buckets?(metered_item:, boundaries:, filters:)
+          recurring = RealtimeUsage.recurring_charge?(metered_item.charge)
+          if recurring
+            # A recurring charge falls back to events per snapshot period, through the same scan as today.
+            scan = charge_filters_scan(metered_item:, filters:, aggregated_filter_ids:)
+            store = ChargeFiltersScanStore.new(store, scan:) if scan
+            late_events_scan = scan || late_events_scan(metered_item:, filters:, aggregated_filter_ids:)
+          end
+
           UsageBucketStore.new(
             store,
             usage_buckets:,
             charge_id: metered_item.charge.id,
-            charge_filter_id: filters[:charge_filter]&.id || "" # clickhouse stores an empty string instead of nil
+            charge_filter_id: filters[:charge_filter]&.id || "", # clickhouse stores an empty string instead of nil
+            recurring:,
+            charges_from_datetime: boundaries[:from_datetime],
+            late_events_scan:
           )
         elsif (scan = charge_filters_scan(metered_item:, filters:, aggregated_filter_ids:))
           ChargeFiltersScanStore.new(store, scan:)
@@ -45,12 +59,14 @@ module Events
 
         @may_precompute = serve_current_usage_from_buckets &&
           whole_charge_read? &&
-          RealtimeUsage.enabled?(organization)
+          RealtimeUsage.enabled?(organization) &&
+          !product_events?
       end
 
       # Every gate a charge can be ruled out by before an aggregator and a store exist, so that
-      # a charge the buckets cannot answer costs nothing to skip.
-      def may_precompute_charge?(metered_item:, boundaries:)
+      # a charge the buckets cannot answer costs nothing to skip. The parity task skips the
+      # recurring refusal to ask it last, so a refused charge is counted under one reason.
+      def may_precompute_charge?(metered_item:, boundaries:, refuse_recurring: true)
         return false unless may_precompute?
         # The buckets are keyed by charge, and a billing segment is priced from its product
         # rather than from the optional legacy charge that product may carry.
@@ -60,16 +76,28 @@ module Events
         return false if charge.nil?
         return false if boundaries[:max_timestamp].present?
         return false unless same_window_as_prefetch?(boundaries)
+        return false if wallet_charge_changed_in_window?(charge)
+        return false unless RealtimeUsage.supported_charge?(charge)
 
-        RealtimeUsage.supported_charge?(charge)
+        !refuse_recurring || !RealtimeUsage.recurring_charge?(charge) || recurring_refusal_reason(metered_item).nil?
+      end
+
+      # Why the buckets can never complete the snapshot of a recurring charge: they only add the
+      # window to a snapshot of this subscription, and a dynamic charge also reads its precise
+      # amounts over the whole history.
+      def recurring_refusal_reason(metered_item)
+        return "dynamic" if metered_item.charge.dynamic?
+        return "no_snapshot_read" unless RecurringAggregationSnapshot.readable?(metered_item:, billing_context:)
+
+        "has_predecessor" if billing_context.previous_subscription_id?
       end
 
       # Charge-wide counterpart of `served_from_buckets?`: true only when every pricing bucket of
       # the charge will be served.
-      def serves_whole_charge_from_buckets?(metered_item:, boundaries:)
+      def serves_whole_charge_from_buckets?(metered_item:, boundaries:, refuse_recurring: true)
         return false if requested_presentation_by(metered_item).present?
 
-        served_from_buckets?(metered_item:, boundaries:)
+        served_from_buckets?(metered_item:, boundaries:, refuse_recurring:)
       end
 
       # The charge filters the buckets hold usage for, the default bucket being nil as in the
@@ -82,20 +110,10 @@ module Events
         @store_class ||= Events::Stores::StoreFactory.store_class(organization:)
       end
 
-      def deduplicate
-        return @deduplicate if defined?(@deduplicate)
-
-        override = Events::Stores::StoreFactory.override
-        @deduplicate = if override
-          override[:deduplicate]
-        else
-          organization.clickhouse_events_store? && organization.clickhouse_deduplication_enabled?
-        end
-      end
-
       private
 
-      attr_reader :organization, :serve_current_usage_from_buckets, :boundaries, :usage_filters, :charges
+      attr_reader :organization, :serve_current_usage_from_buckets, :boundaries, :usage_filters, :charges,
+        :incremental_charge_cache
 
       # A full usage window opens on `subscription.started_at`, which `same_window_as_prefetch?`
       # cannot tell apart from a first billing period.
@@ -103,8 +121,8 @@ module Events
         !usage_filters.full_usage && usage_filters.filter_by_group.blank?
       end
 
-      def served_from_buckets?(metered_item:, boundaries:, filters: {})
-        return false unless may_precompute_charge?(metered_item:, boundaries:)
+      def served_from_buckets?(metered_item:, boundaries:, filters: {}, refuse_recurring: true)
+        return false unless may_precompute_charge?(metered_item:, boundaries:, refuse_recurring:)
         return false unless filters[:grouped_by_values].blank? &&
           filters[:event].blank? &&
           filters[:presentation_by].blank?
@@ -112,7 +130,12 @@ module Events
         # Asked last so the ClickHouse read is skipped when no charge of the plan could use it.
         # An empty set is no proof the pipeline wrote this window, so it falls back to the events
         # store rather than serving a zero a lagging pipeline cannot be told apart from.
-        usage_buckets.present?
+        # A recurring charge takes it as zero: most are polled without a new event.
+        if RealtimeUsage.recurring_charge?(metered_item.charge)
+          !usage_buckets.nil?
+        else
+          usage_buckets.present?
+        end
       end
 
       # The breakdown Fees::ChargeService will ask each pricing bucket for, which reads events. A
@@ -125,34 +148,77 @@ module Events
       end
 
       # One scan per charge, shared by the stores of all its filters so that the first one to
-      # aggregate reads the events for every other.
+      # aggregate reads the events for every other. The incremental charge cache lives in the scan,
+      # so it takes every count, sum, max and latest charge, with or without filters.
       def charge_filters_scan(metered_item:, filters:, aggregated_filter_ids:)
-        return unless charge_filters_scan_enabled?
+        return unless scan_available?
+        return unless incremental_charge_cache || charge_filters_single_scan?
         return if metered_item.billing_segment
         # A pay-in-advance event and its group narrow the store to themselves.
-        return unless filters[:charge_filter] && filters[:event].blank? && filters[:grouped_by_values].blank?
+        return unless filters[:event].blank? && filters[:grouped_by_values].blank?
 
         charge = metered_item.charge
         return if charge.nil?
+        # The stores of a charge with filters always name theirs, the default bucket included.
+        return if filters[:charge_filter].nil? && charge.filters.any?
 
         # A charge the scan cannot answer is remembered too: telling costs a count of its filters.
         @charge_filters_scans ||= {}
         key = [charge.id, aggregated_filter_ids]
         return @charge_filters_scans[key] if @charge_filters_scans.key?(key)
 
-        @charge_filters_scans[key] = if ChargeFiltersScan.supported_charge?(charge)
-          ChargeFiltersScan.new(charge:, filter_ids: aggregated_filter_ids)
+        @charge_filters_scans[key] = if ChargeFiltersScan.supported_charge?(charge, incremental: incremental_charge_cache)
+          ChargeFiltersScan.new(charge:, filter_ids: aggregated_filter_ids, incremental: incremental_cache(charge))
         end
+      end
+
+      # Every recurring read the buckets serve asks each filter's store for its late events. When the charge has no
+      # scan to aggregate its filters, it still gets one that only reads those, so that the filters share one read.
+      def late_events_scan(metered_item:, filters:, aggregated_filter_ids:)
+        return unless scan_available?
+        return unless filters[:event].blank? && filters[:grouped_by_values].blank?
+
+        charge = metered_item.charge
+        return if filters[:charge_filter].nil? && charge.filters.any?
+
+        @late_events_scans ||= {}
+        @late_events_scans[[charge.id, aggregated_filter_ids]] ||=
+          ChargeFiltersScan.new(charge:, filter_ids: aggregated_filter_ids)
+      end
+
+      def incremental_cache(charge)
+        subscription = billing_context.subscription
+        return if !incremental_charge_cache || subscription.nil?
+
+        ChargeFiltersScan::IncrementalCache.new(subscription:, charge:)
       end
 
       # The override belongs to the ClickHouse migration comparison, which has to keep comparing
       # the stores themselves.
-      def charge_filters_scan_enabled?
-        return @charge_filters_scan_enabled if defined?(@charge_filters_scan_enabled)
+      def scan_available?
+        return @scan_available if defined?(@scan_available)
 
-        @charge_filters_scan_enabled = Events::Stores::StoreFactory.override.nil? &&
+        @scan_available = Events::Stores::StoreFactory.override.nil? &&
           store_class == Events::Stores::ClickhouseStore &&
-          organization.feature_flag_enabled?(:charge_filters_single_scan)
+          !product_events?
+      end
+
+      # The usage buckets and the scan's incremental cache are built from events_enriched, which
+      # the product events pipeline does not write to: its organizations read the plain store.
+      def product_events?
+        return @product_events if defined?(@product_events)
+
+        @product_events = organization.product_events_pipeline?
+      end
+
+      def charge_filters_single_scan?
+        return @charge_filters_single_scan if defined?(@charge_filters_single_scan)
+
+        @charge_filters_single_scan = organization.feature_flag_enabled?(:charge_filters_single_scan)
+      end
+
+      def wallet_charge_changed_in_window?(charge)
+        RealtimeUsage.wallet_charge_changed_since?(charge, boundaries.charges_from_datetime)
       end
 
       def same_window_as_prefetch?(window)

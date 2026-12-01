@@ -5,9 +5,9 @@ require "rails_helper"
 RSpec.describe Plans::UpdateService do
   subject(:plans_service) { described_class.new(plan:, params: update_args) }
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:plan) { create(:plan, organization:) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
+  let(:membership) { create_default(:membership) }
+  let(:plan) { create_default(:plan, organization:) }
   let(:plan_name) { "Updated plan name" }
   let(:plan_invoice_display_name) { "Updated plan invoice display name" }
   let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
@@ -166,6 +166,27 @@ RSpec.describe Plans::UpdateService do
       end
     end
 
+    context "when an agent storefront sells the plan" do
+      let(:plan) { create(:plan, organization:, amount_cents: 0) }
+
+      before { create(:agent_storefront_integration, organization:).update!(plans: [{plan_code: plan.code}]) }
+
+      it "refuses a subscription fee and keeps the plan" do
+        result = described_class.call(plan:, params: {amount_cents: 1000})
+
+        expect(result).to be_failure
+        expect(result.error.code).to eq("plan_sold_by_agent_storefront")
+        expect(plan.reload.amount_cents).to eq(0)
+      end
+
+      it "accepts an edit that keeps the plan usage-only" do
+        result = described_class.call(plan:, params: {name: "Renamed"})
+
+        expect(result).to be_success
+        expect(plan.reload.name).to eq("Renamed")
+      end
+    end
+
     it "updates a plan" do
       result = plans_service.call
 
@@ -193,6 +214,33 @@ RSpec.describe Plans::UpdateService do
       end
     end
 
+    context "when the code changes and an agent storefront sells the plan" do
+      let(:plan) { create_default(:plan, organization:, amount_cents: 0) }
+      let(:update_args) { {code: "renamed_plan"} }
+      let(:storefront) { create(:agent_storefront_integration, organization:) }
+
+      before do
+        storefront.update!(plans: [{plan_code: plan.code, minimum_topup_cents: 500}, {plan_code: create(:plan, organization:, amount_cents: 0, code: "other_sold").code}])
+      end
+
+      it "renames the plan in the storefront and leaves the other sold plans alone" do
+        expect { plans_service.call }.to change { storefront.reload.updated_at }
+
+        expect(storefront.plans).to eq([{"plan_code" => "renamed_plan", "minimum_topup_cents" => 500}, {"plan_code" => "other_sold"}])
+      end
+
+      context "with an override of the plan" do
+        subject(:plans_service) { described_class.new(plan: child, params: update_args) }
+
+        let(:child) { create(:plan, organization:, parent: plan, code: plan.code) }
+
+        it "leaves the storefront on the parent plan" do
+          expect(plans_service.call.plan.code).to eq("renamed_plan")
+          expect(storefront.reload.plans).to eq([{"plan_code" => plan.code, "minimum_topup_cents" => 500}, {"plan_code" => "other_sold"}])
+        end
+      end
+    end
+
     context "when marking draft invoices for refresh" do
       let(:update_args) { {name: plan_name} }
       let(:customer) { create(:customer, organization:) }
@@ -205,6 +253,7 @@ RSpec.describe Plans::UpdateService do
 
       it "marks the plan's draft invoices as ready to be refreshed" do
         expect { plans_service.call }.to change { invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change(invoice, :updated_at)
       end
 
       it "marks consolidated invoices shared with other subscriptions" do
@@ -215,6 +264,7 @@ RSpec.describe Plans::UpdateService do
         create(:invoice_subscription, organization:, invoice:, subscription: same_plan_subscription)
 
         expect { plans_service.call }.to change { invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change(invoice, :updated_at)
       end
 
       context "when the subscription is terminated" do
@@ -222,6 +272,7 @@ RSpec.describe Plans::UpdateService do
 
         it "still marks its draft invoices as ready to be refreshed" do
           expect { plans_service.call }.to change { invoice.reload.ready_to_be_refreshed }.to(true)
+            .and not_change(invoice, :updated_at)
         end
       end
 
@@ -245,7 +296,8 @@ RSpec.describe Plans::UpdateService do
       end
 
       context "when an invoice from another organization is linked to the subscription" do
-        let(:invoice) { create(:invoice, :draft) }
+        let(:other_organization) { create(:organization) }
+        let(:invoice) { create(:invoice, :draft, organization: other_organization, customer: create(:customer, organization: other_organization)) }
 
         it "does not mark the other organization's invoice for refresh" do
           expect(plans_service.call).to be_success
@@ -777,6 +829,7 @@ RSpec.describe Plans::UpdateService do
     end
 
     context "with metrics from other organization" do
+      let(:organization) { create(:organization) }
       let(:billable_metric) { create(:billable_metric) }
 
       it "returns an error" do
@@ -1414,6 +1467,177 @@ RSpec.describe Plans::UpdateService do
     end
 
     context "with bill_charges_monthly functionality" do
+      context "when the plan is semiannual and the update sends neither interval nor the flags" do
+        let(:plan) do
+          create(:plan, organization:, interval: :semiannual, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+        let(:update_args) { {name: plan_name} }
+
+        it "keeps the stored flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(
+            name: plan_name,
+            bill_charges_monthly: true,
+            bill_fixed_charges_monthly: false
+          )
+        end
+      end
+
+      context "when the plan is semiannual and the update sends only charges" do
+        let(:plan) do
+          create(:plan, organization:, interval: :semiannual, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+        let(:update_args) { {charges: charges_args} }
+
+        it "keeps the stored flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(
+            interval: "semiannual",
+            bill_charges_monthly: true,
+            bill_fixed_charges_monthly: false
+          )
+        end
+      end
+
+      context "when the plan is yearly and the update sends only the name" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+        let(:update_args) { {name: plan_name} }
+
+        it "keeps the stored flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(
+            name: plan_name,
+            bill_charges_monthly: true,
+            bill_fixed_charges_monthly: false
+          )
+        end
+      end
+
+      context "when the plan is yearly and the update sends both flags without interval" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: nil, bill_fixed_charges_monthly: nil)
+        end
+        let(:update_args) { {bill_charges_monthly: true, bill_fixed_charges_monthly: true} }
+
+        it "saves both flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: true)
+        end
+
+        context "when the stored flags are false" do
+          let(:plan) do
+            create(:plan, organization:, interval: :yearly, bill_charges_monthly: false, bill_fixed_charges_monthly: false)
+          end
+
+          it "saves both flags" do
+            result = plans_service.call
+
+            expect(result).to be_success
+            expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: true)
+          end
+        end
+      end
+
+      context "when a yearly plan is updated to monthly" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: true)
+        end
+        let(:update_args) { {interval: "monthly"} }
+
+        it "clears both flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(
+            interval: "monthly",
+            bill_charges_monthly: nil,
+            bill_fixed_charges_monthly: nil
+          )
+        end
+      end
+
+      context "when a monthly plan is updated with bill_charges_monthly and without interval" do
+        let(:plan) { create(:plan, organization:, interval: :monthly) }
+        let(:update_args) { {bill_charges_monthly: true} }
+
+        it "keeps both flags nil" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: nil, bill_fixed_charges_monthly: nil)
+        end
+      end
+
+      context "when a monthly plan is updated to yearly without the flags" do
+        let(:plan) { create(:plan, organization:, interval: :monthly) }
+        let(:update_args) { {interval: "yearly"} }
+
+        it "sets both flags to false" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(
+            interval: "yearly",
+            bill_charges_monthly: false,
+            bill_fixed_charges_monthly: false
+          )
+        end
+      end
+
+      context "when a yearly plan is updated with interval yearly and without the flag" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+        let(:update_args) { {interval: "yearly"} }
+
+        it "keeps the stored flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+      end
+
+      context "when a yearly plan is updated with bill_charges_monthly set to nil" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: true)
+        end
+        let(:update_args) { {bill_charges_monthly: nil} }
+
+        it "saves bill_charges_monthly as false" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: false, bill_fixed_charges_monthly: true)
+        end
+      end
+
+      context "when a yearly plan is attached to a subscription" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+        let(:update_args) { {bill_charges_monthly: false, bill_fixed_charges_monthly: true} }
+
+        before { create(:subscription, plan:) }
+
+        it "keeps the stored flags" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+      end
+
       context "when interval is yearly and bill_fixed_charges_monthly is sent" do
         let(:update_args) do
           {
@@ -1494,6 +1718,46 @@ RSpec.describe Plans::UpdateService do
     end
 
     context "with bill_fixed_charges_monthly functionality" do
+      context "when a yearly plan is updated with bill_fixed_charges_monthly set to nil" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: true)
+        end
+        let(:update_args) { {bill_fixed_charges_monthly: nil} }
+
+        it "saves bill_fixed_charges_monthly as false" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+      end
+
+      context "when a yearly plan with a nil bill_fixed_charges_monthly is updated without it" do
+        let(:plan) do
+          create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: nil)
+        end
+        let(:update_args) { {name: plan_name} }
+
+        it "sets bill_fixed_charges_monthly to false" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+        end
+      end
+
+      context "when a monthly plan is updated with bill_fixed_charges_monthly and without interval" do
+        let(:plan) { create(:plan, organization:, interval: :monthly) }
+        let(:update_args) { {bill_fixed_charges_monthly: true} }
+
+        it "keeps both flags nil" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(result.plan.reload).to have_attributes(bill_charges_monthly: nil, bill_fixed_charges_monthly: nil)
+        end
+      end
+
       context "when interval is yearly and bill_fixed_charges_monthly is sent" do
         let(:update_args) do
           {
@@ -1892,6 +2156,69 @@ RSpec.describe Plans::UpdateService do
               end
             end
           end
+        end
+      end
+
+      context "when a new fixed charge has no add-on" do
+        let(:existing_fixed_charge) { create(:fixed_charge, plan:, add_on:) }
+        let(:fixed_charges_args) do
+          [
+            {
+              id: existing_fixed_charge.id,
+              add_on_id: add_on.id,
+              charge_model: "standard",
+              units: 1,
+              properties: {amount: "150"}
+            },
+            {
+              charge_model: "standard",
+              invoice_display_name: "new_fixed_charge",
+              units: 1,
+              properties: {amount: "100"}
+            }
+          ]
+        end
+
+        before { existing_fixed_charge }
+
+        it "returns a validation error and leaves the plan fixed charges unchanged" do
+          result = plans_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq({add_on_id: ["value_is_mandatory"]})
+          expect(plan.reload.fixed_charges.pluck(:id)).to eq([existing_fixed_charge.id])
+        end
+      end
+
+      context "when an existing fixed charge is sent without add-on" do
+        let(:existing_fixed_charge) do
+          create(:fixed_charge, plan:, add_on:, invoice_display_name: "old_name", units: 1)
+        end
+        let(:fixed_charges_args) do
+          [
+            {
+              id: existing_fixed_charge.id,
+              charge_model: "standard",
+              invoice_display_name: "new_name",
+              units: 3,
+              properties: {amount: "150"}
+            }
+          ]
+        end
+
+        before { existing_fixed_charge }
+
+        it "updates the fixed charge" do
+          result = plans_service.call
+
+          expect(result).to be_success
+          expect(existing_fixed_charge.reload).to have_attributes(
+            invoice_display_name: "new_name",
+            units: 3,
+            add_on_id: add_on.id
+          )
+          expect(result.plan.fixed_charges.pluck(:id)).to eq([existing_fixed_charge.id])
         end
       end
     end

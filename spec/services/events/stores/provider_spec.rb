@@ -34,7 +34,6 @@ RSpec.describe Events::Stores::Provider do
       expect(store.code).to eq(billable_metric.code)
       expect(store.billing_context).to eq(billing_context)
       expect(store.boundaries).to eq(boundaries)
-      expect(store.deduplicate).to be(false)
     end
 
     it "forwards the filters" do
@@ -131,18 +130,28 @@ RSpec.describe Events::Stores::Provider do
       end
     end
 
-    context "when the organization deduplicates its events" do
+    context "when realtime usage is enabled for the organization" do
       let(:organization) do
-        create(
-          :organization,
-          clickhouse_events_store: true,
-          clickhouse_deduplication_enabled: true,
-          feature_flags: ["realtime_usage"]
-        )
+        create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
       end
 
-      it "is true, because the stream deduplicates as well" do
+      it "is true" do
         expect(provider.may_precompute?).to be(true)
+      end
+    end
+
+    # The buckets are built from events_enriched, which the product events pipeline does not
+    # write to.
+    context "when the organization is on the product events pipeline" do
+      let(:organization) do
+        create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
+      end
+
+      before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
+      after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it "is false" do
+        expect(provider.may_precompute?).to be(false)
       end
     end
   end
@@ -248,6 +257,134 @@ RSpec.describe Events::Stores::Provider do
       it "reads events, because the units carry over from before this window" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)
       end
+
+      context "when recurring sums are served from the buckets" do
+        let(:organization) do
+          create(
+            :organization,
+            clickhouse_events_store: true,
+            feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
+          )
+        end
+        let(:period) do
+          RecurringAggregationSnapshots::FetchService::Period.new(
+            to_datetime: billing_boundaries.charges_from_datetime - 1.second,
+            watermark: billing_boundaries.charges_from_datetime + 1.hour
+          )
+        end
+
+        it "wraps the store in a bucket-backed one answering the delta from the window", clickhouse: true do
+          expect(store).to be_a(Events::Stores::UsageBucketStore)
+          expect(store.recurring_fallback_reason(period)).to be_nil
+          expect(provider.recurring_refusal_reason(metered_item)).to be_nil
+        end
+
+        context "with filters" do
+          let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
+          let(:pricing_buckets) do
+            Fees::ChargeService::Sources::Charge.new(charge: Charge.find(charge.id), boundaries: nil).pricing_buckets
+          end
+
+          before do
+            %w[eu us].each do |value|
+              create(:charge_filter_value, charge_filter: create(:charge_filter, charge:), billable_metric_filter: region, values: [value])
+            end
+          end
+
+          # Without the scan of the charge's filters, which only reads their late events here
+          it "reads the late events of every filter of the charge once", clickhouse: true do
+            allow(Events::Stores::Utils::ClickhouseConnection).to receive(:connection_with_retry).and_call_original
+
+            reasons = pricing_buckets.map do |item|
+              filters = {
+                charge_id: charge.id,
+                charge_filter: item.charge_filter,
+                matching_filters: item.matching_and_ignored_filters.matching_filters,
+                ignored_filters: item.matching_and_ignored_filters.ignored_filters
+              }
+
+              provider.store_for(metered_item:, boundaries:, filters:).recurring_fallback_reason(period)
+            end
+
+            expect(reasons).to eq([nil, nil, nil])
+            expect(Events::Stores::Utils::ClickhouseConnection).to have_received(:connection_with_retry).once
+          end
+        end
+
+        context "when the aggregator reads the sum without a snapshot" do
+          before { allow(store.__getobj__).to receive(:sum).and_return(:events_sum) }
+
+          it "reads it from the events, as the window alone is not the recurring total" do
+            expect(store.sum).to eq(:events_sum)
+          end
+        end
+
+        context "when the window holds no bucket at all" do
+          let(:bucket_set) { Events::Stores::UsageBucketSet.new }
+
+          it "serves it, as most recurring charges are polled without a new event" do
+            expect(store).to be_a(Events::Stores::UsageBucketStore)
+          end
+        end
+
+        context "when the prefetch refused the window" do
+          before do
+            allow(RealtimeUsage::FetchBucketsService).to receive(:call)
+              .and_return(RealtimeUsage::FetchBucketsService::Result.new)
+          end
+
+          it "reads events, as nothing was fetched to serve from" do
+            expect(store).to be_a(Events::Stores::ClickhouseStore)
+          end
+        end
+
+        context "when the organization does not read the snapshots" do
+          let(:organization) do
+            create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_recurring_sum])
+          end
+
+          it "reads events, as the buckets have no snapshot to add the window to" do
+            expect(store).to be_a(Events::Stores::ClickhouseStore)
+            expect(provider.recurring_refusal_reason(metered_item)).to eq("no_snapshot_read")
+          end
+        end
+
+        context "with a dynamic charge" do
+          let(:charge) { create(:dynamic_charge, plan: subscription.plan, billable_metric:) }
+
+          it "reads events, as its precise amounts span the whole history" do
+            expect(store).to be_a(Events::Stores::ClickhouseStore)
+            expect(provider.recurring_refusal_reason(metered_item)).to eq("dynamic")
+          end
+        end
+
+        context "with the incremental charge cache" do
+          subject(:provider) do
+            described_class.new(
+              organization:,
+              billing_context:,
+              serve_current_usage_from_buckets: true,
+              boundaries: billing_boundaries,
+              charges: [charge],
+              incremental_charge_cache: true
+            )
+          end
+
+          it "wraps the scan store, which a fallback to events reads through" do
+            expect(store).to be_a(Events::Stores::UsageBucketStore)
+            expect(store.__getobj__).to be_a(Events::Stores::ChargeFiltersScanStore)
+          end
+        end
+
+        context "when the subscription is the upgrade of another" do
+          let(:subscription) { create(:subscription, :with_previous_subscription, organization:) }
+
+          it "reads events, as the snapshots hold usage bucketed under the previous subscription" do
+            expect(store).to be_a(Events::Stores::ClickhouseStore)
+            expect(provider.recurring_refusal_reason(metered_item)).to eq("has_predecessor")
+          end
+        end
+      end
     end
 
     context "with an aggregation the buckets cannot reconstruct" do
@@ -300,21 +437,6 @@ RSpec.describe Events::Stores::Provider do
       it "reads events, without asking clickhouse for buckets" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)
         expect(RealtimeUsage::FetchBucketsService).not_to have_received(:call)
-      end
-    end
-
-    context "when the organization deduplicates its clickhouse events" do
-      let(:organization) do
-        create(
-          :organization,
-          feature_flags: ["realtime_usage"],
-          clickhouse_events_store: true,
-          clickhouse_deduplication_enabled: true
-        )
-      end
-
-      it "serves the buckets, as the stream deduplicates as well" do
-        expect(store).to be_a(Events::Stores::UsageBucketStore)
       end
     end
 
@@ -454,6 +576,55 @@ RSpec.describe Events::Stores::Provider do
       end
     end
 
+    context "with wallet targeting enabled", :premium do
+      let(:organization) do
+        create(
+          :organization,
+          clickhouse_events_store: true,
+          feature_flags: ["realtime_usage"],
+          premium_integrations: ["events_targeting_wallets"]
+        )
+      end
+
+      context "with a charge accepting a target wallet, last edited before the window" do
+        let(:charge) do
+          create(
+            :standard_charge,
+            plan: subscription.plan, billable_metric:, accepts_target_wallet: true,
+            updated_at: boundaries[:from_datetime] - 1.second
+          )
+        end
+
+        it "wraps the store in the bucket-backed one" do
+          expect(store).to be_a(Events::Stores::UsageBucketStore)
+        end
+      end
+
+      context "with a charge accepting a target wallet, edited inside the window" do
+        let(:charge) do
+          create(
+            :standard_charge,
+            plan: subscription.plan, billable_metric:, accepts_target_wallet: true,
+            updated_at: boundaries[:from_datetime] + 1.second
+          )
+        end
+
+        it "reads events, because buckets written before it accepted the wallet hold no wallet code" do
+          expect(store).to be_a(Events::Stores::ClickhouseStore)
+        end
+      end
+
+      context "with a charge not accepting a target wallet, edited inside the window" do
+        let(:charge) do
+          create(:standard_charge, plan: subscription.plan, billable_metric:, updated_at: boundaries[:from_datetime] + 1.second)
+        end
+
+        it "wraps the store in the bucket-backed one" do
+          expect(store).to be_a(Events::Stores::UsageBucketStore)
+        end
+      end
+    end
+
     context "with a billing segment" do
       let(:metered_item) { Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: billing_segment) }
       let(:billing_segment) { create(:billing_segment) }
@@ -581,32 +752,8 @@ RSpec.describe Events::Stores::Provider do
 
     context "with an active store override" do
       it "honors the override" do
-        Events::Stores::StoreFactory.with_override(store_class: Events::Stores::ClickhouseStore, deduplicate: true) do
+        Events::Stores::StoreFactory.with_override(store_class: Events::Stores::ClickhouseStore) do
           expect(provider.store_class).to eq(Events::Stores::ClickhouseStore)
-        end
-      end
-    end
-  end
-
-  describe "#deduplicate" do
-    it "is false when the organization does not deduplicate" do
-      expect(provider.deduplicate).to be(false)
-    end
-
-    context "when the organization deduplicates its clickhouse events" do
-      let(:organization) do
-        create(:organization, clickhouse_events_store: true, clickhouse_deduplication_enabled: true)
-      end
-
-      it "is true" do
-        expect(provider.deduplicate).to be(true)
-      end
-    end
-
-    context "with an active store override" do
-      it "honors the override" do
-        Events::Stores::StoreFactory.with_override(store_class: Events::Stores::PostgresStore, deduplicate: true) do
-          expect(provider.deduplicate).to be(true)
         end
       end
     end
@@ -647,12 +794,67 @@ RSpec.describe Events::Stores::Provider do
         provider.store_for(metered_item:, boundaries:, filters:, aggregated_filter_ids: [charge_filter.id, nil])
 
         expect(Events::Stores::ChargeFiltersScan).to have_received(:new)
-          .with(charge: metered_item.charge, filter_ids: [charge_filter.id, nil])
+          .with(charge: metered_item.charge, filter_ids: [charge_filter.id, nil], incremental: nil)
+      end
+    end
+
+    context "with the incremental charge cache" do
+      subject(:provider) { described_class.new(organization:, billing_context:, incremental_charge_cache: true) }
+
+      before { allow(Events::Stores::ChargeFiltersScan).to receive(:new).and_call_original }
+
+      it "gives the scan a cache for the subscription's charge" do
+        store
+
+        expect(Events::Stores::ChargeFiltersScan).to have_received(:new)
+          .with(charge: metered_item.charge, filter_ids: nil, incremental: an_instance_of(Events::Stores::ChargeFiltersScan::IncrementalCache))
+      end
+
+      context "without the single scan feature flag" do
+        let(:organization) { create(:organization, clickhouse_events_store: true) }
+
+        it "wraps the store of a charge filter" do
+          expect(store).to be_a(Events::Stores::ChargeFiltersScanStore)
+        end
+      end
+
+      context "with a charge without filters" do
+        let(:organization) { create(:organization, clickhouse_events_store: true) }
+        let(:filters) { {charge_id: charge.id} }
+
+        it "wraps its store" do
+          expect(store).to be_a(Events::Stores::ChargeFiltersScanStore)
+        end
+      end
+
+      context "with a charge whose store does not name its filter" do
+        let(:filters) { {charge_id: charge.id} }
+
+        before { charge_filter }
+
+        it "returns the store" do
+          expect(store).to be_a(Events::Stores::ClickhouseStore)
+        end
       end
     end
 
     context "without the feature flag" do
       let(:organization) { create(:organization, clickhouse_events_store: true) }
+
+      it "returns the store" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    # The scan's incremental cache reads events_enriched, which the product events pipeline
+    # does not write to.
+    context "when the organization is on the product events pipeline" do
+      let(:organization) do
+        create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan product_catalog])
+      end
+
+      before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
+      after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
       it "returns the store" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)

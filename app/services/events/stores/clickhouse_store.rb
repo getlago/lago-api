@@ -11,65 +11,30 @@ module Events
       CLICKHOUSE_MERGE_DELAY = 15.seconds
 
       DEDUP_KEY_COLUMNS = %w[code organization_id external_subscription_id transaction_id timestamp].freeze
+      # ClickHouse escapes quotes and backslashes in strings: 'a\\b''c'
+      SQL_STRING_LITERAL = /'(?:[^'\\]|\\.|'')*'/
 
       def events(force_from: false, ordered: false)
         Events::Stores::Utils::ClickhouseConnection.with_retry do
-          scope = if deduplicate
-            events_from = (from_datetime if force_from || use_from_boundary)
-            events_to = (applicable_to_datetime if applicable_to_datetime)
+          events_from = (from_datetime if force_from || use_from_boundary)
+          events_to = (applicable_to_datetime if applicable_to_datetime)
 
-            deduplicated_subquery = deduplicated_events_sql(
-              from_datetime: events_from,
-              to_datetime: events_to,
-              deduplicated_columns: %w[value decimal_value properties precise_total_amount_cents]
-            )
+          deduplicated_subquery = deduplicated_events_sql(
+            from_datetime: events_from,
+            to_datetime: events_to,
+            deduplicated_columns: %w[value decimal_value properties precise_total_amount_cents]
+          )
 
-            ::Clickhouse::EventsEnriched.from("(#{deduplicated_subquery}) AS events_enriched")
-          else
-            query = ::Clickhouse::EventsEnriched
-              .where(external_subscription_id: billing_context.external_id)
-              .where(organization_id: billing_context.organization_id)
-              .where(code:)
-
-            query = query.where("events_enriched.timestamp >= ?", from_datetime) if force_from || use_from_boundary
-            query = query.where(upper_timestamp_boundary_sql(applicable_to_datetime, prefix: "events_enriched.")) if applicable_to_datetime
-            query
-          end
-
+          scope = events_model.from("(#{deduplicated_subquery}) AS events_enriched")
+          # The product model selects its own table name, which the alias hides.
+          scope = scope.select("events_enriched.*") if product_events?
           scope = scope.order(timestamp: :asc) if ordered
           scope = apply_grouped_by_values(scope) if grouped_by_values?
           filters_scope(scope)
         end
       end
 
-      def events_cte_queries(**args)
-        return events_cte_queries_with_deduplication(**args) if deduplicate
-
-        events_cte_queries_without_deduplication(**args)
-      end
-
-      def events_cte_queries_without_deduplication(force_from: false, ordered: false, select: arel_table[Arel.star], deduplicated_columns: [])
-        query = arel_table.where(
-          arel_table[:external_subscription_id].eq(billing_context.external_id)
-          .and(arel_table[:organization_id].eq(billing_context.organization.id)
-          .and(arel_table[:code].eq(code)))
-        )
-
-        query = query.order(arel_table[:timestamp].desc, arel_table[:value].asc) if ordered
-
-        query = with_timestamp_boundaries(
-          query,
-          (from_datetime if force_from || use_from_boundary),
-          applicable_to_datetime
-        )
-
-        query = arel_filters_scope(query)
-        query = apply_arel_grouped_by_values(query) if grouped_by_values?
-
-        {"events" => query.project(select).to_sql}
-      end
-
-      def events_cte_queries_with_deduplication(force_from: false, ordered: false, select: arel_table[Arel.star], deduplicated_columns: [])
+      def events_cte_queries(force_from: false, ordered: false, select: arel_table[Arel.star], deduplicated_columns: [])
         # Ensure presence of one of value or decimal_value for the ordering
         order_column = deduplicated_columns.include?("decimal_value") ? "decimal_value" : "value"
         deduplicated_columns << order_column if ordered
@@ -85,7 +50,7 @@ module Events
 
         {
           "events_enriched" => deduplicated_events_sql(from_datetime: events_from, to_datetime: events_to, deduplicated_columns:),
-          "events" => query.project(select).to_sql
+          "events" => query.project(select).to_sql(::Clickhouse::EventsEnriched)
         }
       end
 
@@ -96,7 +61,9 @@ module Events
       # This replaces a previous two-pass implementation (`GROUP BY` the dedup key +
       # `INNER ANY JOIN`) which was dominating the ClickHouse cluster CPU, and an even
       # earlier `argMax` version which caused ClickHouse OOM on large subscriptions.
-      def deduplicated_events_sql(from_datetime:, to_datetime:, deduplicated_columns: [])
+      # `before` excludes its own timestamp, unlike `to_datetime`: a window cut in two at the same
+      # instant counts each event once (see ChargeFiltersScan::IncrementalCache).
+      def deduplicated_events_sql(from_datetime:, to_datetime:, deduplicated_columns: [], before: nil)
         columns = deduplicated_columns.dup
 
         # Grouping and filtering is made based on the properties
@@ -104,20 +71,20 @@ module Events
           columns << "properties"
         end
 
-        selected_columns = (DEDUP_KEY_COLUMNS + columns).uniq.join(", ")
+        selected_columns = (dedup_key_columns + columns).uniq.join(", ")
 
         <<~SQL.squish
           SELECT #{selected_columns}
-          FROM events_enriched FINAL
-          WHERE #{deduplicated_events_where_sql(from_datetime:, to_datetime:)}
+          FROM #{events_table} FINAL
+          WHERE #{deduplicated_events_where_sql(from_datetime:, to_datetime:, before:)}
         SQL
       end
 
-      def deduplicated_events_where_sql(from_datetime:, to_datetime:)
+      def deduplicated_events_where_sql(from_datetime:, to_datetime:, before: nil)
         conditions = [
-          ActiveRecord::Base.sanitize_sql_for_conditions(
+          sanitize_clickhouse_sql(
             [
-              "organization_id = ? AND code = ? AND external_subscription_id = ?",
+              "organization_id = ? AND code = ? AND #{scope_column} = ?",
               billing_context.organization_id,
               code,
               billing_context.external_id
@@ -125,8 +92,9 @@ module Events
           )
         ]
 
-        conditions << ActiveRecord::Base.sanitize_sql_for_conditions(["timestamp >= ?", from_datetime]) if from_datetime
+        conditions << sanitize_clickhouse_sql(["timestamp >= ?", from_datetime]) if from_datetime
         conditions << upper_timestamp_boundary_sql(to_datetime) if to_datetime
+        conditions << sanitize_clickhouse_sql(["timestamp < ?", before]) if before
         conditions.join(" AND ")
       end
 
@@ -140,21 +108,25 @@ module Events
       #
       # ClickHouse stores properties as a Map(String, String); a missing key reads back as an
       # empty string, so blank values are dropped to mirror the Postgres jsonb behaviour.
-      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true)
+      def distinct_codes_and_property_combinations(codes:, filter_keys:, include_all_history: false, with_last_seen_at: true, ingested_after: nil)
         return [] if codes.empty?
 
         Events::Stores::Utils::ClickhouseConnection.with_retry do
           scope = ::Clickhouse::EventsEnriched
-            .where(external_subscription_id: billing_context.external_id)
+            .from("#{events_table} AS events_enriched")
+            .where(scope_column => billing_context.external_id)
             .where(organization_id: billing_context.organization_id)
             .where(code: codes)
             .where("events_enriched.timestamp <= ?", applicable_to_datetime)
           scope = scope.where("events_enriched.timestamp >= ?", from_datetime) unless include_all_history
+          # Only the properties of the rows passing this condition are read, which is what makes an
+          # incremental read cheap: the properties map is most of the bytes of a row.
+          scope = scope.where("events_enriched.enriched_at > ?", ingested_after) if ingested_after
 
           selects = ["code AS code"]
           group_columns = ["code"]
           filter_keys.each_with_index do |key, index|
-            selects << ActiveRecord::Base.sanitize_sql_array(["properties[?] AS prop_#{index}", key.to_s])
+            selects << sanitize_clickhouse_sql(["properties[?] AS prop_#{index}", key.to_s])
             group_columns << "prop_#{index}"
           end
           selects << (with_last_seen_at ? "MAX(enriched_at) AS last_seen_at" : "NULL AS last_seen_at")
@@ -236,7 +208,7 @@ module Events
       def count_query
         filtered = grouped_by_values? || matching_filters.present? || ignored_filters.present?
 
-        if !deduplicate || filtered
+        if filtered
           return with_ctes(events_cte_queries(deduplicated_columns: %w[value]), <<-SQL)
             SELECT count()
             FROM events
@@ -247,7 +219,7 @@ module Events
 
         <<~SQL.squish
           SELECT count()
-          FROM events_enriched FINAL
+          FROM #{events_table} FINAL
           WHERE #{deduplicated_events_where_sql(from_datetime: events_from, to_datetime: applicable_to_datetime)}
         SQL
       end
@@ -278,7 +250,7 @@ module Events
       def active_unique_property?(event)
         previous_event = Events::Stores::Utils::ClickhouseConnection.with_retry do
           query = events
-            .where("events_enriched.properties[?] = ?", aggregation_property, event.properties[aggregation_property])
+            .where("events_enriched.properties[?] = ?", aggregation_property, event.properties[aggregation_property]&.to_s)
 
           if event.persisted? && event.transaction_id.present?
             query
@@ -305,7 +277,7 @@ module Events
       def unique_count
         result = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: self)
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.query),
               {decimal_date_scale: DECIMAL_DATE_SCALE}
@@ -323,7 +295,7 @@ module Events
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: self)
 
           connection.select_all(
-            ActiveRecord::Base.sanitize_sql_for_conditions(
+            sanitize_clickhouse_sql(
               [
                 sanitize_colon(query.breakdown_query),
                 {decimal_date_scale: DECIMAL_DATE_SCALE}
@@ -336,7 +308,7 @@ module Events
       def prorated_unique_count
         result = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: self)
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.prorated_query),
               {
@@ -356,7 +328,7 @@ module Events
       def prorated_unique_count_breakdown(with_remove: false)
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: self)
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.prorated_breakdown_query(with_remove:)),
               {
@@ -378,7 +350,7 @@ module Events
 
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: duplicated_unique_count_store)
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.grouped_query),
               {
@@ -397,7 +369,7 @@ module Events
       def grouped_prorated_unique_count
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::UniqueCountQuery.new(store: self)
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.grouped_prorated_query),
               {
@@ -542,7 +514,7 @@ module Events
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           sql = with_ctes(events_cte_queries(deduplicated_columns: %w[decimal_value]), <<-SQL)
             SELECT
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               #{with_count ? "count()" : "null"} as events_count
             FROM events
           SQL
@@ -563,13 +535,91 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               #{column_names},
-              sum(events.property),
+              sum(#{wide_decimal_sql("events.property")}),
               #{with_count ? "count()" : "null"}
             FROM events
             GROUP BY #{column_names}
           SQL
 
           prepare_grouped_aggregated_values(connection.select_all(sql).rows, columns: columns)
+        end
+      end
+
+      def recurring_sum(watermark:, period: nil)
+        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          ctes_sql = recurring_events_cte_queries(
+            period,
+            select: [arel_table[:decimal_value].as("property"), arel_table[:enriched_at]],
+            deduplicated_columns: %w[decimal_value]
+          )
+
+          sql = with_ctes(ctes_sql, <<-SQL)
+            SELECT #{recurring_sum_sql(watermark)}
+            FROM events
+          SQL
+
+          build_recurring_aggregation_result(connection.select_one(sql))
+        end
+      end
+
+      def late_ingestion?(period)
+        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          query = arel_table
+          query = apply_arel_grouped_by_values(query) if grouped_by_values?
+          query = arel_filters_scope(query)
+
+          sql = with_ctes(
+            {"events_enriched" => late_events_sql(period, deduplicated_columns: [])},
+            "#{query.project(Arel.sql("1")).to_sql(::Clickhouse::EventsEnriched)} LIMIT 1"
+          )
+
+          connection.select_value(sql).present?
+        end
+      end
+
+      # The first copy is read from events_raw, which keeps every insert: events_enriched can have merged it away.
+      # A single insert ingested by the watermark but enriched after it is a late event, not a re-send.
+      # The late copies are not filtered: a re-send can move an event out of the bucket whose snapshot holds it.
+      def resent_after_watermark?(period)
+        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          connection.select_value(resent_after_watermark_sql(period)).present?
+        end
+      end
+
+      # One row when a late copy re-sends an event, none otherwise.
+      # `events_raw.ingested_at` is a `DateTime` on some deployments: it rejects a watermark string with milliseconds,
+      # which `toDateTime64` parses before the comparison.
+      def resent_after_watermark_sql(period)
+        <<~SQL
+          SELECT 1
+          FROM #{raw_events_table}
+          WHERE #{deduplicated_events_where_sql(from_datetime: nil, to_datetime: period.to_datetime)}
+            AND (transaction_id, timestamp) IN (
+              SELECT transaction_id, timestamp FROM (#{late_events_sql(period, deduplicated_columns: [])})
+            )
+          GROUP BY transaction_id, timestamp
+          HAVING count() > 1 AND #{sql_condition("countIf(ingested_at <= toDateTime64(?, 3, 'UTC')) > 0", period.watermark)}
+          LIMIT 1
+        SQL
+      end
+
+      def grouped_recurring_sum(watermark:, period: nil)
+        groups, column_names = grouped_arel_columns
+
+        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          ctes_sql = recurring_events_cte_queries(
+            period,
+            select: groups + [arel_table[:decimal_value].as("property"), arel_table[:enriched_at]],
+            deduplicated_columns: %w[decimal_value properties]
+          )
+
+          sql = with_ctes(ctes_sql, <<-SQL)
+            SELECT #{column_names}, #{recurring_sum_sql(watermark)}
+            FROM events
+            GROUP BY #{column_names}
+          SQL
+
+          prepare_grouped_recurring_values(connection.select_all(sql).rows)
         end
       end
 
@@ -586,11 +636,7 @@ module Events
           ctes_sql = events_cte_queries(
             select: [
               arel_table[:decimal_value],
-              Arel::Nodes::InfixOperation.new(
-                "*",
-                arel_table[:decimal_value],
-                Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
-              ).as("prorated_value")
+              prorated_decimal_value(ratio).as("prorated_value")
             ],
             deduplicated_columns: %w[decimal_value]
           )
@@ -598,7 +644,7 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               sum(events.prorated_value) as prorated_value,
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               count() as events_count
             FROM events
           SQL
@@ -620,11 +666,7 @@ module Events
           ctes_sql = events_cte_queries(
             select: groups + [
               arel_table[:decimal_value],
-              Arel::Nodes::InfixOperation.new(
-                "*",
-                arel_table[:decimal_value],
-                Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
-              ).as("prorated_value")
+              prorated_decimal_value(ratio).as("prorated_value")
             ],
             deduplicated_columns: %w[decimal_value]
           )
@@ -633,7 +675,7 @@ module Events
             SELECT
               #{group_names},
               sum(events.prorated_value) as prorated_value,
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               count() as events_count
             FROM events
             GROUP BY #{group_names}
@@ -661,7 +703,7 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               events.day,
-              sum(events.property) AS day_sum
+              sum(#{wide_decimal_sql("events.property")}) AS day_sum
             FROM events
             GROUP BY events.day
             ORDER BY events.day asc
@@ -677,13 +719,12 @@ module Events
         result = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Events::Stores::Clickhouse::WeightedSumQuery.new(store: self)
 
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.query),
               {
                 from_datetime:,
                 to_datetime: to_datetime.ceil,
-                decimal_scale: DECIMAL_SCALE,
                 initial_value: decimal_literal(initial_value || 0)
               }
             ]
@@ -718,13 +759,12 @@ module Events
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           query = Clickhouse::WeightedSumQuery.new(store: duplicated_weighted_sum_store)
 
-          sql = ActiveRecord::Base.sanitize_sql_for_conditions(
+          sql = sanitize_clickhouse_sql(
             [
               sanitize_colon(query.grouped_query(initial_values: formatted_initial_values)),
               {
                 from_datetime:,
-                to_datetime: to_datetime.ceil,
-                decimal_scale: DECIMAL_SCALE
+                to_datetime: to_datetime.ceil
               }
             ]
           )
@@ -739,13 +779,12 @@ module Events
           query = Events::Stores::Clickhouse::WeightedSumQuery.new(store: self)
 
           rows = connection.select_all(
-            ActiveRecord::Base.sanitize_sql_for_conditions(
+            sanitize_clickhouse_sql(
               [
                 sanitize_colon(query.breakdown_query),
                 {
                   from_datetime:,
                   to_datetime: to_datetime.ceil,
-                  decimal_scale: DECIMAL_SCALE,
                   initial_value: decimal_literal(initial_value || 0)
                 }
               ]
@@ -766,10 +805,60 @@ module Events
         end
       end
 
-      def with_timestamp_boundaries(query, from_datetime, to_datetime)
-        query = query.where(arel_table[:timestamp].gteq(from_datetime)) if from_datetime
-        query = query.where(Arel.sql(upper_timestamp_boundary_sql(to_datetime, prefix: "events_enriched."))) if to_datetime
-        query
+      def recurring_events_cte_queries(period, select:, deduplicated_columns:)
+        return events_cte_queries(select:, deduplicated_columns: deduplicated_columns + %w[enriched_at]) if period.nil?
+
+        query = arel_table
+        query = apply_arel_grouped_by_values(query) if grouped_by_values?
+        query = arel_filters_scope(query)
+
+        {
+          "events_enriched" => snapshot_delta_events_sql(period, deduplicated_columns:),
+          "events" => query.project(select).to_sql(::Clickhouse::EventsEnriched)
+        }
+      end
+
+      # The events dated after the period and the late ones are read in two branches rather than
+      # one OR, so that the first is pruned by the primary key and the second by the enriched_at index.
+      # The branches cannot share a deduplication key, as the timestamp is part of it.
+      #
+      # Under FINAL, the exact mode reads back every granule of the key range that the enriched_at
+      # index pruned. The late branch turns it off: the latest copy of an event is ingested last,
+      # so its granule passes the index and FINAL still picks it over the older ones.
+      def snapshot_delta_events_sql(period, deduplicated_columns:)
+        [
+          "#{snapshot_delta_select_sql(deduplicated_columns)} AND #{sql_condition("timestamp > ?", period.to_datetime)}",
+          late_events_sql(period, deduplicated_columns:)
+        ].join(" UNION ALL ")
+      end
+
+      def late_events_sql(period, deduplicated_columns:)
+        "#{snapshot_delta_select_sql(deduplicated_columns)} " \
+          "AND #{sql_condition("timestamp <= ? AND enriched_at > ?", period.to_datetime, period.watermark)}" \
+          "#{inexact_final_skip_indexes_sql}"
+      end
+
+      def snapshot_delta_select_sql(deduplicated_columns)
+        columns = (dedup_key_columns + deduplicated_columns + %w[properties enriched_at]).uniq.join(", ")
+
+        "SELECT #{columns} FROM #{events_table} FINAL " \
+          "WHERE #{deduplicated_events_where_sql(from_datetime: nil, to_datetime: applicable_to_datetime)}"
+      end
+
+      # ClickHouse knows the setting from 25.5: an older server needs it turned off.
+      def inexact_final_skip_indexes_sql
+        return "" if ActiveModel::Type::Boolean.new.cast(ENV["LAGO_DISABLE_CLICKHOUSE_INEXACT_FINAL"])
+
+        " SETTINGS use_skip_indexes_if_final_exact_mode = 0"
+      end
+
+      def recurring_sum_sql(watermark)
+        <<~SQL.squish
+          sum(#{wide_decimal_sql("events.property")}) AS value,
+          #{sql_condition("sumIf(#{wide_decimal_sql("events.property")}, events.enriched_at <= ?)", watermark)} AS snapshot_value,
+          count() AS events_count,
+          #{sql_condition("countIf(events.enriched_at <= ?)", watermark)} AS snapshot_events_count
+        SQL
       end
 
       def filters_scope(scope)
@@ -800,7 +889,7 @@ module Events
       # Events::Stores::ChargeFiltersScan can evaluate it for every filter of a charge in one read.
       def filters_condition_sql(matching_filters: self.matching_filters, ignored_filters: self.ignored_filters)
         conditions = matching_filters.map do |key, values|
-          ActiveRecord::Base.sanitize_sql_for_conditions(
+          sanitize_clickhouse_sql(
             ["events_enriched.properties[?] IN (?)", key.to_s, values.map(&:to_s)]
           )
         end
@@ -821,7 +910,7 @@ module Events
           clause = filters.filter_map do |key, values|
             next if values.empty?
 
-            ActiveRecord::Base.sanitize_sql_for_conditions(
+            sanitize_clickhouse_sql(
               ["(coalesce(events_enriched.properties[?], '') IN (?))", key.to_s, values.map(&:to_s)]
             )
           end.join(" AND ")
@@ -836,7 +925,7 @@ module Events
           scope = if grouped_by_value.present?
             scope.where("events_enriched.properties[?] = ?", grouped_by, grouped_by_value)
           else
-            scope.where("COALESCE(events_enriched.properties[?], '') = ''", grouped_by)
+            scope.where("match(events_enriched.properties[?], ?)", grouped_by, BLANK_VALUE_PATTERN)
           end
         end
 
@@ -848,15 +937,7 @@ module Events
           query = if grouped_by_value.present?
             query.where(Arel::Nodes::SqlLiteral.new(sanitized_property_name(grouped_by)).eq(grouped_by_value))
           else
-            query.where(
-              Arel::Nodes::NamedFunction.new(
-                "COALESCE",
-                [
-                  Arel::Nodes::SqlLiteral.new(sanitized_property_name(grouped_by)),
-                  Arel::Nodes::SqlLiteral.new("''")
-                ]
-              ).eq(Arel::Nodes::SqlLiteral.new("''"))
-            )
+            query.where(Arel::Nodes::SqlLiteral.new(blank_value_condition(grouped_by)))
           end
         end
 
@@ -864,7 +945,7 @@ module Events
       end
 
       def sanitized_property_name(property = aggregation_property)
-        ActiveRecord::Base.sanitize_sql_for_conditions(
+        sanitize_clickhouse_sql(
           ["events_enriched.properties[?]", property]
         )
       end
@@ -934,16 +1015,71 @@ module Events
         end
       end
 
+      # The organizations on the product events pipeline write their events to
+      # product_events_enriched, keyed by contract (Events::KafkaProducerService). The queries
+      # keep the events_enriched alias that every filter and aggregation reads.
+      # Only the current pipeline is read: an organization that switches leaves its earlier
+      # events in events_enriched, so it should switch with no ClickHouse history.
+      def product_events?
+        return @product_events if defined?(@product_events)
+
+        @product_events = billing_context.organization.product_events_pipeline?
+      end
+
+      def events_table
+        product_events? ? "product_events_enriched" : "events_enriched"
+      end
+
+      def raw_events_table
+        product_events? ? "product_events_raw" : "events_raw"
+      end
+
+      def scope_column
+        product_events? ? "external_contract_id" : "external_subscription_id"
+      end
+
+      def events_model
+        product_events? ? ::Clickhouse::ProductEventsEnriched : ::Clickhouse::EventsEnriched
+      end
+
+      def dedup_key_columns
+        return DEDUP_KEY_COLUMNS unless product_events?
+
+        DEDUP_KEY_COLUMNS.map { (it == "external_subscription_id") ? scope_column : it }
+      end
+
       def arel_table
         @arel_table ||= ::Clickhouse::EventsEnriched.arel_table
+      end
+
+      def wide_decimal_value
+        Arel::Nodes::SqlLiteral.new(wide_decimal_sql("#{arel_table.name}.decimal_value"))
+      end
+
+      # ClickHouse rewrites sum(x * ratio) into sum(x) * ratio, so the value is widened before the product.
+      def prorated_decimal_value(ratio)
+        Arel::Nodes::InfixOperation.new(
+          "*",
+          wide_decimal_value,
+          Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
+        )
       end
 
       def grouped_arel_columns(columns = grouped_by)
         names = Array.new(columns.count) { |i| "g_#{i}" }
         [
-          columns.map.with_index { |col, i| Arel::Nodes::SqlLiteral.new(sanitized_property_name(col)).as("g_#{i}") },
+          columns.map.with_index { |col, i| Arel::Nodes::SqlLiteral.new(sanitized_group_name(col)).as("g_#{i}") },
           names.join(", ")
         ]
+      end
+
+      # A whitespace-only value is one group with a missing one, which reads as ''
+      def sanitized_group_name(property)
+        "if(#{blank_value_condition(property)}, '', #{sanitized_property_name(property)})"
+      end
+
+      def blank_value_condition(property)
+        sanitize_clickhouse_sql(["match(events_enriched.properties[?], ?)", property, BLANK_VALUE_PATTERN])
       end
 
       def grouped_by_columns(values)

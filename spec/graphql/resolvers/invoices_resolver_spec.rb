@@ -4,6 +4,15 @@ require "rails_helper"
 
 RSpec.describe Resolvers::InvoicesResolver do
   let(:required_permission) { "invoices:view" }
+  let(:customer_first) { create(:customer, organization:) }
+  let(:customer_second) { create(:customer, organization:) }
+  let(:organization) { membership.organization }
+  let(:invoice_first) do
+    create(:invoice, customer: customer_first, payment_status: :pending, status: :finalized, organization:)
+  end
+  let(:invoice_second) do
+    create(:invoice, customer: customer_second, payment_status: :succeeded, status: :finalized, organization:)
+  end
   let(:query) do
     <<~GQL
       query {
@@ -15,16 +24,8 @@ RSpec.describe Resolvers::InvoicesResolver do
     GQL
   end
 
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:customer_first) { create(:customer, organization:) }
-  let(:customer_second) { create(:customer, organization:) }
-  let(:invoice_first) do
-    create(:invoice, customer: customer_first, payment_status: :pending, status: :finalized, organization:)
-  end
-  let(:invoice_second) do
-    create(:invoice, customer: customer_second, payment_status: :succeeded, status: :finalized, organization:)
-  end
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:membership) { create_default(:membership) }
 
   before do
     invoice_first
@@ -909,6 +910,35 @@ RSpec.describe Resolvers::InvoicesResolver do
           expect(metadata).to include("hasNextPage" => false)
         end
       end
+    end
+  end
+
+  context "with N+1 query detection on document urls", bullet: {unused_eager_loading: false} do
+    before do
+      # NOTE: Attachments are loaded one by one for any document url, this is not covered here
+      Bullet.add_safelist(type: :n_plus_one_query, class_name: "Invoice", association: :file_attachment)
+      Bullet.add_safelist(type: :n_plus_one_query, class_name: "ActiveStorage::Attachment", association: :blob)
+
+      create_list(:invoice, 3, customer: customer_first, organization:).each do |invoice|
+        invoice.file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.pdf")), filename: "invoice.pdf")
+      end
+    end
+
+    it "does not trigger N+1 queries for document urls" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: <<~GQL
+          query {
+            invoices(limit: 5) {
+              collection { id fileUrl fileUrlExpiresAt }
+            }
+          }
+        GQL
+      )
+
+      expect(result.dig("data", "invoices", "collection").pluck("fileUrlExpiresAt").compact.length).to eq(3)
     end
   end
 end

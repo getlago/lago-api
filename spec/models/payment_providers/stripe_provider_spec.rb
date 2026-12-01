@@ -5,10 +5,24 @@ require "rails_helper"
 RSpec.describe PaymentProviders::StripeProvider do
   subject(:stripe_provider) { build(:stripe_provider, attributes) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer) }
   let(:attributes) {}
 
   it { is_expected.to validate_length_of(:success_redirect_url).is_at_most(1024).allow_nil }
   it { is_expected.to validate_presence_of(:name) }
+
+  describe "stripe error classification" do
+    it "splits stripe errors into transient and permanent, with no overlap" do
+      transient = described_class::TRANSIENT_ERRORS
+      permanent = described_class::PERMANENT_ERRORS
+
+      expect(transient).to match_array([::Stripe::APIConnectionError, ::Stripe::APIError, ::Stripe::RateLimitError])
+      expect(permanent).to match_array([::Stripe::AuthenticationError, ::Stripe::InvalidRequestError, ::Stripe::PermissionError])
+      expect(transient & permanent).to be_empty
+      expect(transient + permanent).to all(be < ::Stripe::StripeError)
+    end
+  end
 
   describe "validations" do
     it "validates uniqueness of the code" do
@@ -47,6 +61,13 @@ RSpec.describe PaymentProviders::StripeProvider do
     end
   end
 
+  describe "#seller_profile" do
+    it "assigns and retrieve a setting" do
+      stripe_provider.seller_profile = "profile_test_123"
+      expect(stripe_provider.seller_profile).to eq("profile_test_123")
+    end
+  end
+
   describe "#retriable_authentication_failure?" do
     subject(:method_call) { stripe_provider.retriable_authentication_failure?(error_code, payment:) }
 
@@ -82,6 +103,99 @@ RSpec.describe PaymentProviders::StripeProvider do
         it "returns true" do
           expect(method_call).to eq(true)
         end
+      end
+    end
+  end
+
+  describe ".to_stripe_amount" do
+    subject(:stripe_amount) { described_class.to_stripe_amount(amount_cents, currency) }
+
+    let(:amount_cents) { 50_000 }
+
+    %w[HUF ISK UGX].each do |override_currency|
+      context "when the currency is #{override_currency}" do
+        let(:currency) { override_currency }
+
+        it "converts the amount to hundredths" do
+          expect(stripe_amount).to eq(50_000 * 100) # Stripe reads #{override_currency} in hundredths
+        end
+      end
+    end
+
+    %w[EUR USD JPY].each do |other_currency|
+      context "when the currency is #{other_currency}" do
+        let(:currency) { other_currency }
+
+        it "returns the amount unchanged" do
+          expect(stripe_amount).to eq(50_000)
+        end
+      end
+    end
+
+    context "when the currency is lowercase" do
+      let(:currency) { "huf" }
+
+      it "converts the amount to hundredths" do
+        expect(stripe_amount).to eq(50_000 * 100) # Stripe reads HUF in hundredths
+      end
+    end
+
+    context "when the currency is a Symbol" do
+      let(:currency) { :huf }
+
+      it "converts the amount to hundredths" do
+        expect(stripe_amount).to eq(50_000 * 100) # Stripe reads HUF in hundredths
+      end
+    end
+  end
+
+  describe ".from_stripe_amount" do
+    subject(:lago_amount) { described_class.from_stripe_amount(amount, currency) }
+
+    let(:amount) { 5_000_000 }
+
+    %w[HUF ISK UGX].each do |override_currency|
+      context "when the currency is #{override_currency}" do
+        let(:currency) { override_currency }
+
+        it "converts the amount back from hundredths" do
+          expect(lago_amount).to eq(5_000_000 / 100) # Stripe sends #{override_currency} in hundredths
+        end
+      end
+    end
+
+    %w[EUR USD JPY].each do |other_currency|
+      context "when the currency is #{other_currency}" do
+        let(:currency) { other_currency }
+
+        it "returns the amount unchanged" do
+          expect(lago_amount).to eq(5_000_000)
+        end
+      end
+    end
+
+    context "when the currency is lowercase" do
+      let(:currency) { "huf" }
+
+      it "converts the amount back from hundredths" do
+        expect(lago_amount).to eq(5_000_000 / 100) # Stripe sends HUF in hundredths
+      end
+    end
+
+    context "when the currency is a Symbol" do
+      let(:currency) { :huf }
+
+      it "converts the amount back from hundredths" do
+        expect(lago_amount).to eq(5_000_000 / 100) # Stripe sends HUF in hundredths
+      end
+    end
+
+    context "when the amount is nil" do
+      let(:amount) { nil }
+      let(:currency) { "huf" }
+
+      it "returns nil" do
+        expect(lago_amount).to be_nil
       end
     end
   end

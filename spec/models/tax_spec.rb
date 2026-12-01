@@ -5,6 +5,9 @@ require "rails_helper"
 RSpec.describe Tax do
   subject(:tax) { create(:tax, applied_to_organization:) }
 
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:plan) { create_default(:plan) }
+
   let(:organization) { tax.organization }
   let(:applied_to_organization) { false }
 
@@ -13,6 +16,7 @@ RSpec.describe Tax do
   it { is_expected.to have_many(:billing_entities_taxes).dependent(:destroy) }
   it { is_expected.to have_many(:billing_entities).through(:billing_entities_taxes) }
   it { is_expected.to have_many(:catalog_plans).through(:plans_taxes) }
+  it { is_expected.to have_many(:catalog_wallet_applied_taxes).dependent(:destroy) }
 
   it { expect(described_class).to be_soft_deletable }
 
@@ -43,6 +47,24 @@ RSpec.describe Tax do
 
       it "returns only the taxes flagged as applied to the organization" do
         expect(described_class.applied_to_organization).to eq([applied_tax])
+      end
+    end
+  end
+
+  describe "validations" do
+    describe "code validation" do
+      let(:other_tax) { create(:tax, organization: tax.organization, code: tax.code) }
+
+      it "refuses the code of a kept tax of the organization" do
+        expect { other_tax }.to raise_error(ActiveRecord::RecordInvalid)
+      end
+
+      context "when the tax with that code is deleted" do
+        before { tax.discard! }
+
+        it "accepts the code" do
+          expect(other_tax).to be_persisted
+        end
       end
     end
   end

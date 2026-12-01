@@ -83,6 +83,44 @@ RSpec.describe Invoices::CreateOneOffService do
       end
     end
 
+    context "when a payment_term is passed" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_term: {term_type: "net", days: 30}) }
+      let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, payment_term: {term_type: "end_of_month"}} }
+
+      it "snapshots the given term with source invoice" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        expect(result.invoice.payment_term).to eq("term_type" => "end_of_month")
+        expect(result.invoice.payment_term_source).to eq("invoice")
+        expect(result.invoice.net_payment_term).to be_nil
+        expect(result.invoice.payment_due_date).to eq(result.invoice.issuing_date.end_of_month)
+      end
+
+      context "when the payment_term is invalid" do
+        let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, payment_term: {term_type: "net"}} }
+
+        it "returns a validation failure without creating an invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_term]).to eq(["invalid_days"])
+        end
+      end
+    end
+
+    context "when no payment_term is passed" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_term: {term_type: "net", days: 30}) }
+
+      it "falls back to the customer term" do
+        result = described_class.call(**args)
+
+        expect(result.invoice.payment_term).to eq("term_type" => "net", "days" => 30)
+        expect(result.invoice.payment_term_source).to eq("customer")
+      end
+    end
+
     context "with custom sections" do
       let(:section_1) { create(:invoice_custom_section, organization:, code: "section_code_1") }
       let(:args) do
@@ -135,20 +173,6 @@ RSpec.describe Invoices::CreateOneOffService do
 
     it_behaves_like "applies invoice_custom_sections" do
       let(:service_call) { described_class.call(**args) }
-    end
-
-    it "calls SegmentTrackJob" do
-      invoice = described_class.call(**args).invoice
-
-      expect(SegmentTrackJob).to have_been_enqueued.with(
-        membership_id: CurrentContext.membership,
-        event: "invoice_created",
-        properties: {
-          organization_id: invoice.organization.id,
-          invoice_id: invoice.id,
-          invoice_type: invoice.invoice_type
-        }
-      )
     end
 
     it "creates a payment" do
@@ -204,7 +228,7 @@ RSpec.describe Invoices::CreateOneOffService do
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:response) { instance_double(Net::HTTPOK) }
       let(:lago_client) { instance_double(LagoHttpClient::Client) }
-      let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
       let(:body) do
         p = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response_multiple_fees.json")
         json = File.read(p)

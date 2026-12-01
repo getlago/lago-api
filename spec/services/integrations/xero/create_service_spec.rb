@@ -6,8 +6,8 @@ RSpec.describe Integrations::Xero::CreateService do
   include_context "with mocked security logger"
 
   let(:service) { described_class.new(membership.user) }
+  let(:organization) { create_default(:organization) }
   let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
 
   describe "#call" do
     subject(:service_call) { service.call(**create_args) }
@@ -32,7 +32,8 @@ RSpec.describe Integrations::Xero::CreateService do
         result = service_call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("premium_integration_missing")
       end
     end
 
@@ -42,7 +43,8 @@ RSpec.describe Integrations::Xero::CreateService do
           result = service_call
 
           expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("premium_integration_missing")
         end
       end
 

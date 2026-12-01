@@ -8,10 +8,10 @@ RSpec.describe LifetimeUsages::CheckThresholdsService, transaction: false do
   let(:lifetime_usage) { create(:lifetime_usage, subscription:, recalculate_current_usage: true, recalculate_invoiced_usage: true, current_usage_amount_cents:) }
   let(:current_usage_amount_cents) { 0 }
   let(:subscription) { create(:subscription, customer_id: customer.id) }
-  let(:organization) { subscription.organization }
-  let(:customer) { create(:customer) }
+  let(:organization) { create_default(:organization) }
+  let(:customer) { create_default(:customer) }
+  let(:billable_metric) { create_default(:billable_metric, aggregation_type: "count_agg") }
 
-  let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
   let(:charge) { create(:standard_charge, plan: subscription.plan, billable_metric:, properties: {amount: "10"}) }
   let(:timestamp) { Time.current }
 
@@ -53,10 +53,10 @@ RSpec.describe LifetimeUsages::CheckThresholdsService, transaction: false do
     end
 
     context "when there is tax provider error" do
-      let(:error_result) { Invoices::ProgressiveBillingService::Result.new.unknown_tax_failure!(code: "tax_error", message: "") }
+      let(:error_result) { Invoices::ProgressiveBilling::UsageThresholdService::Result.new.unknown_tax_failure!(code: "tax_error", message: "") }
 
       before do
-        allow(Invoices::ProgressiveBillingService).to receive(:call).and_return(error_result)
+        allow(Invoices::ProgressiveBilling::UsageThresholdService).to receive(:call).and_return(error_result)
       end
 
       it "creates a pending invoice without raising error" do

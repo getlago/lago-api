@@ -73,6 +73,55 @@ RSpec.describe BillableMetrics::UpdateService do
       end
     end
 
+    context "when a concurrent update took the code" do
+      let(:constraint) { "index_billable_metrics_on_organization_id_and_code" }
+      let(:database_result) { instance_double(PG::Result, error_field: constraint) }
+      let(:database_error) { PG::UniqueViolation.new("duplicate value") }
+      let(:write_error) { ActiveRecord::RecordNotUnique.new("duplicate value") }
+
+      before do
+        allow(database_error).to receive(:result).and_return(database_result)
+        allow(billable_metric).to receive(:save!) { raise write_error, cause: database_error }
+      end
+
+      it "returns value_already_exist on code" do
+        result = described_class.call(billable_metric:, params:)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(code: ["value_already_exist"])
+      end
+
+      context "with another constraint" do
+        let(:constraint) { "billable_metrics_pkey" }
+
+        it "raises the database error" do
+          expect { described_class.call(billable_metric:, params:) }.to raise_error(ActiveRecord::RecordNotUnique)
+        end
+      end
+    end
+
+    context "when a stored filter value has surrounding whitespace" do
+      let(:params) do
+        {
+          name: "Updated metric",
+          filters: [{key: "region", values: ["  space  "]}]
+        }
+      end
+
+      before do
+        create(:billable_metric_filter, billable_metric:, key: "region", values: ["  space  "])
+      end
+
+      it "updates the metric when the existing filter value is resubmitted" do
+        result = described_class.call(billable_metric:, params:)
+
+        expect(result).to be_success
+        expect(billable_metric.reload.name).to eq("Updated metric")
+        expect(billable_metric.filters.find_by(key: "region").values).to eq(["  space  "])
+      end
+    end
+
     context "with validation errors" do
       let(:params) do
         {
@@ -158,6 +207,41 @@ RSpec.describe BillableMetrics::UpdateService do
           rounding_function: "ceil",
           rounding_precision: 2
         )
+      end
+
+      context "when locked changes are rejected" do
+        subject(:result) { described_class.call(billable_metric:, params:, reject_locked_changes: true) }
+
+        it "refuses each changed locked field without updating the metric" do
+          expect { result }.not_to change { billable_metric.reload.attributes }
+
+          expect(result.error.messages).to eq(
+            code: ["attached_to_plan"],
+            aggregation_type: ["attached_to_plan"],
+            field_name: ["attached_to_plan"],
+            rounding_function: ["attached_to_plan"],
+            rounding_precision: ["attached_to_plan"],
+            expression: ["attached_to_plan"]
+          )
+        end
+
+        context "when the locked fields are sent back unchanged" do
+          let(:params) do
+            {
+              name: "New Metric",
+              code: billable_metric.code,
+              aggregation_type: billable_metric.aggregation_type.to_sym,
+              recurring: billable_metric.recurring.to_s,
+              rounding_precision: billable_metric.rounding_precision,
+              expression: billable_metric.expression
+            }
+          end
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload.name).to eq("New Metric")
+          end
+        end
       end
     end
 

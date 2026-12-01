@@ -6,8 +6,13 @@ RSpec.describe UsageMonitoring::Alerts::DestroyAllService do
   describe ".call" do
     subject(:result) { described_class.call(alertable: alertable) }
 
-    let(:organization) { create(:organization) }
+    let_it_be(:organization) { create_default(:organization) }
     let(:alertable) { create(:subscription, organization:) }
+
+    before_all do
+      create_default(:customer)
+      create_default(:plan)
+    end
 
     context "when alertable is a subscription" do
       let!(:alert1) do
@@ -25,6 +30,7 @@ RSpec.describe UsageMonitoring::Alerts::DestroyAllService do
 
         expect(alert1.reload).to be_discarded
         expect(alert2.reload).to be_discarded
+        expect(alert1.updated_at).to eq(alert1.deleted_at)
         expect(other_alert.reload).not_to be_discarded
       end
 

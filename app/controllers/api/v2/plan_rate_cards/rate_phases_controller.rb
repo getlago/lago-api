@@ -4,6 +4,10 @@ module Api
   module V2
     module PlanRateCards
       class RatePhasesController < Api::V2::BaseController
+        serializable_with ::V2::RatePhaseSerializer
+
+        before_action :reject_pagination!, only: :index
+
         def index
           return not_found_error(resource: "applied_rate_card") unless plan_rate_card
 
@@ -122,20 +126,6 @@ module Api
               :applied_pricing_unit_code,
               {rate_properties: {}}
             ]
-          )
-        end
-
-        def render_rate_phase(rate_phase)
-          render(json: ::V2::RatePhaseSerializer.new(rate_phase, root_name: "rate_phase"))
-        end
-
-        def render_rate_phases(rate_phases)
-          render(
-            json: ::CollectionSerializer.new(
-              rate_phases,
-              ::V2::RatePhaseSerializer,
-              collection_name: "rate_phases"
-            )
           )
         end
 

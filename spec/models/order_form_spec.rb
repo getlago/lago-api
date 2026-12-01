@@ -37,7 +37,7 @@ RSpec.describe OrderForm do
 
   describe "Scopes" do
     describe ".expirable" do
-      let(:organization) { create(:organization) }
+      let_it_be(:organization) { create_default(:organization) }
       let(:customer) { create(:customer, organization:) }
 
       let!(:expired_yesterday) { create(:order_form, :expired_yesterday, organization:, customer:) }
@@ -55,7 +55,7 @@ RSpec.describe OrderForm do
       end
 
       context "with customer timezone" do
-        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let_it_be(:customer) { create_default(:customer, organization:, timezone: "America/New_York") }
 
         it "includes a form whose expiry day has started in the customer timezone but not in UTC" do
           # 2026-01-16 02:00 UTC is 2026-01-15 21:00 in New York
@@ -148,9 +148,10 @@ RSpec.describe OrderForm do
       expect(order_form.signed_document_url).to be_nil
     end
 
-    it "returns a blob url when a document is attached" do
+    it "returns an expiring document url when a document is attached" do
       order_form = create(:order_form, :with_signed_document)
-      expect(order_form.signed_document_url).to include("/rails/active_storage/blobs")
+      expect(order_form.signed_document_url).to include("/documents/")
+      expect(order_form.signed_document_url_expires_at).to be_present
     end
 
     it "returns nil when the attached document is not persisted yet" do

@@ -6,7 +6,7 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
   subject(:event_service) { described_class.new(organization_id: organization.id, event:) }
 
   let(:event) { ::Stripe::Event.construct_from(JSON.parse(event_json)) }
-  let(:organization) { create(:organization) }
+  let(:organization) { create_default(:organization) }
 
   ["2020-08-27", "2024-09-30.acacia", "2025-04-30.basil"].each do |version|
     context "when payment intent event (api_version: #{version})" do
@@ -68,6 +68,10 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
     end
 
     context "when payment intent event for a payment request" do
+      before_all do
+        create_default(:customer)
+      end
+
       let(:event_json) do
         get_stripe_fixtures("webhooks/payment_intent_succeeded.json", version:) do |h|
           h["data"]["object"]["id"] = "pi_12345"
@@ -99,7 +103,7 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
             ).and_call_original
 
           customer = create(:customer, organization:)
-          payment = create(:payment, provider_payment_id: event.data.object.id, customer:)
+          payment = create(:payment, organization:, provider_payment_id: event.data.object.id, customer:)
           create(:payment_request, customer:, payments: [payment])
 
           stub_request(:get, %r{/v1/payment_methods/pm_}).and_return(
@@ -129,7 +133,7 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
             )
           ).and_call_original
 
-        payment = create(:payment, provider_payment_id: event.data.object.id)
+        payment = create(:payment, organization:, provider_payment_id: event.data.object.id)
         create(:payment_request, customer: create(:customer, organization:), payments: [payment])
 
         stub_request(:get, %r{/v1/payment_methods/pm_}).and_return(
@@ -170,6 +174,71 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
 
         it "does not enqueue a payment receipt job" do
           expect { event_service.call }.not_to have_enqueued_job(Payments::SetPaymentMethodAndCreateReceiptJob)
+        end
+      end
+    end
+
+    context "when payment intent event for a one-time payment (api_version: #{version})" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_1", currency:) }
+      let(:invoice) do
+        create(:invoice, organization:, customer:, currency:, total_amount_cents: 50_000, total_paid_amount_cents: 0)
+      end
+      let(:currency) { "HUF" }
+      let(:stripe_amount) { 5_000_000 }
+      let(:stripe_currency) { "huf" }
+
+      let(:event_json) do
+        get_stripe_fixtures("webhooks/payment_intent_succeeded.json", version:) do |h|
+          h["data"]["object"]["id"] = "pi_one_time"
+          h["data"]["object"]["amount"] = stripe_amount
+          h["data"]["object"]["currency"] = stripe_currency
+          h["data"]["object"]["metadata"] = {lago_invoice_id: invoice.id, payment_type: "one-time"}
+        end
+      end
+
+      before do
+        create(:stripe_provider, organization:, code: "stripe_1")
+        create(:stripe_customer, customer:)
+      end
+
+      it "stores the Stripe amount in Lago units" do
+        result = event_service.call
+
+        expect(result).to be_success
+        expect(result.payment.amount_cents).to eq(5_000_000 / 100) # HUF: Stripe hundredths to Lago units
+        expect(result.payment.amount_currency).to eq("HUF")
+      end
+
+      context "when the currency is EUR" do
+        let(:currency) { "EUR" }
+        let(:stripe_amount) { 50_000 }
+        let(:stripe_currency) { "eur" }
+
+        it "stores the Stripe amount unchanged" do
+          result = event_service.call
+
+          expect(result).to be_success
+          expect(result.payment.amount_cents).to eq(50_000)
+        end
+      end
+
+      context "when the event carries no currency" do
+        let(:stripe_amount) { 42_000 }
+
+        let(:event_json) do
+          get_stripe_fixtures("webhooks/payment_intent_succeeded.json", version:) do |h|
+            h["data"]["object"]["id"] = "pi_one_time"
+            h["data"]["object"]["amount"] = stripe_amount
+            h["data"]["object"].delete("currency")
+            h["data"]["object"]["metadata"] = {lago_invoice_id: invoice.id, payment_type: "one-time"}
+          end
+        end
+
+        it "stores the Stripe amount unchanged" do
+          result = event_service.call
+
+          expect(result).to be_success
+          expect(result.payment.amount_cents).to eq(42_000)
         end
       end
     end

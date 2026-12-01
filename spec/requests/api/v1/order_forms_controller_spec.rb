@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Api::V1::OrderFormsController do
-  let(:organization) { create(:organization, feature_flags: ["order_forms"]) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization, refind: true) { create_default(:organization, feature_flags: ["order_forms"]) }
+  let_it_be(:customer) { create_default(:customer, organization:) }
   let(:quote) { create(:quote, organization:, customer:) }
   let(:quote_version) { create(:quote_version, quote:, organization:) }
   let(:order_form) { create(:order_form, organization:, customer:, quote_version:) }
@@ -15,6 +15,25 @@ RSpec.describe Api::V1::OrderFormsController do
     let!(:order_form) { create(:order_form, organization:, customer:, quote_version:) }
 
     before { create(:order_form, :signed, organization:, customer:) }
+
+    context "with signed documents" do
+      def create_signed_order_forms(count)
+        create_list(:order_form, count, :signed, :with_signed_document, organization:, customer:)
+      end
+
+      def organization_queries
+        capture_sql { get_with_token(organization, "/api/v1/order_forms") }.grep(/FROM "organizations"/).size
+      end
+
+      it "loads the organization once, whatever the number of order forms" do
+        create_signed_order_forms(1)
+        queries_with_one_order_form = organization_queries
+
+        create_signed_order_forms(3)
+
+        expect(organization_queries).to eq(queries_with_one_order_form)
+      end
+    end
 
     include_examples "requires API permission", "order_form", "read"
 

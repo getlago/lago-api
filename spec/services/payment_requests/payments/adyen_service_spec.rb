@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe PaymentRequests::Payments::AdyenService do
+  let_it_be(:organization) { create_default(:organization) }
   let(:customer) { create(:customer, payment_provider_code: code) }
-  let(:organization) { customer.organization }
   let(:adyen_payment_provider) { create(:adyen_provider, organization:, code:) }
   let(:adyen_customer) { create(:adyen_customer, customer:) }
   let(:adyen_client) { instance_double(Adyen::Client) }
@@ -13,14 +13,17 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
   let(:payments_response) { generate(:adyen_payments_response) }
   let(:payment_methods_response) { generate(:adyen_payment_methods_response) }
   let(:code) { "adyen_1" }
+  let(:currency) { "USD" }
+  let(:invoice_1_amount_cents) { 200 }
+  let(:invoice_2_amount_cents) { 599 }
 
   let(:payment_request) do
     create(
       :payment_request,
       organization:,
       customer:,
-      amount_cents: 799,
-      amount_currency: "USD",
+      amount_cents: invoice_1_amount_cents + invoice_2_amount_cents,
+      amount_currency: currency,
       invoices: [invoice_1, invoice_2]
     )
   end
@@ -30,8 +33,8 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
       :invoice,
       organization:,
       customer:,
-      total_amount_cents: 200,
-      currency: "USD",
+      total_amount_cents: invoice_1_amount_cents,
+      currency:,
       ready_for_payment_processing: true
     )
   end
@@ -41,8 +44,8 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
       :invoice,
       organization:,
       customer:,
-      total_amount_cents: 599,
-      currency: "USD",
+      total_amount_cents: invoice_2_amount_cents,
+      currency:,
       ready_for_payment_processing: true
     )
   end
@@ -100,6 +103,45 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
       end
     end
 
+    context "when the payment request is in a currency with more decimals on Adyen" do
+      let(:currency) { "HUF" }
+      let(:invoice_1_amount_cents) { 20_000 }
+      let(:invoice_2_amount_cents) { 30_000 }
+
+      it "sends the amount in Adyen minor units" do
+        described_class.call(:generate_payment_url, payment_request)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {currency: "HUF", value: 5_000_000})) # 50_000 * 100
+      end
+    end
+
+    context "when the payment request is in a currency with fewer decimals on Adyen" do
+      let(:currency) { "IDR" }
+      let(:invoice_1_amount_cents) { 1_000_000 }
+      let(:invoice_2_amount_cents) { 234_500 }
+
+      it "sends the amount in Adyen minor units" do
+        described_class.call(:generate_payment_url, payment_request)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {currency: "IDR", value: 12_345})) # 1_234_500 / 100
+      end
+    end
+
+    context "when the payment request is in a currency with the same decimals on Adyen" do
+      let(:currency) { "EUR" }
+      let(:invoice_1_amount_cents) { 400 }
+      let(:invoice_2_amount_cents) { 600 }
+
+      it "sends the amount unchanged" do
+        described_class.call(:generate_payment_url, payment_request)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {currency: "EUR", value: 1_000}))
+      end
+    end
+
     context "with an error on Adyen" do
       before do
         allow(payment_links_api).to receive(:payment_links)
@@ -121,7 +163,7 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
   describe ".call(:update_payment_status)" do
     subject(:result) do
       described_class.call(
-        :update_payment_status, provider_payment_id:, status:
+        :update_payment_status, organization_id: organization.id, provider_payment_id:, status:
       )
     end
 
@@ -141,6 +183,41 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
 
     before do
       payment
+    end
+
+    context "when one-time payment references a payment request from another organization" do
+      it "does not create a payment" do
+        result = nil
+
+        expect do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: create(:organization).id,
+            provider_payment_id: "psp_new",
+            status: "succeeded",
+            metadata: {lago_payable_id: payment_request.id, lago_payable_type: "PaymentRequest", payment_type: "one-time"}
+          )
+        end.not_to change(Payment, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(payment_request.reload).not_to be_payment_succeeded
+      end
+    end
+
+    context "when payment belongs to another organization" do
+      subject(:result) do
+        described_class.call(
+          :update_payment_status, organization_id: create(:organization).id, provider_payment_id:, status:
+        )
+      end
+
+      it "does not update the payment nor the payment request" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(payment.reload.status).to eq("Pending")
+        expect(payment_request.reload).not_to be_payment_succeeded
+      end
     end
 
     it "updates the payment, payment_request and invoices payment_status" do
@@ -313,6 +390,7 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
       it "creates a payment and updates payment request and invoices payment status" do
         result = described_class.call(
           :update_payment_status,
+          organization_id: organization.id,
           provider_payment_id:,
           status:,
           metadata: {

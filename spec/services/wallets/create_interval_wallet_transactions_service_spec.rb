@@ -5,11 +5,13 @@ require "rails_helper"
 RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
   subject(:create_interval_transactions_service) { described_class.new }
 
+  before_all do
+    create_default(:organization)
+  end
+
   describe ".call" do
     let(:created_at) { DateTime.parse("20 Feb 2021") }
-    let(:customer) { create(:customer) }
     let(:started_at) { nil }
-
     let(:wallet) do
       create(
         :wallet,
@@ -19,7 +21,6 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
         paid_top_up_min_amount_cents: 200_00
       )
     end
-
     let(:recurring_transaction_rule) do
       create(
         :recurring_transaction_rule,
@@ -30,6 +31,8 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
         started_at:
       )
     end
+
+    let_it_be(:customer) { create(:customer) }
 
     before { recurring_transaction_rule }
 
@@ -49,6 +52,22 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
             purchase_order_number: nil
           }.merge(attrs)
         )
+    end
+
+    context "when an unsettled expiration invoice still has to spend the expired wallet" do
+      let(:interval) { :weekly }
+      let(:current_date) do
+        DateTime.parse("20 Jun 2022").prev_occurring(created_at.strftime("%A").downcase.to_sym)
+      end
+
+      it "does not top up the wallet" do
+        travel_to(current_date) do
+          wallet.update!(expiration_at: 1.hour.ago)
+          create(:applied_wallet_expiration, wallet:, invoice: create(:invoice, customer:, status: :failed))
+
+          expect { create_interval_transactions_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
     end
 
     context "when recurring transactions should be created weekly" do
@@ -354,7 +373,6 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
       end
 
       context "with customer timezone" do
-        let(:customer) { create(:customer, timezone:) }
         let(:timezone) { "Pacific/Noumea" }
 
         it "does not enqueue a job" do

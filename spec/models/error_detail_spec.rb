@@ -3,8 +3,13 @@
 require "rails_helper"
 
 RSpec.describe ErrorDetail do
+  it { expect(described_class).to be_soft_deletable }
+
   it { is_expected.to belong_to(:owner) }
   it { is_expected.to belong_to(:organization) }
+
+  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:customer) { create_default(:customer) }
 
   context "when creating an invoice generation error for an invoice" do
     let(:invoice) { create(:invoice, :generating) }
