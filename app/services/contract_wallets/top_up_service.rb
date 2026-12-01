@@ -4,6 +4,8 @@ module ContractWallets
   class TopUpService < BaseService
     Result = BaseResult[:wallet_transaction, :replayed]
 
+    IDEMPOTENCY_KEY = /\A[\x20-\x7E]{16,128}\z/
+
     def initialize(contract_wallet:, params:)
       @contract_wallet = contract_wallet
       @params = params.to_h.with_indifferent_access
@@ -13,12 +15,19 @@ module ContractWallets
     def call
       result.replayed = false
 
+      if missing_idempotency_key?
+        return result.single_validation_failure!(field: :idempotency_key, error_code: "value_is_mandatory")
+      end
+      return invalid_failure(:idempotency_key) unless valid_idempotency_key?
+
       parsed = CatalogWallets::ParseAmountService.call(
         amount: params[:credit_amount],
         currency: contract_wallet.currency,
         field: :credit_amount
       )
       return result.fail_with_error!(parsed.error) unless parsed.success?
+
+      @credit_amount_cents = parsed.amount_cents
 
       return invalid_failure(:purchase_amount_cents) unless valid_purchase_amount?
       return invalid_failure(:priority, meta: {min: 1, max: CatalogWalletSettings::LOWEST_PRIORITY}) unless valid_priority?
@@ -30,6 +39,21 @@ module ContractWallets
           contract_wallet.lock!("FOR NO KEY UPDATE")
           next result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
+          # Before the status and limit checks, so a retry gets its entry back after either has changed.
+          if (earlier = contract_wallet.transactions.find_by(idempotency_key:))
+            unless earlier.inbound? && earlier.top_up?
+              next result.single_validation_failure!(field: :idempotency_key, error_code: "already_exists")
+            end
+
+            if earlier.request_digest != request_digest
+              next result.single_validation_failure!(field: :idempotency_key, error_code: "used_for_another_request")
+            end
+
+            result.wallet_transaction = earlier
+            result.replayed = true
+            next
+          end
+
           next result.forbidden_failure!(code: "contract_not_active") unless contract.active?
 
           unless ignore_top_up_limits?
@@ -37,7 +61,7 @@ module ContractWallets
             next above_maximum_failure if above_maximum?
           end
 
-          wallet_transaction = create_wallet_transaction(credit_amount_cents: parsed.amount_cents)
+          wallet_transaction = create_wallet_transaction
 
           if purchase_amount_cents.zero?
             CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
@@ -54,15 +78,35 @@ module ContractWallets
       result.lock_acquisition_failure!(message: e.message, error: e)
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_catalog_wallet_transactions_on_wallet_and_idempotency_key" => :idempotency_key)
     rescue BaseService::FailedResult => e
       result.fail_with_error!(e.result.error)
     end
 
     private
 
-    attr_reader :contract_wallet, :params
+    attr_reader :contract_wallet, :params, :credit_amount_cents
 
     delegate :contract, :organization, to: :contract_wallet
+
+    def idempotency_key
+      params[:idempotency_key]
+    end
+
+    def missing_idempotency_key?
+      idempotency_key.nil? || (idempotency_key.is_a?(String) && idempotency_key.blank?)
+    end
+
+    def valid_idempotency_key?
+      idempotency_key.is_a?(String) && IDEMPOTENCY_KEY.match?(idempotency_key)
+    end
+
+    def request_digest
+      @request_digest ||= Digest::SHA256.hexdigest(
+        {credit_amount_cents:, purchase_amount_cents:, priority:, ignore_top_up_limits: ignore_top_up_limits?}.to_json
+      )
+    end
 
     def purchase_amount_cents
       params.fetch(:purchase_amount_cents, 0)
@@ -118,9 +162,11 @@ module ContractWallets
     end
 
     # An explicit top-up waits for its payment: a nil invoice_requires_successful_payment reads that way.
-    def create_wallet_transaction(credit_amount_cents:)
+    def create_wallet_transaction
       contract_wallet.transactions.create!(
         organization:,
+        idempotency_key:,
+        request_digest:,
         direction: :inbound,
         status: :pending,
         reason: :top_up,
