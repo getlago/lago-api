@@ -396,6 +396,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::SumService, transaction: f
 
         expect(result.count).to eq(5)
         expect(result.full_units_number).to eq(2 * 2.5 + 2 * 12 + 10) # old events + latest events + start millisecond event
+        expect(result.aggregation).to eq((5 + 2 * 12 * 6.fdiv(31) + 10).ceil(5)) # old events and start millisecond event over the full period, latest events over 6 of 31 days
       end
     end
   end
