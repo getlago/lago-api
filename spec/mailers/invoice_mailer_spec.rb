@@ -39,6 +39,16 @@ RSpec.describe InvoiceMailer do
       end
     end
 
+    context "when the customer email holds several addresses" do
+      before { invoice.customer.update!(email: "first@example.com,second@example.com") }
+
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) { invoice_mailer.with(invoice:).created }
+        let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+        let(:original_recipients) { %w[first@example.com second@example.com] }
+      end
+    end
+
     specify do
       mailer = invoice_mailer.with(invoice:).created
 

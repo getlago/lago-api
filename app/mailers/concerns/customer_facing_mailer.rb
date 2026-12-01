@@ -32,13 +32,18 @@ module CustomerFacingMailer
 
   # Built here, inside the locale the mailer set around `mail`.
   def sandbox_notice(headers)
-    recipients = (Array(headers[:to]) + Array(headers[:cc])).compact_blank.uniq
-    copies = Array(headers[:bcc]).compact_blank.uniq - recipients
+    recipients = (addresses(headers[:to]) + addresses(headers[:cc])).uniq
+    copies = addresses(headers[:bcc]).uniq - recipients
     if copies.empty?
       I18n.t("email.sandbox.redirected_notice", recipients: recipients.join(", "))
     else
       I18n.t("email.sandbox.redirected_notice_with_copy", recipients: recipients.join(", "), copies: copies.join(", "))
     end
+  end
+
+  # A customer email can hold several addresses separated by commas.
+  def addresses(value)
+    Array(value).flat_map { it.to_s.split(",") }.map(&:strip).compact_blank
   end
 
   def email_organization
