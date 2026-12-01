@@ -18,7 +18,7 @@ module Utils
       credit_note: %i[items applied_taxes error_details],
       customer: %i[taxes integration_customers applicable_invoice_custom_sections],
       invoice: %i[customer integration_customers billing_periods subscriptions fees credits metadata applied_taxes error_details applied_invoice_custom_sections],
-      plan: %i[charges usage_thresholds taxes minimum_commitment],
+      plan: %i[charges fixed_charges usage_thresholds taxes minimum_commitment],
       plan_rate_card: %i[rate_phases],
       plan_wallet: %i[taxes metadata],
       quote: %i[owners],
@@ -181,7 +181,7 @@ module Utils
         end
       when :subscription
         if has_many_charges_or_filters?(object.plan)
-          [{plan: SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}]
+          [{plan: SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}]
         else
           SERIALIZED_INCLUDED_OBJECTS[:subscription]
         end

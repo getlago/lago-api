@@ -187,6 +187,10 @@ RSpec.describe "Independent charge and filter management", :premium do
     end
 
     context "when the plan has a subscription with a draft invoice" do
+      include_context "with webhook tracking"
+
+      # SendWebhookJob is only enqueued for an organization with a webhook endpoint.
+      let(:organization) { create(:organization, webhook_url:) }
       let(:customer) { create(:customer, organization:, invoice_grace_period: 3) }
       let(:other_customer) { create(:customer, organization:, invoice_grace_period: 3) }
       let(:add_on) { create(:add_on, organization:) }
@@ -219,11 +223,7 @@ RSpec.describe "Independent charge and filter management", :premium do
       let(:draft_invoice) { customer.invoices.sole }
       let(:other_draft_invoice) { other_customer.invoices.sole }
 
-      # SendWebhookJob is only enqueued for an organization with a webhook endpoint.
       before do
-        create(:webhook_endpoint, organization:, webhook_url:)
-        stub_request(:post, webhook_url).and_return(status: 200)
-
         travel_to(DateTime.new(2023, 1, 8, 8)) do
           create_plan(plan_params)
           create_plan(plan_params.merge(name: "Other Plan", code: "other_plan"))
@@ -262,7 +262,11 @@ RSpec.describe "Independent charge and filter management", :premium do
       end
 
       context "with an existing charge" do
-        before { create_plan_charge(plan, charge_params, perform_jobs: false) }
+        # The creation's jobs run and its webhooks are forgotten, so an example only sees the webhooks of its own call.
+        before do
+          create_plan_charge(plan, charge_params)
+          webhooks_sent.clear
+        end
 
         context "when the charge is updated" do
           subject(:independent_call) do
@@ -270,12 +274,25 @@ RSpec.describe "Independent charge and filter management", :premium do
           end
 
           it_behaves_like "a single plan.updated for the plan"
+
+          it "sends a plan.updated webhook rendering the updated charge" do
+            update_plan_charge(plan, "notified_charge", {charge_model: "standard", properties: {amount: "20"}})
+
+            charges = webhooks_sent.select { it[:webhook_type] == "plan.updated" }.sole.dig(:plan, :charges)
+            expect(charges.map { it.slice("code", "properties") }).to eq([{"code" => "notified_charge", "properties" => {"amount" => "20"}}])
+          end
         end
 
         context "when the charge is destroyed" do
           subject(:independent_call) { delete_plan_charge(plan, "notified_charge", perform_jobs: false) }
 
           it_behaves_like "a single plan.updated for the plan"
+
+          it "sends a plan.updated webhook rendering the plan without the charge" do
+            delete_plan_charge(plan, "notified_charge")
+
+            expect(webhooks_sent.select { it[:webhook_type] == "plan.updated" }.sole.dig(:plan, :charges)).to eq([])
+          end
         end
 
         context "when a filter is created" do
