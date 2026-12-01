@@ -45,6 +45,35 @@ RSpec.describe Mutations::Charges::Destroy, type: :graphql do
     expect(charge.reload.deleted_at).to be_present
   end
 
+  context "with a draft invoice of a subscription on the plan" do
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+    let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+    before do
+      subscription = create(:subscription, organization:, customer:, plan:)
+      other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+      create(:invoice_subscription, organization:, invoice:, subscription:)
+      create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
+    end
+
+    it "notifies the plan update like a plan-level write" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {id: charge.id}}
+      )
+
+      expect(result["data"]["destroyCharge"]["id"]).to eq(charge.id)
+      expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan)
+      expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+      expect(invoice.reload.ready_to_be_refreshed).to be(true)
+      expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+    end
+  end
+
   context "with cascade_updates" do
     let(:child_plan) { create(:plan, organization:, parent: plan) }
     let(:child_charge) { create(:standard_charge, plan: child_plan, organization:, billable_metric:, parent: charge) }
@@ -84,6 +113,7 @@ RSpec.describe Mutations::Charges::Destroy, type: :graphql do
       )
 
       expect_not_found(result)
+      expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
 end

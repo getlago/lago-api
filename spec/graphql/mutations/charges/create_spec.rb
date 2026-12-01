@@ -72,6 +72,53 @@ RSpec.describe Mutations::Charges::Create, type: :graphql do
     expect(result_data["billableMetric"]["id"]).to eq(billable_metric.id)
   end
 
+  context "with a draft invoice of a subscription on the plan" do
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+    let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+    before do
+      subscription = create(:subscription, organization:, customer:, plan:)
+      other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+      create(:invoice_subscription, organization:, invoice:, subscription:)
+      create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
+    end
+
+    it "notifies the plan update like a plan-level write" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {planId: plan.id, billableMetricId: billable_metric.id, chargeModel: "standard", code: "notified", properties: {amount: "10"}}}
+      )
+
+      expect(result["data"]["createCharge"]["code"]).to eq("notified")
+      expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan)
+      expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+      expect(invoice.reload.ready_to_be_refreshed).to be(true)
+      expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+    end
+
+    context "when the write fails" do
+      before { create(:standard_charge, organization:, plan_id: plan.id, billable_metric:, code: "taken") }
+
+      it "does not notify the plan update" do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {planId: plan.id, billableMetricId: billable_metric.id, chargeModel: "standard", code: "taken", properties: {amount: "10"}}}
+        )
+
+        expect(result["errors"]).to be_present
+        expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", plan)
+        expect(invoice.reload.ready_to_be_refreshed).to be(false)
+      end
+    end
+  end
+
   context "with filters" do
     let(:billable_metric_filter) { create(:billable_metric_filter, billable_metric:, values: %w[value1 value2]) }
 
@@ -124,6 +171,7 @@ RSpec.describe Mutations::Charges::Create, type: :graphql do
       )
 
       expect_not_found(result)
+      expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
 end

@@ -241,6 +241,39 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
         expect(FixedCharges::CreateChildrenJob).to have_been_enqueued
       end
     end
+
+    context "with a draft invoice of a subscription on the plan" do
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+      before do
+        subscription = create(:subscription, organization:, customer:, plan:)
+        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+        create(:invoice_subscription, organization:, invoice:, subscription:)
+        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
+      end
+
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(invoice.reload.ready_to_be_refreshed).to be(true)
+        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+      end
+
+      context "when the fixed charge is invalid" do
+        let(:create_params) { {code: "new_fixed_charge_code", charge_model: "standard", properties: {amount: "100"}} }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+        end
+      end
+    end
   end
 
   describe "PUT /api/v1/plans/:plan_code/fixed_charges/:code" do
@@ -316,6 +349,39 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
         expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued
       end
     end
+
+    context "with a draft invoice of a subscription on the plan" do
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+      before do
+        subscription = create(:subscription, organization:, customer:, plan:)
+        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+        create(:invoice_subscription, organization:, invoice:, subscription:)
+        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
+      end
+
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(invoice.reload.ready_to_be_refreshed).to be(true)
+        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+      end
+
+      context "when the fixed charge is invalid" do
+        let(:update_params) { {charge_model: "standard", units: -1, properties: {amount: "200"}} }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+        end
+      end
+    end
   end
 
   describe "DELETE /api/v1/plans/:plan_code/fixed_charges/:code" do
@@ -364,6 +430,39 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
 
         expect(response).to have_http_status(:success)
         expect(FixedCharges::DestroyChildrenJob).to have_been_enqueued.with(fixed_charge.id)
+      end
+    end
+
+    context "with a draft invoice of a subscription on the plan" do
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+      before do
+        subscription = create(:subscription, organization:, customer:, plan:)
+        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+        create(:invoice_subscription, organization:, invoice:, subscription:)
+        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
+      end
+
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(invoice.reload.ready_to_be_refreshed).to be(true)
+        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+      end
+
+      context "when the fixed charge does not exist" do
+        subject { delete_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges/invalid_code") }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to be_not_found_error("fixed_charge")
+          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+        end
       end
     end
   end
