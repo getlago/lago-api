@@ -43,7 +43,7 @@ module Invoices
           SubscriptionPlanChangeService.call(
             current_subscription:,
             target_plan_code:,
-            params: params.slice(:payment_term)
+            params: params.slice(:payment_term, :connections)
           )
         when :proposal
           BuildSubscriptionService.call(

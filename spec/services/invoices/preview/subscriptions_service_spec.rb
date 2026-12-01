@@ -87,6 +87,23 @@ RSpec.describe Invoices::Preview::SubscriptionsService do
                     .to be_new_record
                     .and have_attributes(status: "active", started_at: Time.current, name: target_plan.name)
                 end
+
+                context "with connections" do
+                  let(:params) do
+                    {
+                      subscriptions: {external_ids:, plan_code: target_plan.code},
+                      connections: {crm: {behavior: "skip"}}
+                    }
+                  end
+
+                  before { organization.enable_feature_flag!(:multi_connection) }
+
+                  it "builds them on the new subscription" do
+                    expect(result).to be_success
+                    expect(subject.second.billing_object_connections)
+                      .to contain_exactly(have_attributes(category: "crm", behavior: "skip"))
+                  end
+                end
               end
             end
           end
