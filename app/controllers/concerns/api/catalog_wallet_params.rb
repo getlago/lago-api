@@ -2,7 +2,7 @@
 
 module Api
   module CatalogWalletParams
-    UNFILTERED_PARAMS = %i[tax_codes applies_to metadata].freeze
+    UNFILTERED_PARAMS = %i[tax_codes scope metadata].freeze
 
     private
 
@@ -20,7 +20,6 @@ module Api
         :top_up_min_amount_cents,
         :top_up_max_amount_cents,
         tax_codes: [],
-        applies_to: {},
         metadata: {}
       ).to_h
 

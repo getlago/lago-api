@@ -357,18 +357,18 @@ describe Api::V2::ContractWalletsController do
         currency: "USD",
         tax_application: "tax_on_purchase",
         tax_codes: ["vat_20"],
-        applies_to: {include: selectors},
+        scope: scope_entries,
         priority: 10,
         top_up_min_amount_cents: 1000,
         top_up_max_amount_cents: 50_000,
         metadata: {team: "growth"}
       }
     end
-    let(:selectors) do
+    let(:scope_entries) do
       [
-        {type: "fee_type", code: "metered"},
-        {type: "product", code: "api_calls", with_product_filters: true},
-        {type: "product_filters", product_code: "api_calls", code: "premium_model"}
+        {type: "contract", fee_types: ["metered"]},
+        {type: "contract", product_code: "api_calls", with_product_filters: true},
+        {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
       ]
     end
 
@@ -514,17 +514,104 @@ describe Api::V2::ContractWalletsController do
       end
     end
 
+    context "with several entries of each kind" do
+      let(:scope_entries) do
+        [
+          {type: "contract", product_code: "api_calls", with_product_filters: true},
+          {type: "contract", product_code: "storage"},
+          {type: "contract", product_code: "api_calls", product_filter_codes: %w[premium_model basic_model premium_model]},
+          {type: "contract", product_code: "storage", product_filter_codes: ["region"]},
+          {type: "contract", fee_types: %w[metered fixed]},
+          {type: "contract", fee_types: ["metered"]}
+        ]
+      end
+      let(:normalized_scope) do
+        [
+          {type: "contract", product_code: "api_calls", with_product_filters: true},
+          {type: "contract", product_code: "storage", with_product_filters: false},
+          {type: "contract", product_code: "api_calls", product_filter_codes: %w[premium_model basic_model]},
+          {type: "contract", product_code: "storage", product_filter_codes: ["region"]},
+          {type: "contract", fee_types: %w[metered fixed]}
+        ]
+      end
+
+      before do
+        storage = create(:product, organization:, code: "storage")
+        create(:product_filter, organization:, product: storage, code: "region")
+        create(:product_filter, organization:, product:, code: "basic_model")
+      end
+
+      it "stores each target once and renders the normalized scope" do
+        expect { subject }.to change(CatalogWalletSelector, :count).by(7)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet][:scope]).to eq(normalized_scope)
+      end
+
+      it "renders the same scope on show and index" do
+        subject
+
+        get_with_token(organization, "/api/v2/contracts/acme-pro/wallets/ai_credits")
+        expect(json[:contract_wallet][:scope]).to eq(normalized_scope)
+
+        get_with_token(organization, "/api/v2/contracts/acme-pro/wallets")
+        expect(json[:contract_wallets].sole[:scope]).to eq(normalized_scope)
+      end
+    end
+
+    context "when the scope is empty" do
+      let(:scope_entries) { [] }
+
+      it "leaves the wallet open to every fee" do
+        expect { subject }.not_to change(CatalogWalletSelector, :count)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet][:scope]).to eq([])
+      end
+    end
+
+    context "when the scope is left out" do
+      let(:create_params) { super().except(:scope) }
+
+      it "leaves the wallet open to every fee" do
+        expect { subject }.not_to change(CatalogWalletSelector, :count)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet][:scope]).to eq([])
+      end
+    end
+
+    context "when the scope is null" do
+      let(:scope_entries) { nil }
+
+      it "leaves the wallet open to every fee" do
+        expect { subject }.not_to change(CatalogWalletSelector, :count)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet][:scope]).to eq([])
+      end
+    end
+
     describe "validations" do
       [
         ["a priority above 50", {priority: 51}, "value_is_out_of_range", "priority", {max: 50}],
         ["a currency other than the contract's", {currency: "EUR"}, "currency_does_not_match", "currency"],
-        ["a scope that is not an object", {applies_to: [{type: "fee_type", code: "fixed"}]}, "value_is_invalid", "applies_to"],
         ["tax codes that are not a list", {tax_codes: "vat_20"}, "value_is_invalid", "tax_codes"],
         ["metadata that is not an object", {metadata: "growth"}, "value_is_invalid", "metadata"],
         ["an unknown tax application", {tax_application: "tax_free"}, "value_is_invalid", "tax_application", {allowed_values: %w[tax_on_consumption tax_on_purchase]}],
         ["a top-up minimum above the maximum", {top_up_min_amount_cents: 50_001}, "value_is_out_of_range", "top_up_max_amount_cents", {min: 50_001}],
-        ["an excluded scope", {applies_to: {exclude: [{type: "fee_type", code: "fixed"}]}}, "not_supported", "applies_to.exclude"],
-        ["a selector that does not exist", {applies_to: {include: [{type: "fee_type", code: "metered"}, {type: "product", code: "unknown"}]}}, "product_not_found", "applies_to.include[1].code"]
+        ["a scope that is not a list", {scope: {type: "contract", fee_types: ["fixed"]}}, "value_is_invalid", "scope"],
+        ["an entry that is not an object", {scope: ["metered"]}, "value_is_invalid", "scope[0]"],
+        ["an entry of another type", {scope: [{type: "plan", fee_types: ["fixed"]}]}, "value_is_invalid", "scope[0].type", {allowed_values: ["contract"]}],
+        ["an entry without a target", {scope: [{type: "contract"}]}, "value_is_mandatory", "scope[0].product_code"],
+        ["filter codes without a product", {scope: [{type: "contract", product_filter_codes: ["premium_model"]}]}, "value_is_mandatory", "scope[0].product_code"],
+        ["filter codes with the filters flag", {scope: [{type: "contract", product_code: "api_calls", with_product_filters: false, product_filter_codes: ["premium_model"]}]}, "value_is_invalid", "scope[0].with_product_filters"],
+        ["an empty list of filter codes", {scope: [{type: "contract", product_code: "api_calls", product_filter_codes: []}]}, "value_is_invalid", "scope[0].product_filter_codes"],
+        ["fee types with a product", {scope: [{type: "contract", fee_types: ["fixed"], product_code: "api_calls"}]}, "value_is_invalid", "scope[0].fee_types"],
+        ["an empty list of fee types", {scope: [{type: "contract", fee_types: []}]}, "value_is_invalid", "scope[0].fee_types"],
+        ["an unknown fee type", {scope: [{type: "contract", fee_types: ["usage"]}]}, "value_is_invalid", "scope[0].fee_types", {allowed_values: %w[fixed metered]}],
+        ["a product that does not exist", {scope: [{type: "contract", fee_types: ["metered"]}, {type: "contract", product_code: "unknown"}]}, "product_not_found", "scope[1].product_code"],
+        ["a product filter that does not exist", {scope: [{type: "contract", product_code: "api_calls", product_filter_codes: ["unknown"]}]}, "product_filter_not_found", "scope[0].product_filter_codes"]
       ].each do |description, overrides, code, field, meta|
         context "with #{description}" do
           let(:create_params) { super().merge(overrides) }
@@ -559,7 +646,7 @@ describe Api::V2::ContractWalletsController do
 
     let(:code) { contract_wallet.code }
     let(:query_string) { "" }
-    let(:update_params) { {name: "Credits", priority: 20, applies_to: {include: [{type: "fee_type", code: "fixed"}]}} }
+    let(:update_params) { {name: "Credits", priority: 20, scope: [{type: "contract", fee_types: ["fixed"]}]} }
 
     include_examples "requires API permission", "contract_wallet", "write"
     include_examples "requires the catalog_wallets flag"
@@ -615,6 +702,80 @@ describe Api::V2::ContractWalletsController do
           {type: "contract", product_code: "api_calls", with_product_filters: false},
           {type: "contract", product_code: "storage", with_product_filters: false}
         ])
+      end
+    end
+
+    context "when the wallet already has selectors" do
+      let(:update_params) do
+        {scope: [{type: "contract", fee_types: ["fixed"]}, {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}]}
+      end
+      let(:product) { create(:product, organization:, code: "api_calls") }
+      let(:kept_selector) { create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, fee_type: "fixed", created_at: 2.minutes.ago) }
+      let(:removed_selector) do
+        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil, product:, created_at: 1.minute.ago)
+      end
+
+      before do
+        create(:product_filter, organization:, product:, code: "premium_model")
+        kept_selector
+        removed_selector
+      end
+
+      it "replaces the targets and keeps the unchanged ones" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet][:scope]).to eq([
+          {type: "contract", fee_types: ["fixed"]},
+          {type: "contract", product_code: "api_calls", product_filter_codes: ["premium_model"]}
+        ])
+        expect(contract_wallet.selectors.reload.map(&:selector_type)).to match_array(%w[fee_type product_filters])
+        expect(contract_wallet.selectors).to include(kept_selector)
+        expect(CatalogWalletSelector.where(id: removed_selector.id)).to be_empty
+      end
+
+      context "when the scope is empty" do
+        let(:update_params) { {scope: []} }
+
+        it "removes every selector" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract_wallet][:scope]).to eq([])
+          expect(contract_wallet.selectors.reload).to be_empty
+        end
+      end
+
+      [
+        ["left out", {priority: 20}],
+        ["null", {priority: 20, scope: nil}]
+      ].each do |description, params|
+        context "when the scope is #{description}" do
+          let(:update_params) { params }
+
+          it "keeps the selectors" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:contract_wallet]).to include(priority: 20, scope: [
+              {type: "contract", fee_types: ["fixed"]},
+              {type: "contract", product_code: "api_calls", with_product_filters: false}
+            ])
+            expect(contract_wallet.selectors.reload.map(&:id)).to match_array([kept_selector.id, removed_selector.id])
+          end
+        end
+      end
+
+      context "when the scope is not a list" do
+        let(:update_params) { {scope: "metered"} }
+
+        it "returns a validation error on scope and keeps the selectors" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "scope", meta: {}}])
+          expect(contract_wallet.selectors.reload.map(&:id)).to match_array([kept_selector.id, removed_selector.id])
+        end
       end
     end
 
