@@ -188,6 +188,19 @@ RSpec.describe Entitlement::FeatureCreateService do
       end
     end
 
+    context "when two privilege codes are the same non-string" do
+      let(:params) { {code: "seats", privileges: [{code: 1}, {code: 1}]} }
+
+      it "returns value_is_duplicated on privilege.code and creates nothing" do
+        expect { subject }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+
+        expect(subject).to be_failure
+        expect(subject.error.messages).to eq({"privilege.code": ["value_is_duplicated"]})
+      end
+    end
+
     context "with 50 privileges" do
       let(:params) { {code: "seats", privileges: Array.new(50) { |i| {code: "privilege_#{i}"} }} }
 
@@ -432,6 +445,31 @@ RSpec.describe Entitlement::FeatureCreateService do
         let(:params) { {code: "seats", privileges: [{code: "a"}, {code: "b"}, {code: " a "}]} }
 
         include_examples "an indexed validation failure", {"privileges[2].code": ["value_already_exist"]}
+      end
+
+      context "when two privileges have the same non-string code" do
+        let(:params) { {code: "seats", privileges: [{code: 1}, {code: 1}]} }
+
+        include_examples "an indexed validation failure", {"privileges[0].code": ["value_is_invalid"]}
+      end
+
+      context "when a non-string code sits between two equal string codes" do
+        let(:params) { {code: "seats", privileges: [{code: "a"}, {code: 1}, {code: "a"}]} }
+
+        include_examples "an indexed validation failure", {"privileges[1].code": ["value_is_invalid"]}
+      end
+
+      context "when a privilege has a non-string code and a non-string name" do
+        let(:params) { {code: "seats", privileges: [{code: 1, name: 2}]} }
+
+        include_examples "an indexed validation failure", {"privileges[0].code": ["value_is_invalid"]}
+      end
+
+      # false is blank, so the pre-check leaves it to the privilege model, which answers as before.
+      context "when a privilege code is false" do
+        let(:params) { {code: "seats", privileges: [{code: false}]} }
+
+        include_examples "an indexed validation failure", {"privileges[0].code": ["value_is_invalid"]}
       end
 
       context "with 51 privileges" do
