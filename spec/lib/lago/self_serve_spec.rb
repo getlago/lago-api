@@ -110,7 +110,10 @@ RSpec.describe Lago::SelfServe do
     before do
       stub_const("ENV", ENV.to_h.except(
         "LAGO_DISABLE_SIGNUP", "LAGO_SELF_SERVE_REQUIRE_PAYMENT_METHOD", "LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY"
-      ).merge("LAGO_CLICKHOUSE_ENABLED" => "true", "LAGO_KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092"))
+      ).merge(
+        "LAGO_CLICKHOUSE_ENABLED" => "true", "LAGO_KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092",
+        "LAGO_KAFKA_RAW_EVENTS_TOPIC" => "events-raw", "LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC" => "product-events-raw"
+      ))
     end
 
     it "accepts unset, empty, true and false" do
@@ -182,11 +185,16 @@ RSpec.describe Lago::SelfServe do
     end
 
     context "with the event pipeline self-serve organizations need" do
-      def validate(value: "true", clickhouse_enabled: "true", kafka_bootstrap_servers: "kafka:9092", local: false)
-        described_class.validate!(value:, front_url:, clickhouse_enabled:, kafka_bootstrap_servers:, local:)
+      def validate(value: "true", clickhouse_enabled: "true", local: false, **kafka_settings)
+        kafka_settings = {
+          kafka_bootstrap_servers: "kafka:9092", kafka_raw_events_topic: "events-raw",
+          kafka_product_raw_events_topic: "product-events-raw"
+        }.merge(kafka_settings)
+
+        described_class.validate!(value:, front_url:, clickhouse_enabled:, local:, **kafka_settings)
       end
 
-      it "accepts ClickHouse and Kafka" do
+      it "accepts ClickHouse, Kafka and both event topics" do
         expect { validate }.not_to raise_error
       end
 
@@ -203,12 +211,39 @@ RSpec.describe Lago::SelfServe do
         end
       end
 
+      it "refuses self-serve without the raw events topic, which would drop every event" do
+        [nil, "", "  "].each do |kafka_raw_events_topic|
+          expect { validate(kafka_raw_events_topic:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_RAW_EVENTS_TOPIC must be set/)
+        end
+      end
+
+      it "refuses self-serve without the product events topic, which billing v2 reads" do
+        [nil, "", "  "].each do |kafka_product_raw_events_topic|
+          expect { validate(kafka_product_raw_events_topic:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC must be set/)
+        end
+      end
+
+      it "names every missing Kafka setting at once" do
+        expect { validate(kafka_raw_events_topic: nil, kafka_product_raw_events_topic: nil) }.to raise_error(
+          ArgumentError,
+          "LAGO_KAFKA_RAW_EVENTS_TOPIC, LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC must be set when LAGO_SELF_SERVE_ENABLED is true"
+        )
+      end
+
       it "ignores them while self-serve is off, as self-hosted does" do
-        expect { validate(value: nil, clickhouse_enabled: nil, kafka_bootstrap_servers: nil) }.not_to raise_error
+        expect do
+          validate(value: nil, clickhouse_enabled: nil, kafka_bootstrap_servers: nil, kafka_raw_events_topic: nil,
+            kafka_product_raw_events_topic: nil)
+        end.not_to raise_error
       end
 
       it "ignores them in development and test" do
-        expect { validate(clickhouse_enabled: nil, kafka_bootstrap_servers: nil, local: true) }.not_to raise_error
+        expect do
+          validate(clickhouse_enabled: nil, kafka_bootstrap_servers: nil, kafka_raw_events_topic: nil,
+            kafka_product_raw_events_topic: nil, local: true)
+        end.not_to raise_error
       end
     end
 
