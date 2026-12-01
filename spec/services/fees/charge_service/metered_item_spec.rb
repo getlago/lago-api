@@ -87,6 +87,15 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         expect(bucket.boundaries).to have_attributes(charges_duration: 16, charges_to_datetime: billing_segment.ended_at)
       end
 
+      context "when the weighted sum is recurring" do
+        let(:billable_metric) { build(:weighted_sum_billable_metric, :recurring, organization:) }
+
+        it "projects the current balance to the segment end while capping event timestamps" do
+          expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at,
+            to_datetime: billing_segment.ended_at, charges_duration: 31, max_timestamp:)
+        end
+      end
+
       context "when the card bills per segment" do
         let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
 

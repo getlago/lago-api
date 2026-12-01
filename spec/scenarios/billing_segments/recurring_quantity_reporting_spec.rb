@@ -139,13 +139,13 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
     end
     let(:events_before_rate_change) { [[start, 31]] }
     let(:events_after_rate_change) { [[switch, 31]] }
-    let(:expected_daily_quantities) { {"units" => "25.0", "events_count" => 2, "total_aggregated_units" => "62.0"} }
+    let(:expected_daily_quantities) { {"units" => "47.0", "events_count" => 2, "total_aggregated_units" => "62.0"} }
 
     shared_examples "weighted quantity reporting" do
       it "adds the weighted quantities but reports only the closing unweighted balance" do
-        # A balance of 31 for 15 old-rate days, then 62 for five new-rate days, divided by 31 cycle days.
+        # A balance of 31 for 15 old-rate days, then 62 projected over all 16 new-rate days, over 31 cycle days.
         old_units = 31 * 15 / 31
-        new_units = 62 * 5 / 31
+        new_units = 62 * 16 / 31
         usage = current_usage
         expect(usage.slice(:units, :events_count, :amount_cents))
           .to eq(units: "#{old_units + new_units}.0", events_count: 2, amount_cents: old_units * 100 + new_units * 200)
@@ -155,10 +155,8 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
         expect(daily.fetch("grouped_usage").map { |group| group.slice("grouped_by", *expected_daily_quantities.keys) })
           .to eq(expected_daily_groups)
 
-        # The invoice includes all 16 new-rate days, rather than only the five elapsed at the query.
-        billed_new_units = 62 * 16 / 31
         expect(invoice_fees.pluck(:units, :total_aggregated_units, :amount_cents)).to eq([
-          [old_units, 31, old_units * 100], [billed_new_units, 62, billed_new_units * 200]
+          [old_units, 31, old_units * 100], [new_units, 62, new_units * 200]
         ])
       end
     end
@@ -180,7 +178,7 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
       let(:events_after_rate_change) { [] }
 
       it "retains one active unit despite zero weighted units and no events in the new segment" do
-        # One active unit for 15 old-rate days and five new-rate days: both 15/31 and 5/31 floor to zero.
+        # One active unit for 15 old-rate days and 16 projected new-rate days: both fractions floor to zero.
         usage = current_usage
         expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "0.0", events_count: 1, amount_cents: 0)
         expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents)).to eq([["0.0", 1, 0], ["0.0", 0, 0]])
@@ -193,13 +191,24 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
       include_context "when querying before the scheduled rate takes effect"
 
       it "reports weighted usage and the active balance before the future segment begins" do
-        # 31 active units for the first 10 of 31 cycle days, at $1 per weighted unit.
-        units = 31 * 10 / 31
+        # Project the 31 active units through the old segment's 15 days, without pricing the future segment.
+        units = 31 * 15 / 31
         usage = current_usage
         expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "#{units}.0", events_count: 1, amount_cents: units * 100)
         expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents)).to eq([["#{units}.0", 1, units * 100], ["0.0", 0, 0]])
         expect(daily_usage.slice("units", "events_count", "total_aggregated_units", "amount_cents"))
           .to eq("units" => "#{units}.0", "events_count" => 1, "total_aggregated_units" => "31.0", "amount_cents" => units * 100)
+      end
+    end
+
+    context "when a later event has already been received" do
+      let(:events_after_rate_change) { [*super(), [query_at + 1.day, 31]] }
+
+      it "projects the observed balance without counting the future event" do
+        expect(current_usage.slice(:units, :events_count, :amount_cents))
+          .to eq(units: "47.0", events_count: 2, amount_cents: 15 * 100 + 32 * 200)
+        expect(daily_usage.slice("units", "events_count", "total_aggregated_units"))
+          .to eq("units" => "47.0", "events_count" => 2, "total_aggregated_units" => "62.0")
       end
     end
   end

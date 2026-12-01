@@ -94,7 +94,9 @@ module Fees
           return window unless cycle_weighted_sum?
 
           cutoff = [max_timestamp, billing_segment.ended_at].min if max_timestamp
-          window.merge(charges_duration: cycle_coverage_days, to_datetime: cutoff || billing_segment.ended_at, max_timestamp: cutoff)
+          # Recurring usage projects the current level to the segment end, but never reads future events.
+          ends_at = billable_metric.recurring? ? billing_segment.ended_at : cutoff || billing_segment.ended_at
+          window.merge(charges_duration: cycle_coverage_days, to_datetime: ends_at, max_timestamp: cutoff)
         end
 
         def properties

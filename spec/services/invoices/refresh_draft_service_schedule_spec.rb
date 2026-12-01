@@ -112,10 +112,10 @@ RSpec.describe Invoices::RefreshDraftService do
     context "without the product catalog flag" do
       let(:organization) { create(:organization, feature_flags: []) }
 
-      it "uses segment-local units even when combined usage would reach the next tier" do
+      it "retains cycle carryover while keeping each operation's tier balance separate" do
         record_units(1, Time.utc(2026, 1, 15))
         expect(result).to be_success
-        expect(fee_coverage.map(&:last)).to eq([81 * 1_500, 20 * 200, 1 * 200])
+        expect(fee_coverage.map(&:last)).to eq([81 * 1_500, 20 * 100, 1 * 200]) # January reaches 101; February starts fresh.
       end
     end
   end
