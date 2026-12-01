@@ -35,6 +35,22 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
+  it "preserves microseconds when saving pricing inputs" do
+    inputs = operation.reload.segments.sole
+    expect(operation.processed_at).to be_nil
+    expect(inputs.units).to eq(1)
+    expect(inputs.started_at.iso8601(6)).to eq("2026-01-01T00:00:00.000000Z")
+    expect(inputs.ended_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
+    expect(operation.billing_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
+  end
+
+  it "reads due operations once when there are no units adjustments" do
+    queries = capture_sql { result }
+
+    expect(queries.grep(/DISTINCT ON \(billing_operations.contract_rate_card_id\)/).size).to eq(1)
+    expect(result.invoices.sole.total_amount_cents).to eq(3100)
+  end
+
   context "with a persisted segment window" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
     let(:operation) do
@@ -57,7 +73,7 @@ RSpec.describe BillingOperations::ProcessService do
 
       expect(result).to be_success
       expect(invoice).to be_draft
-      expect(invoice.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -67,7 +83,7 @@ RSpec.describe BillingOperations::ProcessService do
         coverage_started_at: Time.utc(2026, 1, 1), coverage_ended_at: Time.utc(2026, 2, 1)
       )
       expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
-      expect(invoice.reload.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.reload.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
