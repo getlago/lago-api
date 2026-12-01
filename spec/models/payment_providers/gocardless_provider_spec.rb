@@ -9,6 +9,7 @@ RSpec.describe PaymentProviders::GocardlessProvider do
 
   it { is_expected.to validate_length_of(:success_redirect_url).is_at_most(1024).allow_nil }
   it { is_expected.to validate_presence_of(:name) }
+  it { is_expected.to validate_presence_of(:access_token) }
 
   describe "validations" do
     let(:errors) { provider.errors }
