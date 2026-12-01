@@ -317,7 +317,7 @@ RSpec.describe BillingOperations::ScheduleService do
 
       it "loads the continuation checkpoints once for both cards and resumes from the latest eligible operation" do
         queries = capture_sql { expect(result).to be_success }
-        expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(3) # pending wake, completed coverage, latest through cutoff
+        expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(4) # pending wake, completed coverage, latest through cutoff, units history
         operations = result.billing_operations.group_by(&:contract_rate_card_id)
         expect(operations.fetch(contract_rate_card.id).map(&:billing_at)).to eq((2..19).map { Time.utc(2026, 11, it) })
         expect(operations.fetch(other_card.id).map(&:billing_at)).to eq((11..19).map { Time.utc(2026, 11, it) })
