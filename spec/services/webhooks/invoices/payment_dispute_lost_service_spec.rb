@@ -27,6 +27,25 @@ RSpec.describe Webhooks::Invoices::PaymentDisputeLostService do
       expect(payload).not_to have_key("contracts")
     end
 
+    context "with the omit_large_invoice_webhook_fees flag and an invoice at the threshold" do
+      include WebhookFeesHelper
+
+      before do
+        organization.enable_feature_flag!(:omit_large_invoice_webhook_fees)
+        insert_fees(invoice, Webhooks::Invoices::LargeInvoiceFees::LARGE_INVOICE_FEES_THRESHOLD - invoice.fees.count)
+      end
+
+      it "keeps the payload shape" do
+        webhook_service.call
+
+        expected = ::V1::Invoices::PaymentDisputeLostSerializer.new(invoice.reload, root_name: "payment_dispute_lost").for_webhook!.serialize
+        payload = Webhook.order(created_at: :desc).first.payload["payment_dispute_lost"]
+        expect(payload).to eq(JSON.parse(expected.to_json))
+        expect(payload["invoice"]).to include("lago_id" => invoice.id, "customer" => Hash)
+        expect(payload["invoice"]).not_to have_key("fees")
+      end
+    end
+
     context "with a catalog invoice" do
       subject(:webhook_service) { described_class.new(object: catalog_invoice, options: {provider_error: {"message" => "declined"}}) }
 

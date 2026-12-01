@@ -7807,6 +7807,7 @@ enum FeatureFlagEnum {
   incremental_charge_cache
   invoice_usage_on_wallet_expiration
   multi_connection
+  omit_large_invoice_webhook_fees
   order_forms
   persisted_recurring_values
   postgres_enriched_events
