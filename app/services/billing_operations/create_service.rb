@@ -32,7 +32,7 @@ module BillingOperations
           operation.segments.build(organization: contract_rate_card.organization, position:,
             started_at: segment.started_at, ended_at: segment.ended_at,
             proration_ratio: obligation.proration_ratio_for(segment),
-            rate_card_rate: segment.rate, rate_override: obligation.cycle.phase.rate_override)
+            units: fixed_units, rate_card_rate: segment.rate, rate_override: obligation.cycle.phase.rate_override)
         end
       end
       result
@@ -41,6 +41,10 @@ module BillingOperations
     end
 
     private
+
+    def fixed_units
+      contract_rate_card.terms.first&.units || 0.to_d if contract_rate_card.product.fixed?
+    end
 
     attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id
   end

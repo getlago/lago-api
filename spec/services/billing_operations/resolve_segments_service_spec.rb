@@ -92,8 +92,8 @@ RSpec.describe BillingOperations::ResolveSegmentsService do
       let(:end_at) { Time.utc(2026, 2, 1) }
 
       before do
-        operation.segments.create!(organization:, position: 1, rate_card_rate: rate, started_at: boundary, ended_at: end_at, proration_ratio: 17.to_d / 31)
-        operation.segments.create!(organization:, position: 0, rate_card_rate: rate, started_at: start_at, ended_at: boundary, proration_ratio: 14.to_d / 31)
+        operation.segments.create!(organization:, position: 1, units: 8, rate_card_rate: rate, started_at: boundary, ended_at: end_at, proration_ratio: 17.to_d / 31)
+        operation.segments.create!(organization:, position: 0, units: 8, rate_card_rate: rate, started_at: start_at, ended_at: boundary, proration_ratio: 14.to_d / 31)
       end
 
       it "returns both windows in position order and leaves the reconciliation pending" do

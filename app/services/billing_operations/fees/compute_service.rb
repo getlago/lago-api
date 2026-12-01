@@ -93,7 +93,7 @@ module BillingOperations
       end
 
       def units
-        @units ||= contract_rate_card.terms.first&.units || BigDecimal(0)
+        @units ||= billing_segment.units || contract_rate_card.terms.first&.units || BigDecimal(0)
       end
 
       def charge_model_result
