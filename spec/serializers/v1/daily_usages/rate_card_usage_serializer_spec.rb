@@ -5,7 +5,25 @@ require "rails_helper"
 RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   subject(:payload) { described_class.new(usage).serialize }
 
-  let(:usage) { RateCardUsage.new(contract_rate_card:, billing_segment:, rate_phase: nil, fees:) }
+  let(:usage) { RateCardUsage.new(contract_rate_card:, obligation:, rate_phase: nil, segments: usage_segments) }
+  let(:usage_segments) do
+    segments.zip(segment_fees).map do |segment, fees|
+      RateCardUsageSegment.new(
+        billing_segment: build_stubbed(:billing_segment, contract_rate_card:, rate_card_rate: segment.rate,
+          started_at: segment.started_at, ended_at: BillingSegment.inclusive_end(segment.ended_at)),
+        fees:
+      )
+    end
+  end
+  let(:segments) do
+    [Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+      ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate: standard_rate)]
+  end
+  let(:cycle) do
+    Billing::Cycle.new(index: 0, started_at: segments.first.started_at, ended_at: segments.last.ended_at,
+      phase: Billing::Phase.default, calendar: nil)
+  end
+  let(:obligation) { Billing::Obligation.new(cycle:, segments:, billing_at: Time.zone.parse("2027-03-01T00:00:00Z"), terms: nil) }
   let(:customer) { build_stubbed(:customer, timezone: "UTC") }
   let(:billable_metric) { build_stubbed(:billable_metric, code: "api_calls", name: "API calls", aggregation_type: "sum_agg") }
   let(:product) { build_stubbed(:product, billable_metric:, code: "api") }
@@ -19,20 +37,9 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
       end
     end
   end
-  let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly") }
-  let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:) }
-  let(:billing_segment) do
-    build_stubbed(
-      :billing_segment,
-      customer:,
-      contract_rate_card:,
-      rate_card_rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "standard"),
-      currency: "EUR",
-      started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
-      ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01T00:00:00Z")),
-      billing_at: Time.zone.parse("2027-03-01T00:00:00Z")
-    )
-  end
+  let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly", currency: "EUR") }
+  let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:, contract: build_stubbed(:contract, customer:)) }
+  let(:standard_rate) { build_stubbed(:rate_card_rate, rate_card:, rate_model: "standard") }
   let(:fees) do
     [
       build_stubbed(:fee, units: BigDecimal("2.5"), total_aggregated_units: BigDecimal("2.5"), events_count: 3,
@@ -41,9 +48,11 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
         amount_cents: 200, taxes_amount_cents: 0, grouped_by: {"region" => "eu-east"})
     ]
   end
+  let(:segment_fees) { [fees] }
+  let(:expected_rate_model) { "standard" }
 
-  it "serializes the usage with one entry named by its rate card and product" do
-    expect(payload).to eq(
+  let(:expected_payload) do
+    {
       from_datetime: Time.zone.parse("2027-02-01T00:00:00Z"),
       to_datetime: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01T00:00:00Z")),
       issuing_date: "2027-03-01",
@@ -61,7 +70,7 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
           pricing_unit_details: nil,
           amount_currency: "EUR",
           contract_rate_card: {lago_id: contract_rate_card.id},
-          rate_card: {lago_id: rate_card.id, code: "api_monthly", rate_model: "standard"},
+          rate_card: {lago_id: rate_card.id, code: "api_monthly", rate_model: expected_rate_model},
           product: {lago_id: product.id, code: "api"},
           product_filter: {lago_id: product_filter.id, code: "eu", values: {"region" => %w[eu-west eu-east]}},
           billable_metric: {lago_id: billable_metric.id, name: "API calls", code: "api_calls", aggregation_type: "sum_agg"},
@@ -88,6 +97,28 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
           ]
         }
       ]
-    )
+    }
+  end
+
+  it "serializes the usage with one entry named by its rate card and product" do
+    expect(payload).to eq(expected_payload)
+  end
+
+  context "with multiple priced segments" do
+    let(:segments) do
+      [
+        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+          ended_at: Time.zone.parse("2027-02-07T00:00:00Z"), rate: standard_rate),
+        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-07T00:00:00Z"),
+          ended_at: Time.zone.parse("2027-03-01T00:00:00Z"),
+          rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package"))
+      ]
+    end
+    let(:segment_fees) { fees.map { |fee| [fee] } }
+    let(:expected_rate_model) { "package" }
+
+    it "serializes the latest segment's rate model with usage from both segments" do
+      expect(payload).to eq(expected_payload)
+    end
   end
 end
