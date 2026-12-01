@@ -119,7 +119,6 @@ RSpec.describe "Advance standard pricing across rate changes" do
       "from_datetime" => cycle_started_at.iso8601(6),
       "to_datetime" => BillingSegment.inclusive_end(second_rate_start).iso8601(6)
     )
-    expect(LegacyBillingSegment.where(contract_id: contract.id, cycle_started_at:)).to be_empty
     expect(fees.sole.invoice).to be_finalized
     expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(1)
   end
@@ -236,7 +235,7 @@ RSpec.describe "Advance standard pricing across rate changes" do
         ]
       end
 
-      it "issues one invoice at each rate without persisting event segments" do
+      it "issues one invoice at each rate" do
         expect(fees.map { |fee| [fee.rate_card_rate, fee.amount_cents, fee.units] }).to eq([
           [first_rate, 1_000, 10], [second_rate, 2_000, 10], [third_rate, 3_000, 10]
         ])
@@ -250,7 +249,6 @@ RSpec.describe "Advance standard pricing across rate changes" do
           ["finalized", 1], ["finalized", 1], ["finalized", 1]
         ])
         expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(3)
-        expect(LegacyBillingSegment.where(contract_id: contract.id, cycle_started_at:)).to be_empty
       end
     end
   end

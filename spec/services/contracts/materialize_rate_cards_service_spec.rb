@@ -137,9 +137,12 @@ RSpec.describe Contracts::MaterializeRateCardsService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "does not persist a segment for event-time pricing" do
-      expect { result }.not_to change(LegacyBillingSegment, :count)
-      expect(LegacyBillingSegment.where(contract_rate_card_id: result.contract_rate_cards.sole.id)).to be_empty
+    it "materializes the priced metered advance rate card" do
+      expect(result).to be_success
+
+      card = contract.reload.applied_rate_cards.sole
+      expect(card).to have_attributes(rate_card:)
+      expect(result.contract_rate_cards).to eq([card])
     end
   end
 

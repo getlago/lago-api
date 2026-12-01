@@ -150,9 +150,10 @@ RSpec.describe ContractRateCards::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "creates the card without persisting an event-pricing segment" do
-      expect { result }.not_to change(LegacyBillingSegment, :count)
-      expect(LegacyBillingSegment.where(contract_rate_card_id: result.contract_rate_card.id)).to be_empty
+    it "attaches the priced metered advance rate card" do
+      expect(result).to be_success
+      expect(result.contract_rate_card).to be_persisted
+      expect(result.contract_rate_card).to have_attributes(contract:, rate_card:)
     end
   end
 

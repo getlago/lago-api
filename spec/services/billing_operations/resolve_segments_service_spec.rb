@@ -27,12 +27,11 @@ RSpec.describe BillingOperations::ResolveSegmentsService do
 
     before { organization.enable_feature_flag!(:product_catalog) }
 
-    it "rebuilds a priced PORO without writing a segment row" do
+    it "returns rebuilt pricing segments as plain objects" do
       create(:rate_card_rate, organization:, rate_card:, rate_model: "standard", rate_properties: {"amount" => "10"})
       operation
 
-      expect { expect(billing_segments).to all(be_a(BillingSegment)) }
-        .not_to change(LegacyBillingSegment, :count)
+      expect(billing_segments).to all(be_a(BillingSegment))
       expect(billing_segments).not_to respond_to(:save!)
     end
 

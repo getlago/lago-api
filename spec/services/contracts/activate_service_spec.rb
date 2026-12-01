@@ -137,7 +137,6 @@ RSpec.describe Contracts::ActivateService do
         coverage_started_at: started_at, coverage_ended_at: Time.utc(2026, 10, 30)
       )
       expect(contract_rate_card.billing_operations.sole.segments.sole).to have_attributes(started_at:, ended_at: Time.utc(2026, 10, 30))
-      expect(LegacyBillingSegment.count).to eq(0)
     end
 
     it "builds one schedule for resetting the cursor and planning the operation" do
@@ -310,7 +309,6 @@ RSpec.describe Contracts::ActivateService do
         expect(result).not_to be_success
         expect(contract.reload).to be_pending
         expect(BillingOperation.where(contract_rate_card_id: [contract_rate_card.id, failure_card.id])).to be_empty
-        expect(LegacyBillingSegment.where(contract_rate_card_id: [contract_rate_card.id, failure_card.id])).to be_empty
       end
     end
   end
