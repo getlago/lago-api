@@ -82,11 +82,13 @@ RSpec.describe Organizations::CreateSelfServeService do
 
   context "with PostgreSQL as the default event store" do
     around do |example|
-      previous_value = ENV["LAGO_DEFAULT_EVENT_STORE"]
+      previous_values = ENV.to_h.slice("LAGO_CLICKHOUSE_ENABLED", "LAGO_DEFAULT_EVENT_STORE")
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = "true"
       ENV["LAGO_DEFAULT_EVENT_STORE"] = "postgres"
       example.run
     ensure
-      ENV["LAGO_DEFAULT_EVENT_STORE"] = previous_value
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = previous_values["LAGO_CLICKHOUSE_ENABLED"]
+      ENV["LAGO_DEFAULT_EVENT_STORE"] = previous_values["LAGO_DEFAULT_EVENT_STORE"]
     end
 
     it "starts both organizations on billing v2, the ClickHouse event store and the self-serve premium integrations" do
@@ -103,6 +105,21 @@ RSpec.describe Organizations::CreateSelfServeService do
           true
         ]
       ] * 2)
+    end
+  end
+
+  context "without ClickHouse, as a development install may run" do
+    around do |example|
+      previous_value = ENV["LAGO_CLICKHOUSE_ENABLED"]
+      ENV.delete("LAGO_CLICKHOUSE_ENABLED")
+      example.run
+    ensure
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = previous_value
+    end
+
+    it "keeps both organizations on the PostgreSQL event store, which still saves their events" do
+      expect([result.organization, result.sandbox_organization].map { it.reload.clickhouse_events_store })
+        .to eq([false, false])
     end
   end
 

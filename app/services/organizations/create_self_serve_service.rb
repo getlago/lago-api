@@ -11,7 +11,8 @@ module Organizations
     # 32 characters of the production slug plus the suffix fill the 40-character slug cap.
     SANDBOX_SLUG_BASE_LENGTH = 32
     # Every pair starts on billing v2, the ClickHouse event store with its usage optimisations and the premium
-    # integrations of the self-serve plan, on top of what an admin passes.
+    # integrations of the self-serve plan, on top of what an admin passes. A development or test install without
+    # ClickHouse keeps the PostgreSQL store, which is the only one it can write events to.
     FEATURE_FLAGS = %w[
       product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
       recurring_aggregation_snapshots usage_prefilter_incremental
@@ -71,7 +72,7 @@ module Organizations
 
     def shared_attributes
       {document_numbering:, timezone:, premium_integrations: (PREMIUM_INTEGRATIONS + Array(premium_integrations)).uniq,
-       feature_flags: (FEATURE_FLAGS + Array(feature_flags)).uniq, clickhouse_events_store: true, self_serve: true}
+       feature_flags: (FEATURE_FLAGS + Array(feature_flags)).uniq, clickhouse_events_store: Events::Stores::StoreFactory.supports_clickhouse?, self_serve: true}
     end
 
     # A taken slug gets a short random suffix. A concurrent writer of the same slug hits the unique index, which
