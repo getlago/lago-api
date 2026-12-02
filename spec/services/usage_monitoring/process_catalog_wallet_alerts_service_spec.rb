@@ -27,7 +27,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     thresholds.each { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, **it) }
   end
 
-  # As the job runs it: on a wallet it loaded itself
+  # As a caller runs it: on a wallet it loaded itself
   def evaluate
     described_class.call!(catalog_wallet: CatalogWallet.find(catalog_wallet.id))
   end
@@ -68,7 +68,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
   end
 
   context "when the balance dipped below a line and recovered before the run" do
-    # From 120 down to 15, then back up to 50, all committed before the job read the wallet
+    # From 120 down to 15, then back up to 50, all committed before the run read the wallet
     let(:balance_cents) { 5_000 }
 
     it "evaluates the balance it reads, as v1 does, so the dip below 20 is not announced" do
@@ -166,8 +166,12 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     context "with another alert that has its baseline" do
+      # The alert without a baseline sorts first, so a run that stopped at it would skip the other one
+      let(:alert) do
+        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
+      end
       let(:ongoing_alert) do
-        create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000002", organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
       end
 
       before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000) }
@@ -175,6 +179,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
       it "still evaluates the other one" do
         result
 
+        expect(ongoing_alert.reload.previous_value).to eq(1_500)
         expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
         expect(reported).to eq([report])
       end
@@ -289,7 +294,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
   end
 
-  context "when the wallet is terminated after the job loaded it" do
+  context "when the wallet is terminated after the caller loaded it" do
     subject(:result) { described_class.call!(catalog_wallet: loaded_wallet) }
 
     let(:loaded_wallet) { CatalogWallet.find(catalog_wallet.id) }
