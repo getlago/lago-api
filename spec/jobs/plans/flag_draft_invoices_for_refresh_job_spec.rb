@@ -19,6 +19,14 @@ RSpec.describe Plans::FlagDraftInvoicesForRefreshJob do
     expect(Plans::FlagDraftInvoicesForRefreshService).not_to have_received(:call!)
   end
 
+  [ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked].each do |error|
+    it "retries on #{error}" do
+      allow(Plans::FlagDraftInvoicesForRefreshService).to receive(:call!).and_raise(error)
+
+      expect { described_class.perform_now(plan.id) }.to have_enqueued_job(described_class).with(plan.id)
+    end
+  end
+
   it "releases its uniqueness lock when it starts executing" do
     expect(described_class.lock_strategy_class).to eq(ActiveJob::Uniqueness::Strategies::UntilExecuting)
   end
