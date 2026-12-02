@@ -199,16 +199,21 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
       before do
         ongoing_alert
         allow(UsageMonitoring::ProcessAlertService).to receive(:call!).and_wrap_original do |original, **args|
-          catalog_wallet.update!(balance_cents: 1_500)
-          alert.update!(previous_value: 1_500, last_processed_at: Time.current)
+          # The baseline lands above the 20 line, so evaluating from it crosses that line at 15
+          if args[:alert].id == ongoing_alert.id
+            catalog_wallet.update!(balance_cents: 1_500)
+            alert.update!(previous_value: 5_000, last_processed_at: Time.current)
+          end
           original.call(**args)
         end
       end
 
-      it "reports nothing, since the alert has its baseline by then" do
+      it "evaluates it from that baseline instead of reporting it" do
         result
 
         expect(reported).to be_empty
+        expect(alert.all_triggered_alerts.sole.crossed_thresholds.pluck("code")).to eq(["critical"])
+        expect(alert.reload.previous_value).to eq(1_500)
       end
     end
 
