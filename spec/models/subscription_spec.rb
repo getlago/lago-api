@@ -959,7 +959,7 @@ RSpec.describe Subscription do
     end
   end
 
-  describe "#should_sync_hubspot_subscription??" do
+  describe "#should_sync_hubspot_subscription?" do
     subject(:method_call) { subscription.should_sync_hubspot_subscription? }
 
     let(:subscription) { create(:subscription, customer:) }
@@ -992,6 +992,72 @@ RSpec.describe Subscription do
         it "returns false" do
           expect(method_call).to eq(false)
         end
+      end
+
+      context "when the subscription skips the CRM connection" do
+        let(:sync_subscriptions) { true }
+
+        before { create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
+  end
+
+  describe "#hubspot_integration_customer" do
+    subject(:method_call) { subscription.hubspot_integration_customer }
+
+    let(:subscription) { create(:subscription, customer:) }
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:hubspot_customer) { create(:hubspot_customer, customer:) }
+    let(:salesforce_customer) { create(:salesforce_customer, customer:) }
+
+    context "without integration customer" do
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "when the hubspot connection is the customer's only CRM connection" do
+      before { hubspot_customer }
+
+      it "returns the hubspot connection" do
+        expect(method_call).to eq(hubspot_customer)
+      end
+    end
+
+    context "when the customer's default CRM connection is salesforce" do
+      before do
+        hubspot_customer
+        salesforce_customer.update!(is_default: true)
+      end
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+
+      context "when the subscription pins the hubspot connection" do
+        before do
+          create(:billing_object_connection, owner: subscription, category: :crm, behavior: :specific, integration_customer: hubspot_customer)
+        end
+
+        it "returns the hubspot connection" do
+          expect(method_call).to eq(hubspot_customer)
+        end
+      end
+    end
+
+    context "when the subscription skips the CRM connection" do
+      before do
+        hubspot_customer
+        create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip)
+      end
+
+      it "returns nil" do
+        expect(method_call).to be_nil
       end
     end
   end
