@@ -102,6 +102,24 @@ RSpec.describe PaymentProviders::Stripe::HandleIncomingWebhookService do
         end
       end
 
+      context "when the connection was deleted but its endpoint delete failed" do
+        let(:payment_provider) do
+          create(:stripe_provider, organization:, code: "stripe_1", webhook_secret: "whsec_live", webhook_id: "we_left", deleted_at: 1.minute.ago)
+        end
+
+        before do
+          stub_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")
+            .to_return(status: 200, body: {id: "we_left", object: "webhook_endpoint", deleted: true}.to_json)
+        end
+
+        it "deletes the endpoint that sent the event" do
+          expect(result).to be_success
+          expect(a_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")).to have_been_made.once
+          expect(payment_provider.reload.webhook_id).to be_nil
+          expect(PaymentProviders::Stripe::HandleEventJob).not_to have_been_enqueued
+        end
+      end
+
       context "when a newer connection took the code" do
         let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_1", webhook_secret: "whsec_test") }
 

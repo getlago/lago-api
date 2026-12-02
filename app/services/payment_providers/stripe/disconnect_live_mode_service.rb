@@ -14,9 +14,12 @@ module PaymentProviders
         return result.forbidden_failure!(code: "organization_not_sandbox") unless organization.sandbox?
 
         result.payment_provider = payment_provider
-        return result unless disconnect
-
-        deliver_error_webhook(action: "payment_provider.disconnect_live_mode", message: ERROR_MESSAGE, code: ERROR_CODE)
+        # Before the lock, as it calls Stripe once per open link. Once deleted, no customer is left to find them by.
+        expire_checkout_links unless payment_provider.discarded?
+        if disconnect
+          deliver_error_webhook(action: "payment_provider.disconnect_live_mode", message: ERROR_MESSAGE, code: ERROR_CODE)
+        end
+        # On every run: a later live event or job retry deletes an endpoint left by a failed delete.
         unregister_webhook
         result
       end
@@ -29,7 +32,6 @@ module PaymentProviders
           payment_provider.lock!
           next false if payment_provider.discarded?
 
-          expire_checkout_links
           # An agent storefront that uses it keeps its code, and fails until Stripe is connected again in test mode.
           PaymentProviders::DestroyService.call!(payment_provider, force: true)
           true
@@ -37,11 +39,11 @@ module PaymentProviders
       end
 
       # While the customers still point at the connection: afterwards the checkout links cannot be found. A key Stripe
-      # refuses, or a Stripe failure, leaves the links open at Stripe, but Lago stops handing them out and the
-      # connection is deleted all the same.
+      # refuses can expire nothing, so Lago stops handing the links out and the connection is deleted all the same.
+      # Other Stripe errors raise with the connection kept, so a later live event or job retry expires them first.
       def expire_checkout_links
         PaymentProviders::Stripe::ExpirePaymentIntentsService.call!(payment_provider)
-      rescue ::Stripe::StripeError
+      rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError
         PaymentIntent.active
           .joins(invoice: :customer)
           .where(customers: {id: payment_provider.customers.select(:id)})

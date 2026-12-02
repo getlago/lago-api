@@ -34,16 +34,21 @@ module PaymentProviders
 
       def disconnect_live_mode
         provider_result = PaymentProviders::FindService.call(organization_id: organization.id, code:, payment_provider_type: "stripe")
-        if provider_result.success?
-          provider = provider_result.payment_provider
-          PaymentProviders::Stripe::DisconnectLiveModeService.call!(provider) if signed_by?(provider)
-          return result
+        if provider_result.failure? && provider_result.error.code != "payment_provider_not_found"
+          return result.fail_with_error!(provider_result.error)
         end
 
-        # Already deleted by an earlier live event.
-        return result if provider_result.error.code == "payment_provider_not_found"
+        provider = [provider_result.payment_provider, *deleted_providers_with_endpoint].compact.find { signed_by?(it) }
+        PaymentProviders::Stripe::DisconnectLiveModeService.call!(provider) if provider
+        result
+      end
 
-        result.fail_with_error!(provider_result.error)
+      # A connection deleted by an earlier live event whose endpoint delete failed: its endpoint still sends live events.
+      def deleted_providers_with_endpoint
+        PaymentProviders::StripeProvider.with_discarded.discarded
+          .where(organization_id: organization.id, code:)
+          .order(deleted_at: :desc)
+          .select { it.webhook_id.present? }
       end
 
       # The code may now name a newer connection, whose endpoint did not send this event: it keeps its connection.

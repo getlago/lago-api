@@ -11,6 +11,12 @@ module PaymentProviders
       end
 
       def call
+        # A job retried after the connection was deleted registers nothing, but finishes deleting a sandbox's live endpoint.
+        if payment_provider.discarded?
+          PaymentProviders::Stripe::DisconnectLiveModeService.call!(payment_provider) if organization.sandbox?
+          return result
+        end
+
         params = webhook_endpoint_shared_params
         params[:api_version] = version
 

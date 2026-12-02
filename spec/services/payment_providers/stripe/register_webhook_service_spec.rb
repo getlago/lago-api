@@ -152,5 +152,35 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
         end
       end
     end
+
+    context "when the connection was deleted before the job ran" do
+      let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_sandbox", deleted_at: Time.current) }
+
+      it "registers nothing" do
+        expect(provider_service.call).to be_success
+        expect(a_request(:post, "https://api.stripe.com/v1/webhook_endpoints")).not_to have_been_made
+      end
+
+      context "when a sandbox's live endpoint was left by a failed delete" do
+        include_context "with mocked security logger"
+
+        let_it_be(:sandbox) { create(:organization, :sandbox) }
+        let(:payment_provider) do
+          create(:stripe_provider, organization: sandbox, code: "stripe_sandbox", webhook_id: "we_left", deleted_at: Time.current)
+        end
+
+        before do
+          stub_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")
+            .to_return(status: 200, body: {id: "we_left", object: "webhook_endpoint", deleted: true}.to_json)
+        end
+
+        it "deletes it instead of registering another one" do
+          expect(provider_service.call).to be_success
+          expect(a_request(:post, "https://api.stripe.com/v1/webhook_endpoints")).not_to have_been_made
+          expect(a_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")).to have_been_made.once
+          expect(payment_provider.reload.webhook_id).to be_nil
+        end
+      end
+    end
   end
 end

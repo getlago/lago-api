@@ -72,6 +72,20 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
         expect(organization.payment_providers).to be_empty
       end
     end
+
+    context "when Stripe fails for a while" do
+      before do
+        stub_request(:get, session_url)
+          .to_return(status: 500, body: {error: {message: "Internal error"}}.to_json)
+      end
+
+      it "raises with the link open and the connection kept, so a retry expires it first" do
+        expect { result }.to raise_error(Stripe::APIError)
+        expect(payment_intent.reload).to be_active
+        expect(organization.payment_providers).to eq([payment_provider])
+        expect(SendWebhookJob).not_to have_been_enqueued
+      end
+    end
   end
 
   context "when an agent storefront uses the connection" do
@@ -84,8 +98,19 @@ RSpec.describe PaymentProviders::Stripe::DisconnectLiveModeService do
     end
   end
 
-  context "when an earlier live event already disconnected it" do
+  context "when an earlier run disconnected it but failed to delete its endpoint" do
     before { payment_provider.discard! }
+
+    it "deletes the endpoint without telling the organization again" do
+      expect(result).to be_success
+      expect(a_request(:delete, webhook_endpoint_url)).to have_been_made.once
+      expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id).webhook_id).to be_nil
+      expect(SendWebhookJob).not_to have_been_enqueued
+    end
+  end
+
+  context "when an earlier run disconnected it and deleted its endpoint" do
+    before { payment_provider.update!(webhook_id: nil, deleted_at: Time.current) }
 
     it "does nothing more" do
       expect(result).to be_success
