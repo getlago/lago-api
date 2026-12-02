@@ -327,23 +327,28 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
-      context "with a QuickBooks customer" do
-        let(:integration) { create(:quickbooks_integration, organization:) }
-        let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
-
-        it "enqueues the job without find_first" do
-          expect { service_call_async }
-            .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
-            .with(invoice:)
-        end
-
-        context "when find_first: true is passed" do
-          subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+      [
+        [:quickbooks_integration, :quickbooks_customer],
+        [:xero_integration, :xero_customer]
+      ].each do |integration_factory, customer_factory|
+        context "with a #{customer_factory}" do
+          let(:integration) { create(integration_factory, organization:) }
+          let(:integration_customer) { create(customer_factory, integration:, customer:) }
 
           it "enqueues the job without find_first" do
             expect { service_call_async }
               .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
               .with(invoice:)
+          end
+
+          context "when find_first: true is passed" do
+            subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+            it "enqueues the job without find_first" do
+              expect { service_call_async }
+                .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+                .with(invoice:)
+            end
           end
         end
       end
@@ -353,10 +358,10 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
         let(:integration_customer) { nil }
 
-        it "forwards find_first: true to the job" do
+        it "enqueues the job without find_first" do
           expect { service_call_async }
             .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
-            .with(invoice:, find_first: true)
+            .with(invoice:)
         end
       end
     end

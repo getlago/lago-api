@@ -276,11 +276,11 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
 
       before { create(:xero_customer, integration:, customer:) }
 
-      it "enqueues both jobs" do
+      it "drops the manual sync while the automatic create is locked" do
         expect do
           described_class.perform_later(invoice: locked_invoice)
           manual_sync
-        end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
+        end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
       end
     end
   end
