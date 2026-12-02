@@ -203,6 +203,44 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(result.contract).to be_pending
       expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 11, 1))
     end
+
+    context "when the start arrives during materialization" do
+      let(:started_at) { Time.utc(2026, 9, 2) }
+      let(:params) { super().merge(started_at: started_at.iso8601) }
+
+      before do
+        allow(Contracts::MaterializeRateCardsService).to receive(:call!).and_wrap_original do |original, **attributes|
+          materialization = original.call(**attributes)
+          travel_to(started_at)
+          materialization
+        end
+      end
+
+      it "activates the new contract at the end of creation" do
+        expect(result).to be_success
+        expect(result.contract).to be_active
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 2))
+      end
+    end
+
+    context "when the start has arrived but the contract is not eligible to activate" do
+      let(:params) { super().merge(started_at: "2026-09-01T00:00:00Z") }
+
+      before do
+        allow(organization.contracts).to receive(:new).and_wrap_original do |original, attributes|
+          contract = original.call(attributes)
+          allow(contract).to receive(:activation_due?).and_return(false)
+          contract
+        end
+      end
+
+      it "initializes the clock without activating the contract" do
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result).to be_success
+        expect(result.contract).to be_pending
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 1))
+      end
+    end
   end
 
   it "publishes created and started with the same post-materialization snapshot when immediately active" do

@@ -124,8 +124,8 @@ module Contracts
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
-      # Activation resets the clocks itself when the new start has already arrived.
-      activate_now = start_moved && contract.pending? && !contract.started_at.future? && customer.kept?
+      # Activation resets the clocks itself when moving the start makes the contract due.
+      activate_now = start_moved && contract.activation_due?(at: Time.current)
       reset_billing_clock = !activate_now
 
       # Replace the old plan's materialised cards. The destroy service also

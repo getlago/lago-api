@@ -631,6 +631,22 @@ RSpec.describe Contracts::UpdateService do
         )
       end
 
+      context "when the contract is not eligible to activate" do
+        let(:activation_rate_card) { create(:rate_card, organization:, product: activation_product, billing_timing: "arrears") }
+
+        before { allow(contract).to receive(:activation_due?).and_return(false) }
+
+        it "re-seeds the clock without activating the contract" do
+          expect { result }.not_to change(BillingOperation, :count)
+          expect(result).to be_success
+          expect(contract.reload).to be_pending
+          expect(inherited_card.reload).to have_attributes(
+            effective_date: Date.new(2026, 9, 29),
+            next_billing_at: Time.utc(2026, 10, 29)
+          )
+        end
+      end
+
       context "when cursor persistence fails" do
         let(:failure_product) { create(:product, :fixed, organization:) }
         let(:failure_rate_card) { create(:rate_card, organization:, product: failure_product, billing_timing: "advance") }

@@ -21,7 +21,7 @@ module Contracts
         Customers::LockService.call!(customer: contract.customer, scope: :billing_schedule) do
           # Re-read under lock: a contract canceled since it was loaded stays canceled.
           contract.lock!
-          next unless due?
+          next unless contract.activation_due?(at: timestamp)
 
           if active_sibling?
             return result.single_validation_failure!(field: :external_id, error_code: "active_contract_exists")
@@ -56,11 +56,6 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp
-
-    # A customer deleted since the job was enqueued has nothing left to bill.
-    def due?
-      contract.pending? && contract.started_at.present? && contract.started_at <= timestamp && contract.customer.kept?
-    end
 
     # Cards seeded before a pending contract's start moved still start on the old
     # day, from which billing would invoice periods before the contract started.
