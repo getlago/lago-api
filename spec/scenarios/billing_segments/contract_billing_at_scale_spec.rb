@@ -249,6 +249,10 @@ RSpec.describe "Annual billing for a contract with daily catalog prices" do
     gc_delta = gc_keys.index_with { |key| after.fetch(key) - before.fetch(key) }
     warn "#{label}: #{elapsed.round(3)}s, #{queries.values.sum} SQL statements (#{sql_ms.round}ms), #{gc_delta}"
     warn "#{label}: top SQL counts #{queries.sort_by { |query, count| [-count, query] }.first(8).to_h}"
+    fee_sql = %w[fees fees_taxes].index_with do |table|
+      %w[SELECT INSERT UPDATE DELETE].index_with { |verb| queries["#{verb} #{table}"] }
+    end
+    warn "#{label}: fee SQL #{fee_sql.to_json}"
     result
   end
 end

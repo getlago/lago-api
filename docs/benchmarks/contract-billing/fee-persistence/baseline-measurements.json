@@ -1,0 +1,888 @@
+{
+  "stage": "baseline",
+  "runs": [
+    {
+      "repeat": 1,
+      "totals": {
+        "wall_seconds": 44.059,
+        "sql": 36882,
+        "sql_ms": 7711,
+        "allocated_objects": 61140641,
+        "minor_gc": 49,
+        "major_gc": 14,
+        "fee_sql": {
+          "fees": {
+            "SELECT": 36,
+            "INSERT": 10950,
+            "UPDATE": 0,
+            "DELETE": 0
+          },
+          "fees_taxes": {
+            "SELECT": 10962,
+            "INSERT": 0,
+            "UPDATE": 0,
+            "DELETE": 0
+          }
+        }
+      },
+      "monthly": {
+        "monthly_billing_2027-01": {
+          "wall_seconds": 4.063,
+          "sql": 3126,
+          "sql_ms": 614,
+          "allocated_objects": 5202108,
+          "minor_gc": 7,
+          "major_gc": 2,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-02": {
+          "wall_seconds": 3.306,
+          "sql": 2856,
+          "sql_ms": 520,
+          "allocated_objects": 4682757,
+          "minor_gc": 5,
+          "major_gc": 2,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 840,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 841,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-03": {
+          "wall_seconds": 3.525,
+          "sql": 3126,
+          "sql_ms": 580,
+          "allocated_objects": 5108070,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-04": {
+          "wall_seconds": 3.485,
+          "sql": 3036,
+          "sql_ms": 595,
+          "allocated_objects": 4987296,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-05": {
+          "wall_seconds": 3.526,
+          "sql": 3126,
+          "sql_ms": 598,
+          "allocated_objects": 5140032,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-06": {
+          "wall_seconds": 3.766,
+          "sql": 3036,
+          "sql_ms": 660,
+          "allocated_objects": 5020388,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-07": {
+          "wall_seconds": 3.915,
+          "sql": 3126,
+          "sql_ms": 663,
+          "allocated_objects": 5172594,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-08": {
+          "wall_seconds": 3.746,
+          "sql": 3126,
+          "sql_ms": 676,
+          "allocated_objects": 5188084,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-09": {
+          "wall_seconds": 3.702,
+          "sql": 3036,
+          "sql_ms": 685,
+          "allocated_objects": 5068681,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-10": {
+          "wall_seconds": 3.639,
+          "sql": 3126,
+          "sql_ms": 686,
+          "allocated_objects": 5221189,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-11": {
+          "wall_seconds": 3.639,
+          "sql": 3036,
+          "sql_ms": 694,
+          "allocated_objects": 5100815,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-12": {
+          "wall_seconds": 3.747,
+          "sql": 3126,
+          "sql_ms": 740,
+          "allocated_objects": 5248627,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "repeat": 2,
+      "totals": {
+        "wall_seconds": 45.327,
+        "sql": 36882,
+        "sql_ms": 7511,
+        "allocated_objects": 61106659,
+        "minor_gc": 45,
+        "major_gc": 13,
+        "fee_sql": {
+          "fees": {
+            "SELECT": 36,
+            "INSERT": 10950,
+            "UPDATE": 0,
+            "DELETE": 0
+          },
+          "fees_taxes": {
+            "SELECT": 10962,
+            "INSERT": 0,
+            "UPDATE": 0,
+            "DELETE": 0
+          }
+        }
+      },
+      "monthly": {
+        "monthly_billing_2027-01": {
+          "wall_seconds": 3.818,
+          "sql": 3126,
+          "sql_ms": 581,
+          "allocated_objects": 5202114,
+          "minor_gc": 8,
+          "major_gc": 2,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-02": {
+          "wall_seconds": 3.196,
+          "sql": 2856,
+          "sql_ms": 521,
+          "allocated_objects": 4679776,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 840,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 841,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-03": {
+          "wall_seconds": 3.63,
+          "sql": 3126,
+          "sql_ms": 594,
+          "allocated_objects": 5104855,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-04": {
+          "wall_seconds": 3.665,
+          "sql": 3036,
+          "sql_ms": 619,
+          "allocated_objects": 4984138,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-05": {
+          "wall_seconds": 4.129,
+          "sql": 3126,
+          "sql_ms": 690,
+          "allocated_objects": 5136765,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-06": {
+          "wall_seconds": 4.035,
+          "sql": 3036,
+          "sql_ms": 669,
+          "allocated_objects": 5017178,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-07": {
+          "wall_seconds": 4.424,
+          "sql": 3126,
+          "sql_ms": 752,
+          "allocated_objects": 5169313,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-08": {
+          "wall_seconds": 3.849,
+          "sql": 3126,
+          "sql_ms": 674,
+          "allocated_objects": 5184797,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-09": {
+          "wall_seconds": 3.646,
+          "sql": 3036,
+          "sql_ms": 598,
+          "allocated_objects": 5065593,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-10": {
+          "wall_seconds": 3.873,
+          "sql": 3126,
+          "sql_ms": 644,
+          "allocated_objects": 5217965,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-11": {
+          "wall_seconds": 3.51,
+          "sql": 3036,
+          "sql_ms": 583,
+          "allocated_objects": 5097755,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-12": {
+          "wall_seconds": 3.552,
+          "sql": 3126,
+          "sql_ms": 586,
+          "allocated_objects": 5246410,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "repeat": 3,
+      "totals": {
+        "wall_seconds": 49.281,
+        "sql": 36882,
+        "sql_ms": 8702,
+        "allocated_objects": 61105654,
+        "minor_gc": 40,
+        "major_gc": 11,
+        "fee_sql": {
+          "fees": {
+            "SELECT": 36,
+            "INSERT": 10950,
+            "UPDATE": 0,
+            "DELETE": 0
+          },
+          "fees_taxes": {
+            "SELECT": 10962,
+            "INSERT": 0,
+            "UPDATE": 0,
+            "DELETE": 0
+          }
+        }
+      },
+      "monthly": {
+        "monthly_billing_2027-01": {
+          "wall_seconds": 4.16,
+          "sql": 3126,
+          "sql_ms": 648,
+          "allocated_objects": 5202111,
+          "minor_gc": 7,
+          "major_gc": 2,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-02": {
+          "wall_seconds": 3.313,
+          "sql": 2856,
+          "sql_ms": 528,
+          "allocated_objects": 4679877,
+          "minor_gc": 5,
+          "major_gc": 2,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 840,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 841,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-03": {
+          "wall_seconds": 3.588,
+          "sql": 3126,
+          "sql_ms": 609,
+          "allocated_objects": 5104860,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-04": {
+          "wall_seconds": 3.506,
+          "sql": 3036,
+          "sql_ms": 586,
+          "allocated_objects": 4984188,
+          "minor_gc": 4,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-05": {
+          "wall_seconds": 4.718,
+          "sql": 3126,
+          "sql_ms": 801,
+          "allocated_objects": 5136798,
+          "minor_gc": 3,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-06": {
+          "wall_seconds": 4.554,
+          "sql": 3036,
+          "sql_ms": 826,
+          "allocated_objects": 5017172,
+          "minor_gc": 2,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-07": {
+          "wall_seconds": 4.134,
+          "sql": 3126,
+          "sql_ms": 688,
+          "allocated_objects": 5169370,
+          "minor_gc": 5,
+          "major_gc": 0,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-08": {
+          "wall_seconds": 3.602,
+          "sql": 3126,
+          "sql_ms": 602,
+          "allocated_objects": 5184792,
+          "minor_gc": 2,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-09": {
+          "wall_seconds": 4.112,
+          "sql": 3036,
+          "sql_ms": 751,
+          "allocated_objects": 5065649,
+          "minor_gc": 1,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-10": {
+          "wall_seconds": 4.966,
+          "sql": 3126,
+          "sql_ms": 955,
+          "allocated_objects": 5217841,
+          "minor_gc": 2,
+          "major_gc": 1,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-11": {
+          "wall_seconds": 4.559,
+          "sql": 3036,
+          "sql_ms": 908,
+          "allocated_objects": 5097651,
+          "minor_gc": 2,
+          "major_gc": 0,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 900,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 901,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        },
+        "monthly_billing_2027-12": {
+          "wall_seconds": 4.069,
+          "sql": 3126,
+          "sql_ms": 800,
+          "allocated_objects": 5245345,
+          "minor_gc": 3,
+          "major_gc": 0,
+          "fee_sql": {
+            "fees": {
+              "SELECT": 3,
+              "INSERT": 930,
+              "UPDATE": 0,
+              "DELETE": 0
+            },
+            "fees_taxes": {
+              "SELECT": 931,
+              "INSERT": 0,
+              "UPDATE": 0,
+              "DELETE": 0
+            }
+          }
+        }
+      }
+    }
+  ],
+  "median_seconds": 45.327,
+  "fixture": {
+    "contracts": 1,
+    "cards": 30,
+    "daily_prices_per_card": 365,
+    "monthly_cycles": 12,
+    "expected_fees": 10950,
+    "expected_completed_operations": 360,
+    "expected_finalized_invoices": 12
+  }
+}

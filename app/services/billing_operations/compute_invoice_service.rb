@@ -70,6 +70,8 @@ module BillingOperations
         fees.each do |fee|
           fee.invoice = invoice
           fee.billing_entity = invoice.billing_entity
+          # Load while the fee is new so the tax guard need not query after the insert.
+          fee.applied_taxes.load
           fee.save!
           apply_taxes(fee, segment)
         end

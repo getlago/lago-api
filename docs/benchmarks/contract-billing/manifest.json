@@ -1,7 +1,7 @@
 {
   "baseline_commit": "783dc9c9a002521fc2401b92424285820d64cf33",
   "baseline_kind": "git archive source snapshot; no branch or worktree change",
-  "after_kind": "Implementation in this change, identified by application/spec SHA-256 hashes; captured before commit.",
+  "after_kind": "Original comparison milestone at the after_commit; follow-up evidence is in fee-persistence/.",
   "profiler": "Vernier 1.10.1",
   "sampling_interval_microseconds": 1000,
   "allocation_sampling_interval": 0,
@@ -23,5 +23,6 @@
     "application_only": true,
     "weighted_samples_preserved": true,
     "raw_profiles": "all frames and captured threads retained"
-  }
+  },
+  "after_commit": "6c78c0e02da2cc5cf63eb200be7c96c58f9ba9b4"
 }

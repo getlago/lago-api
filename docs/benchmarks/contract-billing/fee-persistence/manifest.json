@@ -1,0 +1,79 @@
+{
+  "baseline_application_commit": "6c78c0e02da2cc5cf63eb200be7c96c58f9ba9b4",
+  "timing_runs_per_variant": 3,
+  "variant_order": "three baseline runs, then three probe-only runs",
+  "stages": {
+    "baseline": {
+      "source_sha256": {
+        "app/services/billing_operations/compute_invoice_service.rb": "e5db35596eae79b4bf59de443fc4132e8c6d129d07767aa3e77c697be1a6f5a6",
+        "app/services/fees/apply_taxes_service.rb": "86eb3fc4b740b467af196e9cf77fac30181652c272d462049657aad679939810",
+        "app/services/invoices/compute_amounts_from_fees.rb": "e1840d440d31b188effd883f0d6c25981b44a80de540cb8b82bcea961cb9fc29",
+        "spec/scenarios/billing_segments/contract_billing_at_scale_spec.rb": "c1313ebbc4a31f09f50fea978b06c3b51664130527aca98db1a4053fa7193287"
+      },
+      "profiled_run_exit": 0
+    },
+    "probe": {
+      "source_sha256": {
+        "app/services/billing_operations/compute_invoice_service.rb": "02fc4b4a525c43383a789e2cbd22ac6d61a4e720f32d1cd228cbf034cbf04694",
+        "app/services/fees/apply_taxes_service.rb": "86eb3fc4b740b467af196e9cf77fac30181652c272d462049657aad679939810",
+        "app/services/invoices/compute_amounts_from_fees.rb": "e1840d440d31b188effd883f0d6c25981b44a80de540cb8b82bcea961cb9fc29",
+        "spec/scenarios/billing_segments/contract_billing_at_scale_spec.rb": "c1313ebbc4a31f09f50fea978b06c3b51664130527aca98db1a4053fa7193287"
+      },
+      "profiled_run_exit": 0
+    }
+  },
+  "final_source_sha256": {
+    "app/services/billing_operations/compute_invoice_service.rb": "02fc4b4a525c43383a789e2cbd22ac6d61a4e720f32d1cd228cbf034cbf04694",
+    "spec/services/billing_operations/compute_invoice_service_spec.rb": "938d7376d5fa8c5d54f48d8856bc9c196c4213a38da743643badb55f7ada7ee1",
+    "spec/scenarios/billing_segments/contract_billing_at_scale_spec.rb": "c1313ebbc4a31f09f50fea978b06c3b51664130527aca98db1a4053fa7193287"
+  },
+  "lifecycle_production_changes": false,
+  "audit_sequence_preserved": true,
+  "lifecycle_fixture": {
+    "daily_fixed_fees": 3,
+    "fee_amount_cents_each": 1000,
+    "local_tax_rate_percent": 10,
+    "tax_amount_cents_each": 100,
+    "invoice_total_amount_cents": 3300,
+    "observed": {
+      "fee_validations": 9,
+      "writes": {
+        "INSERT INTO \"fees\"": 3,
+        "INSERT INTO \"fees_taxes\"": 3,
+        "UPDATE \"fees_taxes\"": 3,
+        "UPDATE \"fees\"": 3
+      },
+      "audit_events": 6
+    }
+  },
+  "verification": {
+    "focused_examples": 211,
+    "focused_failures": 0,
+    "concurrency_examples": 1,
+    "concurrency_failures": 0,
+    "concurrency_exact_fees": 930,
+    "annual_runs": {
+      "baseline_unprofiled": 3,
+      "probe_unprofiled": 3,
+      "baseline_profiled": 1,
+      "probe_profiled": 1
+    },
+    "annual_each_run": {
+      "fees": 10950,
+      "completed_operations": 360,
+      "finalized_invoices": 12
+    },
+    "rubocop_files": 3,
+    "offenses": 0,
+    "full_suite": "not run"
+  },
+  "profiling": {
+    "vernier_version": "1.10.1",
+    "mode": "wall",
+    "interval_microseconds": 1000,
+    "allocation_sampling": false,
+    "sql_profiler_hook": false,
+    "figures": "main-thread application frames; all sample weights retained; framework/native frames folded",
+    "raw_profiles": "all frames and captured threads retained; source paths sanitized"
+  }
+}
