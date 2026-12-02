@@ -64,7 +64,7 @@ describe Invoices::CloseCreditPurchaseService do
       described_class.call(
         invoice:,
         error_code: "tax_provider_unavailable",
-        error_message: "The tax provider could not be reached after several attempts.",
+        error_message: "Taxes could not be computed for this credit purchase.",
         notify_customer: true
       )
     end
@@ -81,7 +81,7 @@ describe Invoices::CloseCreditPurchaseService do
         provider: "anrok",
         provider_code: integration.code,
         provider_error: {
-          message: "The tax provider could not be reached after several attempts.",
+          message: "Taxes could not be computed for this credit purchase.",
           error_code: "tax_provider_unavailable"
         }
       )
@@ -97,7 +97,7 @@ describe Invoices::CloseCreditPurchaseService do
           provider: nil,
           provider_code: nil,
           provider_error: {
-            message: "The tax provider could not be reached after several attempts.",
+            message: "Taxes could not be computed for this credit purchase.",
             error_code: "tax_provider_unavailable"
           }
         )
@@ -125,6 +125,19 @@ describe Invoices::CloseCreditPurchaseService do
       expect(invoice.error_details.tax_error.map(&:details)).to eq(
         [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
       )
+    end
+  end
+
+  context "when the invoice has unsaved changes from the tax attempt" do
+    let(:invoice) do
+      create(:invoice, :credit_purchase, organization:, customer:, status: invoice_status, tax_status:)
+        .tap { it.assign_attributes(taxes_amount_cents: 123) }
+    end
+
+    it "closes the purchase and discards the changes" do
+      expect(result).to be_success
+      expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed", taxes_amount_cents: 0)
+      expect(wallet_transaction.reload).to be_failed
     end
   end
 
