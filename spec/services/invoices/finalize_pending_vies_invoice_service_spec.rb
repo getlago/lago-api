@@ -106,7 +106,9 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
       before { integration_customer }
 
       it "does not change the invoice" do
-        expect { finalize_service.call }.not_to change { invoice.reload.attributes }
+        expect { finalize_service.call }
+          .to not_change { invoice.reload.attributes }
+          .and not_have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
       end
 
       it "returns success" do
@@ -831,9 +833,10 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
 
         before { create(:anrok_customer, integration:, customer:) }
 
-        it "leaves the purchase waiting" do
+        it "hands the purchase to the provider tax job" do
           expect { finalize_service.call }
             .to not_change { invoice.reload.attributes }
+            .and have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
             .and not_have_enqueued_job(Invoices::Payments::CreateJob)
         end
       end
