@@ -150,6 +150,32 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, status: :open) }
+      let(:expected_reference) { "#{invoice.billing_entity.name} - Invoice #{invoice.id}" }
+
+      before do
+        allow(provider_class)
+          .to receive(:new)
+          .with(
+            payment: an_instance_of(Payment),
+            reference: expected_reference,
+            metadata: {
+              lago_invoice_id: invoice.id,
+              lago_customer_id: customer.id,
+              invoice_issuing_date: invoice.issuing_date.iso8601,
+              invoice_type: invoice.invoice_type
+            }
+          ).and_return(provider_service)
+      end
+
+      it "uses invoice ID instead of number in the reference" do
+        create_service.call
+
+        expect(provider_class).to have_received(:new).with(hash_including(reference: expected_reference))
+      end
+    end
+
     context "with gocardless payment provider" do
       let(:provider) { "gocardless" }
       let(:provider_class) { PaymentProviders::Gocardless::Payments::CreateService }

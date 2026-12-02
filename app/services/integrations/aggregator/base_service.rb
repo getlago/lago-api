@@ -34,6 +34,19 @@ module Integrations
         ]
       end
 
+      # The customer.tax_provider_error webhook options. The integration is nil when the customer's
+      # tax link was removed.
+      def self.tax_error_webhook_options(integration:, code:, message:)
+        {
+          provider: integration&.provider_key,
+          provider_code: integration&.code,
+          provider_error: {
+            message:,
+            error_code: code
+          }
+        }
+      end
+
       def initialize(integration:, options: {})
         @integration = integration
         @options = options
@@ -227,12 +240,7 @@ module Integrations
         SendWebhookJob.perform_later(
           "customer.tax_provider_error",
           customer,
-          provider:,
-          provider_code: integration.code,
-          provider_error: {
-            message:,
-            error_code: code
-          }
+          **self.class.tax_error_webhook_options(integration:, code:, message:)
         )
       end
 
