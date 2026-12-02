@@ -42,7 +42,7 @@ describe "Contract wallet top-ups" do
   end
 
   def top_up(params)
-    api_call { post_with_token(organization, "#{wallet_path}/top_up", {wallet_transaction: params}) }
+    api_call { post_with_token(organization, "#{wallet_path}/transactions", {wallet_transaction: params}) }
   end
 
   def wallet_balance_cents
