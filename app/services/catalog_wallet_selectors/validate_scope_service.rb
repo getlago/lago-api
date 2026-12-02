@@ -69,7 +69,7 @@ module CatalogWalletSelectors
 
       refuse_entry!(index, :product_code, "value_is_mandatory") if product_code.blank?
       refuse_entry!(index, :product_code, "value_is_invalid") unless product_code.is_a?(String)
-      if (codes && entry.key?(:with_product_filters)) || [nil, true, false].exclude?(entry[:with_product_filters])
+      if (codes && !entry[:with_product_filters].nil?) || [nil, true, false].exclude?(entry[:with_product_filters])
         refuse_entry!(index, :with_product_filters, "value_is_invalid")
       end
 
