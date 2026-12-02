@@ -74,6 +74,14 @@ describe CatalogWalletSelectors::ValidateScopeService do
     end
   end
 
+  context "with null with_product_filters next to filter codes" do
+    let(:scope) { [{type: "contract", product_code: "llm", product_filter_codes: ["eu"], with_product_filters: nil}] }
+
+    it "reads a product filters entry" do
+      expect(result.entries).to eq([entry(0, "product_filters", product_code: "llm", product_filter_code: "eu")])
+    end
+  end
+
   context "with null product filter codes" do
     let(:scope) { [{type: "contract", product_code: "api_calls", product_filter_codes: nil}] }
 
