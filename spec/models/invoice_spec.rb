@@ -2216,11 +2216,27 @@ RSpec.describe Invoice do
         expect(invoice.document_invoice_name).to eq("Advance invoice")
       end
 
+      context "when the purchase carries taxes" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, taxes_amount_cents: 1_600) }
+
+        it "returns the advance invoice name" do
+          expect(invoice.document_invoice_name).to eq("Advance invoice")
+        end
+      end
+
       context "when the billing entity country is in TAX_INVOICE_LABEL_COUNTRIES" do
         let(:billing_entity) { create(:billing_entity, organization:, country: "AU") }
 
         it "keeps the advance invoice name" do
           expect(invoice.document_invoice_name).to eq("Advance invoice")
+        end
+
+        context "when the purchase carries taxes" do
+          let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, taxes_amount_cents: 1_600) }
+
+          it "returns the tax invoice name" do
+            expect(invoice.document_invoice_name).to eq("Tax invoice")
+          end
         end
       end
     end

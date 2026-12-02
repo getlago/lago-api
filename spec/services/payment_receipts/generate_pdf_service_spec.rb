@@ -139,7 +139,7 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
         )
       end
 
-      before do
+      let(:fee) do
         create(
           :credit_purchase_fee,
           organization:,
@@ -153,12 +153,16 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
           precise_unit_amount: 0.8,
           unit_amount_cents: 80
         )
+      end
+
+      before do
         # 8000 * 20 / 100 = 1600
+        create(:fee_applied_tax, fee:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600)
         create(:invoice_applied_tax, invoice:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600, fees_amount_cents: 8_000, taxable_base_amount_cents: 8_000)
       end
 
       it "prints the purchase line, then the totals" do
-        expect(receipt_text).to include("Item Units Unit price Amount Prepaid credits - API credits 100 €0.80 €80.00")
+        expect(receipt_text).to include("Item Units Unit price Tax rate Amount Prepaid credits - API credits 100 €0.80 20.0% €80.00")
         expect(receipt_text).to include("Subtotal (excl. tax) €80.00 VAT (20.0% on €80.00) €16.00")
         expect(receipt_text).to include("Total €96.00")
       end
