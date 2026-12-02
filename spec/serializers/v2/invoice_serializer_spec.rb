@@ -69,6 +69,53 @@ RSpec.describe V2::InvoiceSerializer do
     it "names the type advance_fees" do
       expect(result["invoice_type"]).to eq("advance_fees")
     end
+
+    context "with webhook: true" do
+      subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
+
+      let(:invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :advance_charges, number: "LAG-2025-003", fees_amount_cents: 1_000)
+      end
+
+      before { create(:product_fee, invoice:) }
+
+      it "leaves its fees out" do
+        expect(result).to eq(
+          "lago_id" => invoice.id,
+          "number" => "LAG-2025-003",
+          "invoice_type" => "advance_fees",
+          "status" => "finalized",
+          "payment_status" => "pending",
+          "billing_entity_code" => invoice.billing_entity.code,
+          "lago_customer_id" => customer.id,
+          "external_customer_id" => customer.external_id,
+          "currency" => "EUR",
+          "issuing_date" => invoice.issuing_date.iso8601,
+          "payment_due_date" => invoice.payment_due_date.iso8601,
+          "payment_overdue" => false,
+          "payment_dispute_lost_at" => nil,
+          "purchase_order_number" => nil,
+          "fees_amount_cents" => 1_000,
+          "sub_total_excluding_taxes_amount_cents" => 0,
+          "taxes_amount_cents" => 0,
+          "sub_total_including_taxes_amount_cents" => 0,
+          "credit_notes_amount_cents" => 0,
+          "total_amount_cents" => 0,
+          "total_offsetted_credit_note_amount_cents" => 0,
+          "total_paid_amount_cents" => 0,
+          "total_due_amount_cents" => 0,
+          "pdf_url" => nil,
+          "xml_url" => nil,
+          "voided_at" => nil,
+          "created_at" => invoice.created_at.iso8601,
+          "updated_at" => invoice.updated_at.iso8601,
+          "applied_taxes" => [],
+          "contracts" => [],
+          "applied_invoice_custom_sections" => [],
+          "error_details" => []
+        )
+      end
+    end
   end
 
   context "when the invoice is a credit purchase invoice" do
@@ -207,6 +254,43 @@ RSpec.describe V2::InvoiceSerializer do
 
     it "expands its purchase fee, with no contract" do
       expect(result).to eq(invoice_body.merge("fees" => [fee_body], "contracts" => []))
+    end
+
+    context "with webhook: true" do
+      subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
+
+      let(:tax) { create(:tax, organization:, rate: 20) }
+      let(:applied_tax) do
+        create(:invoice_applied_tax, invoice:, tax:, amount_cents: 1_600, fees_amount_cents: 8_000)
+      end
+
+      before { applied_tax }
+
+      it "embeds its purchase fee before the other webhook expansions" do
+        expect(result).to eq(
+          invoice_body.merge(
+            "fees" => [fee_body],
+            "applied_taxes" => [
+              {
+                "lago_id" => applied_tax.id,
+                "lago_invoice_id" => invoice.id,
+                "lago_tax_id" => tax.id,
+                "tax_name" => "VAT",
+                "tax_code" => tax.code,
+                "tax_rate" => 20.0,
+                "tax_description" => "French Standard VAT",
+                "amount_cents" => 1_600, # 8000 * 20 / 100
+                "fees_amount_cents" => 8_000,
+                "created_at" => applied_tax.created_at.iso8601,
+                "updated_at" => applied_tax.updated_at.iso8601
+              }
+            ],
+            "contracts" => [],
+            "applied_invoice_custom_sections" => [],
+            "error_details" => []
+          )
+        )
+      end
     end
   end
 
@@ -384,6 +468,7 @@ RSpec.describe V2::InvoiceSerializer do
 
       it "leaves the fees and the customer out" do
         expect(result.keys.last(4)).to eq(%w[applied_taxes contracts applied_invoice_custom_sections error_details])
+        expect(result).not_to include("fees", "customer")
       end
     end
   end
