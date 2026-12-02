@@ -59,6 +59,8 @@ module Invoices
     end
 
     def should_generate_xml?
+      # UBL has no standard test flag, so a sandbox document gets no XML that could pass for production
+      return false if invoice.organization.sandbox?
       return false if invoice.product_catalog?
       return true if context == "admin"
 

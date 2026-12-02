@@ -90,6 +90,31 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
       end
     end
 
+    context "when the organization is a sandbox" do
+      let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+      let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
+      let(:payment_receipt) do
+        create(:payment_receipt, payment:, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
+      end
+
+      it "does not generate the xml, as UBL has no test flag" do
+        result = described_class.call(payment_receipt:, context:)
+
+        expect(result).to be_success
+        expect(result.payment_receipt.xml_file).not_to be_attached
+      end
+
+      context "with admin context" do
+        let(:context) { "admin" }
+
+        it "does not generate the xml" do
+          result = described_class.call(payment_receipt:, context:)
+
+          expect(result.payment_receipt.xml_file).not_to be_attached
+        end
+      end
+    end
+
     context "when cant generate" do
       context "with payment not found" do
         let(:payment_receipt) { nil }

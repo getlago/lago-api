@@ -59,6 +59,8 @@ module CreditNotes
     end
 
     def should_generate_xml?
+      # UBL has no standard test flag, so a sandbox document gets no XML that could pass for production
+      return false if credit_note.organization.sandbox?
       return true if context == "admin"
 
       credit_note.xml_file.blank? && e_invoicing_enabled?

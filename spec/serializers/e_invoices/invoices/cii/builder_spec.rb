@@ -30,6 +30,31 @@ RSpec.describe EInvoices::Invoices::Cii::Builder do
       end
     end
 
+    context "when ExchangedDocumentContext tag" do
+      let(:root) { "//rsm:CrossIndustryInvoice/rsm:ExchangedDocumentContext" }
+
+      it "declares the EN16931 profile without a test indicator" do
+        expect(subject).to contains_xml_node("#{root}/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID")
+          .with_value("urn:cen.eu:en16931:2017")
+        expect(subject).not_to contains_xml_node("#{root}/ram:TestIndicator")
+      end
+
+      context "when the organization is a sandbox" do
+        let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+
+        let(:invoice) do
+          create(:invoice, organization: sandbox_organization, invoice_type:, currency: "USD", total_amount_cents: 3000,
+            payment_due_date: "20250316".to_date)
+        end
+
+        it "flags the document as a test under the Factur-X EXTENDED profile" do
+          expect(subject).to contains_xml_node("#{root}/ram:TestIndicator/udt:Indicator").with_value("true")
+          expect(subject).to contains_xml_node("#{root}/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID")
+            .with_value("urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended")
+        end
+      end
+    end
+
     context "when ExchangedDocument tag" do
       let(:root) { "//rsm:CrossIndustryInvoice/rsm:ExchangedDocument" }
 
