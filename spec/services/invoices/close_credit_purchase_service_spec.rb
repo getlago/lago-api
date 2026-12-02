@@ -1,0 +1,257 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe Invoices::CloseCreditPurchaseService do
+  subject(:result) { described_class.call(invoice:, error_code: "invalidAddress", error_message: "Address is not valid") }
+
+  let(:organization) { create(:organization) }
+  let(:customer) { create(:customer, organization:) }
+  let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
+  let(:invoice_status) { :open }
+  let(:tax_status) { :pending }
+  let(:invoice) do
+    create(:invoice, :credit_purchase, organization:, customer:, status: invoice_status, tax_status:)
+  end
+  let(:wallet_transaction) do
+    create(
+      :catalog_wallet_transaction,
+      :pending,
+      organization:,
+      catalog_wallet: wallet,
+      invoice:,
+      purchase_amount_cents: 8_000,
+      credit_amount_cents: 10_000
+    )
+  end
+
+  before { wallet_transaction }
+
+  shared_examples "an untouched purchase" do
+    it "changes nothing" do
+      expect { result }
+        .to not_change { invoice.reload.attributes }
+        .and not_change { wallet_transaction.reload.attributes }
+        .and not_change(ErrorDetail, :count)
+
+      expect(result).to be_success
+      expect(result.invoice).to eq(invoice)
+    end
+  end
+
+  it "closes the invoice and fails the entry" do
+    freeze_time do
+      expect { result }.not_to change { wallet.reload.balance_cents }.from(5_000)
+
+      expect(result).to be_success
+      expect(result.invoice).to eq(invoice)
+      expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+      expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current, settled_at: nil)
+      expect(invoice.error_details.tax_error.map(&:details)).to eq(
+        [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
+      )
+    end
+  end
+
+  it "sends no webhook and requests no payment" do
+    expect { result }
+      .to not_have_enqueued_job(SendWebhookJob)
+      .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+  end
+
+  context "when the customer is notified" do
+    subject(:result) do
+      described_class.call(
+        invoice:,
+        error_code: "tax_provider_unavailable",
+        error_message: "The tax provider could not be reached after several attempts.",
+        notify_customer: true
+      )
+    end
+
+    let(:integration) { create(:anrok_integration, organization:) }
+    let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
+
+    before { integration_customer }
+
+    it "sends the tax provider error webhook once" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with(
+        "customer.tax_provider_error",
+        customer,
+        provider: "anrok",
+        provider_code: integration.code,
+        provider_error: {
+          message: "The tax provider could not be reached after several attempts.",
+          error_code: "tax_provider_unavailable"
+        }
+      )
+    end
+
+    context "without a tax integration" do
+      let(:integration_customer) { nil }
+
+      it "sends the webhook without a provider" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with(
+          "customer.tax_provider_error",
+          customer,
+          provider: nil,
+          provider_code: nil,
+          provider_error: {
+            message: "The tax provider could not be reached after several attempts.",
+            error_code: "tax_provider_unavailable"
+          }
+        )
+      end
+    end
+
+    context "when the purchase was already closed by an earlier call" do
+      before { described_class.call!(invoice: Invoice.find(invoice.id), error_code: "invalidAddress") }
+
+      it "sends no webhook" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      end
+    end
+  end
+
+  context "when the invoice has an earlier tax error" do
+    let(:earlier_error) { create(:error_detail, owner: invoice, organization:, error_code: "tax_error") }
+
+    before { earlier_error }
+
+    it "replaces it" do
+      result
+
+      expect(ErrorDetail.with_discarded.find(earlier_error.id)).to be_discarded
+      expect(invoice.error_details.tax_error.map(&:details)).to eq(
+        [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
+      )
+    end
+  end
+
+  context "without an error message" do
+    subject(:result) { described_class.call(invoice:, error_code: "tax_provider_unavailable") }
+
+    it "stores the code only" do
+      result
+
+      expect(invoice.error_details.tax_error.map(&:details)).to eq([{"tax_error" => "tax_provider_unavailable"}])
+    end
+  end
+
+  context "when the purchase was already closed by an earlier call" do
+    before { described_class.call!(invoice: Invoice.find(invoice.id), error_code: "invalidAddress") }
+
+    it_behaves_like "an untouched purchase"
+  end
+
+  context "when the taxes succeeded" do
+    let(:tax_status) { :succeeded }
+
+    it_behaves_like "an untouched purchase"
+
+    it "keeps the entry pending" do
+      result
+
+      expect(wallet_transaction.reload).to be_pending
+    end
+  end
+
+  context "when the invoice is closed" do
+    let(:invoice_status) { :closed }
+
+    it_behaves_like "an untouched purchase"
+  end
+
+  context "when the invoice is not a purchase" do
+    let(:invoice) do
+      create(:invoice, :subscription, organization:, customer:, status: invoice_status, tax_status:)
+    end
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet) }
+
+    it_behaves_like "an untouched purchase"
+  end
+
+  context "without an invoice" do
+    subject(:result) { described_class.call(invoice: nil, error_code: "invalidAddress") }
+
+    it "changes nothing" do
+      expect { result }
+        .to not_change { wallet_transaction.reload.attributes }
+        .and not_change(ErrorDetail, :count)
+
+      expect(result).to be_success
+      expect(result.invoice).to be_nil
+    end
+  end
+
+  context "without an entry" do
+    let(:wallet_transaction) { nil }
+
+    it "fails with not found" do
+      expect { result }.not_to change { invoice.reload.status }.from("open")
+
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("wallet_transaction")
+    end
+  end
+
+  context "when failing the entry raises" do
+    before do
+      allow(CatalogWallets::Ledger::FailService).to receive(:call!).and_raise(ActiveRecord::RecordInvalid)
+    end
+
+    it "rolls everything back" do
+      expect { result }
+        .to raise_error(ActiveRecord::RecordInvalid)
+        .and not_change(ErrorDetail, :count)
+
+      expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+      expect(wallet_transaction.reload).to be_pending
+    end
+  end
+
+  context "when the row locks are recorded" do
+    subject(:lock_statements) do
+      statements = []
+      collect = ->(*, payload) { statements << payload[:sql] if lock_patterns.any? { payload[:sql].match?(it) } }
+      ActiveSupport::Notifications.subscribed(collect, "sql.active_record") { result }
+      statements
+    end
+
+    let(:lock_patterns) do
+      [
+        /FROM "catalog_wallets".*FOR NO KEY UPDATE/,
+        /FROM "catalog_wallet_transactions".*FOR NO KEY UPDATE/,
+        /FROM "invoices".*FOR UPDATE/
+      ]
+    end
+
+    # The ledger locks the wallet and the entry again under the invoice lock, so the first lock of each counts.
+    it "locks the wallet, the entry, then the invoice" do
+      wallet_index, entry_index, invoice_index = lock_patterns.map do |pattern|
+        lock_statements.index { it.match?(pattern) }
+      end
+
+      expect([wallet_index, entry_index, invoice_index]).to all(be_an(Integer))
+      expect(wallet_index).to be < entry_index
+      expect(entry_index).to be < invoice_index
+    end
+  end
+
+  context "when the customer's wallet lock is held" do
+    before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
+
+    around do |test|
+      with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+        test.run
+      end
+    end
+
+    it "raises a lock error" do
+      expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
+      expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+      expect(wallet_transaction.reload).to be_pending
+    end
+  end
+end
