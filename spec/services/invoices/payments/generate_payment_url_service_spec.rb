@@ -27,6 +27,16 @@ RSpec.describe Invoices::Payments::GeneratePaymentUrlService do
 
         expect(result.payment_url).to eq("https://example55.com")
       end
+
+      context "when invoice is open" do
+        let(:invoice) { create(:invoice, customer:, status: :open) }
+
+        it "returns the generated payment url" do
+          result = generate_payment_url_service.call
+
+          expect(result.payment_url).to eq("https://example55.com")
+        end
+      end
     end
 
     context "when the stripe customer only uses a shared payment token" do
@@ -154,7 +164,7 @@ RSpec.describe Invoices::Payments::GeneratePaymentUrlService do
       end
     end
 
-    %i[failed closed].each do |status|
+    %i[draft voided failed closed].each do |status|
       context "when invoice is #{status}" do
         let(:invoice) { create(:invoice, customer:, status:) }
 
