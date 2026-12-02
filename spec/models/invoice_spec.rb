@@ -33,6 +33,7 @@ RSpec.describe Invoice do
       expect(invoice).to have_one_attached(:xml_file)
       expect(invoice).to have_many(:billing_operations)
       expect(invoice).to have_many(:contract_fees).class_name("Fee")
+      expect(invoice).to have_many(:catalog_fees).class_name("Fee")
       expect(invoice).to have_many(:contracts).through(:contract_fees)
       expect(invoice).to belong_to(:x402_connection).class_name("X402::Connection").optional
       expect(invoice).to have_many(:x402_settlements).class_name("X402::Settlement").inverse_of(:invoice)
