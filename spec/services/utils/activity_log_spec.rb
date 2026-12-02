@@ -772,6 +772,17 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         end
       end
 
+      context "when the block creates the object" do
+        before { allow(V1::CouponSerializer).to receive(:new).and_call_original }
+
+        it "serializes the object once, for the logged object, as no change is logged" do
+          activity_log.produce(coupon, "coupon.created", activity_id: "activity-id") { BaseService::Result.new }
+
+          expect(V1::CouponSerializer).to have_received(:new).once
+          expect(karafka_producer).to have_received(:produce_async).with(**serialized_coupon)
+        end
+      end
+
       context "when the object is nil" do
         it "does not produce the event" do
           activity_log.produce(nil, "coupon.created") { BaseService::Result.new }
@@ -872,6 +883,18 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       it "does not produce message" do
         activity_log.produce(coupon, "coupon.created") { BaseService::Result.new }
         expect(karafka_producer).not_to have_received(:produce_async)
+      end
+
+      it "reloads the object without serializing it to compute changes" do
+        allow(V1::CouponSerializer).to receive(:new).and_call_original
+
+        activity_log.produce(coupon, "coupon.updated") do
+          Coupon.find(coupon.id).update!(name: "new name")
+          BaseService::Result.new
+        end
+
+        expect(coupon.name).to eq("new name")
+        expect(V1::CouponSerializer).not_to have_received(:new)
       end
     end
   end
