@@ -81,4 +81,10 @@ RSpec.describe PaymentProviders::BaseProvider do
     it { expect(provider.get_from_secrets(nil)).to be_nil }
     it { expect(provider.get_from_secrets("foo")).to be_nil }
   end
+
+  describe "#test_mode_credentials?" do
+    it "is false for a provider whose test credentials cannot be told from live ones" do
+      expect(build(:moneyhash_provider)).not_to be_test_mode_credentials
+    end
+  end
 end

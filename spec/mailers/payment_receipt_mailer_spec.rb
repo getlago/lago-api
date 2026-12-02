@@ -15,6 +15,13 @@ RSpec.describe PaymentReceiptMailer do
   end
 
   describe "#created" do
+    it_behaves_like "a customer-facing mail" do
+      let(:organization) { payment_receipt.organization }
+      let(:mail) { payment_receipt_mailer.with(payment_receipt:).created }
+      let(:subject_line) { "Your payment receipt from #{payment_receipt.billing_entity.name} ##{payment_receipt.number}" }
+      let(:original_recipients) { [invoice.customer.email] }
+    end
+
     specify do
       mailer = payment_receipt_mailer.with(payment_receipt:).created
 

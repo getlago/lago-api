@@ -128,5 +128,50 @@ RSpec.describe PaymentProviders::AdyenService do
         expect(result.error.messages[:merchant_account]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "refuses a live prefix" do
+        result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")
+
+        expect(result.error.messages).to eq(live_prefix: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+
+      it "refuses an update of a test provider to a live prefix" do
+        provider = create(:adyen_provider, organization: sandbox, code:, live_prefix: nil)
+
+        result = adyen_service.create_or_update(organization: sandbox, code:, name:, live_prefix: "abc123")
+
+        expect(result.error.messages).to eq(live_prefix: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.live_prefix).to be_nil
+      end
+
+      it "connects the test environment" do
+        result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:)
+
+        expect(result).to be_success
+      end
+
+      context "when Lago does not run in production" do
+        before { allow(Rails.env).to receive(:production?).and_return(false) }
+
+        it "connects a live prefix, as Adyen calls reach its test environment" do
+          result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")
+
+          expect(result).to be_success
+        end
+      end
+    end
+
+    it "connects a live prefix in production" do
+      result = adyen_service.create_or_update(organization:, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")
+
+      expect(result).to be_success
+      expect(result.adyen_provider.live_prefix).to eq("abc123")
+    end
   end
 end

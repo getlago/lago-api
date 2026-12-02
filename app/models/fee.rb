@@ -120,6 +120,7 @@ class Fee < ApplicationRecord
     return billable_metric.id if charge?
     return add_on.id if add_on?
     return invoiceable_id if credit?
+    return invoiceable_id if credit_purchase?
     return fixed_charge_add_on.id if fixed_charge?
     return invoiceable_id if product?
 
@@ -130,6 +131,7 @@ class Fee < ApplicationRecord
     return BillableMetric.name if charge?
     return AddOn.name if add_on?
     return WalletTransaction.name if credit?
+    return CatalogWalletTransaction.name if credit_purchase?
     return AddOn.name if fixed_charge?
     return Product.name if product?
 
@@ -140,6 +142,7 @@ class Fee < ApplicationRecord
     return billable_metric.code if charge?
     return add_on.code if add_on?
     return fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.code if fixed_charge?
     return billed_product.code if product?
 
@@ -150,6 +153,7 @@ class Fee < ApplicationRecord
     return billable_metric.name if charge?
     return add_on.name if add_on?
     return invoiceable&.name.presence || fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.name if fixed_charge?
     return billed_product.name if product?
 
@@ -169,6 +173,7 @@ class Fee < ApplicationRecord
     return billable_metric.description if charge?
     return add_on.description if add_on?
     return fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.description if fixed_charge?
     return billed_product.description if product?
 
@@ -185,6 +190,7 @@ class Fee < ApplicationRecord
     return charge.invoice_display_name.presence || billable_metric.name if charge?
     return add_on.invoice_name if add_on?
     return invoiceable&.name.presence || fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge.invoice_display_name.presence || fixed_charge_add_on.invoice_name if fixed_charge?
 
     subscription.invoice_name
@@ -301,6 +307,8 @@ class Fee < ApplicationRecord
   end
 
   def creditable_amount_cents
+    return 0 if credit_purchase?
+
     remaining_amount = amount_cents - credited_amount_cents
 
     if credit?

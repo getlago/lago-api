@@ -2,6 +2,8 @@
 
 module Agents
   class ClaimMailer < ApplicationMailer
+    include CustomerFacingMailer
+
     def verification
       @claim = Agents::Claim.find_by(id: params[:claim_id])
       return unless deliverable?
@@ -28,6 +30,10 @@ module Agents
     end
 
     private
+
+    def email_organization
+      @organization
+    end
 
     # The claim may have been replaced, verified or revoked since the mail was queued.
     def deliverable?

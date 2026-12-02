@@ -324,6 +324,82 @@ RSpec.describe ::V1::FeeSerializer do
     end
   end
 
+  context "when fee is a credit purchase" do
+    let(:invoice) { create(:invoice, :credit_purchase) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, purchase_amount_cents: 8000, credit_amount_cents: 10_000) }
+    let(:fee) do
+      create(
+        :credit_purchase_fee,
+        invoice:,
+        wallet_transaction:,
+        amount_cents: 8000,
+        precise_amount_cents: 8000,
+        units: 100,
+        unit_amount_cents: 80,
+        precise_unit_amount: 0.8,
+        invoice_display_name: nil,
+        payment_status: :pending
+      )
+    end
+
+    it "serializes the catalog wallet transaction as the item" do
+      expect(result["fee"]).to eq(
+        "lago_id" => fee.id,
+        "lago_charge_id" => nil,
+        "lago_charge_filter_id" => nil,
+        "lago_fixed_charge_id" => nil,
+        "lago_invoice_id" => invoice.id,
+        "lago_true_up_fee_id" => nil,
+        "lago_true_up_parent_fee_id" => nil,
+        "lago_original_fee_id" => nil,
+        "lago_subscription_id" => nil,
+        "external_subscription_id" => nil,
+        "lago_customer_id" => nil,
+        "external_customer_id" => nil,
+        "item" => {
+          "type" => "credit_purchase",
+          "code" => "credit_purchase",
+          "name" => "credit_purchase",
+          "description" => "credit_purchase",
+          "invoice_display_name" => "credit_purchase",
+          "filters" => nil,
+          "filter_invoice_display_name" => nil,
+          "lago_item_id" => wallet_transaction.id,
+          "item_type" => "CatalogWalletTransaction",
+          "grouped_by" => {}
+        },
+        "pay_in_advance" => false,
+        "invoiceable" => true,
+        "amount_cents" => 8000,
+        "amount_currency" => "EUR",
+        "precise_amount" => "80.0",
+        "precise_total_amount" => "80.0",
+        "taxes_amount_cents" => 0,
+        "taxes_precise_amount" => "0.0",
+        "taxes_rate" => 0.0,
+        "total_aggregated_units" => nil,
+        "total_amount_cents" => 8000,
+        "total_amount_currency" => "EUR",
+        "units" => "100.0",
+        "description" => nil,
+        "precise_unit_amount" => "0.8",
+        "precise_coupons_amount_cents" => "0.0",
+        "sub_total_excluding_taxes_amount_cents" => 8000,
+        "sub_total_excluding_taxes_precise_amount_cents" => "8000.0",
+        "events_count" => nil,
+        "payment_status" => "pending",
+        "created_at" => fee.created_at.iso8601,
+        "succeeded_at" => nil,
+        "failed_at" => nil,
+        "refunded_at" => nil,
+        "amount_details" => {},
+        "self_billed" => false,
+        "pricing_unit_details" => nil,
+        "presentation_breakdowns" => []
+      )
+    end
+  end
+
   context "when pay_in_advance attributes are included" do
     let(:inclusion) { %i[pay_in_advance] }
 
