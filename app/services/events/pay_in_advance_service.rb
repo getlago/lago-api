@@ -26,6 +26,8 @@ module Events
         return result if event.id.nil? && !event.organization.clickhouse_events_store?
       end
 
+      failure = nil
+
       metered_item_selections.each do |selection|
         next if already_processed?(selection.metered_item)
 
@@ -34,9 +36,12 @@ module Events
           next
         end
 
+        # A failure stops this card only, as its own job would: the event's other cards still bill.
         bill_result = bill_now(selection.metered_item)
-        return result.fail_with_error!(bill_result.error) if bill_result && !billed?(bill_result)
+        failure ||= bill_result.error if bill_result && !billed?(bill_result)
       end
+
+      return result.fail_with_error!(failure) if failure
 
       result.event = event
       result

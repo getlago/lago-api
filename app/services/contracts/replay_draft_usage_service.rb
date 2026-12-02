@@ -93,24 +93,27 @@ module Contracts
     end
 
     # The store reads from the cursor's timestamp, and the condition keeps the events sharing it
-    # that come after the cursor.
+    # that come after the cursor. Ties follow the order each store prices them in: ingestion
+    # (created_at, id) in PostgreSQL, transaction_id in ClickHouse.
     def events_batch(code, from:, to:, cursor:)
       store = events_store(code, from:, to:)
       scope = store.events(force_from: true)
 
-      if cursor
-        # A microsecond literal: the ClickHouse adapter quotes a Time to the whole second.
-        timestamp = cursor.timestamp.utc.strftime("%Y-%m-%d %H:%M:%S.%6N")
-        scope = scope.where("timestamp > ? OR (timestamp = ? AND transaction_id > ?)", timestamp, timestamp, cursor.transaction_id)
-      end
-
-      # Unqualified, as the relation reads from events in PostgreSQL and events_enriched in ClickHouse.
-      scope = scope.reorder(Arel.sql("timestamp ASC, transaction_id ASC")).limit(BATCH_SIZE)
-
       if store.is_a?(Events::Stores::ClickhouseStore)
+        if cursor
+          # A microsecond literal: the ClickHouse adapter quotes a Time to the whole second.
+          timestamp = cursor.timestamp.utc.strftime("%Y-%m-%d %H:%M:%S.%6N")
+          scope = scope.where("timestamp > ? OR (timestamp = ? AND transaction_id > ?)", timestamp, timestamp, cursor.transaction_id)
+        end
+
+        scope = scope.reorder(Arel.sql("timestamp ASC, transaction_id ASC")).limit(BATCH_SIZE)
         Events::Stores::Utils::ClickhouseConnection.with_retry { scope.to_a }
       else
-        scope.to_a
+        if cursor
+          scope = scope.where("(events.timestamp, events.created_at, events.id) > (?, ?, ?::uuid)", cursor.timestamp, cursor.created_at, cursor.id)
+        end
+
+        scope.reorder(timestamp: :asc, created_at: :asc, id: :asc).limit(BATCH_SIZE).to_a
       end
     end
 

@@ -33,12 +33,13 @@ RSpec.describe Contracts::ReplayDraftUsageService do
         "at_start" => "2026-11-01 00:00:00",
         "later_during_draft" => "2026-11-19 10:00:00",
         "during_draft_b" => "2026-11-05 10:00:00",
-        "during_draft_a" => "2026-11-05 10:00:00",
         "during_draft_c" => "2026-11-05 10:00:00",
+        "during_draft_a" => "2026-11-05 10:00:00",
         "while_publishing" => "2026-11-20 10:00:05"
-      }.each do |transaction_id, timestamp|
+      }.each_with_index do |(transaction_id, timestamp), index|
+        # Ingested in the order above, which differs from the transaction ids' order.
         create(:event, organization_id: organization.id, external_subscription_id: contract.external_id,
-          code: billable_metric.code, timestamp: Time.zone.parse(timestamp), transaction_id:)
+          code: billable_metric.code, timestamp: Time.zone.parse(timestamp), transaction_id:, created_at: started_at + index.seconds)
       end
       create(:event, organization_id: organization.id, external_subscription_id: contract.external_id,
         code: "other-metric", timestamp: Time.zone.parse("2026-11-05 10:00:00"), transaction_id: "other_metric")
@@ -46,9 +47,9 @@ RSpec.describe Contracts::ReplayDraftUsageService do
         code: billable_metric.code, timestamp: Time.zone.parse("2026-11-05 10:00:00"), transaction_id: "other_organization")
     end
 
-    it "bills the advance card's events from the start, in timestamp order, with no upper bound" do
+    it "bills the advance card's events from the start, in the order PostgreSQL prices them, with no upper bound" do
       expect(result).to be_success
-      expect(replayed).to eq(%w[at_start during_draft_a during_draft_b during_draft_c later_during_draft while_publishing future])
+      expect(replayed).to eq(%w[at_start during_draft_b during_draft_c during_draft_a later_during_draft while_publishing future])
     end
 
     context "when a terminated contract with the same external id billed some of the events" do
@@ -70,7 +71,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
 
       it "skips the events that contract billed" do
         expect(result).to be_success
-        expect(replayed).to eq(%w[during_draft_a during_draft_c later_during_draft while_publishing future])
+        expect(replayed).to eq(%w[during_draft_c during_draft_a later_during_draft while_publishing future])
       end
     end
 
@@ -87,7 +88,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
 
       it "bills the other events, then fails" do
         expect { result }.to raise_error(BaseService::ValidationFailure)
-        expect(replayed).to eq(%w[at_start during_draft_a during_draft_c later_during_draft while_publishing future])
+        expect(replayed).to eq(%w[at_start during_draft_c during_draft_a later_during_draft while_publishing future])
       end
     end
 

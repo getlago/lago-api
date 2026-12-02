@@ -408,6 +408,23 @@ RSpec.describe Events::PayInAdvanceService do
           expect(Fee).to have_received(:from_organization).with(organization).once
         end
 
+        context "when billing inline and the cards fail" do
+          subject(:result) { described_class.call(event:, inline: true) }
+
+          before do
+            allow(Fees::CreatePayInAdvanceService).to receive(:call)
+              .and_return(BaseService::Result.new.single_validation_failure!(field: :units, error_code: "value_is_invalid"))
+          end
+
+          it "bills every card, then fails" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq(units: ["value_is_invalid"])
+            expect(Fees::CreatePayInAdvanceService).to have_received(:call).with(metered_item: have_attributes(contract_rate_card:), billing_context: anything)
+            expect(Fees::CreatePayInAdvanceService).to have_received(:call)
+              .with(metered_item: have_attributes(contract_rate_card: other_contract_rate_card), billing_context: anything)
+          end
+        end
+
         context "when one card already has a fee for the transaction" do
           before do
             create(
