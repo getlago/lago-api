@@ -676,4 +676,30 @@ RSpec.describe Integrations::Aggregator::BaseService do
       end
     end
   end
+
+  describe ".tax_error_webhook_options" do
+    subject(:options) { described_class.tax_error_webhook_options(integration:, code: "taxDateTooFarInFuture", message: "Tax date too far in future") }
+
+    let(:integration) { create(:anrok_integration) }
+
+    it "names the provider and its error" do
+      expect(options).to eq(
+        provider: "anrok",
+        provider_code: integration.code,
+        provider_error: {message: "Tax date too far in future", error_code: "taxDateTooFarInFuture"}
+      )
+    end
+
+    context "when the integration is nil" do
+      let(:integration) { nil }
+
+      it "names no provider" do
+        expect(options).to eq(
+          provider: nil,
+          provider_code: nil,
+          provider_error: {message: "Tax date too far in future", error_code: "taxDateTooFarInFuture"}
+        )
+      end
+    end
+  end
 end
