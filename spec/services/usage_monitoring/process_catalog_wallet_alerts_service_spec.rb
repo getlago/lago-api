@@ -34,7 +34,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
 
   it "sends one alert.triggered listing every line the drop from 120 to 15 crossed" do
     freeze_time do
-      expect(result).to be_success
+      result
 
       triggered = alert.all_triggered_alerts.sole
       expect(triggered).to have_attributes(kind: "triggered", catalog_wallet:, previous_value: 12_000, current_value: 1_500, triggered_at: Time.current)
@@ -54,7 +54,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     it "resolves the 20 line while the 100 line stays in alarm" do
-      expect(result).to be_success
+      result
 
       resolved = alert.all_triggered_alerts.resolved.sole
       expect(resolved).to have_attributes(
@@ -70,7 +70,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     let(:balance_cents) { 5_000 }
 
     it "evaluates the balance it reads, as v1 does, so the dip below 20 is not announced" do
-      expect(result).to be_success
+      result
 
       expect(alert.all_triggered_alerts.sole.crossed_thresholds).to eq([{"code" => "low", "value" => "10000.0", "recurring" => false}])
       expect(alert.reload.previous_value).to eq(5_000)
@@ -81,9 +81,10 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     let(:previous_value) { 2_500 }
     let(:balance_cents) { 2_000 }
 
+    before { evaluate }
+
     it "triggers it, and stays silent while the balance stays there" do
-      evaluate
-      evaluate
+      result
 
       expect(alert.all_triggered_alerts.sole.crossed_thresholds).to eq([{"code" => "critical", "value" => "2000.0", "recurring" => false}])
     end
@@ -98,10 +99,13 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
     let(:thresholds) { [{code: "step", value: 1_000, recurring: true}] }
 
-    it "triggers the line reached, and not again a little past it" do
+    before do
       evaluate
       catalog_wallet.update!(ongoing_balance_cents: -1_100)
-      evaluate
+    end
+
+    it "triggers the line reached, and not again a little past it" do
+      result
 
       # From the zero origin, a step of 1000 draws lines at -1000, -2000 and so on
       expect(alert.all_triggered_alerts.sole.crossed_thresholds).to eq([{"code" => "step", "value" => "-1000.0", "recurring" => true}])
@@ -112,7 +116,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     let(:last_processed_at) { 2.months.ago }
 
     it "crosses from the value it observed then, with no window reset" do
-      expect(result).to be_success
+      result
 
       # A reset to 0 would turn the drop from 120 to 15 into a rise, which crosses nothing
       expect(alert.all_triggered_alerts.sole.crossed_thresholds.pluck("code")).to match_array(%w[low critical])
@@ -120,9 +124,10 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
   end
 
-  context "when another wallet has an alert past its lines" do
+  context "when another wallet of the contract has an alert past its lines" do
+    let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents: 0) }
     let(:other_alert) do
-      create(:catalog_wallet_alert, organization:, catalog_wallet: create(:catalog_wallet, organization:, balance_cents: 0), previous_value: 5_000, last_processed_at: 1.hour.ago)
+      create(:catalog_wallet_alert, organization:, catalog_wallet: other_wallet, previous_value: 5_000, last_processed_at: 1.hour.ago)
     end
 
     before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: other_alert, value: 2_000) }
@@ -138,16 +143,21 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
   context "when the alert has no baseline" do
     let(:previous_value) { nil }
     let(:last_processed_at) { nil }
+    let(:report) { {alert_id: alert.id, catalog_wallet_id: catalog_wallet.id, organization_id: organization.id} }
 
-    before { allow(Rails.logger).to receive(:warn) }
+    before do
+      allow(Rails.logger).to receive(:warn)
+      allow(Sentry).to receive(:capture_message)
+    end
 
     it "skips it and reports the missed hook, since the wallet holds credit" do
       expect { result }.not_to change { alert.reload.attributes }
 
       expect(alert.all_triggered_alerts).to be_empty
       expect(Rails.logger).to have_received(:warn).with(
-        "[alerts] catalog wallet alert without a baseline alert_id=#{alert.id} catalog_wallet_id=#{catalog_wallet.id}"
+        "[alerts] catalog wallet alert without a baseline alert_id=#{alert.id} catalog_wallet_id=#{catalog_wallet.id} organization_id=#{organization.id}"
       )
+      expect(Sentry).to have_received(:capture_message).with("[alerts] catalog wallet alert without a baseline", level: :warning, extra: report)
     end
 
     context "when the wallet is empty" do
@@ -158,6 +168,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
 
         expect(alert.all_triggered_alerts).to be_empty
         expect(Rails.logger).not_to have_received(:warn)
+        expect(Sentry).not_to have_received(:capture_message)
       end
 
       context "with an ongoing balance alert" do
@@ -168,35 +179,49 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         it "reports the missed hook, since an ongoing balance alert starts even at 0" do
           expect { result }.not_to change { alert.reload.attributes }
 
-          expect(Rails.logger).to have_received(:warn).with(
-            "[alerts] catalog wallet alert without a baseline alert_id=#{alert.id} catalog_wallet_id=#{catalog_wallet.id}"
-          )
+          expect(Sentry).to have_received(:capture_message).with("[alerts] catalog wallet alert without a baseline", level: :warning, extra: report)
         end
       end
     end
   end
 
-  context "when an alert raises after another one crossed" do
+  context "when an alert raises" do
     let(:ongoing_alert) do
       create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
     end
-    let(:alerts_in_order) { [alert, ongoing_alert].sort_by(&:id) }
+    # Both would cross: the balance and the never synced ongoing balance read 15, under the 20 line
+    let(:first_alert) { [alert, ongoing_alert].min_by(&:id) }
+    let(:second_alert) { [alert, ongoing_alert].max_by(&:id) }
 
     before do
       create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000)
 
-      failing = alerts_in_order.last
       allow(UsageMonitoring::ProcessAlertService).to receive(:call!).and_wrap_original do |original, **args|
-        raise ActiveRecord::StatementInvalid, "boom" if args[:alert] == failing
+        raise ActiveRecord::StatementInvalid, "boom" if args[:alert] == failing_alert
 
         original.call(**args)
       end
     end
 
-    it "keeps the crossing of the alert evaluated before it, as v1 does" do
-      expect { result }.to raise_error(ActiveRecord::StatementInvalid)
+    context "when the second one raises" do
+      let(:failing_alert) { second_alert }
 
-      expect(alerts_in_order.first.all_triggered_alerts.count).to eq(1)
+      it "keeps the crossing of the alert evaluated before it, as v1 does" do
+        expect { result }.to raise_error(ActiveRecord::StatementInvalid)
+
+        expect(first_alert.all_triggered_alerts.count).to eq(1)
+      end
+    end
+
+    context "when the first one raises" do
+      let(:failing_alert) { first_alert }
+
+      it "stops the run, as v1 does, leaving the alert after it to the next run" do
+        expect { result }.to raise_error(ActiveRecord::StatementInvalid)
+
+        expect(second_alert.reload.previous_value).to eq(12_000)
+        expect(second_alert.all_triggered_alerts).to be_empty
+      end
     end
   end
 

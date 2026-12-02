@@ -11,7 +11,7 @@ module UsageMonitoring
 
     def call
       catalog_wallet.reload
-      catalog_wallet.alerts.order(:id).each { evaluate(it) } if watched?
+      catalog_wallet.alerts.order(:id).each { evaluate(it) } if evaluable?
 
       result
     end
@@ -20,28 +20,25 @@ module UsageMonitoring
 
     attr_reader :catalog_wallet
 
-    def watched?
+    def evaluable?
       catalog_wallet.contract.active? && !catalog_wallet.terminated_at?
     end
 
     def evaluate(alert)
       if alert.previous_value.nil?
-        log_missing_baseline(alert) if baseline_due?(alert)
+        report_missing_baseline(alert) if alert.baseline_due?(catalog_wallet)
       else
         ProcessAlertService.call!(alert:, alertable: catalog_wallet, current_metrics: catalog_wallet)
       end
     end
 
-    # A balance alert takes its baseline once the wallet holds money, an ongoing balance one at activation even at 0,
-    # so one still missing then means a missed hook. Taken late, it would swallow the first crossing.
-    def baseline_due?(alert)
-      catalog_wallet.funded? || alert.ongoing_balance?
-    end
+    # Taken now, the baseline would swallow the crossing that brought the wallet here, so it is reported, not taken
+    def report_missing_baseline(alert)
+      message = "[alerts] catalog wallet alert without a baseline"
+      context = {alert_id: alert.id, catalog_wallet_id: catalog_wallet.id, organization_id: catalog_wallet.organization_id}
 
-    def log_missing_baseline(alert)
-      Rails.logger.warn(
-        "[alerts] catalog wallet alert without a baseline alert_id=#{alert.id} catalog_wallet_id=#{catalog_wallet.id}"
-      )
+      Rails.logger.warn("#{message} #{context.map { |k, v| "#{k}=#{v}" }.join(" ")}")
+      Sentry.capture_message(message, level: :warning, extra: context)
     end
   end
 end
