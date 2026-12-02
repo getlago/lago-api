@@ -253,7 +253,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: true, includes: %i[first]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
 
@@ -261,7 +261,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: true, includes: [{first: []}]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
       end
@@ -277,7 +277,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: false, includes: %i[second]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
       end
@@ -322,7 +322,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: true, includes: %i[first]} }
 
           it "raises, since only the webhook list embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
       end
@@ -578,7 +578,7 @@ RSpec.describe ModelSerializer do
       let(:options) { {includes: %i[first]} }
 
       it "raises, since only webhooks: true embeds an expansion in a webhook" do
-        expect { webhook_serializer }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+        expect { webhook_serializer }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
       end
     end
 
@@ -601,7 +601,7 @@ RSpec.describe ModelSerializer do
         let(:options) { {includes: %i[first]} }
 
         it "raises, since only webhooks: true embeds an expansion in a webhook" do
-          expect { webhook_serializer }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+          expect { webhook_serializer }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
         end
       end
     end

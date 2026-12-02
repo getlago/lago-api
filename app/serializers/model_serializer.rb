@@ -133,13 +133,13 @@ class ModelSerializer
     value&.iso8601
   end
 
-  # An expansion reaches a webhook only through `webhooks: true`, so that the declarations stay
-  # the one list of what webhooks embed.
+  # An expansion reaches a webhook only through `#webhook_includes`, never through `includes:`, so
+  # that the serializer keeps the one list of what webhooks embed.
   def webhook_options(options)
     includes = Array(options[:includes])
 
     if self.class.expandable_names.intersect?(includes.flat_map { it.is_a?(Hash) ? it.keys : it })
-      raise ArgumentError, "#{self.class.name} embeds an expansion in a webhook only through `webhooks: true`"
+      raise ArgumentError, "#{self.class.name} embeds an expansion in a webhook only through `#webhook_includes`"
     elsif options[:webhook]
       options.merge(includes: [*webhook_includes, *includes])
     else
