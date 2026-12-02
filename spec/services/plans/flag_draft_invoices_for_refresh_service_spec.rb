@@ -55,9 +55,12 @@ RSpec.describe Plans::FlagDraftInvoicesForRefreshService do
       stub_const("#{described_class}::BATCH_SIZE", 1)
       create(:invoice_subscription, organization:, invoice: second_invoice, subscription:)
       create(:invoice_subscription, organization:, invoice: third_invoice, subscription:)
+
+      other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+      create(:invoice_subscription, organization:, invoice: create(:invoice, :draft, organization:, customer:), subscription: other_subscription)
     end
 
-    it "flags all of them, one UPDATE per batch" do
+    it "flags all of them, one UPDATE per batch of the plan's drafts only" do
       expect(invoice_updates { result }.size).to eq(3)
       expect([invoice, second_invoice, third_invoice].map { it.reload.ready_to_be_refreshed }).to all(be(true))
     end
@@ -66,8 +69,10 @@ RSpec.describe Plans::FlagDraftInvoicesForRefreshService do
   context "when the draft invoice is already flagged" do
     before { invoice.update!(ready_to_be_refreshed: true) }
 
-    it "does not write it again" do
-      expect(invoice_updates { result }).to be_empty
+    # A refresh in progress clears the flag in its own transaction: skipping drafts read as flagged
+    # would miss it, so they are written again.
+    it "writes it again" do
+      expect(invoice_updates { result }.size).to eq(1)
       expect(invoice.reload.ready_to_be_refreshed).to be(true)
     end
   end
