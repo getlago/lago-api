@@ -1022,5 +1022,316 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
       end
     end
+
+    context "when the invoice is a credit purchase" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_provider: "stripe") }
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
+      let(:invoice) do
+        create(
+          :invoice,
+          :credit_purchase,
+          :open,
+          :with_tax_error,
+          customer:,
+          billing_entity:,
+          organization:,
+          currency: "EUR",
+          tax_status: :pending,
+          fees_amount_cents: 8_000,
+          sub_total_excluding_taxes_amount_cents: 8_000,
+          sub_total_including_taxes_amount_cents: 8_000,
+          total_amount_cents: 8_000,
+          issuing_date: Time.zone.at(timestamp).to_date
+        )
+      end
+      let(:wallet_transaction) do
+        create(
+          :catalog_wallet_transaction,
+          :pending,
+          organization:,
+          catalog_wallet:,
+          invoice:,
+          purchase_amount_cents: 8_000,
+          credit_amount_cents: 10_000
+        )
+      end
+      let(:purchase_fee) do
+        create(:credit_purchase_fee, invoice:, organization:, billing_entity:, wallet_transaction:, amount_cents: 8_000)
+      end
+      let(:fee_subscription) { nil }
+      let(:fee_charge) { nil }
+      let(:prepaid_credit_mapping) do
+        create(
+          :anrok_collection_mapping,
+          integration: integration_tax,
+          organization:,
+          mapping_type: :prepaid_credit,
+          settings: {external_id: "prepaid-credit"}
+        )
+      end
+      # 10% of the 80.00 purchase: 8.00 of tax
+      let(:body) do
+        {
+          succeededInvoices: [{
+            id: invoice.id,
+            issuing_date: Time.current.to_date.iso8601,
+            sub_total_excluding_taxes: 8_000,
+            taxes_amount_cents: 800,
+            currency: "EUR",
+            fees: [{
+              item_id: purchase_fee.id,
+              item_code: "prepaid-credit",
+              amount_cents: 8_000,
+              tax_amount_cents: 800,
+              tax_breakdown: [{name: "GST/HST", rate: "0.10", tax_amount: 800, type: "tax"}]
+            }]
+          }],
+          failedInvoices: []
+        }.to_json
+      end
+
+      before do
+        prepaid_credit_mapping
+        purchase_fee
+        create(:wallet, customer:, organization:, balance_cents: 1_000, credits_balance: 10)
+        create(:credit_note, customer:, organization:, invoice: create(:invoice, customer:, organization:))
+      end
+
+      it "estimates the taxes with the provider draft endpoint" do
+        pull_taxes_service.call
+
+        expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
+          expect(payload[:action_name]).to eq("anrok-create-ephemeral-transaction")
+          expect(payload[:input].sole["fees"].sole).to include("item_id" => purchase_fee.id, "item_code" => "prepaid-credit")
+        end
+      end
+
+      it "applies the provider taxes and keeps the invoice open" do
+        freeze_time do
+          number = invoice.number
+
+          result = pull_taxes_service.call
+
+          expect(result).to be_success
+          expect(invoice.reload).to have_attributes(
+            status: "open",
+            tax_status: "succeeded",
+            number:,
+            taxes_amount_cents: 800,
+            total_amount_cents: 8_800,
+            issuing_date: Time.current.to_date,
+            payment_due_date: Time.current.to_date
+          )
+          expect(purchase_fee.reload).to have_attributes(taxes_amount_cents: 800)
+          expect(wallet_transaction.reload).to be_pending
+        end
+      end
+
+      it "applies no credit note credit and no prepaid credit" do
+        expect(pull_taxes_service.call).to be_success
+
+        expect(invoice.reload).to have_attributes(
+          tax_status: "succeeded",
+          total_amount_cents: 8_800,
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0
+        )
+        expect(invoice.credits).to be_empty
+        expect(WalletTransaction.where(invoice:)).to be_empty
+      end
+
+      it "requests the payment with no wait" do
+        expect { pull_taxes_service.call }
+          .to have_enqueued_job(Invoices::Payments::CreateJob)
+          .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+          .at(:no_wait)
+          .exactly(:once)
+      end
+
+      it "sends no invoice.created webhook" do
+        expect { pull_taxes_service.call }.not_to have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
+      end
+
+      context "when the organization has used a checkout URL" do
+        before { create(:payment_intent, invoice: create(:invoice, customer:, organization:)) }
+
+        it "requests the payment with no wait" do
+          expect { pull_taxes_service.call }
+            .to have_enqueued_job(Invoices::Payments::CreateJob)
+            .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+            .at(:no_wait)
+            .exactly(:once)
+        end
+      end
+
+      context "with the draft taxes cache" do
+        let(:second_invoice) do
+          create(
+            :invoice,
+            :credit_purchase,
+            :open,
+            customer:,
+            billing_entity:,
+            organization:,
+            currency: "EUR",
+            tax_status: :pending,
+            fees_amount_cents: 8_000,
+            sub_total_excluding_taxes_amount_cents: 8_000,
+            sub_total_including_taxes_amount_cents: 8_000,
+            total_amount_cents: 8_000,
+            issuing_date: Time.zone.at(timestamp).to_date
+          )
+        end
+        let(:second_wallet_transaction) do
+          create(
+            :catalog_wallet_transaction,
+            :pending,
+            organization:,
+            catalog_wallet:,
+            invoice: second_invoice,
+            purchase_amount_cents: 8_000,
+            credit_amount_cents: 10_000
+          )
+        end
+        let(:second_fee) do
+          create(
+            :credit_purchase_fee,
+            invoice: second_invoice,
+            organization:,
+            billing_entity:,
+            wallet_transaction: second_wallet_transaction,
+            amount_cents: 8_000
+          )
+        end
+
+        before do
+          allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+          second_fee
+        end
+
+        it "reuses the cached taxes for an identical second purchase" do
+          pull_taxes_service.call
+          described_class.call(invoice: second_invoice)
+
+          expect(lago_client).to have_received(:post_with_response).once
+          expect(second_fee.reload).to have_attributes(taxes_amount_cents: 800)
+          expect(second_fee.applied_taxes.count).to eq(1)
+          expect(second_invoice.reload).to have_attributes(taxes_amount_cents: 800, total_amount_cents: 8_800)
+        end
+      end
+
+      shared_examples "a refused purchase" do |error_details|
+        it "closes the invoice and fails the entry" do
+          freeze_time do
+            expect { pull_taxes_service.call }.not_to change { catalog_wallet.reload.balance_cents }.from(5_000)
+
+            expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed", taxes_amount_cents: 0)
+            expect(invoice.error_details.tax_error.map(&:details)).to eq([error_details])
+            expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current)
+          end
+        end
+
+        it "returns a success" do
+          expect(pull_taxes_service.call).to be_success
+        end
+
+        it "sends one tax provider error webhook once the close commits" do
+          expect { pull_taxes_service.call }
+            .to have_enqueued_job_after_commit(SendWebhookJob)
+            .with(
+              "customer.tax_provider_error",
+              customer,
+              provider: "anrok",
+              provider_code: integration_tax.code,
+              provider_error: {message: error_details["tax_error_message"], error_code: error_details["tax_error"]}
+            )
+            .exactly(:once)
+        end
+
+        it "requests no payment" do
+          expect { pull_taxes_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        end
+
+        context "when the first close cannot take the wallet lock" do
+          before do
+            attempts = 0
+            allow(Invoices::CloseCreditPurchaseService).to receive(:call!).and_wrap_original do |original, **args|
+              attempts += 1
+              raise BaseLockService::FailedToAcquireLock if attempts == 1
+
+              original.call(**args)
+            end
+          end
+
+          it "sends one webhook across both attempts" do
+            expect do
+              expect { pull_taxes_service.call }.to raise_error(BaseLockService::FailedToAcquireLock)
+              described_class.call(invoice: Invoice.find(invoice.id))
+            end.to have_enqueued_job(SendWebhookJob).with("customer.tax_provider_error", customer, anything).exactly(:once)
+
+            expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+          end
+        end
+
+        context "when the service runs again" do
+          before { described_class.call(invoice: Invoice.find(invoice.id)) }
+
+          it "changes nothing" do
+            expect { pull_taxes_service.call }
+              .to not_change { invoice.reload.attributes }
+              .and not_change { wallet_transaction.reload.attributes }
+              .and not_change { invoice.error_details.tax_error.map(&:id) }
+              .and not_have_enqueued_job(SendWebhookJob)
+              .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+          end
+        end
+      end
+
+      context "when the provider refuses the purchase" do
+        let(:body) do
+          File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json"))
+        end
+
+        it_behaves_like "a refused purchase", {"tax_error" => "taxDateTooFarInFuture", "tax_error_message" => "Service failure"}
+      end
+
+      context "when the provider answers with an HTTP error" do
+        let(:error_body) { {type: "InvalidAddress", payload: {message: "The address could not be resolved"}}.to_json }
+
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .and_raise(LagoHttpClient::HttpError.new(422, error_body, endpoint, response_headers: {}))
+        end
+
+        it_behaves_like "a refused purchase", {"tax_error" => "InvalidAddress", "tax_error_message" => "The address could not be resolved"}
+      end
+
+      context "when the provider is rate limited" do
+        let(:body) do
+          File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/api_limit_response.json"))
+        end
+
+        it "raises for a retry and leaves the purchase waiting" do
+          expect { pull_taxes_service.call }
+            .to raise_error(Integrations::Aggregator::ServerContentionError)
+            .and not_have_enqueued_job(SendWebhookJob)
+
+          expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+          expect(wallet_transaction.reload).to be_pending
+        end
+      end
+
+      context "when the purchase is closed" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, customer:, billing_entity:, organization:, status: :closed, tax_status: :pending)
+        end
+
+        it "does not call the provider" do
+          expect { pull_taxes_service.call }.not_to change { invoice.reload.attributes }
+
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+    end
   end
 end

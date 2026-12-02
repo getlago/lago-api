@@ -432,6 +432,17 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateDraftService do
             )
         end
 
+        context "when the invoice is a credit purchase" do
+          let(:invoice) { create(:invoice, :credit_purchase, :open, customer:, organization:) }
+
+          it "returns the error without a webhook" do
+            result = nil
+            expect { result = service_call }.not_to have_enqueued_job(SendWebhookJob)
+
+            expect(result.error.code).to eq("taxDateTooFarInFuture")
+          end
+        end
+
         context "with the draft taxes cache" do
           before { allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new) }
 
@@ -544,6 +555,21 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateDraftService do
           expect(result.fees).to be(nil)
           expect(result.error).to be_a(BaseService::ServiceFailure)
           expect(result.error.code).to eq("action_script_failure")
+        end
+
+        it "delivers no error webhook" do
+          expect { service_call }.not_to have_enqueued_job(SendWebhookJob)
+        end
+
+        context "when the invoice is a credit purchase" do
+          let(:invoice) { create(:invoice, :credit_purchase, :open, customer:, organization:) }
+
+          it "returns the error without a webhook" do
+            result = nil
+            expect { result = service_call }.not_to have_enqueued_job(SendWebhookJob)
+
+            expect(result.error.code).to eq("action_script_failure")
+          end
         end
       end
 
