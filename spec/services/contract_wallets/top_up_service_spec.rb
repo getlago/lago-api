@@ -5,9 +5,11 @@ require "rails_helper"
 describe ContractWallets::TopUpService do
   subject(:result) { described_class.call(contract_wallet:, params:) }
 
-  let(:contract) { create(:contract, organization:, customer:) }
+  let(:currency) { "USD" }
+  let(:catalog_plan) { nil }
+  let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
   let(:contract_wallet) do
-    create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", top_up_min_amount_cents:, top_up_max_amount_cents:)
+    create(:catalog_wallet, organization:, customer:, contract:, currency:, top_up_min_amount_cents:, top_up_max_amount_cents:)
   end
   let(:top_up_min_amount_cents) { nil }
   let(:top_up_max_amount_cents) { nil }
@@ -30,7 +32,7 @@ describe ContractWallets::TopUpService do
     let_it_be(:organization) { create(:organization) }
     let_it_be(:customer) { create(:customer, organization:, currency: "USD") }
 
-    let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 3_000) }
+    let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency:, balance_cents: 3_000) }
 
     before do
       allow(CatalogWallets::ThresholdTopUpService).to receive(:call).and_call_original
@@ -147,6 +149,27 @@ describe ContractWallets::TopUpService do
       end
     end
 
+    context "with a wallet in another currency than the customer's" do
+      let(:currency) { "JPY" }
+      let(:catalog_plan) { create(:catalog_plan, organization:, currency:) }
+      let(:params) { {credit_amount: "100", idempotency_key:} }
+
+      it "reads the amount in the wallet's currency" do
+        expect(result).to be_success
+        expect(result.wallet_transaction.credit_amount_cents).to eq(100)
+        expect(contract_wallet.reload.balance_cents).to eq(100)
+      end
+
+      context "with a fraction of a yen" do
+        let(:params) { {credit_amount: "100.50", idempotency_key:} }
+
+        it "refuses the amount" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(credit_amount: ["value_is_invalid"])
+        end
+      end
+    end
+
     context "with a paid top-up" do
       let(:params) { {credit_amount: "100.00", purchase_amount_cents: 5_000, idempotency_key:} }
 
@@ -163,7 +186,7 @@ describe ContractWallets::TopUpService do
           priority: 50,
           idempotency_key:,
           request_digest: digest_of(credit_amount_cents: 10_000, purchase_amount_cents: 5_000),
-          invoice_requires_successful_payment: nil
+          invoice_requires_successful_payment: true
         )
         expect(result.replayed).to be(false)
       end
@@ -668,35 +691,88 @@ describe ContractWallets::TopUpService do
   end
 
   context "when the wallet is deleted at the same time", transaction: false do
-    subject(:outcomes) do
-      wallet_id = contract_wallet.id
-      top_up_params = params
-
-      Timeout.timeout(20) do
-        [
-          race { described_class.call(contract_wallet: CatalogWallet.find(wallet_id), params: top_up_params) },
-          race { ContractWallets::DestroyService.call(contract_wallet: CatalogWallet.find(wallet_id)) }
-        ].map(&:value)
-      end
-    end
-
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
     let(:params) { {credit_amount: "100.00", purchase_amount_cents: 5_000, idempotency_key:} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
 
-    def outcome(service_result)
-      return :done if service_result.success?
+    # Frees a call left waiting by a failed expectation.
+    after { release << true }
 
-      service_result.error.is_a?(BaseService::NotFoundFailure) ? service_result.error.resource : service_result.error.code
+    def top_up(wallet_id)
+      top_up_params = params
+      race { described_class.call(contract_wallet: CatalogWallet.find(wallet_id), params: top_up_params) }
     end
 
-    it "never deletes a wallet that has a new entry" do
-      top_up, destroy = outcomes
-      wallet = CatalogWallet.with_discarded.find(contract_wallet.id)
+    def destroy(wallet_id)
+      race { ContractWallets::DestroyService.call(contract_wallet: CatalogWallet.find(wallet_id)) }
+    end
 
-      expect([outcome(top_up), outcome(destroy)]).to be_in([[:done, "wallet_holds_credit"], ["contract_wallet", :done]])
-      expect(wallet.discarded?).to eq(destroy.success?)
-      expect(wallet.transactions.count).to eq(top_up.success? ? 1 : 0)
+    context "when the top-up holds its locks first" do
+      before do
+        paused = false
+        # Pauses once, before the entry is written, so only the top-up's own locks can make the destroy wait.
+        allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+          original.call(**kwargs) do
+            unless paused
+              paused = true
+              locked << true
+              release.pop
+            end
+            block.call
+          end
+        end
+      end
+
+      it "makes the destroy wait and keeps the wallet" do
+        wallet_id = contract_wallet.id
+
+        Timeout.timeout(20) do
+          top_up_thread = top_up(wallet_id)
+          locked.pop
+
+          destroyer = destroy(wallet_id)
+          expect(destroyer.join(0.5)).to be_nil
+
+          release << true
+          expect(top_up_thread.value).to be_success
+          expect(destroyer.value.error.code).to eq("wallet_holds_credit")
+        end
+
+        wallet = CatalogWallet.with_discarded.find(wallet_id)
+        expect(wallet).not_to be_discarded
+        expect(wallet.transactions.count).to eq(1)
+      end
+    end
+
+    context "when the destroy holds its locks first" do
+      before do
+        # Pauses the destroy inside its transaction, right before it discards the wallet.
+        allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **kwargs|
+          locked << true
+          release.pop
+          original.call(**kwargs)
+        end
+      end
+
+      it "makes the top-up wait and answers not found" do
+        wallet_id = contract_wallet.id
+
+        Timeout.timeout(20) do
+          destroyer = destroy(wallet_id)
+          locked.pop
+
+          top_up_thread = top_up(wallet_id)
+          expect(top_up_thread.join(0.5)).to be_nil
+
+          release << true
+          expect(destroyer.value).to be_success
+          expect(top_up_thread.value.error).to be_a(BaseService::NotFoundFailure)
+        end
+
+        expect(CatalogWalletTransaction.where(catalog_wallet_id: wallet_id).count).to eq(0)
+      end
     end
   end
 
