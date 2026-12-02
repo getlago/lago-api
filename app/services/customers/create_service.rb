@@ -7,7 +7,7 @@ module Customers
     Result = BaseResult[:customer]
 
     def initialize(**args)
-      @organization = args[:organization] || Organization.find_by(id: args[:organization_id])
+      @organization = args[:organization]
       @args = args
       super
     end
