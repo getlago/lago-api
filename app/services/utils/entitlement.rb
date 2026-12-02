@@ -31,6 +31,14 @@ module Utils
       end
     end
 
+    # The index of the first privilege whose code is neither a String nor a Symbol, as StringValidator refuses.
+    # Blank codes are left to the model's presence validation.
+    def self.non_string_privilege_code_index(privileges_params)
+      return nil if privileges_params.blank?
+
+      privileges_params.index { (code = it[:code]).present? && !code.is_a?(String) && !code.is_a?(Symbol) }
+    end
+
     # select_options only belong to the select type.
     def self.privilege_config(value_type, select_options)
       (value_type == "select") ? {"select_options" => select_options} : {}

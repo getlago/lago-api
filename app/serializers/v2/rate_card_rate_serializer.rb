@@ -11,7 +11,7 @@ module V2
         rate_card_code: model.rate_card&.code,
         status: model.status,
         rate_model: model.rate_model,
-        rate_properties: ::RateProperties.present(model.rate_properties),
+        rate_properties: ::RateProperties.present(model.rate_properties.except("pricing_group_keys")),
         min_amount_cents: model.min_amount_cents,
         billing_interval_count: model.billing_interval_count,
         billing_interval_unit: model.billing_interval_unit,

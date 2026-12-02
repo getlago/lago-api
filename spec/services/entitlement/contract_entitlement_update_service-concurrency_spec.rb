@@ -46,6 +46,20 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
     end
   end
 
+  # Holds the catalog plan row lock as a plan entitlement write does, until `release` receives the block to run before
+  # the commit.
+  def hold_plan_lock(catalog_plan_id)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.transaction do
+          CatalogPlan.lock("FOR NO KEY UPDATE").find(catalog_plan_id)
+          locked << true
+          release.pop.call
+        end
+      end
+    end
+  end
+
   describe "#call" do
     # Both writers must have read the contract entitlements before either inserts. Each one waits at the insert
     # for the other to arrive, for a bounded time, so a writer serialized behind the other does not hang.
@@ -96,6 +110,32 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
       expect(result).not_to be_success
       expect(result.error.messages).to eq(base: ["contract_not_editable"])
       expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
+    end
+
+    context "with a catalog plan write holding the plan lock" do
+      let(:new_feature) { create(:feature, organization:) }
+
+      before do
+        stub_const("Entitlement::Concerns::EntitlementLimitsConcern::MAX_ENTITLEMENTS", 1)
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+        new_feature
+      end
+
+      it "reads the baseline of the limits after the plan write" do
+        holder = hold_plan_lock(catalog_plan.id)
+        locked.pop
+
+        writer = write(contract.id, 20)
+        expect(writer.join(0.5)).to be_nil
+
+        release << -> { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: new_feature) }
+        holder.join
+        result = writer.value
+
+        # The plan write took the contract from 1 to 2 entitlements before the PATCH read its baseline.
+        expect(result).to be_success
+        expect(result.entitlements.map(&:code)).to match_array([feature.code, new_feature.code])
+      end
     end
   end
 end

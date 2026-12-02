@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe V2::RateOverrideSerializer do
   subject(:payload) { described_class.new(rate_override).serialize }
 
-  let(:rate_override) { build_stubbed(:rate_override) }
+  let(:rate_override) { build_stubbed(:rate_override, rate_properties: {amount: "10", pricing_group_keys: ["region"]}) }
   let(:flat_payload) do
     {
       lago_id: rate_override.id,
