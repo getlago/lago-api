@@ -22,8 +22,9 @@ module ContractWallets
       contract.with_lock("FOR NO KEY UPDATE") do
         return result.forbidden_failure!(code: "contract_not_live") unless Contract::LIVE_STATUSES.include?(contract.status)
 
-        # Settling an entry moves the wallet's balance, so it waits for this lock.
-        contract_wallet.lock!
+        # Settling an entry moves the wallet's balance, so it waits for this lock. Unlike FOR UPDATE, it lets an alert
+        # evaluation record its history meanwhile, which would otherwise deadlock with the alert deletion below.
+        contract_wallet.lock!("FOR NO KEY UPDATE")
         return result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
         return result.forbidden_failure!(code: "wallet_holds_credit") if holds_credit?
