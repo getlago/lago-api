@@ -19,6 +19,8 @@ RSpec.describe Api::V2::RateCards::RatesController do
       }
     end
 
+    before { travel_to(Time.zone.parse("2026-11-01")) }
+
     include_examples "requires API permission", "rate_card", "write"
 
     it "appends a rate to the rate card" do
