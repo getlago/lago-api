@@ -177,6 +177,40 @@ RSpec.describe Mutations::CreditNotes::Create, :premium do
     end
   end
 
+  context "when invoice is a credit purchase" do
+    let(:invoice) do
+      create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
+        total_amount_cents: 100, total_paid_amount_cents: 100)
+    end
+    let(:credit_purchase_fee) { create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+
+    it "returns an invalid type or status error without creating a credit note" do
+      result = nil
+
+      expect do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {
+            input: {
+              reason: "other",
+              invoiceId: invoice.id,
+              creditAmountCents: 50,
+              items: [{feeId: credit_purchase_fee.id, amountCents: 50}]
+            }
+          }
+        )
+      end.not_to change(CreditNote, :count)
+
+      expect(result["errors"].sole.slice("message", "extensions")).to eq(
+        "message" => "Method Not Allowed",
+        "extensions" => {"status" => 405, "code" => "invalid_type_or_status"}
+      )
+    end
+  end
+
   context "when invoice is not found" do
     it "returns an error" do
       result = execute_graphql(

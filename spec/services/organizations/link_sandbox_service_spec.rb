@@ -94,6 +94,36 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_is_self_serve")
     end
 
+    it "refuses a target with a live payment provider" do
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123")
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+      expect(target.reload).to be_production
+    end
+
+    it "refuses a target with a payment provider whose test credentials cannot be told from live ones" do
+      create(:moneyhash_provider, organization: target)
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+    end
+
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "refuses a target whose Cashfree provider calls the live host" do
+        create(:cashfree_provider, organization: target)
+
+        expect(refusal).to eq("sandbox_has_live_payment_provider")
+      end
+    end
+
+    it "links a target whose payment providers are in test mode or deleted" do
+      create(:stripe_provider, organization: target, secret_key: "sk_test_123")
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123", deleted_at: Time.current)
+
+      expect(result).to be_success
+    end
+
     it "refuses a target with its own SSO integration" do
       create(:okta_integration, organization: target)
 
@@ -270,6 +300,41 @@ RSpec.describe Organizations::LinkSandboxService do
 
       expect(customer).to be_persisted
       expect(Timeout.timeout(10) { link.value }).to be_success
+    end
+
+    it "makes a payment provider connected meanwhile wait for it, then refuses a live key" do
+      syncing = Queue.new
+      release = Queue.new
+      allow(Memberships::SyncSandboxService).to receive(:call!) do
+        syncing << true
+        release.pop
+      end
+
+      link = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+        end
+      end
+
+      begin
+        Timeout.timeout(10) { syncing.pop }
+        connect = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            PaymentProviders::StripeService.new.create_or_update(organization_id: target.id, secret_key: "sk_live_123", code: "stripe", name: "Stripe")
+          end
+        end
+        # Released once the connection waits on the link's lock, or has gone through without waiting.
+        Timeout.timeout(10) do
+          sleep(0.05) while connect.alive? &&
+              ApplicationRecord.connection.select_value("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").zero?
+        end
+      ensure
+        release << true
+      end
+
+      expect(Timeout.timeout(10) { link.value }).to be_success
+      expect(Timeout.timeout(10) { connect.value }.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+      expect(target.payment_providers).to be_empty
     end
 
     context "when a second link starts" do

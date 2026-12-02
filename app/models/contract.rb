@@ -67,6 +67,9 @@ class Contract < ApplicationRecord
   # active contract. Terminated and canceled siblings are history.
   scope :live, -> { where(status: LIVE_STATUSES) }
 
+  # Terminated contracts can still owe coverage until their final operation is processed.
+  scope :eligible_for_billing, ->(timestamp) { where(status: %w[active terminated], started_at: ..timestamp) }
+
   # A canceled contract never took effect and has no fees, so it no longer freezes the
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }

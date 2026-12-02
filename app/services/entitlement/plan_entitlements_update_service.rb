@@ -5,12 +5,9 @@ module Entitlement
     include ::Entitlement::Concerns::CreateOrUpdateConcern
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::EntryPathConcern
+    include ::Entitlement::Concerns::EntitlementLimitsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
-
-    # Catalog plans only: legacy plans keep no limit.
-    MAX_CATALOG_PLAN_ENTITLEMENTS = 200
-    MAX_CATALOG_PLAN_ENTITLEMENT_VALUES = 50
 
     def initialize(organization:, plan:, entitlements_params:, partial:, send_webhook: true)
       @organization = organization
@@ -181,37 +178,16 @@ module Entitlement
     # any write. A partial write and the values are checked on the state after the write.
     def refuse_oversized_replace!(baseline)
       count = entitlements_params.size
-      return unless count > MAX_CATALOG_PLAN_ENTITLEMENTS && count > baseline[:entitlements]
-
-      result.single_validation_failure!(
-        field: :base, error_code: "too_many_entitlements", meta: {max_items: MAX_CATALOG_PLAN_ENTITLEMENTS}
-      ).raise_if_error!
+      if count > MAX_ENTITLEMENTS && count > baseline[:entitlements]
+        result.single_validation_failure!(
+          field: :base, error_code: "too_many_entitlements", meta: {max_items: MAX_ENTITLEMENTS}
+        ).raise_if_error!
+      end
     end
 
-    # Counts the state after the write. A count already over its limit before the write is refused
-    # only when the write raises it, so that a plan over the limit can still be edited.
+    # Counts the state after the write: a partial write and the values are checked there.
     def check_catalog_plan_limits!(baseline)
-      after = catalog_plan_counts
-      errors = {}
-      meta = {}
-
-      if after[:entitlements] > MAX_CATALOG_PLAN_ENTITLEMENTS && after[:entitlements] > baseline[:entitlements]
-        errors[:base] = ["too_many_entitlements"]
-        meta[:base] = {max_items: MAX_CATALOG_PLAN_ENTITLEMENTS}
-      end
-
-      # Only the features of the body can gain values.
-      entitlements_params.each_key do |feature_code|
-        count = after[:values].fetch(feature_code, 0)
-        next unless count > MAX_CATALOG_PLAN_ENTITLEMENT_VALUES && count > baseline[:values].fetch(feature_code, 0)
-
-        field = :"entitlements.#{feature_code}"
-        errors[field] = ["too_many_values"]
-        meta[field] = {max_items: MAX_CATALOG_PLAN_ENTITLEMENT_VALUES}
-      end
-      return if errors.empty?
-
-      result.validation_failure!(errors:, meta:).raise_if_error!
+      check_entitlement_limits!(baseline, catalog_plan_counts, entitlements_params.keys)
     end
 
     def delete_missing_entitlements
