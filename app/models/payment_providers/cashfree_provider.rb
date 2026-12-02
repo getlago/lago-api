@@ -6,7 +6,8 @@ module PaymentProviders
 
     SUCCESS_REDIRECT_URL = "https://cashfree.com/"
     API_VERSION = "2023-08-01"
-    BASE_URL = (Rails.env.production? ? "https://api.cashfree.com/pg/links" : "https://sandbox.cashfree.com/pg/links")
+    LIVE_BASE_URL = "https://api.cashfree.com/pg/links"
+    SANDBOX_BASE_URL = "https://sandbox.cashfree.com/pg/links"
 
     PROCESSING_STATUSES = %w[PARTIALLY_PAID].freeze
     SUCCESS_STATUSES = %w[PAID].freeze
@@ -20,6 +21,15 @@ module PaymentProviders
 
     def payment_type
       "cashfree"
+    end
+
+    # Cashfree only accepts test credentials on its sandbox host, so a sandbox calls it and cannot reach live payments.
+    def base_url
+      (organization.sandbox? || !Rails.env.production?) ? SANDBOX_BASE_URL : LIVE_BASE_URL
+    end
+
+    def test_mode_credentials?
+      base_url == SANDBOX_BASE_URL
     end
   end
 end

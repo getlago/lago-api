@@ -109,6 +109,7 @@ class Invoice < ApplicationRecord
 
   has_many :fees
   has_many :contract_fees, -> { where.not(contract_id: nil) }, class_name: "Fee"
+  has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
   has_many :credits
   has_many :wallet_transactions
   has_many :invoice_subscriptions
@@ -437,9 +438,11 @@ class Invoice < ApplicationRecord
 
   # amount cents onto which we can issue a credit note
   def available_to_credit_amount_cents
-    return 0 if version_number < CREDIT_NOTES_MIN_VERSION || draft?
-
-    [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
+      0
+    else
+      [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    end
   end
 
   # amount cents onto which we can issue a credit note as credit
@@ -603,9 +606,13 @@ class Invoice < ApplicationRecord
 
   def document_invoice_name
     return I18n.t("invoice.self_billed.document_name") if self_billed?
-    return I18n.t("invoice.prepaid_credit_invoice") if credit?
 
-    if TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
+    tax_invoice_country = TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
+    if credit? || (credit_purchase? && !(tax_invoice_country && taxes_amount_cents.positive?))
+      return I18n.t("invoice.prepaid_credit_invoice")
+    end
+
+    if tax_invoice_country
       return I18n.t("invoice.paid_tax_invoice") if paid_advance_charges?
       return I18n.t("invoice.document_tax_name")
     end

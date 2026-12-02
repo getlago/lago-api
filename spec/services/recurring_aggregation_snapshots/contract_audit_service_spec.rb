@@ -15,7 +15,7 @@ RSpec.describe RecurringAggregationSnapshots::ContractAuditService do
     create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
   end
   let(:operation) do
-    create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
+    create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "close_metered_arrears",
       billing_at: Time.utc(2026, 3, 1), target_cycle_started_at: Time.utc(2026, 2, 1))
   end
   let(:snapshot) { ContractRecurringAggregationSnapshot.find_by!(contract:) }
@@ -76,7 +76,7 @@ RSpec.describe RecurringAggregationSnapshots::ContractAuditService do
         timestamp: Time.utc(2026, 2, 12), created_at: Time.utc(2026, 1, 1), properties: {quantity: 4, region: "eu", workspace: "a"})
       create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: metric.code,
         timestamp: Time.utc(2026, 2, 14), created_at: Time.utc(2026, 1, 1), properties: {quantity: 6, region: "eu", workspace: "b"})
-      create(:billing_operation, organization:, customer:, contract_rate_card: eu_contract_rate_card, action_type: "close_metered_arrears",
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: eu_contract_rate_card, action_type: "close_metered_arrears",
         billing_at: Time.utc(2026, 3, 1), target_cycle_started_at: Time.utc(2026, 2, 1))
 
       BillingOperations::ProcessService.call!(customer:, timestamp: Time.utc(2026, 3, 1))

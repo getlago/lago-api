@@ -34,8 +34,11 @@ module V2
         fee_type: model.fee_type,
         lago_customer_id: customer&.id,
         external_customer_id: customer&.external_id,
-        lago_contract_id: model.contract_id,
-        external_contract_id: model.contract&.external_id,
+        lago_contract_id: billed_contract_id,
+        external_contract_id: billed_contract&.external_id,
+        lago_wallet_id: credit_purchase_entry&.catalog_wallet_id,
+        wallet_code: credit_purchase_entry&.catalog_wallet&.code,
+        lago_wallet_transaction_id: credit_purchase_entry&.id,
         lago_product_id: product&.id,
         product_code: product&.code,
         lago_product_category_id: product_category&.id,
@@ -82,10 +85,26 @@ module V2
       model.invoice&.customer || model.contract&.customer
     end
 
+    # A credit purchase fee has no contract of its own: it tops up a wallet of one.
+    def billed_contract_id
+      model.contract_id || credit_purchase_entry&.catalog_wallet&.contract_id
+    end
+
+    def billed_contract
+      model.contract || credit_purchase_entry&.catalog_wallet&.contract
+    end
+
+    # Reading invoiceable on any other fee type would load its product.
+    def credit_purchase_entry
+      return @credit_purchase_entry if defined?(@credit_purchase_entry)
+
+      @credit_purchase_entry = model.credit_purchase? ? model.invoiceable : nil
+    end
+
     def product
       return @product if defined?(@product)
 
-      @product = record_or_discarded(model.billed_product, Product, model.invoiceable_id)
+      @product = model.product? ? record_or_discarded(model.billed_product, Product, model.invoiceable_id) : nil
     end
 
     def product_category

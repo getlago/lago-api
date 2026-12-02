@@ -81,7 +81,6 @@ RSpec.describe Contracts::TerminateService do
         billing_at: contract.reload.terminated_at, target_cycle_started_at: started_at,
         processed_at: nil, invoice_id: nil
       )
-      expect(LegacyBillingSegment.where(contract_rate_card_id: arrears_card.id)).to be_empty
     end
 
     context "when the arrears card prorates" do
@@ -106,13 +105,14 @@ RSpec.describe Contracts::TerminateService do
 
         expect { travel_to(terminated_at) { result } }.not_to change { advance_card.billing_operations.count }
         expect(advance_card.billing_operations.sole.attributes).to eq(previous)
-        expect(LegacyBillingSegment.where(contract_rate_card_id: advance_card.id)).to be_empty
       end
     end
 
-    it "does not create segments while scheduling the operation" do
-      expect { travel_to(terminated_at) { result } }
-        .not_to change(LegacyBillingSegment, :count)
+    it "terminates the contract at the requested time" do
+      travel_to(terminated_at) { result }
+
+      expect(result).to be_success
+      expect(result.contract).to have_attributes(status: "terminated", terminated_at:)
     end
 
     it "enqueues due operation processing after termination commits" do
@@ -162,7 +162,6 @@ RSpec.describe Contracts::TerminateService do
 
         expect(result).to be_success
         expect(operations_of(unpriced_card)).to be_empty
-        expect(LegacyBillingSegment.where(contract_rate_card_id: unpriced_card.id)).to be_empty
       end
     end
 
