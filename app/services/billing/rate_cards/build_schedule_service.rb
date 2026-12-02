@@ -5,32 +5,32 @@ module Billing
     class BuildScheduleService < BaseService
       Result = BaseResult[:schedule]
 
-      def initialize(contract_rate_card:, ends_at: nil)
+      def initialize(contract_rate_card:)
         @contract_rate_card = contract_rate_card
-        @ends_at = ends_at
         super
       end
 
       def call
         rate_card = contract_rate_card.rate_card
-        rates = if rate_card.rates.loaded?
-          rate_card.rates.sort_by(&:effective_from)
-        else
-          rate_card.ordered_rates.to_a
-        end
+        rates = rate_card.rates.to_a
 
         if rates.empty?
           result.not_found_failure!(resource: "rate")
         else
-          terms = Terms.new(timing: rate_card.billing_timing, prorated: rate_card.proration?)
+          contract = contract_rate_card.contract
+          terms = Terms.new(
+            timing: rate_card.billing_timing, prorated: rate_card.proration?,
+            billing_scope: contract_rate_card.billing_scope,
+            regroups_paid_fees: contract_rate_card.regroups_paid_fees?
+          )
 
           result.schedule = Schedule.new(
             rates:,
             terms:,
             phases:,
-            due_on_coverage_end: contract_rate_card.regroups_paid_fees?,
-            starts_at: contract_rate_card.effective_date.in_time_zone(timezone),
-            ends_at: schedule_ends_at,
+            starts_at: contract_rate_card.effective_date_in_customer_timezone,
+            ends_at: contract.billing_ends_at,
+            termination_billing_at: contract.terminated_at,
             anchor_date: contract_rate_card.billing_anchor_date,
             timezone:
           )
@@ -43,14 +43,10 @@ module Billing
 
       private
 
-      attr_reader :contract_rate_card, :ends_at
+      attr_reader :contract_rate_card
 
       def timezone
         contract_rate_card.contract.customer.applicable_timezone
-      end
-
-      def schedule_ends_at
-        [ends_at, contract_rate_card.contract.billing_ends_at].compact.min
       end
 
       def phases

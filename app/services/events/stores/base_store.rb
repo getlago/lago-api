@@ -249,7 +249,12 @@ module Events
       end
 
       def from_datetime
-        boundaries[:from_datetime]&.to_time&.floor(3)
+        period_start_boundary(boundaries[:from_datetime])
+      end
+
+      # The first instant a window starting at `datetime` counts: events are dated to the millisecond
+      def period_start_boundary(datetime)
+        datetime&.to_time&.floor(3)
       end
 
       def to_datetime

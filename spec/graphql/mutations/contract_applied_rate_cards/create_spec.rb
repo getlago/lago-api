@@ -22,7 +22,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
   let(:customer) { create(:customer, organization:, currency: rate_card.currency) }
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan: nil) }
 
-  let(:input) { {contractId: contract.id, rateCardCode: rate_card.code, units: 10.0} }
+  let(:input) { {contractId: contract.id, rateCardCode: rate_card.code, units: 10.0, billingScope: "segment"} }
 
   let(:mutation) do
     <<~GQL
@@ -32,6 +32,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
           units
           ratePhasesCount
           billingAnchorDate
+          billingScope
           product { id }
           rateCard { id }
         }
@@ -49,6 +50,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
     expect(response["product"]["id"]).to eq(rate_card.product.id)
     expect(response["rateCard"]["id"]).to eq(rate_card.id)
     expect(response["units"]).to eq(10.0)
+    expect(response["billingScope"]).to eq("segment")
     expect(response["ratePhasesCount"]).to eq(1)
   end
 
@@ -66,6 +68,18 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
 
     it "creates the card with the provided phases" do
       expect(execution["data"]["createContractAppliedRateCard"]["ratePhasesCount"]).to eq(2)
+    end
+  end
+
+  context "when billingScope is explicitly null" do
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "uses cycle billing and keeps the supplied units" do
+      response = execution["data"]["createContractAppliedRateCard"]
+
+      expect(response["billingScope"]).to eq("cycle")
+      expect(response["units"]).to eq(10.0)
+      expect(contract.applied_rate_cards.sole.billing_scope).to eq("cycle")
     end
   end
 

@@ -6,6 +6,7 @@ module PaymentProviders
 
     SUCCESS_REDIRECT_URL = "https://www.flutterwave.com/ng"
     API_URL = "https://api.flutterwave.com/v3"
+    TEST_SECRET_KEY_PREFIX = "FLWSECK_TEST"
 
     PROCESSING_STATUSES = %w[pending].freeze
     SUCCESS_STATUSES = %w[successful].freeze
@@ -23,6 +24,11 @@ module PaymentProviders
 
     def api_url
       API_URL
+    end
+
+    # Flutterwave serves both modes on one host and tells them apart by the secret key.
+    def test_mode_credentials?
+      secret_key.to_s.start_with?(TEST_SECRET_KEY_PREFIX)
     end
 
     private

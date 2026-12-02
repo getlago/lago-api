@@ -38,3 +38,6 @@ de:
         total_amount_due: Der insgesamt fällige Betrag beträgt %{amount}.
     powered_by: Bereitgestellt von
     questions: Fragen? Kontaktiere uns unter
+    sandbox:
+      redirected_notice: Diese E-Mail wäre an %{recipients} gesendet worden
+      redirected_notice_with_copy: Diese E-Mail wäre an %{recipients} gesendet worden, mit einer Kopie an %{copies}

@@ -64,6 +64,37 @@ RSpec.describe Api::V1::FeesController do
       end
     end
 
+    context "when fee is a credit purchase fee" do
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:) }
+      let(:fee) { create(:credit_purchase_fee, invoice:, wallet_transaction:, invoice_display_name: nil) }
+
+      it "returns the fee with the catalog wallet transaction as item" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:fee]).to include(
+          lago_id: fee.id,
+          lago_invoice_id: invoice.id,
+          lago_subscription_id: nil,
+          lago_customer_id: nil,
+          applied_taxes: []
+        )
+        expect(json[:fee][:item]).to eq(
+          type: "credit_purchase",
+          code: "credit_purchase",
+          name: "credit_purchase",
+          description: "credit_purchase",
+          invoice_display_name: "credit_purchase",
+          filters: nil,
+          filter_invoice_display_name: nil,
+          lago_item_id: wallet_transaction.id,
+          item_type: "CatalogWalletTransaction",
+          grouped_by: {}
+        )
+      end
+    end
+
     context "when fee does not exist" do
       let(:fee_id) { SecureRandom.uuid }
 
@@ -208,6 +239,32 @@ RSpec.describe Api::V1::FeesController do
 
         expect(json[:fees].count).to eq(1)
         expect(json[:fees].first[:lago_id]).to eq(fee.id)
+      end
+    end
+
+    context "with a credit purchase fee" do
+      let(:params) { {} }
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:) }
+      let!(:fee) { create(:credit_purchase_fee, invoice:, wallet_transaction:, invoice_display_name: nil) }
+
+      it "returns the fee with the catalog wallet transaction as item" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:fees].map { it[:lago_id] }).to eq([fee.id])
+        expect(json[:fees].sole[:item]).to eq(
+          type: "credit_purchase",
+          code: "credit_purchase",
+          name: "credit_purchase",
+          description: "credit_purchase",
+          invoice_display_name: "credit_purchase",
+          filters: nil,
+          filter_invoice_display_name: nil,
+          lago_item_id: wallet_transaction.id,
+          item_type: "CatalogWalletTransaction",
+          grouped_by: {}
+        )
       end
     end
 

@@ -3,9 +3,13 @@
 module Api
   module V2
     class PlanRateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
+
       cursor_paginated_index(PlanRateCard)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::PlanRateCardSerializer, root: :applied_rate_card
+
+      rejects_rate_pricing_group_keys :applied_rate_card, :rate_phases, :rate_override, only: :create
 
       def create
         result = ::PlanRateCards::CreateService.call(

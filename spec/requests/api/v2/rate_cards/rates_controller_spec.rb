@@ -19,7 +19,20 @@ RSpec.describe Api::V2::RateCards::RatesController do
       }
     end
 
+    before { travel_to(Time.zone.parse("2026-11-01")) }
+
     include_examples "requires API permission", "rate_card", "write"
+
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rate_properties: {amount: "12", pricing_group_keys: ["region"]}) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
 
     it "appends a rate to the rate card" do
       subject
@@ -132,11 +145,41 @@ RSpec.describe Api::V2::RateCards::RatesController do
       end
     end
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:update_params) { {rate_properties: {amount: "15", pricing_group_keys: []}} }
+
+      it "rejects the grouping field" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "updates the pending rate" do
       subject
 
       expect(response).to have_http_status(:success)
       expect(json[:rate][:min_amount_cents]).to eq(500)
+    end
+
+    context "when updating the rate_properties" do
+      let(:update_params) { {rate_properties: {amount: "15"}} }
+
+      it "replans the cards using the rate after commit" do
+        expect { subject }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "when the body resends the current values" do
+      let(:update_params) { {code: rate.code, rate_properties: {amount: "10"}, min_amount_cents: 0} }
+
+      it "updates the rate without replanning the cards using it" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:success)
+      end
     end
 
     context "when the rate does not exist" do
