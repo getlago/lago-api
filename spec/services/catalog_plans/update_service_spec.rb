@@ -397,6 +397,27 @@ RSpec.describe CatalogPlans::UpdateService do
           expect(SendWebhookJob).not_to have_been_enqueued
         end
       end
+
+      context "when the metadata is removed before the lock" do
+        subject(:result) do
+          described_class.call(catalog_plan:, params: {}, delete_metadata_key: "crm_id", skip_unchanged_metadata: true)
+        end
+
+        let(:stored_metadata) { {"crm_id" => "123"} }
+
+        before do
+          allow(catalog_plan).to receive(:lock!).and_wrap_original do |original, *args|
+            Metadata::ItemMetadata.where(owner: catalog_plan).delete_all
+            original.call(*args)
+          end
+        end
+
+        it "fails with metadata not found and sends nothing" do
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("metadata")
+          expect(SendWebhookJob).not_to have_been_enqueued
+        end
+      end
     end
 
     context "with skip_unchanged_metadata" do
