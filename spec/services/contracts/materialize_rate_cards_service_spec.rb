@@ -140,10 +140,12 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     let(:holding_transaction) do
       holder = other_contract
       Thread.new do
-        ApplicationRecord.transaction do
-          described_class.call!(contract: holder)
-          materialized << true
-          release.pop
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction do
+            described_class.call!(contract: holder)
+            materialized << true
+            release.pop
+          end
         end
       end
     end
@@ -157,7 +159,7 @@ RSpec.describe Contracts::MaterializeRateCardsService do
 
     after do
       release << true
-      holding_transaction.join
+      Timeout.timeout(10) { holding_transaction.join }
     end
 
     it "materializes without waiting for it" do
@@ -170,13 +172,23 @@ RSpec.describe Contracts::MaterializeRateCardsService do
       expect(contract.reload.applied_rate_cards.sole).to have_attributes(rate_card:)
     end
 
-    it "makes a phase edit on the plan wait for it" do
-      expect do
-        ApplicationRecord.transaction do
-          ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '500ms'")
-          plan_rate_card.lock!
+    it "holds a phase edit on the plan until it commits, then refuses the edit" do
+      editor = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          RatePhases::CreateService.call(plan_rate_card:, params: {code: "late", position: 1})
         end
-      end.to raise_error(ActiveRecord::LockWaitTimeout)
+      end
+      begin
+        Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+        expect(editor).to be_alive
+      ensure
+        release << true
+      end
+      edit = Timeout.timeout(10) { editor.value }
+
+      expect(edit).to be_failure
+      expect(edit.error.messages).to eq(rate_phase: ["plan_locked"])
+      expect(plan_rate_card.rate_phases).to be_empty
     end
   end
 
