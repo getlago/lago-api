@@ -38701,12 +38701,6 @@
               "deprecationReason": null
             },
             {
-              "name": "agent_storefront",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
               "name": "entitlement_events",
               "description": null,
               "isDeprecated": false,

@@ -1072,15 +1072,15 @@ RSpec.describe Organization do
     subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
 
     let(:premium_integrations) { ["agent_storefront"] }
-    let(:feature_flags) { ["agent_storefront"] }
+    let(:feature_flags) { [] }
 
     context "with a premium license", :premium do
       it { expect(organization.agent_storefront_enabled?).to be(true) }
 
-      context "without the agent_storefront flag" do
-        let(:feature_flags) { [] }
+      context "with a stale agent_storefront feature flag" do
+        let(:feature_flags) { ["agent_storefront"] }
 
-        it { expect(organization.agent_storefront_enabled?).to be(false) }
+        it { expect(organization.agent_storefront_enabled?).to be(true) }
       end
 
       context "without the agent_storefront premium integration" do
