@@ -1,0 +1,126 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe BillingOperations::ComputeInvoiceService do
+  subject(:result) { described_class.call!(invoice:, billing_segments:, context:) }
+
+  let(:organization) { create(:organization) }
+  let(:customer) { create(:customer, organization:, timezone: "UTC") }
+  let(:billing_entity) { create(:billing_entity, organization:) }
+  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let(:started_at) { Time.utc(2027, 1, 1) }
+  let(:ended_at) { started_at + segment_count.days }
+  let(:segment_count) { 1 }
+  let(:contract) { create(:contract, organization:, customer:, billing_entity:, catalog_plan:, started_at:, ended_at:) }
+  let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:), currency: "USD") }
+  let(:contract_rate_card) do
+    create(:contract_rate_card, organization:, contract:, rate_card:, units: 1,
+      effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+  end
+  let(:invoice) { create(:invoice, :draft, customer:, billing_entity:, invoice_type: :contract, currency: "USD") }
+  let(:context) { :draft }
+  let(:operation) do
+    segment_count.times do |index|
+      create(:rate_card_rate, organization:, rate_card:, effective_from: started_at + index.days, rate_properties: {"amount" => "10"})
+    end
+    schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
+    planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(schedule.obligation_at(started_at))
+
+    BillingOperations::CreateService.call!(contract_rate_card:, action_type: "close_fixed_arrears",
+      reason: :periodic_continuation, planned_operation:).operation
+  end
+  let(:billing_segments) { BillingOperations::ResolveSegmentsService.call!(operation: operation.reload).billing_segments }
+
+  let(:invoice_entity_tax) { create(:tax, organization:, rate: 10) }
+  let(:customer_entity_tax) { create(:tax, organization:, rate: 35) }
+  let(:plan_tax) { create(:tax, organization:, rate: 20) }
+  let(:rate_card_tax) { create(:tax, organization:, rate: 30) }
+
+  before do
+    invoice
+    billing_segments
+  end
+
+  def expect_invoice_taxes(tax:, cents_per_fee:)
+    expect(result.invoice).to have_attributes(
+      fees_amount_cents: 1_000 * segment_count,
+      taxes_amount_cents: cents_per_fee * segment_count,
+      total_amount_cents: (1_000 + cents_per_fee) * segment_count
+    )
+    expect(invoice.fees.map { |fee| [fee.amount_cents, fee.taxes_amount_cents, fee.applied_taxes.map(&:tax_code)] })
+      .to eq([[1_000, cents_per_fee, Array(tax&.code)]] * segment_count)
+  end
+
+  it "invoices fees with no taxes when no source applies" do
+    expect_invoice_taxes(tax: nil, cents_per_fee: 0)
+  end
+
+  context "with different invoice and customer billing entities" do
+    before do
+      create(:billing_entity_applied_tax, organization:, billing_entity:, tax: invoice_entity_tax)
+      create(:billing_entity_applied_tax, organization:, billing_entity: customer.billing_entity, tax: customer_entity_tax)
+    end
+
+    shared_examples "bounded tax-source reads" do
+      it "uses the fee's billing entity taxes without repeating tax-source queries per fee" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        # Count source reads separately from the required per-fee writes and
+        # the initial applied-tax lookup on each freshly persisted fee.
+        source_reads = queries.grep(/SELECT .* FROM "(?:taxes|rate_cards_taxes|plans_taxes|customers_taxes|billing_entities_taxes)"/)
+        expect(source_reads.size).to be <= 9
+        expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
+      end
+    end
+
+    it_behaves_like "bounded tax-source reads"
+
+    context "with seven daily price segments on the same card" do
+      let(:segment_count) { 7 }
+
+      it_behaves_like "bounded tax-source reads"
+    end
+
+    context "when the catalog plan has its own tax" do
+      before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax) }
+
+      it "prefers the plan tax to the fee's billing entity tax" do
+        expect_invoice_taxes(tax: plan_tax, cents_per_fee: 200) # 20% of $10.
+      end
+
+      context "when the rate card also has a tax" do
+        before do
+          create(:rate_card_applied_tax, organization:, rate_card:, tax: rate_card_tax)
+          create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 25))
+        end
+
+        it "prefers the rate card tax to plan, customer, and entity taxes" do
+          expect_invoice_taxes(tax: rate_card_tax, cents_per_fee: 300) # 30% of $10.
+        end
+      end
+    end
+
+    it "reads current billing entity taxes when refreshing the same draft after a tax edit" do
+      expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
+      operation.update!(invoice:, processed_at: ended_at)
+      invoice_entity_tax.update!(rate: 15)
+
+      expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
+      expect(invoice).to have_attributes(taxes_amount_cents: 150, total_amount_cents: 1_150) # 15% of $10.
+      expect(invoice.fees.sole).to have_attributes(taxes_amount_cents: 150)
+    end
+  end
+
+  context "when a provider must resolve taxes before finalization" do
+    let(:context) { :finalize }
+
+    before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+    it "leaves the invoice pending and enqueues the existing provider job" do
+      expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
+      expect(result.invoice).to have_attributes(status: "pending", tax_status: "pending")
+      expect(result.invoice.fees.sole).to have_attributes(taxes_amount_cents: 0)
+    end
+  end
+end

@@ -238,11 +238,17 @@ module Contracts
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
     def apply_provider_taxes(taxable_fees)
       taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees)
-      return taxes_result unless taxes_result.success?
+      return taxes_result if taxes_result.failure? || taxable_fees.empty?
+
+      taxes_by_key = taxes_result.fees.each_with_object({}) do |item, index|
+        key = item.item_key
+        # A JSON number may come back as a float, which previously matched an integer via ==.
+        key = key.to_i if key.is_a?(Float) && key.finite? && key == key.to_i
+        index[key] ||= item
+      end
 
       taxable_fees.each do |fee|
-        fee_taxes = taxes_result.fees.find { |item| item.item_key == fee.item_key }
-        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes:)
+        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_key[fee.item_key])
       end
 
       taxes_result

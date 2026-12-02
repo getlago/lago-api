@@ -18,10 +18,12 @@ module BillingOperations
       fixed_segments = grouped[Product::PRODUCT_TYPES[:fixed]] || []
       filtered_aggregations = event_filters(metered_segments)
 
+      preload_segment_taxes
       attach_fixed_fees(fixed_segments)
       attach_metered_fees(metered_segments, filtered_aggregations)
 
       invoice.fees.reload
+      preload_fee_taxes
       totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
         apply_credit_notes if context == :finalize && totals_result.success?
@@ -36,6 +38,31 @@ module BillingOperations
     private
 
     attr_reader :invoice, :billing_segments, :context, :outputs
+
+    def preload_segment_taxes
+      return if billing_segments.empty?
+
+      rates = billing_segments.filter_map(&:rate_card_rate)
+      contracts = billing_segments.map(&:contract)
+      ActiveRecord::Associations::Preloader.new(records: rates, associations: :rate_card).call
+      ActiveRecord::Associations::Preloader.new(records: contracts, associations: :catalog_plan).call
+
+      sources = (rates.map(&:rate_card) + contracts.map(&:catalog_plan) + [invoice.customer, invoice.billing_entity]).compact
+      sources = sources.uniq(&:object_id)
+      # Draft refresh can reuse the invoice after its tax rates or links have changed.
+      sources.each do |source|
+        source.association(:taxes).reset
+        source.association(:applied_taxes).reset
+      end
+      ActiveRecord::Associations::Preloader.new(records: sources, associations: :taxes).call
+    end
+
+    def preload_fee_taxes
+      ActiveRecord::Associations::Preloader.new(
+        records: invoice.fees.to_a,
+        associations: [:applied_taxes, :contract_rate_card, {rate_card_rate: {rate_card: :taxes}, billing_entity: :taxes}]
+      ).call
+    end
 
     def attach_fixed_fees(segments)
       segments.each do |segment|

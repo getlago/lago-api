@@ -124,6 +124,10 @@ module Contracts
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
+      # Activation resets the clocks itself when the new start has already arrived.
+      activate_now = start_moved && contract.pending? && !contract.started_at.future? && customer.kept?
+      reset_billing_clock = !activate_now
+
       # Replace the old plan's materialised cards. The destroy service also
       # discards each card's soft-deletable phases and overrides, which a bare
       # discard_all! would orphan.
@@ -131,13 +135,13 @@ module Contracts
         contract.applied_rate_cards.to_a.each do |card|
           ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false)
         end
-        Contracts::MaterializeRateCardsService.call!(contract:) if contract.catalog_plan
+        Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
         discard_wallets
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           Contracts::MaterializeWalletsService.call!(contract:)
         end
       elsif lifecycle_moved
-        reseed_rate_cards(previous_billing_anchor_date)
+        reseed_rate_cards(previous_billing_anchor_date, reset_billing_clock:)
       end
 
       # A start moved to today or earlier takes effect now, as on create. Other
@@ -151,10 +155,18 @@ module Contracts
 
     # The cards were seeded from the previous start and anchor: an inherited
     # anchor follows the contract, one set on the card is kept.
-    def reseed_rate_cards(previous_billing_anchor_date)
-      contract.applied_rate_cards.find_each do |card|
+    def reseed_rate_cards(previous_billing_anchor_date, reset_billing_clock:)
+      cards = contract.applied_rate_cards.preload(:terms, contract: {customer: :billing_entity})
+      if reset_billing_clock
+        cards = cards
+          .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override)
+          .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
+      end
+
+      cards.find_each(batch_size: 50) do |card|
         own_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date) ? nil : card.billing_anchor_date
-        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor)
+        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock:)
+        card.rate_card.rates.reset if reset_billing_clock
       end
     end
 

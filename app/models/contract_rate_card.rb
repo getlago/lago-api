@@ -63,7 +63,8 @@ class ContractRateCard < ApplicationRecord
   # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
   validates :next_billing_at, presence: true, on: :create
   validates :effective_date, presence: true
-  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
+  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
+    if: :validate_rate_card_uniqueness?
 
   def effective_date_in_customer_timezone
     effective_date.in_time_zone(contract.customer.applicable_timezone)
@@ -114,6 +115,13 @@ class ContractRateCard < ApplicationRecord
 
   def edit_error_code
     "contract_locked" unless contract.editable?
+  end
+
+  private
+
+  # The partial unique index already protects an unchanged kept identity.
+  def validate_rate_card_uniqueness?
+    new_record? || discarded? || will_save_change_to_rate_card_id? || will_save_change_to_contract_id? || will_save_change_to_deleted_at?
   end
 end
 

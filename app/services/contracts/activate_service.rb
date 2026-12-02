@@ -30,7 +30,6 @@ module Contracts
           # Card and phase edits lock the card, then read the contract: holding the
           # cards makes an edit in flight finish first, and a later one see the activation.
           contract.applied_rate_cards.lock.pluck(:id)
-          reseed_stale_rate_cards
 
           contract.update!(status: :active)
           schedule_initial_billing
@@ -65,13 +64,9 @@ module Contracts
 
     # Cards seeded before a pending contract's start moved still start on the old
     # day, from which billing would invoice periods before the contract started.
-    def reseed_stale_rate_cards
-      start_day = contract.default_rate_card_lifecycle[:effective_date]
-
-      cards_for_activation.where.not(effective_date: start_day).find_each do |card|
-        own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
-        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor)
-      end
+    def reseed_stale_rate_card(card)
+      own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
+      ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock: false)
     end
 
     # A clock was set from the schedule its card had when seeded; phases and
@@ -79,18 +74,22 @@ module Contracts
     # A card never billed yet waits for its first billing date, so a late
     # activation still bills the periods elapsed since the start.
     def schedule_initial_billing
+      start_day = contract.default_rate_card_lifecycle[:effective_date]
       created_operation = false
-      cards_for_activation.find_each do |card|
+      cards_for_activation.find_each(batch_size: 50) do |card|
+        reseed_stale_rate_card(card) if card.effective_date != start_day
         planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
-        next unless planned_operation && planned_operation.billing_at <= timestamp
-
-        BillingOperations::CreateService.call!(
-          contract_rate_card: card,
-          action_type: card.periodic_billing_action,
-          reason: BillingOperation::REASONS.fetch(:contract_activation),
-          planned_operation:
-        )
-        created_operation = true
+        if planned_operation && planned_operation.billing_at <= timestamp
+          BillingOperations::CreateService.call!(
+            contract_rate_card: card,
+            action_type: card.periodic_billing_action,
+            reason: BillingOperation::REASONS.fetch(:contract_activation),
+            planned_operation:
+          )
+          created_operation = true
+        end
+        # Transaction records can retain the card after this batch.
+        card.rate_card.rates.reset
       end
       BillingOperations::ProcessJob.perform_after_commit(contract.customer_id) if created_operation
     end
@@ -98,6 +97,7 @@ module Contracts
     def cards_for_activation
       contract.applied_rate_cards
         .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override)
+        .preload(:organization, :terms, contract: {customer: :billing_entity})
         .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
     end
 

@@ -85,7 +85,9 @@ module Contracts
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
           if contract.catalog_plan
-            Contracts::MaterializeRateCardsService.call!(contract:)
+            # Activation initializes the clocks itself when the start has already arrived.
+            reset_billing_clock = contract.draft? || started_at.future?
+            Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:)
             Contracts::MaterializeWalletsService.call!(contract:) if organization.catalog_wallets_enabled?
           end
           result.contract = contract
