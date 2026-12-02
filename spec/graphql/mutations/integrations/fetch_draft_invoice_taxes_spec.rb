@@ -252,4 +252,33 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       expect(response["details"]["taxError"]).to include("taxDateTooFarInFuture")
     end
   end
+
+  context "when the provider answers with an HTTP error" do
+    let(:error_body) { Rails.root.join("spec/fixtures/integration_aggregator/error_response.json").read }
+
+    before do
+      allow(lago_client).to receive(:post_with_response).and_raise(LagoHttpClient::HttpError.new(422, error_body, endpoint))
+    end
+
+    it "returns a tax validation error" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            customerId: customer.id,
+            currency:,
+            fees:
+          }
+        }
+      )
+
+      response = result["errors"].first["extensions"]
+
+      expect(response["status"]).to eq(422)
+      expect(response["details"]["taxError"]).to eq(["action_script_runtime_error"])
+    end
+  end
 end
