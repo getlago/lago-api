@@ -43,8 +43,8 @@ module UsageMonitoring
     # One transaction per alert, so one that raises rolls back only its own evaluation
     def evaluate(alert)
       ActiveRecord::Base.transaction do
-        # The wallet before the alert, as every path that locks both: the history takes this lock anyway, and taken
-        # after the alert it deadlocks with a deletion holding the wallet. It also re-reads the balance baseline_due? reads
+        # The wallet before the alert: the history takes this lock anyway, and taken after the alert it deadlocks with a
+        # deletion holding the wallet. The reload also gives baseline_due? the last committed balance
         catalog_wallet.lock!("FOR KEY SHARE")
         # Read again under the lock, held until the evaluation commits: a termination or a wallet deletion may have
         # deleted the alert since the run loaded it, or a baseline set it

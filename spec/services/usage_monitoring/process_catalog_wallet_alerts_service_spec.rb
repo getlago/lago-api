@@ -212,6 +212,26 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
       end
     end
 
+    context "when the wallet is funded after the run loaded it" do
+      subject(:result) { described_class.call!(catalog_wallet: loaded_wallet) }
+
+      let(:balance_cents) { 0 }
+      let(:loaded_wallet) { CatalogWallet.find(catalog_wallet.id) }
+
+      before do
+        # Credits the wallet right after the run's first read: only the read under the lock sees it
+        allow(loaded_wallet).to receive(:reload).and_wrap_original do |original, *args, **kwargs|
+          original.call(*args, **kwargs).tap { catalog_wallet.update!(balance_cents: 1_500) }
+        end
+      end
+
+      it "reports the missed hook on the balance read under the lock" do
+        result
+
+        expect(reported).to eq([report])
+      end
+    end
+
     context "when the wallet is empty" do
       let(:balance_cents) { 0 }
 
@@ -324,7 +344,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
           ApplicationRecord.transaction do
             yield
             held << true
-            release.pop
+            release.pop(timeout: 10)
           end
         end
       end
@@ -367,7 +387,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **args|
           original.call(**args).tap do
             alerts_deleted << true
-            resume_termination.pop
+            resume_termination.pop(timeout: 10)
           end
         end
       end
@@ -385,7 +405,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     context "when the alert is deleted while the evaluation waits for it" do
-      # Its id sorts first, so a rescue around the whole loop would also skip the alert after it
+      # Its id sorts first, so skipping it must not skip the alert after it
       let(:alert) do
         create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
       end
@@ -427,6 +447,27 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
       end
     end
 
+    context "when the ledger moves the balance while an evaluation runs" do
+      let(:moves) { [] }
+
+      before do
+        allow(UsageMonitoring::ProcessAlertService).to receive(:call!).and_wrap_original do |original, **args|
+          # As the ledger does: the wallet FOR NO KEY UPDATE, then its balance, while the evaluation holds the wallet
+          moves << in_thread do
+            ApplicationRecord.transaction { CatalogWallet.lock("FOR NO KEY UPDATE").find(catalog_wallet.id).update!(balance_cents: 1_000) }
+          end
+          join(moves.last)
+          original.call(**args)
+        end
+      end
+
+      it "does not hold the ledger back" do
+        evaluate
+
+        expect(catalog_wallet.reload.balance_cents).to eq(1_000)
+      end
+    end
+
     context "when the wallet is deleted while an evaluation runs" do
       # Drained to 0, the wallet can be deleted, and the drop from 120 crosses every line
       let(:balance_cents) { 0 }
@@ -437,7 +478,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         # Pauses the deletion once it holds the wallet, before it deletes the alerts
         allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **args|
           wallet_locked << true
-          resume_deletion.pop
+          resume_deletion.pop(timeout: 10)
           original.call(**args)
         end
       end
@@ -448,7 +489,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         run = in_thread { evaluate }
         begin
           # The run waits for the wallet before it takes the alert, so it never holds what the deletion waits for
-          Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !run.alive? }
+          Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 }
         ensure
           resume_deletion << true
         end
