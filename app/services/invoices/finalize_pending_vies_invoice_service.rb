@@ -12,7 +12,7 @@ module Invoices
 
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
-      return result if !invoice.pending? && !invoice.subscription_gated?
+      return result if !invoice.pending? && !invoice.gated?
       return result unless invoice.tax_pending?
       return result if customer.tax_customer
       return result if customer.vies_check_in_progress?
@@ -40,7 +40,7 @@ module Invoices
         result.invoice = invoice
       end
 
-      if invoice.subscription_gated?
+      if invoice.gated?
         after_commit { create_payment }
       elsif invoice.finalized?
         after_commit do
@@ -95,15 +95,16 @@ module Invoices
     end
 
     def should_create_credit_note_credit?
-      !invoice.one_off?
+      invoice.applies_customer_credits?
     end
 
     # A regenerated advance_charges invoice does not use the wallets of the customer.
     def should_create_applied_prepaid_credit?
-      return false if invoice.one_off?
-      return false if invoice.regenerated_advance_charges?
-
-      invoice.total_amount_cents&.positive?
+      if !invoice.applies_customer_credits? || invoice.regenerated_advance_charges?
+        false
+      else
+        invoice.total_amount_cents&.positive?
+      end
     end
 
     def create_credit_note_credit

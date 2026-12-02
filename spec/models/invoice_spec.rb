@@ -2344,6 +2344,82 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#gated?" do
+    subject(:gated?) { invoice.gated? }
+
+    let(:status) { :open }
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { build(:invoice, :credit_purchase, status:) }
+
+      it { is_expected.to be(true) }
+
+      context "when the invoice is closed" do
+        let(:status) { :closed }
+
+        it { is_expected.to be(false) }
+      end
+
+      context "when the invoice is finalized" do
+        let(:status) { :finalized }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context "when the invoice has a gated subscription" do
+      let(:subscription) { create(:subscription, :incomplete) }
+      let(:invoice) do
+        create(
+          :invoice,
+          :with_subscriptions,
+          status:,
+          subscriptions: [subscription],
+          organization: subscription.organization,
+          customer: subscription.customer
+        )
+      end
+
+      before { create(:subscription_activation_rule, subscription:, status: "pending") }
+
+      it { is_expected.to be(true) }
+
+      context "when the invoice is finalized" do
+        let(:status) { :finalized }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context "when the invoice has no gated subscription" do
+      let(:invoice) { create(:invoice, :subscription, status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#applies_customer_credits?" do
+    subject(:applies_customer_credits?) { invoice.applies_customer_credits? }
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the invoice is a one-off" do
+      let(:invoice) { build(:invoice, invoice_type: :one_off) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { build(:invoice, :credit_purchase) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
 

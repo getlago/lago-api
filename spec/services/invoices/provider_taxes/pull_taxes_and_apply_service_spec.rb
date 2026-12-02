@@ -979,7 +979,8 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
         pull_taxes_service.call
 
-        expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call).with(invoice:, fees: invoice.fees)
+        expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
+          .with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
         expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
       end
 
