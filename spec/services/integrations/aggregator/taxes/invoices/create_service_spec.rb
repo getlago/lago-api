@@ -377,6 +377,23 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           expect(integration_customer.reload.external_customer_id).to eq(nil)
         end
 
+        context "when the invoice is a credit purchase" do
+          let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:) }
+
+          it "delivers an error webhook" do
+            expect { service_call }.to have_enqueued_job(SendWebhookJob).exactly(:once).with(
+              "customer.tax_provider_error",
+              customer,
+              provider: "anrok",
+              provider_code: integration.code,
+              provider_error: {
+                message: "Service failure",
+                error_code: "taxDateTooFarInFuture"
+              }
+            )
+          end
+        end
+
         context "when the body contains a bad gateway error" do
           let(:body) do
             path = Rails.root.join("spec/fixtures/integration_aggregator/bad_gateway_error.html")

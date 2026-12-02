@@ -26,6 +26,16 @@ module Invoices
         end
 
         unless taxes_result.success?
+          if invoice.credit_purchase?
+            Invoices::CloseCreditPurchaseService.call!(
+              invoice:,
+              error_code: taxes_result.error.code,
+              error_message: taxes_result.error.error_message,
+              notify_customer: true
+            )
+            return result
+          end
+
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(
             invoice:,
             code: taxes_result.error.code,
