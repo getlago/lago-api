@@ -156,6 +156,11 @@ module Events
         raise NotImplementedError
       end
 
+      # The cutoff limits which deltas are read, not how long they contribute.
+      def weighted_events_values
+        raise NotImplementedError
+      end
+
       def count
         raise NotImplementedError
       end

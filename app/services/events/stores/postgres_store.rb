@@ -94,6 +94,13 @@ module Events
         events(ordered: true).pluck(Arel.sql("(#{sanitized_property_name})::numeric * (#{ratio_sql})::numeric"))
       end
 
+      def weighted_events_values
+        seconds = sanitize_sql_for_conditions(["EXTRACT(EPOCH FROM CAST(? AS timestamp) - events.timestamp)", to_datetime.ceil])
+        scope = events(force_from: true, ordered: true).order(:created_at, :id)
+
+        scope.pluck(Arel.sql("(#{sanitized_property_name})::numeric * #{seconds} / #{charges_duration.days.to_i}"))
+      end
+
       def count
         build_aggregation_result_from_value(events.count)
       end

@@ -91,6 +91,10 @@ module BillableMetrics
 
       private
 
+      def compute_per_event_aggregation(**)
+        event_store.weighted_events_values
+      end
+
       def compute_breakdowns(previous_breakdowns)
         initial_values = previous_breakdowns.map(&:with_indifferent_access)
         grouped_results = event_store.grouped_weighted_sum(uniq_grouped_by_and_presentation_by, initial_values:)

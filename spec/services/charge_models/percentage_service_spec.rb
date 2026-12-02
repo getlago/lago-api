@@ -11,30 +11,26 @@ RSpec.describe ChargeModels::PercentageService do
     )
   end
 
-  before do
-    aggregation_result.aggregation = aggregation
-    aggregation_result.count = 4
-    aggregation_result.options = {running_total:}
-  end
-
   let(:running_total) { [50, 150, 400] }
   let(:pricing_structure) { ChargeModels::PricingStructure.from_charge(charge) }
-  let(:charge) do
-    create(
-      :percentage_charge,
-      organization:,
-      plan:,
-      properties: {
-        rate:,
-        fixed_amount:,
-        free_units_per_events:,
-        free_units_per_total_aggregation:,
-        per_transaction_max_amount:,
-        per_transaction_min_amount:
-      }
-    )
+  let(:charge) { create(:percentage_charge, organization:, plan:, properties: charge_properties) }
+  let(:charge_properties) do
+    {
+      rate:,
+      fixed_amount:,
+      free_units_per_events:,
+      free_units_per_total_aggregation:,
+      per_transaction_max_amount:,
+      per_transaction_min_amount:
+    }
   end
-  let(:aggregation_result) { BillableMetrics::Aggregations::BaseService::Result.new }
+  let(:aggregation_result) do
+    BillableMetrics::Aggregations::BaseService::Result.new.tap do |result|
+      result.aggregation = aggregation
+      result.count = 4
+      result.options = {running_total:}
+    end
+  end
   let(:fixed_amount) { "2.0" }
   let(:aggregation) { 800 }
   let(:free_units_per_events) { 3 }
@@ -528,6 +524,55 @@ RSpec.describe ChargeModels::PercentageService do
         it "does not create a minimum fee for zero usage and no events" do
           expect(apply_percentage_service.amount).to eq(0)
         end
+      end
+    end
+  end
+
+  context "with a recurring weighted sum and transaction limits", :premium do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:, recurring: true) }
+    let(:charge) { create(:percentage_charge, organization:, plan:, billable_metric:, properties: charge_properties) }
+    let(:subscription) { create(:subscription, organization:, plan:) }
+    let(:billing_context) { Billing::Context.from(subscription:) }
+    let(:from_datetime) { Time.zone.parse("2023-08-01") }
+    let(:to_datetime) { from_datetime.end_of_day }
+    let(:billing_boundaries) do
+      BillingPeriodBoundaries.new(from_datetime:, to_datetime:, charges_from_datetime: from_datetime,
+        charges_to_datetime: to_datetime, charges_duration: 1, timestamp: to_datetime)
+    end
+    let(:boundaries) { billing_boundaries.aggregation_boundaries }
+    let(:metered_item) { Fees::ChargeService::MeteredItem.from_charge(charge:, boundaries: billing_boundaries) }
+    let(:event_store) { Events::Stores::PostgresStore.new(billing_context:, boundaries:, code: billable_metric.code) }
+    let(:closed_at) { from_datetime - 1.second }
+    let(:initial_period) { RecurringAggregationSnapshots::FetchService::Period.new(to_datetime: closed_at, watermark: closed_at) }
+    let(:initial_value) do
+      [RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {}, units: BigDecimal(14),
+        to_datetime: closed_at, watermark: closed_at)]
+    end
+    let(:aggregation_result) do
+      BillableMetrics::Aggregations::WeightedSumService.new(
+        event_store:, metered_item:, billing_context:, boundaries:, initial_value:, initial_period:
+      ).aggregate
+    end
+    let(:free_units_per_events) { nil }
+    let(:free_units_per_total_aggregation) { nil }
+    let(:rate) { "10" }
+    let(:fixed_amount) { "1" }
+    let(:per_transaction_min_amount) { "2" }
+    let(:per_transaction_max_amount) { "5" }
+
+    it "charges the eventless opening balance without a fixed fee or transaction bound" do
+      expect(apply_percentage_service).to have_attributes(count: 0, amount: BigDecimal("1.4")) # 14 * 10%.
+    end
+
+    context "with a local event" do
+      before do
+        create(:event, subscription:, organization:, code: billable_metric.code, timestamp: from_datetime + 12.hours,
+          properties: {billable_metric.field_name => 4})
+      end
+
+      it "bounds the local event's price without treating the opening balance as a transaction" do
+        # 14 * 10% + max(2, 4 * 12/24 * 10% + 1).
+        expect(apply_percentage_service).to have_attributes(count: 1, amount: BigDecimal("3.4"))
       end
     end
   end

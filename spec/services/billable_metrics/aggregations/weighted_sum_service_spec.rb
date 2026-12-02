@@ -108,6 +108,25 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
     expect(result.count).to eq(7)
   end
 
+  describe "#per_event_aggregation" do
+    let(:to_datetime) { from_datetime.end_of_day }
+    let(:charges_duration) { 2 }
+    let(:events_values) do
+      [
+        {timestamp: from_datetime, value: 6, region: "eu"},
+        {timestamp: from_datetime + 12.hours, value: 12, region: "us"},
+        {timestamp: from_datetime + 12.hours, value: -8, region: "eu"}
+      ]
+    end
+    let(:grouped_by_values) { {"region" => "eu"} }
+
+    it "weights only the selected pricing group's deltas over the full cycle" do
+      result = aggregator.per_event_aggregation(grouped_by_values:)
+
+      expect(result.event_aggregation).to eq([3, -2]) # 6 * 24/48, then -8 * 12/48.
+    end
+  end
+
   context "when using presentation_by" do
     let(:presentation_by) { ["region"] }
 

@@ -190,6 +190,18 @@ module Events
         end
       end
 
+      def weighted_events_values
+        Events::Stores::Utils::ClickhouseConnection.with_retry do
+          # Match the whole-second duration used by weighted_sum.
+          seconds = sql_condition("date_diff('seconds', events_enriched.timestamp, toDateTime64(?, 5, 'UTC'))", to_datetime.ceil)
+          scope = events(force_from: true, ordered: true)
+            .where("events_enriched.decimal_value IS NOT NULL")
+            .order(Arel.sql("events_enriched.transaction_id"))
+
+          scope.pluck(Arel.sql("#{wide_decimal_value} * #{seconds} / #{charges_duration.days.to_i}")).map { |value| BigDecimal(value) }
+        end
+      end
+
       def count
         value = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           connection.select_value(count_query).to_i

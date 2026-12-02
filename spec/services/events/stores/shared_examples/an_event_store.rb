@@ -1273,6 +1273,58 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
     end
   end
 
+  if include_feature?(:weighted_events_values)
+    describe "#weighted_events_values" do
+      let(:boundaries) do
+        {
+          from_datetime: subscription_started_at,
+          to_datetime: subscription_started_at + 7.999.seconds,
+          max_timestamp: subscription_started_at + 4.seconds,
+          charges_duration: 1
+        }
+      end
+
+      let(:events) do
+        [
+          create_event(timestamp: subscription_started_at - 1.second, value: 86_400),
+          create_event(timestamp: format_timestamp("2023-03-15 00:00:01.250"), value: 43_200,
+            properties: {"region" => "europe", "country" => "france", "city" => "paris"}),
+          create_event(timestamp: subscription_started_at + 2.seconds, value: -86_400,
+            properties: {"region" => "europe", "country" => "france", "city" => "caen"}),
+          create_event(timestamp: subscription_started_at + 3.seconds, value: 0,
+            properties: {"region" => "europe", "country" => "germany"}),
+          create_event(timestamp: subscription_started_at + 4.seconds, value: 43_200,
+            properties: {"region" => "america", "country" => "france"}),
+          create_event(timestamp: subscription_started_at + 5.seconds, value: 86_400)
+        ]
+      end
+
+      # ClickHouse weights whole seconds; PostgreSQL also accounts for fractional seconds.
+      let(:first_event_value) { (described_class == Events::Stores::ClickhouseStore) ? BigDecimal("3.5") : BigDecimal("3.375") }
+
+      before do
+        event_store.aggregation_property = billable_metric.field_name
+        event_store.numeric_property = true
+        event_store.use_from_boundary = false
+      end
+
+      it "weights each local delta from its timestamp to the segment end, reading only observed events" do
+        # 43,200 * 6.75 (PG) or 7 (CH) / 86,400, then -86,400 * 6 / 86,400, 0, and 43,200 * 4 / 86,400.
+        expect(event_store.weighted_events_values).to eq([first_event_value, -6, 0, 2])
+      end
+
+      context "with a pricing group and matching and ignored filters" do
+        let(:grouped_by_values) { {"region" => "europe"} }
+        let(:matching_filters) { {"country" => ["france"]} }
+        let(:ignored_filters) { [{"city" => ["caen"]}] }
+
+        it "only weights events that belong to the group and pass the filters" do
+          expect(event_store.weighted_events_values).to eq([first_event_value])
+        end
+      end
+    end
+  end
+
   if include_feature?(:last_event)
     describe "#last_event" do
       before do
