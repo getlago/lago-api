@@ -50,7 +50,6 @@ ALTER TABLE IF EXISTS ONLY public.integration_customers DROP CONSTRAINT IF EXIST
 ALTER TABLE IF EXISTS ONLY public.fixed_charges DROP CONSTRAINT IF EXISTS fk_rails_e95f72749e;
 ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS fk_rails_e910b02a08;
 ALTER TABLE IF EXISTS ONLY public.recurring_transaction_rules DROP CONSTRAINT IF EXISTS fk_rails_e8bac9c5bb;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_e88ab4465f;
 ALTER TABLE IF EXISTS ONLY public.plans_taxes DROP CONSTRAINT IF EXISTS fk_rails_e88403f4b9;
 ALTER TABLE IF EXISTS ONLY public.customers_taxes DROP CONSTRAINT IF EXISTS fk_rails_e86903e081;
 ALTER TABLE IF EXISTS ONLY public.contracts_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_e7b1c26689;
@@ -131,12 +130,10 @@ ALTER TABLE IF EXISTS ONLY public.applied_coupons DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.lifetime_usages DROP CONSTRAINT IF EXISTS fk_rails_ba128983c2;
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_b974dac270;
 ALTER TABLE IF EXISTS ONLY public.presentation_breakdowns DROP CONSTRAINT IF EXISTS fk_rails_b8f3cabc8e;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_b868d0440a;
 ALTER TABLE IF EXISTS ONLY public.subscription_activation_rules DROP CONSTRAINT IF EXISTS fk_rails_b749d2045d;
 ALTER TABLE IF EXISTS ONLY public.orders DROP CONSTRAINT IF EXISTS fk_rails_b687c6e23a;
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_b61aa73940;
 ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_b50dc82c1e;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_b3bd992995;
 ALTER TABLE IF EXISTS ONLY public.contracts_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_b3aef9be8c;
 ALTER TABLE IF EXISTS ONLY public.entitlement_subscription_feature_removals DROP CONSTRAINT IF EXISTS fk_rails_b3864df641;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallets DROP CONSTRAINT IF EXISTS fk_rails_b31154bf59;
@@ -222,7 +219,6 @@ ALTER TABLE IF EXISTS ONLY public.entitlement_entitlement_values DROP CONSTRAINT
 ALTER TABLE IF EXISTS ONLY public.adjusted_fees DROP CONSTRAINT IF EXISTS fk_rails_885dc100ef;
 ALTER TABLE IF EXISTS ONLY public.invoice_subscriptions DROP CONSTRAINT IF EXISTS fk_rails_88349fc20a;
 ALTER TABLE IF EXISTS ONLY public.wallets_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_87bc3bd4cb;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_86cc43f205;
 ALTER TABLE IF EXISTS ONLY public.payment_provider_customers DROP CONSTRAINT IF EXISTS fk_rails_86676be631;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS fk_rails_85b9e72931;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_applied_taxes DROP CONSTRAINT IF EXISTS fk_rails_85299f56a8;
@@ -310,7 +306,6 @@ ALTER TABLE IF EXISTS ONLY public.quotes DROP CONSTRAINT IF EXISTS fk_rails_5bb4
 ALTER TABLE IF EXISTS ONLY public.add_ons_taxes DROP CONSTRAINT IF EXISTS fk_rails_5ade8984b1;
 ALTER TABLE IF EXISTS ONLY public.invoice_settlements DROP CONSTRAINT IF EXISTS fk_rails_5a4b906a16;
 ALTER TABLE IF EXISTS ONLY public.data_exports DROP CONSTRAINT IF EXISTS fk_rails_5a43da571b;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_59357d1f82;
 ALTER TABLE IF EXISTS ONLY public.agent_free_credit_grants DROP CONSTRAINT IF EXISTS fk_rails_58899a476f;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_catalog_wallet_alert_thresholds DROP CONSTRAINT IF EXISTS fk_rails_58625fdc6a;
 ALTER TABLE IF EXISTS ONLY public.customers DROP CONSTRAINT IF EXISTS fk_rails_58234c715e;
@@ -388,7 +383,6 @@ ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_34ab15
 ALTER TABLE IF EXISTS ONLY public.lifetime_usages DROP CONSTRAINT IF EXISTS fk_rails_348acbd245;
 ALTER TABLE IF EXISTS ONLY public.customers_taxes DROP CONSTRAINT IF EXISTS fk_rails_33d169382f;
 ALTER TABLE IF EXISTS ONLY public.payment_requests DROP CONSTRAINT IF EXISTS fk_rails_32600e5a72;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_322fa429f9;
 ALTER TABLE IF EXISTS ONLY public.contracts DROP CONSTRAINT IF EXISTS fk_rails_31b4ac35c4;
 ALTER TABLE IF EXISTS ONLY public.credits DROP CONSTRAINT IF EXISTS fk_rails_310fcb3585;
 ALTER TABLE IF EXISTS ONLY public.invoices DROP CONSTRAINT IF EXISTS fk_rails_309d3a4412;
@@ -399,7 +393,6 @@ ALTER TABLE IF EXISTS ONLY public.payment_requests DROP CONSTRAINT IF EXISTS fk_
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_2f6be314eb;
 ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_2ea4db3a4c;
 ALTER TABLE IF EXISTS ONLY public.refunds DROP CONSTRAINT IF EXISTS fk_rails_2dc6171f57;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_2cad4a133e;
 ALTER TABLE IF EXISTS ONLY public.product_filters DROP CONSTRAINT IF EXISTS fk_rails_2c40f5b85c;
 ALTER TABLE IF EXISTS ONLY public.ai_conversations DROP CONSTRAINT IF EXISTS fk_rails_2c06a74f41;
 ALTER TABLE IF EXISTS ONLY public.wallets DROP CONSTRAINT IF EXISTS fk_rails_2b35eef34b;
@@ -461,7 +454,6 @@ ALTER TABLE IF EXISTS ONLY public.applied_invoice_custom_sections DROP CONSTRAIN
 ALTER TABLE IF EXISTS ONLY public.fees_taxes DROP CONSTRAINT IF EXISTS fk_rails_103e187859;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_triggered_alerts DROP CONSTRAINT IF EXISTS fk_rails_0f807322b1;
 ALTER TABLE IF EXISTS ONLY public.integration_mappings DROP CONSTRAINT IF EXISTS fk_rails_0f762162b0;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_0f69bb4d01;
 ALTER TABLE IF EXISTS ONLY public.integration_customers DROP CONSTRAINT IF EXISTS fk_rails_0e464363cb;
 ALTER TABLE IF EXISTS ONLY public.contract_rate_cards_terms DROP CONSTRAINT IF EXISTS fk_rails_0dd0a7f663;
 ALTER TABLE IF EXISTS ONLY public.ai_conversations DROP CONSTRAINT IF EXISTS fk_rails_0da056ac92;
@@ -1140,15 +1132,6 @@ DROP INDEX IF EXISTS public.index_catalog_plans_by_cursor;
 DROP INDEX IF EXISTS public.index_cached_aggregations_on_external_subscription_id;
 DROP INDEX IF EXISTS public.index_cached_aggregations_on_event_transaction_id;
 DROP INDEX IF EXISTS public.index_cached_aggregations_on_charge_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_rate_override_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_organization_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_invoice_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_customer_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_customer_awaiting_invoicing;
-DROP INDEX IF EXISTS public.index_billing_segments_on_contract_rate_card_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_contract_id;
-DROP INDEX IF EXISTS public.index_billing_segments_on_card_and_period;
-DROP INDEX IF EXISTS public.index_billing_segments_on_card_and_cycle;
 DROP INDEX IF EXISTS public.index_billing_operations_on_organization_id;
 DROP INDEX IF EXISTS public.index_billing_operations_on_invoice_id;
 DROP INDEX IF EXISTS public.index_billing_operations_on_customer_id;
@@ -1293,7 +1276,6 @@ DROP INDEX IF EXISTS public.idx_on_entitlement_privilege_id_6a228dc433;
 DROP INDEX IF EXISTS public.idx_on_entitlement_feature_id_821ae72311;
 DROP INDEX IF EXISTS public.idx_on_entitlement_entitlement_id_48c0b3356a;
 DROP INDEX IF EXISTS public.idx_on_dunning_campaign_id_currency_fbf233b2ae;
-DROP INDEX IF EXISTS public.idx_on_contract_id_billing_at_status_3588bfae7a;
 DROP INDEX IF EXISTS public.idx_on_contract_alert_id_recurring_fd386586d1;
 DROP INDEX IF EXISTS public.idx_on_contract_alert_id_b9d4b2ca0c;
 DROP INDEX IF EXISTS public.idx_on_contract_alert_id_57bb7b1808;
@@ -1494,8 +1476,6 @@ ALTER TABLE IF EXISTS ONLY public.catalog_wallet_consumptions DROP CONSTRAINT IF
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_applied_taxes DROP CONSTRAINT IF EXISTS catalog_wallet_applied_taxes_pkey;
 ALTER TABLE IF EXISTS ONLY public.catalog_plans DROP CONSTRAINT IF EXISTS catalog_plans_pkey;
 ALTER TABLE IF EXISTS ONLY public.cached_aggregations DROP CONSTRAINT IF EXISTS cached_aggregations_pkey;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_pkey;
-ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_no_overlapping_periods;
 ALTER TABLE IF EXISTS ONLY public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS billing_operation_segments_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_object_connections DROP CONSTRAINT IF EXISTS billing_object_connections_pkey;
@@ -1730,7 +1710,6 @@ DROP TABLE IF EXISTS public.catalog_wallet_consumptions;
 DROP TABLE IF EXISTS public.catalog_wallet_applied_taxes;
 DROP TABLE IF EXISTS public.catalog_plans;
 DROP TABLE IF EXISTS public.cached_aggregations;
-DROP TABLE IF EXISTS public.billing_segments;
 DROP TABLE IF EXISTS public.billing_operations;
 DROP TABLE IF EXISTS public.billing_operation_segments;
 DROP TABLE IF EXISTS public.billing_object_connections;
@@ -1828,7 +1807,6 @@ DROP TYPE IF EXISTS public.catalog_wallet_tax_application;
 DROP TYPE IF EXISTS public.catalog_wallet_selector_type;
 DROP TYPE IF EXISTS public.catalog_wallet_selector_fee_type;
 DROP TYPE IF EXISTS public.catalog_wallet_credit_allocation_trigger;
-DROP TYPE IF EXISTS public.billing_segment_status;
 DROP TYPE IF EXISTS public.billing_operation_reason;
 DROP TYPE IF EXISTS public.billing_operation_cancellation_reason;
 DROP TYPE IF EXISTS public.billing_object_connection_behavior;
@@ -1965,18 +1943,6 @@ CREATE TYPE public.billing_operation_reason AS ENUM (
     'rate_change',
     'configuration_change',
     'contract_termination'
-);
-
-
---
--- Name: billing_segment_status; Type: TYPE; Schema: public; Owner: -
---
-
-CREATE TYPE public.billing_segment_status AS ENUM (
-    'pending',
-    'processing',
-    'done',
-    'failed'
 );
 
 
@@ -3290,37 +3256,6 @@ CREATE TABLE public.billing_operations (
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
     coverage_ended_at timestamp(6) without time zone
-);
-
-
---
--- Name: billing_segments; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.billing_segments (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organization_id uuid NOT NULL,
-    contract_id uuid NOT NULL,
-    customer_id uuid NOT NULL,
-    contract_rate_card_id uuid NOT NULL,
-    invoice_id uuid,
-    rate_card_rate_id uuid,
-    rate_override_id uuid,
-    pricing_unit_id uuid,
-    rate_properties jsonb DEFAULT '{}'::jsonb NOT NULL,
-    currency character varying NOT NULL,
-    billing_at timestamp(6) without time zone NOT NULL,
-    started_at timestamp(6) without time zone NOT NULL,
-    ended_at timestamp(6) without time zone NOT NULL,
-    cycle_started_at timestamp(6) without time zone NOT NULL,
-    proration_ratio numeric(30,10) DEFAULT 1.0 NOT NULL,
-    status public.billing_segment_status DEFAULT 'pending'::public.billing_segment_status NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
-    CONSTRAINT billing_segments_cycle_bounds CHECK ((cycle_started_at <= started_at)),
-    CONSTRAINT billing_segments_period_bounds CHECK ((started_at <= ended_at)),
-    CONSTRAINT billing_segments_proration_ratio_bounds CHECK (((proration_ratio >= (0)::numeric) AND (proration_ratio <= (1)::numeric))),
-    CONSTRAINT billing_segments_rate_presence CHECK (((rate_card_rate_id IS NOT NULL) OR (rate_override_id IS NOT NULL)))
 );
 
 
@@ -8240,22 +8175,6 @@ ALTER TABLE ONLY public.billing_operations
 
 
 --
--- Name: billing_segments billing_segments_no_overlapping_periods; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT billing_segments_no_overlapping_periods EXCLUDE USING gist (organization_id WITH =, contract_id WITH =, customer_id WITH =, contract_rate_card_id WITH =, tsrange(started_at, ended_at, '[]'::text) WITH &&);
-
-
---
--- Name: billing_segments billing_segments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT billing_segments_pkey PRIMARY KEY (id);
-
-
---
 -- Name: cached_aggregations cached_aggregations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9832,13 +9751,6 @@ CREATE UNIQUE INDEX idx_on_contract_alert_id_recurring_fd386586d1 ON public.usag
 
 
 --
--- Name: idx_on_contract_id_billing_at_status_3588bfae7a; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_on_contract_id_billing_at_status_3588bfae7a ON public.billing_segments USING btree (contract_id, billing_at, status);
-
-
---
 -- Name: idx_on_dunning_campaign_id_currency_fbf233b2ae; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10848,69 +10760,6 @@ CREATE INDEX index_billing_operations_on_invoice_id ON public.billing_operations
 --
 
 CREATE INDEX index_billing_operations_on_organization_id ON public.billing_operations USING btree (organization_id);
-
-
---
--- Name: index_billing_segments_on_card_and_cycle; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_card_and_cycle ON public.billing_segments USING btree (contract_rate_card_id, cycle_started_at);
-
-
---
--- Name: index_billing_segments_on_card_and_period; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_billing_segments_on_card_and_period ON public.billing_segments USING btree (contract_rate_card_id, started_at);
-
-
---
--- Name: index_billing_segments_on_contract_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_contract_id ON public.billing_segments USING btree (contract_id);
-
-
---
--- Name: index_billing_segments_on_contract_rate_card_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_contract_rate_card_id ON public.billing_segments USING btree (contract_rate_card_id);
-
-
---
--- Name: index_billing_segments_on_customer_awaiting_invoicing; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_customer_awaiting_invoicing ON public.billing_segments USING btree (status, customer_id) WHERE (status = ANY (ARRAY['pending'::public.billing_segment_status, 'processing'::public.billing_segment_status]));
-
-
---
--- Name: index_billing_segments_on_customer_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_customer_id ON public.billing_segments USING btree (customer_id);
-
-
---
--- Name: index_billing_segments_on_invoice_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_invoice_id ON public.billing_segments USING btree (invoice_id);
-
-
---
--- Name: index_billing_segments_on_organization_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_organization_id ON public.billing_segments USING btree (organization_id);
-
-
---
--- Name: index_billing_segments_on_rate_override_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_billing_segments_on_rate_override_id ON public.billing_segments USING btree (rate_override_id);
 
 
 --
@@ -15653,14 +15502,6 @@ ALTER TABLE ONLY public.integration_customers
 
 
 --
--- Name: billing_segments fk_rails_0f69bb4d01; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_0f69bb4d01 FOREIGN KEY (rate_card_rate_id) REFERENCES public.rate_card_rates(id);
-
-
---
 -- Name: integration_mappings fk_rails_0f762162b0; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -16149,14 +15990,6 @@ ALTER TABLE ONLY public.product_filters
 
 
 --
--- Name: billing_segments fk_rails_2cad4a133e; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_2cad4a133e FOREIGN KEY (customer_id) REFERENCES public.customers(id);
-
-
---
 -- Name: refunds fk_rails_2dc6171f57; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -16234,14 +16067,6 @@ ALTER TABLE ONLY public.credits
 
 ALTER TABLE ONLY public.contracts
     ADD CONSTRAINT fk_rails_31b4ac35c4 FOREIGN KEY (payment_method_id) REFERENCES public.payment_methods(id);
-
-
---
--- Name: billing_segments fk_rails_322fa429f9; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_322fa429f9 FOREIGN KEY (contract_rate_card_id) REFERENCES public.contract_rate_cards(id);
 
 
 --
@@ -16858,14 +16683,6 @@ ALTER TABLE ONLY public.usage_monitoring_catalog_wallet_alert_thresholds
 
 ALTER TABLE ONLY public.agent_free_credit_grants
     ADD CONSTRAINT fk_rails_58899a476f FOREIGN KEY (wallet_transaction_id) REFERENCES public.wallet_transactions(id);
-
-
---
--- Name: billing_segments fk_rails_59357d1f82; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_59357d1f82 FOREIGN KEY (invoice_id) REFERENCES public.invoices(id);
 
 
 --
@@ -17565,14 +17382,6 @@ ALTER TABLE ONLY public.payment_provider_customers
 
 
 --
--- Name: billing_segments fk_rails_86cc43f205; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_86cc43f205 FOREIGN KEY (rate_override_id) REFERENCES public.rate_overrides(id);
-
-
---
 -- Name: wallets_invoice_custom_sections fk_rails_87bc3bd4cb; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18253,14 +18062,6 @@ ALTER TABLE ONLY public.contracts_invoice_custom_sections
 
 
 --
--- Name: billing_segments fk_rails_b3bd992995; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_b3bd992995 FOREIGN KEY (contract_id) REFERENCES public.contracts(id);
-
-
---
 -- Name: fees fk_rails_b50dc82c1e; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18290,14 +18091,6 @@ ALTER TABLE ONLY public.orders
 
 ALTER TABLE ONLY public.subscription_activation_rules
     ADD CONSTRAINT fk_rails_b749d2045d FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
-
-
---
--- Name: billing_segments fk_rails_b868d0440a; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_b868d0440a FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -18941,14 +18734,6 @@ ALTER TABLE ONLY public.plans_taxes
 
 
 --
--- Name: billing_segments fk_rails_e88ab4465f; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.billing_segments
-    ADD CONSTRAINT fk_rails_e88ab4465f FOREIGN KEY (pricing_unit_id) REFERENCES public.pricing_units(id);
-
-
---
 -- Name: recurring_transaction_rules fk_rails_e8bac9c5bb; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19283,6 +19068,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261202104928'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),

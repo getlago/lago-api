@@ -122,6 +122,7 @@ Lago/NoDropColumnOrTable:
     - "db/migrate/20260910151708_drop_enriched_store_migration_tables.rb"
     - "db/migrate/20260921154906_replace_attribution_key_with_attribution_keys.rb"
     - "db/migrate/20260925110807_drop_ended_date_from_contract_rate_cards.rb"
+    - "db/migrate/20261202104928_drop_billing_segments.rb"
 
 # Existing migrations are immutable; enforce these requirements on migrations dated September 30, 2026 or later.
 Lago/MigrationsConcurrentIndex:
