@@ -18,10 +18,9 @@ module UsageMonitoring
         ActiveRecord::Base.transaction do
           # Holds off balance changes, so the next evaluation starts from the value taken here
           catalog_wallet.lock!("FOR NO KEY UPDATE")
-          funded = catalog_wallet.funded?
 
           waiting = catalog_wallet.alerts.where(previous_value: nil).order(:id).lock.includes(:thresholds)
-          result.alerts = waiting.filter_map { start(it, funded) }
+          result.alerts = waiting.filter_map { start(it) }
         end
 
         result
@@ -31,11 +30,11 @@ module UsageMonitoring
 
       attr_reader :catalog_wallet
 
-      def start(alert, funded)
+      def start(alert)
         return unless alert.baseline_due?(catalog_wallet)
 
         alert.update!(previous_value: alert.find_value(catalog_wallet), last_processed_at: Time.current)
-        seed_alarms_already_past(alert, catalog_wallet) if funded
+        seed_alarms_already_past(alert, catalog_wallet) if catalog_wallet.funded?
         alert
       end
     end

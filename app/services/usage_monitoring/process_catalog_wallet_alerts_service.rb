@@ -26,7 +26,8 @@ module UsageMonitoring
 
     def evaluate(alert)
       if alert.previous_value.nil?
-        report_missing_baseline(alert) if alert.baseline_due?(catalog_wallet)
+        # The alerts were read before the wallet was reloaded under another alert's lock: one baselined since is not missing
+        report_missing_baseline(alert) if alert.baseline_due?(catalog_wallet) && alert.reload.previous_value.nil?
       else
         ProcessAlertService.call!(alert:, alertable: catalog_wallet, current_metrics: catalog_wallet)
       end
