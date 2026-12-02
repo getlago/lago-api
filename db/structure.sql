@@ -4974,7 +4974,7 @@ CREATE TABLE public.fees (
     contract_rate_card_id uuid,
     precise_wallet_coverage_before_tax_amount_cents numeric(30,5) DEFAULT 0.0 NOT NULL,
     precise_wallet_coverage_after_tax_amount_cents numeric(30,5) DEFAULT 0.0 NOT NULL,
-    progressive_billing_credit_amount_cents bigint DEFAULT 0 NOT NULL,
+    progressive_billing_credit_amount_cents bigint DEFAULT 0,
     CONSTRAINT fees_contract_provenance_present_together CHECK (((contract_id IS NULL) = (contract_rate_card_id IS NULL)))
 );
 

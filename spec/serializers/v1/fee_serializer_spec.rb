@@ -120,6 +120,14 @@ RSpec.describe ::V1::FeeSerializer do
     end
   end
 
+  context "when the fee predates the progressive billing credit column" do
+    let(:fee) { create(:charge_fee, charge:, progressive_billing_credit_amount_cents: nil) }
+
+    it "serializes the progressive billing credit as null" do
+      expect(result["fee"]["progressive_billing_credit_amount_cents"]).to be_nil
+    end
+  end
+
   context "when fee is not attached to an invoice" do
     let(:fee) { create(:fee, invoice: nil) }
 
