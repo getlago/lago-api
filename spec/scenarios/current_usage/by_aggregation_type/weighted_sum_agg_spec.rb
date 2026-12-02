@@ -175,6 +175,65 @@ describe "Aggregation - Weighted Sum Scenarios", transaction: false do
           end
         end
       end
+
+      context "with percentage pricing and a decrease halfway through the cycle", :premium do
+        let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
+        let(:plan) { create(:plan, organization:, amount_cents: 0, amount_currency: "USD", pay_in_advance: false) }
+        let(:charge) do
+          create(:percentage_charge, plan:, billable_metric:,
+            properties: {rate: "2", fixed_amount: "0", **transaction_bounds})
+        end
+        let(:subscription) { customer.subscriptions.sole }
+        let(:started_at) { Time.utc(2027, 1, 1) }
+        let(:removed_at) { started_at + 31.days.to_i / 2 }
+
+        around do |example|
+          travel_to(started_at)
+          example.run
+        ensure
+          travel_back
+        end
+
+        before do
+          stub_pdf_generation
+          create_subscription({
+            external_customer_id: customer.external_id,
+            external_id: "weighted-decrease-subscription",
+            plan_code: plan.code
+          })
+          create_event({
+            code: billable_metric.code, external_subscription_id: subscription.external_id,
+            timestamp: started_at.to_i, properties: {value: "100"}
+          })
+          create_event({
+            code: billable_metric.code, external_subscription_id: subscription.external_id,
+            timestamp: removed_at.to_i, properties: {value: "-100"}
+          })
+        end
+
+        [
+          {name: "no transaction bounds", bounds: {}},
+          {name: "a zero minimum", bounds: {per_transaction_min_amount: "0", per_transaction_max_amount: "100"}},
+          {name: "a positive minimum", bounds: {per_transaction_min_amount: "2", per_transaction_max_amount: "100"}}
+        ].each do |pricing|
+          context "with #{pricing[:name]}" do
+            let(:transaction_bounds) { pricing[:bounds] }
+
+            it "retains the reduction in current usage and the invoice" do
+              # 100 full-cycle units minus 100 * 15.5/31 = 50 weighted units; 50 * 2% = $1.
+              travel_to(removed_at + 1.second) do
+                usage = fetch_current_usage(customer:, subscription:)[:customer_usage]
+                expect(usage[:total_amount_cents]).to eq(100)
+                expect(usage[:charges_usage].sole).to include(units: "50.0", events_count: 2)
+              end
+              travel_to(Time.utc(2027, 2, 1, 1)) { perform_billing }
+
+              expect(subscription.invoices.sole.total_amount_cents).to eq(100)
+              expect(subscription.invoices.sole.fees.charge.sole).to have_attributes(units: 50, events_count: 2, amount_cents: 100)
+            end
+          end
+        end
+      end
     end
   end
 

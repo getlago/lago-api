@@ -13,6 +13,7 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
   let(:percentage_properties) { {rate: "2", fixed_amount: "1", **transaction_bounds} }
   let(:metric_rounding) { {} }
   let(:event_values) { ["50", "200"] }
+  let(:event_times) { [switched_at, switched_at + 1.second] }
   let(:rates) do
     [
       {
@@ -77,11 +78,11 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
       post_with_token(organization, "/api/v2/events/batch", {events: [
         {
           transaction_id: "weighted-first", external_contract_id: "weighted-contract", code: "weighted",
-          timestamp: switched_at.to_i.to_s, properties: {value: event_values.first}
+          timestamp: event_times.first.to_i.to_s, properties: {value: event_values.first}
         },
         {
           transaction_id: "weighted-second", external_contract_id: "weighted-contract", code: "weighted",
-          timestamp: (switched_at + 1.second).to_i.to_s, properties: {value: event_values.last}
+          timestamp: event_times.last.to_i.to_s, properties: {value: event_values.last}
         }
       ]})
     end
@@ -135,6 +136,33 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
       # Each contribution is about 1.2 * 16/31 units; floor(about 1.2387) = 1, but both $1 minima apply.
       expect(percentage_fee).to have_attributes(units: 1, events_count: 2, amount_cents: 200)
       expect(invoice.total_amount_cents).to eq(200)
+    end
+  end
+
+  context "with a decrease halfway through the cycle" do
+    let(:switched_at) { started_at }
+    let(:rates) { super().last(1) }
+    let(:event_times) { [started_at, started_at + 31.days.to_i / 2] }
+    let(:event_values) { ["100", "-100"] }
+    let(:percentage_properties) { {rate: "2", fixed_amount: "0", **transaction_bounds} }
+
+    [
+      {name: "no transaction bounds", bounds: {}},
+      {name: "a zero minimum", bounds: {per_transaction_min_amount: "0", per_transaction_max_amount: "100"}},
+      {name: "a positive minimum", bounds: {per_transaction_min_amount: "2", per_transaction_max_amount: "100"}}
+    ].each do |pricing|
+      context "with #{pricing[:name]}" do
+        let(:transaction_bounds) { pricing[:bounds] }
+
+        it "retains the reduction in current usage and the invoice" do
+          # 100 full-cycle units minus 100 * 15.5/31 = 50 weighted units; 50 * 2% = $1.
+          travel_to(event_times.last + 1.second) { expect(current_usage_totals).to eq([100, 2]) }
+          bill
+
+          expect(percentage_fee).to have_attributes(units: 50, events_count: 2, amount_cents: 100)
+          expect(invoice.total_amount_cents).to eq(100)
+        end
+      end
     end
   end
 
