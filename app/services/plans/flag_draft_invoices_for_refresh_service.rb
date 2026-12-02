@@ -2,8 +2,8 @@
 
 module Plans
   # Flags the draft invoices of the plan's subscriptions so Clock::RefreshDraftInvoicesJob refreshes them.
-  # Runs in Plans::FlagDraftInvoicesForRefreshJob: in large organizations it touches hundreds of
-  # thousands of drafts, so it must not run inside the request transaction.
+  # Runs in Plans::FlagDraftInvoicesForRefreshJob: its cost grows with the number of draft
+  # invoices of the organization, so it must not run inside the request transaction.
   class FlagDraftInvoicesForRefreshService < BaseService
     Result = BaseResult
 
