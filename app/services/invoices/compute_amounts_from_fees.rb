@@ -12,6 +12,8 @@ module Invoices
     end
 
     def call
+      @fee_taxes_by_id = nil
+
       if should_apply_fee_taxes?
         invoice.fees.each do |fee|
           if should_apply_provider_taxes?
@@ -61,7 +63,11 @@ module Invoices
     end
 
     def fee_taxes(fee)
-      provider_taxes.find { |item| item.item_id == fee.id }
+      @fee_taxes_by_id ||= provider_taxes.each_with_object({}) do |item, index|
+        index[item.item_id] ||= item
+      end
+
+      @fee_taxes_by_id[fee.id]
     end
 
     def should_apply_fee_taxes?
