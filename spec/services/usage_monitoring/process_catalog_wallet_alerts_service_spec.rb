@@ -259,7 +259,7 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     context "when the second one raises" do
       let(:failing_alert) { alert }
 
-      it "keeps the crossing of the alert evaluated before it, as v1 does" do
+      it "keeps the crossing of the alert evaluated before it" do
         expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
         expect(ongoing_alert.reload.previous_value).to eq(1_500)
@@ -272,11 +272,12 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     context "when the first one raises" do
       let(:failing_alert) { ongoing_alert }
 
-      it "stops the run, as v1 does, leaving the alert after it to the next run" do
+      it "still evaluates the alert after it, then raises the error" do
         expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
-        expect(alert.reload.previous_value).to eq(12_000)
-        expect(alert.all_triggered_alerts).to be_empty
+        expect(alert.reload.previous_value).to eq(1_500)
+        expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", alert.all_triggered_alerts.sole)
+        expect(ongoing_alert.reload.previous_value).to eq(12_000)
       end
     end
   end
