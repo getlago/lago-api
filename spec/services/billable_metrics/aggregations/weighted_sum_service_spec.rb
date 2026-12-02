@@ -172,7 +172,7 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
 
       expect(result.aggregation.round(5).to_s).to eq("0.0")
       expect(result.count).to eq(0)
-      expect(result.options).to eq({})
+      expect(result.options).to eq({weighted_opening_units: 0})
     end
   end
 
@@ -290,6 +290,34 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       expect(result.variation).to eq(0)
       expect(result.total_aggregated_units).to eq(1000)
       expect(result.recurring_updated_at).to eq(from_datetime)
+    end
+
+    context "with many recurring pricing groups" do
+      let(:grouped_by) { ["region"] }
+      let(:regions) { Array.new(24) { |index| "region-#{index}" } }
+      let(:events_values) { regions.map { |region| {timestamp: from_datetime + 1.day, value: 2, region:} } }
+      let(:initial_value) { regions.map { |region| snapshot(units: 1, grouped_by: {"region" => region}) } }
+      let(:closing_group_reads) { [] }
+
+      before do
+        allow(event_store).to receive(:grouped_last_event).and_wrap_original do |query|
+          query.call.each do |row|
+            allow(row).to receive(:[]).and_wrap_original do |read, key|
+              closing_group_reads << row if key == :groups
+              read.call(key)
+            end
+          end
+        end
+      end
+
+      it "matches the actual last events to the recurring quantities with one group-key read per row" do
+        results = aggregator.aggregate.aggregations
+
+        expect(results).to match_array(regions.map do |region|
+          have_attributes(grouped_by: {"region" => region}, recurring_units: 3, recurring_updated_at: from_datetime + 1.day)
+        end)
+        expect(closing_group_reads.size).to eq(regions.size)
+      end
     end
 
     context "with a snapshot of the previous period" do

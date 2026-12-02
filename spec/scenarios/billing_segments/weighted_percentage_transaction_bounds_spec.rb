@@ -11,6 +11,8 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
   let(:cycle_ended_at) { Time.utc(2027, 1, 2) }
   let(:transaction_bounds) { {per_transaction_min_amount: "2", per_transaction_max_amount: "5"} }
   let(:percentage_properties) { {rate: "2", fixed_amount: "1", **transaction_bounds} }
+  let(:metric_rounding) { {} }
+  let(:event_values) { ["50", "200"] }
   let(:rates) do
     [
       {
@@ -40,7 +42,7 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
     api_call do
       post_with_token(organization, "/api/v2/billable_metrics", {billable_metric: {
         code: "weighted", name: "Weighted", aggregation_type: "weighted_sum_agg",
-        recurring: true, field_name: "value", weighted_interval: "seconds"
+        recurring: true, field_name: "value", weighted_interval: "seconds", **metric_rounding
       }})
     end
     api_call do
@@ -75,11 +77,11 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
       post_with_token(organization, "/api/v2/events/batch", {events: [
         {
           transaction_id: "weighted-first", external_contract_id: "weighted-contract", code: "weighted",
-          timestamp: switched_at.to_i.to_s, properties: {value: "50"}
+          timestamp: switched_at.to_i.to_s, properties: {value: event_values.first}
         },
         {
           transaction_id: "weighted-second", external_contract_id: "weighted-contract", code: "weighted",
-          timestamp: (switched_at + 1.second).to_i.to_s, properties: {value: "200"}
+          timestamp: (switched_at + 1.second).to_i.to_s, properties: {value: event_values.last}
         }
       ]})
     end
@@ -117,6 +119,22 @@ RSpec.describe "Weighted percentage billing with transaction bounds", :premium d
       # (50 * 16/31 + 200 * (16 days - 1 second)/31 days) * 2% + two $1 fees.
       expect(percentage_fee.amount_cents).to eq(458)
       expect(invoice.total_amount_cents).to eq(458)
+    end
+  end
+
+  context "when the metric rounds weighted units down" do
+    let(:metric_rounding) { {rounding_function: "floor", rounding_precision: 0} }
+    let(:event_values) { ["1.2", "1.2"] }
+    let(:transaction_bounds) { {per_transaction_min_amount: "1", per_transaction_max_amount: "100"} }
+    let(:percentage_properties) { {rate: "100", fixed_amount: "0", **transaction_bounds} }
+
+    it "keeps both transaction minima without inventing a negative opening balance" do
+      travel_to(switched_at + 2.seconds) { expect(current_usage_totals).to eq([200, 2]) }
+      bill
+
+      # Each contribution is about 1.2 * 16/31 units; floor(about 1.2387) = 1, but both $1 minima apply.
+      expect(percentage_fee).to have_attributes(units: 1, events_count: 2, amount_cents: 200)
+      expect(invoice.total_amount_cents).to eq(200)
     end
   end
 

@@ -181,8 +181,7 @@ module ChargeModels
         remaining_free_events = free_units_per_events
         remaining_free_amount = free_units_per_total_aggregation
 
-        values = events_values
-        values.each do |value|
+        events_values.each do |value|
           if remaining_free_events.positive? || remaining_free_amount.positive?
             remaining_free_events -= 1
 
@@ -203,9 +202,9 @@ module ChargeModels
         end
 
         if aggregation_result.aggregator.is_a?(BillableMetrics::Aggregations::WeightedSumService)
-          # Opening usage is not a transaction. Ignore tiny differences from the separate weighted sums.
-          opening_units = units - values.sum
-          pricing[:amount] += opening_units * rate / 100 unless opening_units.round(15).zero?
+          # Opening usage is not a transaction and is independent of metric rounding.
+          opening_units = aggregation_result.options.fetch(:weighted_opening_units, 0)
+          pricing[:amount] += opening_units * rate / 100
         end
       end
 

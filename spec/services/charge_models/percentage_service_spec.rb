@@ -529,7 +529,9 @@ RSpec.describe ChargeModels::PercentageService do
   end
 
   context "with a recurring weighted sum and transaction limits", :premium do
-    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:, recurring: true) }
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:, recurring: true, rounding_function:, rounding_precision:) }
+    let(:rounding_function) { nil }
+    let(:rounding_precision) { nil }
     let(:charge) { create(:percentage_charge, organization:, plan:, billable_metric:, properties: charge_properties) }
     let(:subscription) { create(:subscription, organization:, plan:) }
     let(:billing_context) { Billing::Context.from(subscription:) }
@@ -541,7 +543,9 @@ RSpec.describe ChargeModels::PercentageService do
     end
     let(:boundaries) { billing_boundaries.aggregation_boundaries }
     let(:metered_item) { Fees::ChargeService::MeteredItem.from_charge(charge:, boundaries: billing_boundaries) }
-    let(:event_store) { Events::Stores::PostgresStore.new(billing_context:, boundaries:, code: billable_metric.code) }
+    let(:event_store_class) { Events::Stores::PostgresStore }
+    let(:filters) { {} }
+    let(:event_store) { event_store_class.new(billing_context:, boundaries:, code: billable_metric.code, filters:) }
     let(:closed_at) { from_datetime - 1.second }
     let(:initial_period) { RecurringAggregationSnapshots::FetchService::Period.new(to_datetime: closed_at, watermark: closed_at) }
     let(:initial_value) do
@@ -550,7 +554,7 @@ RSpec.describe ChargeModels::PercentageService do
     end
     let(:aggregation_result) do
       BillableMetrics::Aggregations::WeightedSumService.new(
-        event_store:, metered_item:, billing_context:, boundaries:, initial_value:, initial_period:
+        event_store:, metered_item:, billing_context:, boundaries:, filters:, initial_value:, initial_period:
       ).aggregate
     end
     let(:free_units_per_events) { nil }
@@ -573,6 +577,87 @@ RSpec.describe ChargeModels::PercentageService do
       it "bounds the local event's price without treating the opening balance as a transaction" do
         # 14 * 10% + max(2, 4 * 12/24 * 10% + 1).
         expect(apply_percentage_service).to have_attributes(count: 1, amount: BigDecimal("3.4"))
+      end
+    end
+
+    context "with two weighted contributions of 0.6 units" do
+      let(:initial_value) { [] }
+      let(:rate) { "100" }
+      let(:fixed_amount) { "0" }
+      let(:per_transaction_min_amount) { "1" }
+
+      def create_weighted_event(index)
+        properties = {billable_metric.field_name => "0.6", :region => "eu"}
+        create(:event, subscription:, organization:, code: billable_metric.code, timestamp: from_datetime,
+          transaction_id: "weighted-delta-#{index}", properties:)
+      end
+
+      before { 2.times { create_weighted_event(it) } }
+
+      shared_examples "transaction pricing independent of metric rounding" do
+        it "applies the minimum to both events without rounding" do
+          expect(aggregation_result).to have_attributes(aggregation: BigDecimal("1.2"), count: 2)
+          expect(apply_percentage_service.amount).to eq(2)
+        end
+
+        context "with floor rounding" do
+          let(:rounding_function) { "floor" }
+          let(:rounding_precision) { 0 }
+
+          it "still applies the minimum to both events" do
+            expect(aggregation_result).to have_attributes(aggregation: 1, count: 2)
+            expect(apply_percentage_service.amount).to eq(2)
+          end
+
+          context "with a grouped opening balance" do
+            subject(:apply_percentage_service) do
+              ChargeModels::GroupedService.apply(charge_model: described_class, pricing_structure:, aggregation_result:, period_ratio: 1.0)
+            end
+
+            let(:filters) { {grouped_by: ["region"]} }
+            let(:initial_value) do
+              [
+                RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {"region" => "eu"},
+                  units: BigDecimal("1.4"), to_datetime: closed_at, watermark: closed_at),
+                RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {"region" => "us"},
+                  units: BigDecimal("2.5"), to_datetime: closed_at, watermark: closed_at)
+              ]
+            end
+
+            it "only bounds the local events and charges the real opening balances of both groups" do
+              expect(apply_percentage_service.grouped_results).to match_array([
+                have_attributes(grouped_by: {"region" => "eu"}, units: 2, count: 2, amount: BigDecimal("3.4")), # 1.4 + 2 * $1 minimum.
+                have_attributes(grouped_by: {"region" => "us"}, units: 2, count: 0, amount: BigDecimal("2.5")) # 2.5 at 100%, no minimum.
+              ])
+            end
+          end
+        end
+
+        context "with ceiling rounding and a maximum" do
+          let(:rounding_function) { "ceil" }
+          let(:rounding_precision) { 0 }
+          let(:per_transaction_min_amount) { nil }
+          let(:per_transaction_max_amount) { "0.5" }
+
+          it "does not let ceiling rounding exceed the maximum on either event" do
+            expect(aggregation_result).to have_attributes(aggregation: 2, count: 2)
+            expect(apply_percentage_service.amount).to eq(1) # 2 * $0.50 maximum.
+          end
+        end
+      end
+
+      include_examples "transaction pricing independent of metric rounding"
+
+      context "with ClickHouse events", clickhouse: true do
+        let(:event_store_class) { Events::Stores::ClickhouseStore }
+
+        def create_weighted_event(index)
+          create(:clickhouse_events_enriched, subscription:, customer: subscription.customer, organization:, billable_metric:,
+            timestamp: from_datetime, transaction_id: "weighted-delta-#{index}", value: "0.6", decimal_value: BigDecimal("0.6"),
+            properties: {billable_metric.field_name => "0.6", "region" => "eu"})
+        end
+
+        include_examples "transaction pricing independent of metric rounding"
       end
     end
   end

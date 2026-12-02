@@ -3,8 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
-  subject(:tracker) { described_class.new(maximum: false) }
+  subject(:tracker) { described_class.new(maximum:) }
 
+  let(:maximum) { false }
   let(:start) { Time.zone.local(2027, 1, 1) }
   let(:switch) { start + 2.weeks }
   let(:second_start) { switch }
@@ -40,6 +41,36 @@ RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
         .to yield_with_args(zero_observation, 0, nil)
       expect { |block| tracker.each_closing_value(metered_item: second_item, groups: [], &block) }
         .not_to yield_control
+    end
+  end
+
+  context "when pricing group keys are reordered" do
+    let(:first) { super().tap { it.rate_properties = {"pricing_group_keys" => %w[region country]} } }
+    let(:second) { super().tap { it.rate_properties = {"pricing_group_keys" => %w[country region]} } }
+    let(:group) { {"region" => "EU", "country" => "FR"} }
+    let(:observation) do
+      BillableMetrics::Aggregations::BaseService::Result.new.tap do |result|
+        result.aggregation = 5
+        result.count = 1
+        result.grouped_by = group
+      end
+    end
+
+    shared_examples "a retained closing value" do
+      it "carries the same group's closing value into the eventless segment" do
+        expect { |block| tracker.each_closing_value(metered_item: first_item, groups: [observation], &block) }
+          .to yield_with_args(observation, 5, group)
+        expect { |block| tracker.each_closing_value(metered_item: second_item, groups: [], &block) }
+          .to yield_with_args(nil, 5, group)
+      end
+    end
+
+    include_examples "a retained closing value"
+
+    context "when tracking a maximum" do
+      let(:maximum) { true }
+
+      include_examples "a retained closing value"
     end
   end
 end

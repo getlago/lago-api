@@ -41,8 +41,15 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     travel_to(at) do
       api_call do
         post_with_token(organization, "/api/v2/rate_cards/#{card.code}/rates", {rate: {
-          code: "new", effective_from: switch.iso8601, billing_interval_unit: "month", rate_model: new_model, rate_properties: new_price
+          code: "new", effective_from: switch.iso8601, billing_interval_unit: "month", rate_model: new_model,
+          rate_properties: new_price.except(:pricing_group_keys)
         }})
+      end
+
+      # REST no longer writes pricing group keys, but billing still uses stored keys.
+      if new_price.key?(:pricing_group_keys)
+        rate = card.rates.find_by!(code: "new")
+        rate.update!(rate_properties: rate.rate_properties.merge("pricing_group_keys" => new_price.fetch(:pricing_group_keys)))
       end
     end
   end

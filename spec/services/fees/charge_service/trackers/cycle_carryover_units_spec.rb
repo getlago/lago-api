@@ -71,9 +71,54 @@ RSpec.describe Fees::ChargeService::Trackers::CycleCarryoverUnits do
   end
 
   context "when the grouping changes at the switch" do
-    let(:first) { build(:billing_segment, organization:, rate_properties: {"pricing_group_keys" => ["region"]}) }
+    let(:first) { super().tap { it.rate_properties = it.rate_properties.merge("pricing_group_keys" => %w[region currency]) } }
+    let(:second) { super().tap { it.rate_properties = it.rate_properties.merge("pricing_group_keys" => %w[country region]) } }
 
     it { is_expected.to be_empty }
+  end
+
+  context "when the pricing group keys are reordered at a volume rate switch" do
+    let(:volume_ranges) do
+      [
+        {from_value: 0, to_value: 10, per_unit_amount: "1", flat_amount: "0"},
+        {from_value: 11, to_value: nil, per_unit_amount: "0.5", flat_amount: "0"}
+      ]
+    end
+    let(:first) do
+      build(:billing_segment, organization:, started_at: start, ended_at: BillingSegment.inclusive_end(switch),
+        rate_override: build(:rate_override, rate_model: "volume"),
+        rate_properties: {"pricing_group_keys" => %w[region country], "volume_ranges" => volume_ranges})
+    end
+    let(:second) do
+      super().tap do |segment|
+        segment.rate_properties = {"pricing_group_keys" => %w[country region], "volume_ranges" => volume_ranges}
+      end
+    end
+    let(:first_usage) do
+      BillableMetrics::Aggregations::BaseService::Result.new.tap do |result|
+        result.aggregation = 8
+        result.grouped_by = {"region" => "EU", "country" => "FR"}
+      end
+    end
+    let(:second_usage) do
+      BillableMetrics::Aggregations::BaseService::Result.new.tap do |result|
+        result.aggregation = 5
+        result.grouped_by = {"country" => "FR", "region" => "EU"}
+      end
+    end
+
+    it "carries eight opening units and bills only the five new units at the closing tier" do
+      if usage.apply_carry_over?
+        usage.each_opening_balance(metered_item: first_item, groups: [first_usage])
+        usage.each_opening_balance(metered_item: second_item, groups: [second_usage]) { |result, opening| result.carryover_units = opening }
+      end
+
+      amounts = [[first_item, first_usage], [second_item, second_usage]].map do |item, aggregation_result|
+        ChargeModels::VolumeService.apply(pricing_structure: item.pricing_structure, aggregation_result:).amount
+      end
+      expect(second_usage.carryover_units).to eq(8)
+      expect(amounts).to eq([8 * BigDecimal("1"), 5 * BigDecimal("0.5")])
+    end
   end
 
   context "when an ungrouped rate returns after an empty grouped segment" do

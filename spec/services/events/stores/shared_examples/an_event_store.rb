@@ -1322,6 +1322,21 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           expect(event_store.weighted_events_values).to eq([first_event_value])
         end
       end
+
+      context "with a fractionally started window without local events" do
+        let(:events) { [] }
+        let(:boundaries) do
+          super().merge(from_datetime: subscription_started_at + Rational(123_987, 1_000_000))
+        end
+
+        it "weights the opening balance to the segment end at the store's native precision" do
+          # 86,400 units * (8 - 0.123) PG seconds or 8 CH seconds / 86,400; the 4s observation cap does not shorten it.
+          expected = with_event_duplication ? 8 : BigDecimal("7.877")
+          expect(event_store.weighted_opening_units(initial_value: 86_400)).to eq(expected)
+          expect(event_store.weighted_sum(initial_value: 86_400).value).to eq(expected)
+          expect(event_store.weighted_opening_units(initial_value: nil)).to eq(0)
+        end
+      end
     end
   end
 

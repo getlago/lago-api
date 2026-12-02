@@ -753,6 +753,14 @@ module Events
         )
       end
 
+      def weighted_opening_units(initial_value:)
+        return BigDecimal(0) if initial_value.to_d.zero?
+
+        # ClickHouse date_diff counts whole-second boundaries, even when the start is fractional.
+        seconds = to_datetime.ceil.to_i - from_datetime.to_i
+        initial_value.to_d * seconds / charges_duration.days.to_i
+      end
+
       def grouped_weighted_sum(columns = grouped_by, initial_value: 0, initial_values: [])
         duplicated_weighted_sum_store = dup
         duplicated_weighted_sum_store.grouped_by = columns

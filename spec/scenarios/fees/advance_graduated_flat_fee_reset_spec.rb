@@ -234,12 +234,16 @@ RSpec.describe "Graduated flat fees and filter buckets across a rate change" do
     end
 
     context "when the rates group by the same event property" do
-      let(:first_properties) { super().merge(pricing_group_keys: ["region"]) }
-      let(:second_properties) { super().merge(pricing_group_keys: ["region"]) }
       let(:event_properties) do
         [[first_event_at, {"region" => "us", "quantity" => 100}],
           [rate_changed_at, {"region" => "us", "quantity" => 10}],
           [second_event_at, {"region" => "eu", "quantity" => 10}]]
+      end
+
+      before do
+        [first_rate, second_rate].each do |rate|
+          rate.update!(rate_properties: rate.rate_properties.merge("pricing_group_keys" => ["region"]))
+        end
       end
 
       it "skips the exhausted tier for the existing group and charges the first tier for the new group" do

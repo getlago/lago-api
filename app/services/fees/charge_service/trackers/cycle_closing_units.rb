@@ -33,7 +33,7 @@ module Fees
 
         def closing_values_for(metered_item:, groups:)
           segment = metered_item.billing_segment
-          keys = metered_item.pricing_group_keys
+          keys = metered_item.pricing_group_keys.sort
           @values.clear unless @coverage_end == segment.started_at && @group_keys == keys
           @coverage_end = BillingSegment.exclusive_end(segment.ended_at)
           @group_keys = keys

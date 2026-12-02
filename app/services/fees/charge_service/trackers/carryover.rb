@@ -37,7 +37,7 @@ module Fees
         end
 
         def self.action_for(previous:, segment:)
-          if Array(previous.rate_properties["pricing_group_keys"]) != Array(segment.rate_properties["pricing_group_keys"])
+          if Array(previous.rate_properties["pricing_group_keys"]).sort != Array(segment.rate_properties["pricing_group_keys"]).sort
             return ACTIONS.fetch(:reset)
           end
 
