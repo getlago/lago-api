@@ -17,18 +17,8 @@ module PaymentProviders
       end
     end
 
-    # Runs `create_or_update` in a transaction, so the organization row that `live_credentials_in_sandbox?` locks stays
-    # locked until the provider is saved.
-    module SandboxLocking
-      def create_or_update(...)
-        ApplicationRecord.transaction { super }
-      end
-    end
-
     def self.inherited(subclass)
       super
-      subclass.prepend(SandboxLocking)
-      # Prepended last, so it logs once the transaction has committed.
       subclass.prepend(SecurityLogging)
     end
 
@@ -36,7 +26,7 @@ module PaymentProviders
 
     # A sandbox is never billed, so it only connects test-mode credentials, which cannot charge a real card. The
     # organization is locked as Organizations::LinkSandboxService locks it, so a link either sees this provider or is
-    # seen here.
+    # seen here. Call it in the transaction that saves the provider, after any call to the provider's API.
     def live_credentials_in_sandbox?(payment_provider)
       Organizations::SandboxLockService.call!(organization: payment_provider.organization, allow_sandbox: true)
       payment_provider.organization.sandbox? && !payment_provider.test_mode_credentials?

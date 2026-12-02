@@ -27,15 +27,19 @@ module PaymentProviders
       flutterwave_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       flutterwave_provider.code = args[:code] if args.key?(:code)
       flutterwave_provider.name = args[:name] if args.key?(:name)
-      return refuse_sandbox_credentials(field: :secret_key) if live_credentials_in_sandbox?(flutterwave_provider)
+      ApplicationRecord.transaction do
+        if live_credentials_in_sandbox?(flutterwave_provider)
+          refuse_sandbox_credentials(field: :secret_key)
+        else
+          flutterwave_provider.save!
+          if payment_provider_code_changed?(flutterwave_provider, old_code, args)
+            flutterwave_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end
 
-      flutterwave_provider.save!
-      if payment_provider_code_changed?(flutterwave_provider, old_code, args)
-        flutterwave_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          result.flutterwave_provider = flutterwave_provider
+          result
+        end
       end
-
-      result.flutterwave_provider = flutterwave_provider
-      result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     end

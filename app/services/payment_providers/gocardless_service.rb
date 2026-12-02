@@ -39,16 +39,20 @@ module PaymentProviders
       gocardless_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       gocardless_provider.code = args[:code] if args.key?(:code)
       gocardless_provider.name = args[:name] if args.key?(:name)
-      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(gocardless_provider)
+      ApplicationRecord.transaction do
+        if live_credentials_in_sandbox?(gocardless_provider)
+          refuse_unavailable_in_sandbox
+        else
+          gocardless_provider.save!
 
-      gocardless_provider.save!
+          if payment_provider_code_changed?(gocardless_provider, old_code, args)
+            gocardless_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end
 
-      if payment_provider_code_changed?(gocardless_provider, old_code, args)
-        gocardless_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          result.gocardless_provider = gocardless_provider
+          result
+        end
       end
-
-      result.gocardless_provider = gocardless_provider
-      result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     rescue OAuth2::Error => e

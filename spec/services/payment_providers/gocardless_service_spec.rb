@@ -149,6 +149,18 @@ RSpec.describe PaymentProviders::GocardlessService do
         expect(result).to be_success
       end
 
+      it "exchanges the code outside the transaction that locks the organization" do
+        outer_transactions = ApplicationRecord.connection.open_transactions
+        transactions_during_exchange = nil
+        allow(auth_code_strategy).to receive(:get_token) do
+          transactions_during_exchange = ApplicationRecord.connection.open_transactions
+          access_token
+        end
+
+        expect(result).to be_success
+        expect(transactions_during_exchange).to eq(outer_transactions)
+      end
+
       context "when Lago runs in production" do
         before { allow(Rails.env).to receive(:production?).and_return(true) }
 

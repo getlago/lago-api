@@ -37,16 +37,20 @@ module PaymentProviders
         moneyhash_provider.signature_key = signature_result.signature_key
       end
 
-      return refuse_unavailable_in_sandbox if live_credentials_in_sandbox?(moneyhash_provider)
+      ApplicationRecord.transaction do
+        if live_credentials_in_sandbox?(moneyhash_provider)
+          refuse_unavailable_in_sandbox
+        else
+          moneyhash_provider.save(validate: false)
 
-      moneyhash_provider.save(validate: false)
+          if payment_provider_code_changed?(moneyhash_provider, old_code, args)
+            moneyhash_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end
 
-      if payment_provider_code_changed?(moneyhash_provider, old_code, args)
-        moneyhash_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          result.moneyhash_provider = moneyhash_provider
+          result
+        end
       end
-
-      result.moneyhash_provider = moneyhash_provider
-      result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     end
