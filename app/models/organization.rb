@@ -414,6 +414,11 @@ class Organization < ApplicationRecord
     max_wallets if events_targeting_wallets_enabled?
   end
 
+  # With self-serve off, every organization answers as a standalone production one, sandboxes included.
+  def effective_environment
+    Lago::SelfServe.enabled? ? environment : ENVIRONMENTS[:production]
+  end
+
   # With self-serve off, every organization counts as active, as the GraphQL environment fields answer production.
   # Everything that shows or enforces the status reads this, never the column, so the UI and the API agree.
   def effective_activation_status

@@ -319,6 +319,29 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
         expect(json[:entitlements].first[:privileges].find { it[:code] == "max" }[:value]).to eq(10)
       end
     end
+
+    context "when the write leaves the subscription with more than 200 entitlements" do
+      let(:extra_feature) { create(:feature, organization:, code: "extra") }
+      let(:params) { {"entitlements" => {"extra" => {"limit" => 1}}} }
+
+      # rubocop:disable Rails/SkipsModelValidations
+      before do
+        create(:privilege, organization:, feature: extra_feature, code: "limit", value_type: "integer")
+        now = Time.current
+        rows = bulk_create_features(organization, 199).values.map do |feature_id|
+          {organization_id: organization.id, plan_id: plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+        end
+        Entitlement::Entitlement.insert_all!(rows)
+      end
+      # rubocop:enable Rails/SkipsModelValidations
+
+      it "accepts it, as subscriptions have no limit" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:entitlements].size).to eq(201) # 199 bulk features and seats on the plan, extra on the subscription
+      end
+    end
   end
 
   describe "DELETE /api/v1/subscriptions/external_id/entitlements/:feature_code" do

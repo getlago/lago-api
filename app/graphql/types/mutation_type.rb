@@ -337,6 +337,7 @@ module Types
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
+    field :remove_contract_entitlement, mutation: Mutations::Entitlement::RemoveContractEntitlement
     field :remove_subscription_entitlement, mutation: Mutations::Entitlement::RemoveSubscriptionEntitlement
 
     field :ask_finance_assistant, mutation: Mutations::FinanceAssistant::Ask

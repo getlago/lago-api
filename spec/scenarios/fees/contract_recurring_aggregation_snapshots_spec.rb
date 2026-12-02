@@ -330,6 +330,75 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     include_examples "on each ClickHouse pipeline", "an in-arrears recurring sum"
   end
 
+  shared_examples "a rate change inside a cycle" do
+    let(:rates) do
+      [
+        {code: "base", effective_from: started_at, amount: "1"},
+        {code: "raise", effective_from: Time.utc(2026, 4, 15), amount: "2"}
+      ]
+    end
+    let(:mid_april_snapshot) { BillingSegment.inclusive_end(Time.utc(2026, 4, 15)) }
+    let(:billed) do
+      {
+        march_invoice: [{amount_cents: 1600, units: 16, events_count: 4}],
+        # The card's usage adds up the running totals of its slices: 28 at $1 + 32 at $2
+        april_usage: [{amount_cents: 2800 + 6400, units: 28 + 32, events_count: 6 + 7}],
+        # One close at the end of April bills both slices: 16 + 7 + 5 by 15 April, then + 4
+        april_invoice: [
+          {amount_cents: 2800, units: 28, events_count: 6},
+          {amount_cents: 6400, units: 32, events_count: 7}
+        ]
+      }
+    end
+    let(:snapshots) do
+      [
+        {to: march_snapshot, units: 15, events_count: 3},
+        {to: mid_april_snapshot, units: 28, events_count: 6},
+        {to: april_snapshot, units: 32, events_count: 7}
+      ]
+    end
+    # In the April close, the second slice starts from the snapshot the first slice has just written
+    let(:invoice_reads) { [nil, march_snapshot, mid_april_snapshot] }
+    # Before the April close, both slices start from March
+    let(:usage_reads) { [march_snapshot, march_snapshot] }
+
+    def bill
+      start_contract
+      send_march_events
+      march_invoice = bill_at(march_billed_at)
+
+      send_event(7, at: Time.utc(2026, 4, 2), timestamp: Time.utc(2026, 3, 20))
+      send_event(5, at: Time.utc(2026, 4, 10))
+      send_event(4, at: Time.utc(2026, 4, 20))
+      april_usage = usage_at(Time.utc(2026, 4, 25))
+
+      {march_invoice:, april_usage:, april_invoice: bill_at(Time.utc(2026, 5, 1, 1))}
+    end
+
+    include_examples "bills the same with every snapshot flag"
+
+    include_examples "bills from the stored snapshot" do
+      let(:edited_after) { march_billed_at }
+      let(:edited_to) { march_snapshot }
+      # 100 more units and 1 more event than the March snapshot holds, in both slices
+      let(:edited_billed) do
+        {
+          april_usage: [{amount_cents: 12800 + 26400, units: 128 + 132, events_count: 7 + 8}],
+          april_invoice: [
+            {amount_cents: 12800, units: 128, events_count: 7},
+            {amount_cents: 26400, units: 132, events_count: 8}
+          ]
+        }
+      end
+    end
+  end
+
+  describe "with a rate change inside a cycle" do
+    it_behaves_like "a rate change inside a cycle"
+
+    include_examples "on each ClickHouse pipeline", "a rate change inside a cycle"
+  end
+
   shared_examples "a prorated recurring sum" do
     let(:proration) { true }
     let(:billed) do
