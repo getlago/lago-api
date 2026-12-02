@@ -346,12 +346,12 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
       threads.each { |thread| Timeout.timeout(10) { thread.join } }
     end
 
-    context "when two jobs evaluate one crossing" do
+    context "when two runs evaluate one crossing" do
       it "records it once" do
         holder, release = hold { UsageMonitoring::CatalogWalletAlert.lock.find(alert.id) }
-        jobs = Array.new(2) { in_thread { evaluate } }
+        runs = Array.new(2) { in_thread { evaluate } }
         release_once_waiting(release, 2)
-        join(holder, *jobs)
+        join(holder, *runs)
 
         expect(alert.all_triggered_alerts.count).to eq(1)
         expect(alert.reload.previous_value).to eq(1_500)
@@ -359,17 +359,28 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     context "when a termination is in flight" do
-      it "skips the alerts it deletes and sends nothing" do
-        # As Contracts::TerminateService: the contract first, then its wallets' alerts
-        termination, release = hold do
-          Contract.lock.find(contract.id).update!(status: :terminated, terminated_at: Time.current)
-          UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(catalog_wallets: contract.wallets)
+      let(:alerts_deleted) { Queue.new }
+      let(:resume_termination) { Queue.new }
+
+      before do
+        # Pauses the termination once it has deleted the alerts, its locks still held
+        allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **args|
+          original.call(**args).tap do
+            alerts_deleted << true
+            resume_termination.pop
+          end
         end
-        job = in_thread { evaluate }
-        release_once_waiting(release, 1)
-        join(termination, job)
+      end
+
+      it "skips the alerts it deletes and sends nothing for them" do
+        termination = in_thread { Contracts::TerminateService.call!(contract: Contract.find(contract.id)) }
+        Timeout.timeout(10) { alerts_deleted.pop }
+        run = in_thread { evaluate }
+        release_once_waiting(resume_termination, 1)
+        join(termination, run)
 
         expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id)).to be_empty
+        expect(SendWebhookJob).not_to have_been_enqueued.with("alert.triggered", anything)
       end
     end
 
@@ -379,16 +390,16 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
       end
       let(:ongoing_alert) do
-        create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000002", organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
       end
 
       before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000) }
 
       it "skips it and evaluates the others" do
         deletion, release = hold { UsageMonitoring::CatalogWalletAlert.where(id: alert.id).delete_all }
-        job = in_thread { evaluate }
+        run = in_thread { evaluate }
         release_once_waiting(release, 1)
-        join(deletion, job)
+        join(deletion, run)
 
         expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id)).to be_empty
         expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
@@ -396,45 +407,55 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     context "when the alert is deleted once its evaluation holds it" do
-      it "holds the deletion until the evaluation commits" do
-        deletion = nil
+      let(:deletions) { [] }
+
+      before do
         allow(UsageMonitoring::ProcessAlertService).to receive(:call!).and_wrap_original do |original, **args|
           deletion = in_thread { UsageMonitoring::CatalogWalletAlert.where(id: alert.id).delete_all }
+          deletions << deletion
           Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !deletion.alive? }
           original.call(**args)
         end
+      end
 
+      it "holds the deletion until the evaluation commits" do
         evaluate
-        join(deletion)
+        join(*deletions)
 
         expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id).count).to eq(1)
         expect(UsageMonitoring::CatalogWalletAlert.where(id: alert.id)).to be_empty
       end
     end
 
-    context "when the wallet is deleted while an evaluation records a crossing" do
+    context "when the wallet is deleted while an evaluation runs" do
       # Drained to 0, the wallet can be deleted, and the drop from 120 crosses every line
       let(:balance_cents) { 0 }
+      let(:wallet_locked) { Queue.new }
+      let(:resume_deletion) { Queue.new }
 
-      it "lets both finish" do
-        wallet_locked = Queue.new
-        resume_deletion = Queue.new
+      before do
+        # Pauses the deletion once it holds the wallet, before it deletes the alerts
         allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **args|
           wallet_locked << true
           resume_deletion.pop
           original.call(**args)
         end
+      end
 
+      it "lets the deletion finish first, then skips its deleted alert" do
         deletion = in_thread { ContractWallets::DestroyService.call!(contract_wallet: CatalogWallet.find(catalog_wallet.id)) }
         Timeout.timeout(10) { wallet_locked.pop }
-        job = in_thread { evaluate }
-        # The evaluation holds its alert and, under FOR UPDATE, waits on the wallet for its history insert
-        Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !job.alive? }
-        resume_deletion << true
-        join(deletion, job)
+        run = in_thread { evaluate }
+        begin
+          # The run waits for the wallet before it takes the alert, so it never holds what the deletion waits for
+          Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !run.alive? }
+        ensure
+          resume_deletion << true
+        end
+        join(deletion, run)
 
         expect(CatalogWallet.with_discarded.find(catalog_wallet.id)).to be_discarded
-        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet:).count).to eq(1)
+        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_id: catalog_wallet.id)).to be_empty
       end
     end
   end
