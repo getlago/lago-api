@@ -199,6 +199,13 @@ RSpec.describe Invoices::CreateOneOffService do
       end.to have_enqueued_job_after_commit(SendWebhookJob)
     end
 
+    it "produces the invoice.one_off_created activity log once the invoice is finalized" do
+      result = described_class.call(**args)
+
+      expect(result.invoice).to be_finalized
+      expect(Utils::ActivityLog).to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
+    end
+
     it "enqueues GenerateDocumentsJob with email false after commit" do
       expect do
         described_class.call(**args)
@@ -341,6 +348,17 @@ RSpec.describe Invoices::CreateOneOffService do
         expect(result.invoice.total_amount_cents).to eq(0)
 
         expect(result.invoice).to be_finalized
+      end
+
+      context "when the billing entity does not finalize zero amount invoices" do
+        before { billing_entity.update!(finalize_zero_amount_invoice: false) }
+
+        it "closes the invoice without an activity log" do
+          result = described_class.call(**args)
+
+          expect(result.invoice).to be_closed
+          expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").with(result.invoice)
+        end
       end
     end
 
