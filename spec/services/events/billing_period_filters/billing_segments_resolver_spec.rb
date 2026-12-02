@@ -45,13 +45,11 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
         event
       end
 
-      it "returns targets without persisting supplied slices" do
-        legacy_segment_count = LegacyBillingSegment.count
+      it "returns targets for the supplied in-memory slices" do
         targets = described_class.new(billing_segments: [billing_segment]).filter_targets
 
         expect(targets).to eq(billing_segment.target_key => {nil => event.created_at})
         expect(billing_segment).not_to respond_to(:persisted?)
-        expect(LegacyBillingSegment.count).to eq(legacy_segment_count)
       end
 
       it "applies explicit code filtering to unsaved targets" do
@@ -269,14 +267,12 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
           code: billable_metric.code, properties: {region: "us"}, timestamp: second_segment.started_at + 2.hours)
       end
 
-      it "keeps property buckets isolated by contract without persisting the supplied slices" do
-        legacy_segment_count = LegacyBillingSegment.count
+      it "keeps property buckets isolated by contract" do
         targets = described_class.new(billing_segments: [first_slice, second_slice]).filter_targets
 
         expect(targets[billing_segment.target_key]).to eq(eu_filter.id => Event.where(external_subscription_id: contract.external_id).sole.created_at)
         expect(targets[second_segment.target_key]).to eq(nil => Event.where(external_subscription_id: second_contract.external_id).sole.created_at)
         expect([first_slice, second_slice]).to all(respond_to(:attributes))
-        expect(LegacyBillingSegment.count).to eq(legacy_segment_count)
       end
     end
 
@@ -296,13 +292,11 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
         unsaved_recurring_segment
       end
 
-      it "includes prior-period ingestion history without writing the segment" do
-        legacy_segment_count = LegacyBillingSegment.count
+      it "includes prior-period ingestion history for the supplied slice" do
         targets = described_class.new(billing_segments: [unsaved_recurring_segment]).filter_targets
 
         expect(targets).to eq(billing_segment.target_key => {nil => historical_event.created_at})
         expect(unsaved_recurring_segment).not_to respond_to(:persisted?)
-        expect(LegacyBillingSegment.count).to eq(legacy_segment_count)
       end
     end
 

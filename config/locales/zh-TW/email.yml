@@ -79,3 +79,6 @@ zh-TW:
         total_amount_due: 應付總金額為 %{amount}。
     powered_by: 技術提供
     questions: 有任何問題嗎？請透過以下方式聯絡我們：
+    sandbox:
+      redirected_notice: 這封電子郵件原本會寄送給 %{recipients}
+      redirected_notice_with_copy: 這封電子郵件原本會寄送給 %{recipients}，並副本給 %{copies}

@@ -3,11 +3,14 @@
 module Api
   module V2
     class ContractRateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
       include Api::V2::ContractLookup
 
       cursor_paginated_index(ContractRateCard)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::ContractAppliedRateCardSerializer, root: :applied_rate_card
+
+      rejects_rate_pricing_group_keys :applied_rate_card, :rate_phases, :rate_override, only: :create
 
       def create
         contract = find_contract(params[:contract_external_id])

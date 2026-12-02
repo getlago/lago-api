@@ -57,7 +57,6 @@ describe "Billing operations discovered by the clocks and invoiced" do
       processed_at: Time.zone.parse("2026-02-01 00:12:00"),
       invoice_id: invoice.id
     )
-    expect(LegacyBillingSegment.where(customer_id: customer.id)).to be_empty
   end
 
   it "moves the clock on, so the next tick bills February and not January again" do

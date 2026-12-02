@@ -24,6 +24,20 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
     include_examples "requires API permission", "contract_rate_card", "write"
 
+    context "when a nested phase override specifies pricing_group_keys" do
+      let(:create_params) do
+        override = {rate_model: "standard", rate_properties: {amount: "5", pricing_group_keys: ["region"]}}
+        super().merge(rate_phases: [{code: "default", position: 1, rate_override: override}])
+      end
+
+      it "rejects the override without attaching the rate card" do
+        expect { subject }.not_to change(ContractRateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_phases[0].rate_override.rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "attaches the rate card to the contract with a default rate phase" do
       subject
 

@@ -44,9 +44,25 @@ RSpec.describe Api::V2::ContractRateCards::RatePhasesController do
   end
 
   describe "POST .../rate_phases" do
-    subject { post_with_token(organization, base_path, {rate_phase: {code: "ramp", position: 1, billing_interval_cycle_count: 2}}) }
+    subject { post_with_token(organization, base_path, {rate_phase: phase_params}) }
+
+    let(:phase_params) { {code: "ramp", position: 1, billing_interval_cycle_count: 2} }
 
     include_examples "requires API permission", "contract_rate_card", "write"
+
+    context "when the override specifies pricing_group_keys" do
+      let(:phase_params) do
+        super().merge(rate_override: {rate_model: "standard", rate_properties: {amount: "5", pricing_group_keys: ["region"]}})
+      end
+
+      it "rejects the request without creating a phase or an override" do
+        expect { subject }.not_to change(RateOverride, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_override.rate_properties.pricing_group_keys", meta: {}}])
+        expect(contract_rate_card.rate_phases.pluck(:code)).to eq(["default"])
+      end
+    end
 
     it "inserts a phase" do
       subject
@@ -85,7 +101,9 @@ RSpec.describe Api::V2::ContractRateCards::RatePhasesController do
   end
 
   describe "PUT .../rate_phases/:code" do
-    subject { put_with_token(organization, "#{base_path}/default", {rate_phase: {name: "Renamed"}}) }
+    subject { put_with_token(organization, "#{base_path}/default", {rate_phase: phase_params}) }
+
+    let(:phase_params) { {name: "Renamed"} }
 
     include_examples "requires API permission", "contract_rate_card", "write"
 
@@ -94,6 +112,22 @@ RSpec.describe Api::V2::ContractRateCards::RatePhasesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:rate_phase][:name]).to eq("Renamed")
+    end
+
+    context "when the override specifies pricing_group_keys" do
+      let(:phase_params) { {rate_override: {rate_model: "standard", rate_properties: {amount: "5", pricing_group_keys: ["region"]}}} }
+      let(:override) { create(:rate_override, organization:, rate_properties: {amount: "10"}) }
+
+      before { contract_rate_card.rate_phases.sole.update!(rate_override: override) }
+
+      it "rejects the request and keeps the existing override" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_override.rate_properties.pricing_group_keys", meta: {}}])
+        expect(contract_rate_card.rate_phases.reload.sole.rate_override).to eq(override)
+        expect(override.reload.rate_properties).to eq("amount" => "10")
+      end
     end
 
     context "when moving a phase" do
