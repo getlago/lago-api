@@ -8,7 +8,7 @@ FactoryBot.define do
     name { "Stripe Account 1" }
 
     secrets do
-      {secret_key: SecureRandom.uuid}.to_json
+      {secret_key: "sk_test_#{SecureRandom.uuid}"}.to_json
     end
 
     settings do

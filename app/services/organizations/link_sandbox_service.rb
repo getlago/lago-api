@@ -2,9 +2,9 @@
 
 module Organizations
   # Turns an existing organization into the sandbox of a production organization, then mirrors production's settings
-  # and members onto it. Refuses every link that would leave the target with something production does not mirror:
-  # its own SSO, settings the copy would remove, a looser login, pending invites, members production lacks or gives other
-  # roles, or custom roles that production does not define the same way.
+  # and members onto it. Refuses every link that would leave the target with a live payment provider, or with something
+  # production does not mirror: its own SSO, settings the copy would remove, a looser login, pending invites, members
+  # production lacks or gives other roles, or custom roles that production does not define the same way.
   class LinkSandboxService < BaseService
     Result = BaseResult[:organization, :sandbox_organization, :settings_changes]
 
@@ -97,6 +97,9 @@ module Organizations
         "sandbox_has_sandbox"
       elsif target.self_serve?
         "sandbox_is_self_serve"
+      elsif target.payment_providers.any? { !it.test_mode_credentials? }
+        # A sandbox only connects test-mode payment providers, so it never charges a real card.
+        "sandbox_has_live_payment_provider"
       elsif target.integrations.where(type: AuthenticationMethods::SSO_INTEGRATION_TYPES.values).exists?
         "sandbox_has_sso_integration"
       elsif (target.premium_integrations - production.premium_integrations).any?
