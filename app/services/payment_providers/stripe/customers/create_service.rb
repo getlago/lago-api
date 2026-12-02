@@ -19,9 +19,9 @@ module PaymentProviders
         def call
           provider_customer = PaymentProviderCustomers::StripeCustomer.find_by(customer_id: customer.id)
           provider_customer ||= PaymentProviderCustomers::StripeCustomer.new(
-            customer_id: customer.id,
+            customer:,
             payment_provider_id:,
-            organization_id: organization.id
+            organization:
           )
 
           if adds_shared_payment_token?(provider_customer) && !allow_shared_payment_token

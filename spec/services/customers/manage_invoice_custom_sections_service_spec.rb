@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Customers::ManageInvoiceCustomSectionsService do
-  subject(:result) { described_class.call(customer:, section_ids:, skip_invoice_custom_sections:, section_codes:) }
+  subject(:result) { described_class.call(customer:, section_ids:, skip_invoice_custom_sections:, section_codes:, new_customer:) }
 
   let_it_be(:organization) { create_default(:organization) }
   let(:customer) { create(:customer) }
@@ -14,6 +14,7 @@ RSpec.describe Customers::ManageInvoiceCustomSectionsService do
   let(:skip_invoice_custom_sections) { nil }
   let(:section_ids) { nil }
   let(:section_codes) { nil }
+  let(:new_customer) { false }
 
   describe "#call" do
     context "when customer is not found" do
@@ -113,6 +114,7 @@ RSpec.describe Customers::ManageInvoiceCustomSectionsService do
       end
 
       context "when an ActiveRecord::RecordInvalid error is raised" do
+        let(:customer) { create(:customer, skip_invoice_custom_sections: true) }
         let(:section_ids) { [invoice_custom_section_2.id] }
 
         before do
@@ -224,6 +226,39 @@ RSpec.describe Customers::ManageInvoiceCustomSectionsService do
       it "keeps system_generated sections and adds selected manual ones" do
         expect(result).to be_success
         expect(customer.selected_invoice_custom_sections.reload).to contain_exactly(invoice_custom_section_1, system_generated_section)
+      end
+    end
+
+    context "when the customer does not change" do
+      let(:section_ids) { [invoice_custom_section_1.id] }
+
+      before { allow(customer).to receive(:save!).and_call_original }
+
+      it "assigns the sections without saving the customer again" do
+        expect(result).to be_success
+        expect(customer.selected_invoice_custom_sections.reload).to contain_exactly(invoice_custom_section_1)
+        expect(customer).not_to have_received(:save!)
+      end
+    end
+
+    context "with a new customer" do
+      let(:new_customer) { true }
+      let(:section_codes) { [invoice_custom_section_1.code, invoice_custom_section_2.code] }
+
+      it "assigns the sections" do
+        expect(result).to be_success
+        expect(customer.selected_invoice_custom_sections.reload).to contain_exactly(invoice_custom_section_1, invoice_custom_section_2)
+        expect(customer.applied_invoice_custom_sections.pluck(:organization_id, :billing_entity_id).uniq).to eq([[organization.id, billing_entity.id]])
+      end
+
+      context "when skipping invoice custom sections" do
+        let(:section_codes) { nil }
+        let(:skip_invoice_custom_sections) { true }
+
+        it "sets skip_invoice_custom_sections to true" do
+          expect(result).to be_success
+          expect(customer.reload.skip_invoice_custom_sections).to be true
+        end
       end
     end
 

@@ -18,9 +18,9 @@ module PaymentProviders
         def call
           provider_customer = PaymentProviderCustomers::MoneyhashCustomer.find_by(customer_id: customer.id)
           provider_customer ||= PaymentProviderCustomers::MoneyhashCustomer.new(
-            customer_id: customer.id,
+            customer:,
             payment_provider_id:,
-            organization_id: organization.id
+            organization:
           )
 
           if params.key?(:provider_customer_id)
