@@ -464,7 +464,8 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         metered_items
         allow(Charges::PayInAdvanceAggregationService).to receive(:call).and_call_original
 
-        # Holds each fee between pricing and saving, so both read the state before either writes it.
+        # The contract lock makes the second pricing wait for the first save, so the first wait times out.
+        # Without the lock, both fees would be priced before either is saved, and the second save would lose the first.
         allow(Charges::ApplyPayInAdvanceChargeModelService).to receive(:call).and_wrap_original do |method, **kwargs|
           method.call(**kwargs).tap do
             both_priced.count_down
@@ -478,10 +479,9 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           Thread.new { described_class.call(metered_item:, billing_context:, billing_at: metered_item.event.timestamp) }
         }.each(&:join)
 
-        # The latch reached zero, so both fees were priced before either was saved.
-        expect(both_priced.count).to eq(0)
         # unique_count_agg: each event adds 1 user, priced at 1 * 10 EUR * 100 = 1000 cents
         expect(Fee.where(contract:).pluck(:units, :amount_cents)).to match_array([[1, 1000], [1, 1000]])
+        # 2: the second event built on the state the first one saved
         expect(CachedAggregation.where(contract:, product:).maximum(:current_aggregation)).to eq(2)
       end
     end
