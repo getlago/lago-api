@@ -682,7 +682,7 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
 
       let(:catalog_wallet) { create(:catalog_wallet, organization:, balance_cents: 600) }
       let(:stale_wallet) { CatalogWallet.find(catalog_wallet.id) }
-      let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet:, previous_value: 400, last_processed_at: 1.hour.ago) }
+      let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet:, previous_value: 600) }
 
       before do
         create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, value: 500)
@@ -690,8 +690,8 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
         catalog_wallet.update!(balance_cents: 400)
       end
 
-      it "evaluates the balance read under the lock" do
-        expect { result }.not_to change(UsageMonitoring::CatalogWalletTriggeredAlert, :count)
+      it "triggers on the balance read under the lock" do
+        expect { result }.to change(UsageMonitoring::CatalogWalletTriggeredAlert, :count).by(1)
         expect(alert.reload.previous_value).to eq(400)
       end
     end
