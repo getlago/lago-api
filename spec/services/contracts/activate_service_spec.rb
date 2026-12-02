@@ -298,7 +298,6 @@ RSpec.describe Contracts::ActivateService do
         expect(result).not_to be_success
         expect(contract.reload).to be_pending
         expect(BillingOperation.where(contract_rate_card_id: [contract_rate_card.id, failure_card.id])).to be_empty
-        expect(LegacyBillingSegment.where(contract_rate_card_id: [contract_rate_card.id, failure_card.id])).to be_empty
       end
     end
   end

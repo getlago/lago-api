@@ -629,7 +629,6 @@ RSpec.describe Contracts::UpdateService do
           action_type: "renew_fixed_advance", reason: "contract_activation",
           billing_at: Time.zone.parse("2026-09-29"), target_cycle_started_at: Time.zone.parse("2026-09-29")
         )
-        expect(LegacyBillingSegment.where(contract_rate_card_id: inherited_card.id)).to be_empty
       end
 
       context "when cursor persistence fails" do

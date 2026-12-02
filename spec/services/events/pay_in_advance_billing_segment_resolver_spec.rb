@@ -41,7 +41,7 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
     second_rate
   end
 
-  it "builds the rate's covering slice without persisting a segment" do
+  it "builds the rate's covering slice in memory" do
     segment = billing_segments.sole
 
     expect(segment).not_to respond_to(:persisted?)
@@ -49,7 +49,6 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
       cycle_started_at: Time.zone.parse("2027-01-01"), started_at: rate_changed_at,
       ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-02-01")),
       rate_properties: second_rate.properties)
-    expect(LegacyBillingSegment.where(contract_rate_card_id: contract_rate_card.id).count).to eq(0)
   end
 
   it "preserves the segment snapshot across job serialization" do

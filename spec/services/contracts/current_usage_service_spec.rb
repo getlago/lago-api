@@ -50,8 +50,8 @@ RSpec.describe Contracts::CurrentUsageService do
     expect(result).to have_attributes(contract:, amount_cents: 200, taxes_amount_cents: 0, total_amount_cents: 200)
   end
 
-  it "persists nothing" do
-    expect { result }.not_to change { [Fee.count, LegacyBillingSegment.count] }
+  it "does not persist fees" do
+    expect { result }.not_to change(Fee, :count)
   end
 
   context "with an earlier timestamp" do
