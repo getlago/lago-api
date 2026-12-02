@@ -3,6 +3,8 @@
 module PaymentProviders
   class AdyenProvider < BaseProvider
     SUCCESS_REDIRECT_URL = "https://www.adyen.com/"
+    LIVE_ENVIRONMENT = :live
+    TEST_ENVIRONMENT = :test
 
     WEBHOOKS_EVENTS = %w[AUTHORISATION CANCELLATION REFUND REFUND_FAILED CHARGEBACK].freeze
     IGNORED_WEBHOOK_EVENTS = %w[OFFER_CLOSED REPORT_AVAILABLE RECURRING_CONTRACT].freeze
@@ -53,15 +55,15 @@ module PaymentProviders
 
     def environment
       if Rails.env.production? && live_prefix.present?
-        :live
+        LIVE_ENVIRONMENT
       else
-        :test
+        TEST_ENVIRONMENT
       end
     end
 
-    # The live prefix points Adyen at its live environment.
+    # Adyen calls go to its test environment unless Lago runs in production with a live prefix.
     def test_mode_credentials?
-      live_prefix.blank?
+      environment == TEST_ENVIRONMENT
     end
 
     def payment_type

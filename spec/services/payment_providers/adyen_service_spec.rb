@@ -132,6 +132,8 @@ RSpec.describe PaymentProviders::AdyenService do
     context "with a sandbox organization" do
       let_it_be(:sandbox) { create(:organization, :sandbox) }
 
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
       it "refuses a live prefix" do
         result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")
 
@@ -152,6 +154,16 @@ RSpec.describe PaymentProviders::AdyenService do
         result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:)
 
         expect(result).to be_success
+      end
+
+      context "when Lago does not run in production" do
+        before { allow(Rails.env).to receive(:production?).and_return(false) }
+
+        it "connects a live prefix, as Adyen calls reach its test environment" do
+          result = adyen_service.create_or_update(organization: sandbox, api_key:, code:, name:, merchant_account:, live_prefix: "abc123")
+
+          expect(result).to be_success
+        end
       end
     end
 
