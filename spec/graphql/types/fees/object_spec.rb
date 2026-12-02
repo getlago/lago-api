@@ -178,26 +178,6 @@ RSpec.describe Types::Fees::Object do
     end
   end
 
-  describe "#invoice_display_name" do
-    subject { run_graphql_field("Fee.invoiceDisplayName", fee) }
-
-    context "when fee is a credit purchase" do
-      let(:fee) { build(:credit_purchase_fee, invoice_display_name: nil) }
-
-      it "returns the invoice name" do
-        expect(subject).to eq("credit_purchase")
-      end
-    end
-
-    context "when fee is not a credit purchase" do
-      let(:fee) { build(:charge_fee, invoice_display_name: nil) }
-
-      it "returns the stored display name" do
-        expect(subject).to be_nil
-      end
-    end
-  end
-
   describe "invoice item fields" do
     subject do
       %w[itemCode itemName itemType invoiceName].index_with { run_graphql_field("Fee.#{it}", fee) }

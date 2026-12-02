@@ -117,7 +117,7 @@ RSpec.describe Resolvers::FeeResolver do
         "itemName" => "credit_purchase",
         "itemType" => "credit_purchase",
         "invoiceName" => "credit_purchase",
-        "invoiceDisplayName" => "credit_purchase",
+        "invoiceDisplayName" => nil,
         "walletTransaction" => nil
       )
     end

@@ -67,14 +67,6 @@ module Types
         object.invoiceable if object.credit?
       end
 
-      def invoice_display_name
-        if object.credit_purchase?
-          object.invoice_name
-        else
-          object.invoice_display_name
-        end
-      end
-
       def invoice_is_regeneration
         dataloader.with(Sources::ActiveRecordAssociation, :invoice).load(object)&.voided_invoice_id.present?
       end
