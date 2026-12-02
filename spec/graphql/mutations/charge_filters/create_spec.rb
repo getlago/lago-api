@@ -102,7 +102,7 @@ RSpec.describe Mutations::ChargeFilters::Create, type: :graphql do
     end
   end
 
-  context "with a draft invoice of a subscription on the plan" do
+  context "with a charge-level write" do
     subject(:result) do
       execute_graphql(
         current_user: membership.user,
@@ -114,24 +114,13 @@ RSpec.describe Mutations::ChargeFilters::Create, type: :graphql do
     end
 
     let(:variables) { {input: {chargeId: charge.id, properties: {amount: "50"}, values: {billable_metric_filter.key.to_s => ["value1"]}}} }
-    let(:customer) { create(:customer, organization:) }
-    let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-    let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-    before do
-      subscription = create(:subscription, organization:, customer:, plan:)
-      other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-      create(:invoice_subscription, organization:, invoice:, subscription:)
-      create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-    end
 
     it "notifies the plan update like a plan-level write" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
       expect(result["data"]["createChargeFilter"]["id"]).to be_present
       expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-      expect(invoice.reload.ready_to_be_refreshed).to be(true)
-      expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+      expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
     end
 
     context "when the write fails" do
@@ -141,7 +130,7 @@ RSpec.describe Mutations::ChargeFilters::Create, type: :graphql do
         expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
         expect_unprocessable_entity(result)
-        expect(invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
       end
     end
   end

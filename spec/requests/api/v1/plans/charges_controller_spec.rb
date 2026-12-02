@@ -139,26 +139,14 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(json[:charge][:lago_billable_metric_id]).to eq(billable_metric.id)
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(json[:charge][:code]).to eq("new_charge_code")
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
     end
 
@@ -438,26 +426,14 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(json[:charge][:properties][:amount]).to eq("200")
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(json[:charge][:properties][:amount]).to eq("200")
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
     end
 
@@ -633,26 +609,14 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(charge.reload.deleted_at).to be_present
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(charge.reload).to be_discarded
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
     end
 

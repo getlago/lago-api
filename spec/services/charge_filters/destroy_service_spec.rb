@@ -104,24 +104,13 @@ RSpec.describe ChargeFilters::DestroyService do
       let(:notify_plan_update) { true }
       let(:organization) { charge.plan.organization }
       let(:notified_plan) { charge.plan }
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan: notified_plan)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
 
       it "sends the plan.updated webhook after commit, logs the activity and flags the plan's draft invoices" do
         expect { service }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", charge.plan)
 
         expect(service).to be_success
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(charge.plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
       end
 
       context "when notify_plan_update is not given" do
@@ -132,7 +121,7 @@ RSpec.describe ChargeFilters::DestroyService do
 
           expect(service).to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
@@ -153,7 +142,7 @@ RSpec.describe ChargeFilters::DestroyService do
 
           expect(service).to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(invoice.reload.ready_to_be_refreshed).to be(true)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
         end
       end
 
@@ -167,7 +156,7 @@ RSpec.describe ChargeFilters::DestroyService do
 
           expect(service.error.error_code).to eq("charge_filter_not_found")
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
@@ -183,7 +172,7 @@ RSpec.describe ChargeFilters::DestroyService do
 
           expect(service).to be_failure
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
     end

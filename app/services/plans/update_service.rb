@@ -83,7 +83,7 @@ module Plans
 
       cascade_subscription_fee_update(old_amount_cents)
 
-      Plans::FlagDraftInvoicesForRefreshService.call!(plan:)
+      Plans::FlagDraftInvoicesForRefreshJob.perform_after_commit(plan.id)
 
       SendWebhookJob.perform_after_commit("plan.updated", plan) if send_webhook
       result.plan = plan.reload

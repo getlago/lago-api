@@ -267,18 +267,10 @@ RSpec.describe Charges::CreateService do
       let(:notify_plan_update) { true }
       let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
       let(:params) { {billable_metric_id: sum_billable_metric.id, code: "notified", charge_model: "standard", properties: {amount: "100"}} }
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
 
       before do
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
         allow(Utils::KafkaProducer).to receive(:produce_async)
-
-        subscription = create(:subscription, organization:, customer:, plan: plan || create(:plan, organization:))
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
       end
 
       it "sends the plan.updated webhook, produces the activity log and flags the plan's draft invoices" do
@@ -287,8 +279,7 @@ RSpec.describe Charges::CreateService do
         expect(result).to be_success
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
         expect(Utils::KafkaProducer).to have_received(:produce_async).once
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
 
       context "with filters" do
@@ -314,7 +305,7 @@ RSpec.describe Charges::CreateService do
 
           expect(result).to be_success
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
@@ -326,7 +317,7 @@ RSpec.describe Charges::CreateService do
 
           expect(result).to be_success
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(true)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
         end
       end
 
@@ -338,7 +329,7 @@ RSpec.describe Charges::CreateService do
 
           expect(result.error.error_code).to eq("billable_metric_not_found")
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
@@ -351,7 +342,7 @@ RSpec.describe Charges::CreateService do
 
           expect(result.error.error_code).to eq("plan_not_found")
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
@@ -370,7 +361,7 @@ RSpec.describe Charges::CreateService do
 
           expect(result.error.messages[:charge_model]).to eq(["graduated_percentage_requires_premium_license"])
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
     end

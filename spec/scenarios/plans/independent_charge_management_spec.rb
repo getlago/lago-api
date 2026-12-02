@@ -250,6 +250,8 @@ RSpec.describe "Independent charge and filter management", :premium do
             .to have_enqueued_job(SendWebhookJob).with("plan.updated", anything).exactly(:once)
             .and have_enqueued_job(SendWebhookJob).with("plan.updated", plan).exactly(:once)
 
+          perform_enqueued_jobs(only: Plans::FlagDraftInvoicesForRefreshJob)
+
           expect(draft_invoice.reload.ready_to_be_refreshed).to be(true)
           expect(other_draft_invoice.reload.ready_to_be_refreshed).to be(false)
         end

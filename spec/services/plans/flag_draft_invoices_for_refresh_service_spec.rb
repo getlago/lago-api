@@ -10,15 +10,66 @@ RSpec.describe Plans::FlagDraftInvoicesForRefreshService do
   let_it_be(:plan) { create(:plan, organization:) }
   let_it_be(:subscription) { create(:subscription, organization:, customer:, plan:) }
 
-  let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+  let(:invoice) { create(:invoice, :draft, organization:, customer:, updated_at: 1.day.ago) }
 
   before do
     create(:invoice_subscription, organization:, invoice:, subscription:)
   end
 
-  it "flags the draft invoices of the plan's subscriptions for refresh" do
+  def invoice_updates
+    statements = []
+    subscriber = ->(*, payload) { statements << payload[:sql] if payload[:sql].start_with?("UPDATE \"invoices\"") }
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { yield }
+    statements
+  end
+
+  it "flags the draft invoices of the plan's subscriptions without touching updated_at" do
     expect { result }.to change { invoice.reload.ready_to_be_refreshed }.from(false).to(true)
+      .and not_change { invoice.reload.updated_at }
     expect(result).to be_success
+  end
+
+  it "flags a consolidated draft invoice shared with subscriptions of other plans" do
+    other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
+    create(:invoice_subscription, organization:, invoice:, subscription: other_subscription)
+
+    expect { result }.to change { invoice.reload.ready_to_be_refreshed }.to(true)
+  end
+
+  context "when the subscription is terminated" do
+    let(:terminated_subscription) { create(:subscription, :terminated, organization:, customer:, plan:) }
+    let(:terminated_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+    before { create(:invoice_subscription, organization:, invoice: terminated_invoice, subscription: terminated_subscription) }
+
+    it "still flags its draft invoices" do
+      expect { result }.to change { terminated_invoice.reload.ready_to_be_refreshed }.to(true)
+    end
+  end
+
+  context "with more drafts than the batch size" do
+    let(:second_invoice) { create(:invoice, :draft, organization:, customer:) }
+    let(:third_invoice) { create(:invoice, :draft, organization:, customer:) }
+
+    before do
+      stub_const("#{described_class}::BATCH_SIZE", 1)
+      create(:invoice_subscription, organization:, invoice: second_invoice, subscription:)
+      create(:invoice_subscription, organization:, invoice: third_invoice, subscription:)
+    end
+
+    it "flags all of them, one UPDATE per batch" do
+      expect(invoice_updates { result }.size).to eq(3)
+      expect([invoice, second_invoice, third_invoice].map { it.reload.ready_to_be_refreshed }).to all(be(true))
+    end
+  end
+
+  context "when the draft invoice is already flagged" do
+    before { invoice.update!(ready_to_be_refreshed: true) }
+
+    it "does not write it again" do
+      expect(invoice_updates { result }).to be_empty
+      expect(invoice.reload.ready_to_be_refreshed).to be(true)
+    end
   end
 
   context "when the draft invoice belongs to another plan" do

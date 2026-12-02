@@ -207,25 +207,13 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
       end
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
 
       context "when values are missing" do
@@ -235,7 +223,7 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
           expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(response).to have_http_status(:unprocessable_content)
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
     end
@@ -309,25 +297,13 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
       end
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
 
       context "when the charge filter does not exist" do
@@ -339,7 +315,7 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
           expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(response).to be_not_found_error("charge_filter")
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
     end
@@ -399,25 +375,13 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
       end
     end
 
-    context "with a draft invoice of a subscription on the plan" do
-      let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, :draft, organization:, customer:) }
-      let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
-
-      before do
-        subscription = create(:subscription, organization:, customer:, plan:)
-        other_subscription = create(:subscription, organization:, customer:, plan: create(:plan, organization:))
-        create(:invoice_subscription, organization:, invoice:, subscription:)
-        create(:invoice_subscription, organization:, invoice: other_invoice, subscription: other_subscription)
-      end
-
+    context "with a charge-level write" do
       it "notifies the plan update like a plan-level write" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
 
         expect(response).to have_http_status(:success)
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
-        expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
       end
 
       context "when the charge filter does not exist" do
@@ -427,7 +391,7 @@ RSpec.describe Api::V1::Plans::Charges::FiltersController do
           expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(response).to be_not_found_error("charge_filter")
-          expect(invoice.reload.ready_to_be_refreshed).to be(false)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
     end

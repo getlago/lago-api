@@ -27,7 +27,7 @@ module Plans
     def notify_plan_update!(plan)
       return unless notify_plan_update && plan
 
-      Plans::FlagDraftInvoicesForRefreshService.call!(plan:)
+      Plans::FlagDraftInvoicesForRefreshJob.perform_after_commit(plan.id)
       SendWebhookJob.perform_after_commit("plan.updated", plan)
     end
   end
