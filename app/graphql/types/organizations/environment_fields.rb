@@ -9,14 +9,10 @@ module Types
       include ViewerMembership
 
       included do
-        field :environment, Types::Organizations::EnvironmentEnum, null: false
+        field :environment, Types::Organizations::EnvironmentEnum, null: false, method: :effective_environment
         field :production_organization, Types::Organizations::LinkedOrganizationType
         field :sandbox_organization, Types::Organizations::LinkedOrganizationType
         field :self_serve, GraphQL::Types::Boolean, null: false
-      end
-
-      def environment
-        Lago::SelfServe.enabled? ? object.environment : "production"
       end
 
       def self_serve
@@ -24,7 +20,7 @@ module Types
       end
 
       def production_organization
-        linked_organization(:production_organization) if Lago::SelfServe.enabled? && object.sandbox?
+        linked_organization(:production_organization) if object.effective_environment == Organization::ENVIRONMENTS[:sandbox]
       end
 
       def sandbox_organization

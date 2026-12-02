@@ -4,11 +4,16 @@ module PaymentProviders
   class GocardlessProvider < BaseProvider
     SUCCESS_REDIRECT_URL = "https://gocardless.com/"
 
+    LIVE_ENVIRONMENT = :live
+    SANDBOX_ENVIRONMENT = :sandbox
+
     PROCESSING_STATUSES = %w[pending_customer_approval pending_submission submitted confirmed].freeze
     SUCCESS_STATUSES = %w[paid_out].freeze
     FAILED_STATUSES = %w[cancelled customer_approval_denied failed charged_back].freeze
 
     secrets_accessors :access_token
+
+    delegate :environment, to: :class
 
     validates :access_token, presence: true
     validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
@@ -21,12 +26,17 @@ module PaymentProviders
       end
     end
 
-    def environment
-      if Rails.env.production?
-        :live
-      else
-        :sandbox
-      end
+    def self.environment
+      Rails.env.production? ? LIVE_ENVIRONMENT : SANDBOX_ENVIRONMENT
+    end
+
+    # The API calls reach the environment of the Lago deployment, whatever the token.
+    def self.sandbox_environment?
+      environment == SANDBOX_ENVIRONMENT
+    end
+
+    def test_mode_credentials?
+      self.class.sandbox_environment?
     end
 
     def payment_type

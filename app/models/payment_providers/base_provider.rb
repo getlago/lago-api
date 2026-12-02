@@ -41,6 +41,12 @@ module PaymentProviders
     def retriable_authentication_failure?(_error_code, payment: nil)
       false
     end
+
+    # Whether its credentials are known to be test mode, the only ones a sandbox connects. False for a provider whose
+    # test credentials cannot be told from live ones.
+    def test_mode_credentials?
+      false
+    end
   end
 end
 

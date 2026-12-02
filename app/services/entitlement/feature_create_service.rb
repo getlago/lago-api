@@ -24,6 +24,13 @@ module Entitlement
         return result.single_validation_failure!(field: :privileges, error_code: "value_is_invalid")
       end
 
+      if indexed_errors && (non_string_index = Utils::Entitlement.non_string_privilege_code_index(params[:privileges]))
+        return result.single_validation_failure!(
+          field: BaseService::ValidationFailure.item_field(:privileges, non_string_index, :code),
+          error_code: "value_is_invalid"
+        )
+      end
+
       duplicated_index = Utils::Entitlement.duplicated_privilege_code_index(params[:privileges], skip_blank: indexed_errors)
       if duplicated_index && indexed_errors
         return result.single_validation_failure!(

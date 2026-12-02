@@ -26,14 +26,18 @@ module TaskPrompt
     organization
   end
 
-  def self.ask_for_subscription_ids
-    input = ask("Subscription IDs to refill (comma or space separated, leave blank to fill a whole organization): ")
-    input.split(/[\s,]+/).reject(&:empty?)
+  def self.ask_for_ids(prompt)
+    ask(prompt).split(/[\s,]+/).reject(&:empty?)
   end
 
-  # The listed subscriptions of the organization, or a random sample of its active ones within `scope`
-  def self.ask_for_sampled_subscriptions(organization, scope: nil, scope_label: "match the scope")
-    subscription_ids = ask_for_subscription_ids
+  def self.ask_for_subscription_ids
+    ask_for_ids("Subscription IDs to refill (comma or space separated, leave blank to fill a whole organization): ")
+  end
+
+  # The listed subscriptions of the organization, or a random sample of its active ones within `scope`.
+  # `subscription_ids` are the answer of an ID prompt the caller already asked.
+  def self.ask_for_sampled_subscriptions(organization, scope: nil, scope_label: "match the scope", subscription_ids: nil)
+    subscription_ids ||= ask_for_subscription_ids
     if subscription_ids.any?
       subscriptions = Subscription.where(organization_id: organization.id, id: subscription_ids).to_a
       missing_ids = subscription_ids - subscriptions.map(&:id)
