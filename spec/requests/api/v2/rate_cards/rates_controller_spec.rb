@@ -9,6 +9,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
   describe "POST /api/v2/rate_cards/:rate_card_id/rates" do
     subject { post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {rate: create_params}) }
 
+    let(:day) { 1.month.from_now.to_date.iso8601 }
     let(:create_params) do
       {
         code: "launch_price",
@@ -37,17 +38,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
     end
 
     context "when an arrears card receives a datetime string" do
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "canonicalizes it to its day's midnight" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T00:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T00:00:00.000000Z")
       end
 
       context "when the day already has a rate" do
-        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-12-01")) }
+        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse(day)) }
 
         it "returns a value_already_exist error" do
           subject
@@ -61,13 +62,13 @@ RSpec.describe Api::V2::RateCards::RatesController do
     context "with an advance card" do
       let(:rate_card) { create(:rate_card, organization:, billing_timing: "advance") }
 
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "accepts a datetime and returns it in full" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T17:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T17:00:00.000000Z")
       end
     end
 
