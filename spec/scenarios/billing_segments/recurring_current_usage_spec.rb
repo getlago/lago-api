@@ -39,6 +39,10 @@ RSpec.describe "Recurring metered current usage across a rate change" do
         billing_timing: "arrears", proration: false, rates: [monthly_rate("old", march_start, "1")]
       }})
     end
+    # REST no longer writes pricing group keys, but billing still uses stored keys.
+    old_rate = organization.rate_cards.find_by!(code: "usage").rates.find_by!(code: "old")
+    old_rate.update!(rate_properties: old_rate.rate_properties.merge("pricing_group_keys" => pricing_group_keys))
+
     api_call do
       post_with_token(organization, "/api/v2/plans", {plan: {name: "Plan", code: "usage-plan", currency: "USD"}})
     end
@@ -63,6 +67,8 @@ RSpec.describe "Recurring metered current usage across a rate change" do
       api_call do
         post_with_token(organization, "/api/v2/rate_cards/usage/rates", {rate: monthly_rate("new", rate_change_at, "2")})
       end
+      new_rate = organization.rate_cards.find_by!(code: "usage").rates.find_by!(code: "new")
+      new_rate.update!(rate_properties: new_rate.rate_properties.merge("pricing_group_keys" => new_pricing_group_keys))
     end
   end
 
@@ -181,7 +187,7 @@ RSpec.describe "Recurring metered current usage across a rate change" do
     {
       code:, effective_from: effective_from.iso8601, rate_model: "standard",
       billing_interval_count: 1, billing_interval_unit: "month",
-      rate_properties: {amount:, pricing_group_keys: (code == "new") ? new_pricing_group_keys : pricing_group_keys}
+      rate_properties: {amount:}
     }
   end
 

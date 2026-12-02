@@ -225,9 +225,13 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
       api_call do
         post_with_token(organization, "/api/v2/rate_cards/#{card.code}/rates", {rate: {
           code: "new", effective_from: switch.iso8601, billing_interval_unit: "month", rate_model: "standard",
-          rate_properties: {amount: "2", pricing_group_keys:}
+          rate_properties: {amount: "2"}
         }})
       end
+
+      # REST no longer writes pricing group keys, but billing still uses stored keys.
+      rate = card.rates.find_by!(code: "new")
+      rate.update!(rate_properties: rate.rate_properties.merge("pricing_group_keys" => pricing_group_keys))
     end
   end
 
