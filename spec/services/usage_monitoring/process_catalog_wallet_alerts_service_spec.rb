@@ -5,8 +5,9 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
   subject(:result) { evaluate }
 
-  let_it_be(:organization) { create(:organization) }
-  let_it_be(:customer) { create(:customer, organization:) }
+  # Lets, not let_it_be: a record created in a before_all is not committed, and the races below need a second connection
+  let(:organization) { create(:organization) }
+  let(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, organization:, customer:) }
   let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents:) }
   let(:balance_cents) { 1_500 }
@@ -282,6 +283,17 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
   end
 
+  context "when the evaluation raises RecordNotFound for another record" do
+    before do
+      allow(UsageMonitoring::ProcessAlertService).to receive(:call!)
+        .and_raise(ActiveRecord::RecordNotFound.new("not found", "CatalogWallet"))
+    end
+
+    it "raises it" do
+      expect { result }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+  end
+
   (Contract::STATUSES.keys - [:active]).each do |status|
     context "when the contract is #{status}" do
       let(:contract) { create(:contract, status, organization:, customer:) }
@@ -310,6 +322,114 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
 
       expect(alert.all_triggered_alerts).to be_empty
       expect(SendWebhookJob).not_to have_been_enqueued
+    end
+  end
+
+  context "with evaluations racing", transaction: false do
+    # Keeps the block's transaction open on another connection until released
+    def hold
+      held = Queue.new
+      release = Queue.new
+      thread = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction do
+            yield
+            held << true
+            release.pop
+          end
+        end
+      end
+      Timeout.timeout(10) { held.pop }
+      [thread, release]
+    end
+
+    def in_thread(&block)
+      Thread.new { ApplicationRecord.connection_pool.with_connection(&block) }
+    end
+
+    def release_once_waiting(release, count)
+      Timeout.timeout(10) { sleep(0.01) until lock_waits >= count }
+    ensure
+      release << true
+    end
+
+    def join(*threads)
+      threads.each { |thread| Timeout.timeout(10) { thread.join } }
+    end
+
+    context "when two jobs evaluate one crossing" do
+      it "records it once" do
+        holder, release = hold { UsageMonitoring::CatalogWalletAlert.lock.find(alert.id) }
+        jobs = Array.new(2) { in_thread { evaluate } }
+        release_once_waiting(release, 2)
+        join(holder, *jobs)
+
+        expect(alert.all_triggered_alerts.count).to eq(1)
+        expect(alert.reload.previous_value).to eq(1_500)
+      end
+    end
+
+    context "when a termination is in flight" do
+      it "skips the alerts it deletes and sends nothing" do
+        # As Contracts::TerminateService: the contract first, then its wallets' alerts
+        termination, release = hold do
+          Contract.lock.find(contract.id).update!(status: :terminated, terminated_at: Time.current)
+          UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(catalog_wallets: contract.wallets)
+        end
+        job = in_thread { evaluate }
+        release_once_waiting(release, 1)
+        join(termination, job)
+
+        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id)).to be_empty
+      end
+    end
+
+    context "when the alert is deleted while the evaluation waits for it" do
+      # Its id sorts first, so a rescue around the whole loop would also skip the alert after it
+      let(:alert) do
+        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
+      end
+      let(:ongoing_alert) do
+        create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+      end
+
+      before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000) }
+
+      it "skips it and evaluates the others" do
+        deletion, release = hold { UsageMonitoring::CatalogWalletAlert.where(id: alert.id).delete_all }
+        job = in_thread { evaluate }
+        release_once_waiting(release, 1)
+        join(deletion, job)
+
+        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id)).to be_empty
+        expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
+      end
+    end
+
+    context "when the wallet is deleted while an evaluation records a crossing" do
+      # Drained to 0, the wallet can be deleted, and the drop from 120 crosses every line
+      let(:balance_cents) { 0 }
+
+      it "lets both finish" do
+        wallet_locked = Queue.new
+        resume_deletion = Queue.new
+        allow(UsageMonitoring::CatalogWalletAlerts::DeleteAllService).to receive(:call!).and_wrap_original do |original, **args|
+          wallet_locked << true
+          resume_deletion.pop
+          original.call(**args)
+        end
+
+        deletion = in_thread { ContractWallets::DestroyService.call!(contract_wallet: CatalogWallet.find(catalog_wallet.id)) }
+        Timeout.timeout(10) { wallet_locked.pop }
+        job = in_thread { evaluate }
+        # The evaluation holds its alert and, under FOR UPDATE, waits on the wallet for its history insert
+        Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !job.alive? }
+        resume_deletion << true
+        join(deletion, job)
+
+        expect(CatalogWallet.with_discarded.find(catalog_wallet.id)).to be_discarded
+        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet:).count).to eq(1)
+      end
     end
   end
 end

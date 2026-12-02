@@ -32,6 +32,12 @@ describe ContractWallets::DestroyService do
     expect(statements).to include(a_string_matching(/FROM "contracts".*FOR NO KEY UPDATE/))
   end
 
+  it "locks the wallet without holding back the alert history that references it" do
+    statements = capture_sql { result }
+
+    expect(statements).to include(a_string_matching(/FROM "catalog_wallets".*FOR NO KEY UPDATE/))
+  end
+
   context "when the wallet has taxes, a scope and spent credit" do
     let(:applied_tax) { create(:catalog_wallet_applied_tax, organization:, catalog_wallet: contract_wallet) }
     let(:selector) { create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet) }

@@ -20,6 +20,8 @@ module UsageMonitoring
 
     attr_reader :catalog_wallet
 
+    # Read without a lock: a termination deletes the alerts under its contract lock, and an alert deleted while its
+    # evaluation waits is skipped
     def evaluable?
       catalog_wallet.contract.active? && !catalog_wallet.terminated_at?
     end
@@ -45,6 +47,9 @@ module UsageMonitoring
       else
         ProcessAlertService.call!(alert:, alertable: catalog_wallet, current_metrics: catalog_wallet)
       end
+    rescue ActiveRecord::RecordNotFound => e
+      # Deleted since it was loaded: its lock no longer finds it
+      raise unless e.model == alert.class.name
     end
 
     # Taken now, the baseline would swallow the crossing that brought the wallet here, so it is reported, not taken
