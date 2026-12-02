@@ -409,4 +409,16 @@ RSpec.describe UsageMonitoring::Alert do
       expect(create(:wallet_balance_amount_alert).window_resets_each_period?(nil)).to be false
     end
   end
+
+  describe "#watches_wallet?" do
+    it "is true for every alert evaluated on a wallet" do
+      described_class::WALLET_TYPES.each do |alert_type|
+        expect(build(:alert, alert_type:).watches_wallet?).to be(true), alert_type
+      end
+    end
+
+    it "is false for an alert evaluated on usage" do
+      expect(build(:alert, alert_type: "current_usage_amount").watches_wallet?).to be(false)
+    end
+  end
 end
