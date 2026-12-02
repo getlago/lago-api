@@ -33,8 +33,10 @@ module Invoices
             invoice:,
             resources: [Invoices::ApplyInvoiceCustomSectionsService::Resource.from(resource: contract)]
           )
+          invoice.tax_status = :pending if %i[provider vies].include?(tax_source)
           invoice.open!
           wallet_transaction.update!(invoice:)
+          request_taxes_or_payment(invoice)
 
           result.invoice = invoice
           result.fee = fee.reload
@@ -76,18 +78,36 @@ module Invoices
     end
 
     def compute_amounts(invoice, fee)
-      if taxes_deferred?
+      if tax_source == :lago
+        Invoices::ComputeAmountsFromFees.call!(invoice:)
+      else
         invoice.fees_amount_cents = fee.amount_cents
         invoice.sub_total_excluding_taxes_amount_cents = fee.amount_cents
         invoice.sub_total_including_taxes_amount_cents = fee.amount_cents
         invoice.total_amount_cents = fee.amount_cents
-      else
-        Invoices::ComputeAmountsFromFees.call!(invoice:)
       end
     end
 
-    def taxes_deferred?
-      customer.tax_customer.present? || customer.vies_check_in_progress?
+    def request_taxes_or_payment(invoice)
+      case tax_source
+      when :lago
+        Invoices::Payments::CreateService.call_async(invoice:)
+      when :provider
+        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
+      end
+    end
+
+    # A tax_on_consumption purchase is never sent to a provider: its total is final at build.
+    def tax_source
+      @tax_source ||= if wallet.tax_on_consumption?
+        :lago
+      elsif customer.tax_customer.present?
+        :provider
+      elsif customer.vies_check_in_progress?
+        :vies
+      else
+        :lago
+      end
     end
   end
 end
