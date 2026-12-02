@@ -199,8 +199,14 @@ RSpec.describe Lago::SelfServe do
       end
 
       it "refuses self-serve without ClickHouse" do
-        [nil, "", "false"].each do |clickhouse_enabled|
+        [nil, "", "  ", "false", "0", "1", "yes"].each do |clickhouse_enabled|
           expect { validate(clickhouse_enabled:) }.to raise_error(ArgumentError, /LAGO_CLICKHOUSE_ENABLED must be true/)
+        end
+      end
+
+      it "accepts true in any case, surrounding spaces ignored" do
+        ["true", " TRUE ", "True\n"].each do |clickhouse_enabled|
+          expect { validate(clickhouse_enabled:) }.not_to raise_error
         end
       end
 

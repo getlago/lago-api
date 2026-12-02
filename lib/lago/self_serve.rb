@@ -114,8 +114,10 @@ module Lago
       # events go to the product topic: without them, the API accepts events and stores them nowhere, or where billing
       # v2 does not read them. Development and test may run without them.
       def validate_event_pipeline!(clickhouse_enabled, kafka_settings)
-        unless ActiveModel::Type::Boolean.new.cast(clickhouse_enabled)
-          raise ArgumentError, "LAGO_CLICKHOUSE_ENABLED must be true when #{ENV_VAR} is true"
+        # Only "true" passes: the event store reads any non-empty value as on, so a spelling that a boolean reads as
+        # off ("false", "0") or a blank one would let the deploy boot with the two disagreeing.
+        unless true_value?(clickhouse_enabled)
+          raise ArgumentError, "LAGO_CLICKHOUSE_ENABLED must be true when #{ENV_VAR} is true; got #{clickhouse_enabled.inspect}"
         end
 
         missing = kafka_settings.select { |_name, value| value.to_s.strip.empty? }.keys
