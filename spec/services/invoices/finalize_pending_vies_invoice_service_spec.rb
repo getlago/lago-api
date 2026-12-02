@@ -672,5 +672,171 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
       end
     end
+
+    context "when invoice is a credit purchase waiting for taxes" do
+      let(:customer) do
+        create(:customer, :with_stripe_payment_provider, organization:, billing_entity:, currency: "EUR")
+      end
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application: "tax_on_purchase") }
+      let(:invoice_status) { :open }
+      let(:tax_status) { :pending }
+      let(:invoice) do
+        create(
+          :invoice,
+          :credit_purchase,
+          customer:,
+          organization:,
+          billing_entity:,
+          status: invoice_status,
+          currency: "EUR",
+          tax_status:,
+          issuing_date: Date.new(2026, 11, 28),
+          fees_amount_cents: 8_000,
+          sub_total_excluding_taxes_amount_cents: 8_000,
+          sub_total_including_taxes_amount_cents: 8_000,
+          total_amount_cents: 8_000
+        )
+      end
+      let(:wallet_transaction) do
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet:, purchase_amount_cents: 8_000, invoice:)
+      end
+      let(:fee_subscription) { nil }
+      let(:fee_charge) { nil }
+      let(:purchase_fee) do
+        create(
+          :credit_purchase_fee,
+          invoice:,
+          organization:,
+          billing_entity:,
+          wallet_transaction:,
+          amount_cents: 8_000,
+          precise_amount_cents: 8_000
+        )
+      end
+      let(:reverse_charge_tax) { create(:tax, organization:, code: "lago_eu_reverse_charge", rate: 0) }
+      let(:section) { create(:invoice_custom_section, organization:) }
+      let(:credit_note) do
+        create(
+          :credit_note,
+          customer:,
+          balance_amount_cents: 500,
+          credit_amount_cents: 500,
+          status: :finalized,
+          credit_status: :available
+        )
+      end
+      let(:v1_wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 1_000, credits_balance: 10.0) }
+
+      before do
+        purchase_fee
+        create(:customer_applied_invoice_custom_section, organization:, billing_entity:, customer:, invoice_custom_section: section)
+        create(:applied_invoice_custom_section, invoice:, code: section.code, name: section.name)
+        create(:customer_applied_tax, customer:, tax: reverse_charge_tax, organization:)
+        credit_note
+        v1_wallet
+      end
+
+      shared_examples "a credit purchase taxed after the VIES check" do |taxes_amount_cents, total_amount_cents|
+        it "applies the customer's new taxes, re-dates the invoice and keeps it open" do
+          travel_to(Time.utc(2026, 11, 29, 12)) do
+            expect(finalize_service.call).to be_success
+          end
+
+          expect(invoice.reload).to have_attributes(
+            status: "open",
+            tax_status: "succeeded",
+            payment_status: "pending",
+            issuing_date: Date.new(2026, 11, 29),
+            fees_amount_cents: 8_000,
+            taxes_amount_cents:,
+            total_amount_cents:
+          )
+          expect(purchase_fee.reload.taxes_amount_cents).to eq(taxes_amount_cents)
+        end
+
+        it "applies no credit note credit or prepaid credit" do
+          finalize_service.call
+
+          invoice.reload
+          expect(invoice.credits).to be_empty
+          expect(invoice.wallet_transactions).to be_empty
+          expect(invoice).to have_attributes(credit_notes_amount_cents: 0, prepaid_credit_amount_cents: 0)
+          expect(credit_note.reload.balance_amount_cents).to eq(500)
+          expect(v1_wallet.reload.balance_cents).to eq(1_000)
+        end
+
+        it "keeps the custom sections applied at build" do
+          expect { finalize_service.call }.not_to change { invoice.applied_invoice_custom_sections.count }.from(1)
+        end
+
+        it "requests one payment with no wait" do
+          expect { finalize_service.call }
+            .to have_enqueued_job(Invoices::Payments::CreateJob).exactly(:once).at(:no_wait)
+
+          expect(Invoices::Payments::CreateJob)
+            .to have_been_enqueued.with(invoice:, payment_provider: :stripe, payment_method_params: {})
+        end
+
+        it "sends no webhook and generates no document" do
+          expect { finalize_service.call }
+            .to not_have_enqueued_job(SendWebhookJob)
+            .and not_have_enqueued_job(Invoices::GenerateDocumentsJob)
+        end
+      end
+
+      context "when the wallet has no tax" do
+        it_behaves_like "a credit purchase taxed after the VIES check", 0, 8_000
+
+        it "applies the customer's reverse charge tax" do
+          finalize_service.call
+
+          expect(invoice.reload.applied_taxes.map(&:tax_code)).to eq(["lago_eu_reverse_charge"])
+        end
+      end
+
+      context "when the wallet has a tax" do
+        let(:tax) { create(:tax, organization:, rate: 20) }
+
+        before { create(:catalog_wallet_applied_tax, catalog_wallet:, tax:, organization:) }
+
+        # 8_000 * 20 / 100 = 1_600 of tax, 8_000 + 1_600 = 9_600 in total
+        it_behaves_like "a credit purchase taxed after the VIES check", 1_600, 9_600
+      end
+
+      shared_examples "a purchase left unchanged" do
+        it "changes nothing" do
+          expect { finalize_service.call }
+            .to not_change { invoice.reload.attributes }
+            .and not_change(ErrorDetail, :count)
+            .and not_change { purchase_fee.reload.taxes_amount_cents }
+            .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+        end
+      end
+
+      context "when the purchase is closed" do
+        let(:invoice_status) { :closed }
+
+        it_behaves_like "a purchase left unchanged"
+      end
+
+      context "when the purchase taxes already succeeded" do
+        let(:tax_status) { :succeeded }
+
+        it_behaves_like "a purchase left unchanged"
+      end
+
+      context "when the customer is linked to a tax provider" do
+        let(:integration) { create(:anrok_integration, organization:) }
+
+        before { create(:anrok_customer, integration:, customer:) }
+
+        it "leaves the purchase waiting" do
+          expect { finalize_service.call }
+            .to not_change { invoice.reload.attributes }
+            .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+        end
+      end
+    end
   end
 end
