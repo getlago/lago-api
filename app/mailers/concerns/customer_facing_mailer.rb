@@ -13,7 +13,12 @@ module CustomerFacingMailer
 
     admin_emails = organization.admins.map(&:email).compact_blank.uniq.sort
     # Not calling `super` leaves a null message, so nothing is delivered.
-    return if admin_emails.empty?
+    if admin_emails.empty?
+      Rails.logger.warn(
+        "Sandbox email not sent: organization #{organization.id} has no active admin (#{self.class.name}##{action_name})"
+      )
+      return
+    end
 
     @sandbox_notice = sandbox_notice(headers)
 

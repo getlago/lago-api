@@ -49,9 +49,16 @@ RSpec.shared_examples "a customer-facing mail" do
     context "without an active admin" do
       let(:admin_emails) { [] }
 
-      it "sends nothing" do
+      before { allow(Rails.logger).to receive(:warn) }
+
+      it "sends nothing and logs it" do
         expect(mail.message).to be_a(ActionMailer::Base::NullMail)
         expect(mail.to).to be_nil
+        expect(Rails.logger).to have_received(:warn).with(
+          a_string_matching(
+            /\ASandbox email not sent: organization #{organization.id} has no active admin \(#{described_class.name}#\w+\)\z/
+          )
+        )
       end
     end
   end
