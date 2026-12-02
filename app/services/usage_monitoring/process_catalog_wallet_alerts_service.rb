@@ -11,7 +11,7 @@ module UsageMonitoring
 
     def call
       catalog_wallet.reload
-      catalog_wallet.alerts.order(:id).each { evaluate(it) } if evaluable?
+      evaluate_all if evaluable?
 
       result
     end
@@ -22,6 +22,20 @@ module UsageMonitoring
 
     def evaluable?
       catalog_wallet.contract.active? && !catalog_wallet.terminated_at?
+    end
+
+    # Each alert commits on its own, so one that fails does not keep the others from firing: the first error is raised
+    # once they have all been evaluated, as for contract alerts
+    def evaluate_all
+      exception_to_raise = nil
+
+      catalog_wallet.alerts.order(:id).each do |alert|
+        evaluate(alert)
+      rescue => e
+        exception_to_raise ||= e
+      end
+
+      raise exception_to_raise if exception_to_raise
     end
 
     def evaluate(alert)
