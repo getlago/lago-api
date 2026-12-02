@@ -107,7 +107,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyJob do
             [
               {
                 "tax_error" => "tax_provider_unavailable",
-                "tax_error_message" => "The tax provider could not be reached after several attempts."
+                "tax_error_message" => "Taxes could not be computed for this credit purchase."
               }
             ]
           )
@@ -117,15 +117,18 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyJob do
 
       it "sends the tax provider error webhook once" do
         perform_until_discarded
+        perform_enqueued_jobs(only: SendWebhookJob)
 
-        expect(SendWebhookJob).to have_been_enqueued.once.with(
-          "customer.tax_provider_error",
-          customer,
-          provider: "anrok",
-          provider_code: integration.code,
-          provider_error: {
-            message: "The tax provider could not be reached after several attempts.",
-            error_code: "tax_provider_unavailable"
+        expect(Webhook.where(webhook_type: "customer.tax_provider_error").sole.payload).to eq(
+          "webhook_type" => "customer.tax_provider_error",
+          "object_type" => "tax_provider_customer_error",
+          "organization_id" => organization.id,
+          "tax_provider_customer_error" => {
+            "lago_customer_id" => customer.id,
+            "external_customer_id" => customer.external_id,
+            "tax_provider" => "anrok",
+            "tax_provider_code" => integration.code,
+            "provider_error" => {"message" => "Taxes could not be computed for this credit purchase.", "error_code" => "tax_provider_unavailable"}
           }
         )
       end
@@ -143,6 +146,28 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyJob do
 
     context "when the provider stays unreachable" do
       it_behaves_like "a purchase closed by the fallback"
+    end
+
+    context "when the provider answers before the retries run out" do
+      before do
+        calls = 0
+        allow(Invoices::ProviderTaxes::PullTaxesAndApplyService).to receive(:call) do
+          calls += 1
+          raise error if calls < attempts
+
+          result
+        end
+      end
+
+      it "keeps the purchase waiting" do
+        expect do
+          assert_performed_jobs(attempts, only: [described_class]) { described_class.perform_later(invoice:) }
+        end.not_to change(ErrorDetail, :count)
+
+        expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+        expect(wallet_transaction.reload).to be_pending
+        expect(SendWebhookJob).not_to have_been_enqueued
+      end
     end
 
     context "when the Lago limiter keeps throttling" do
@@ -191,15 +216,18 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyJob do
 
       it "sends the webhook without a provider" do
         perform_until_discarded
+        perform_enqueued_jobs(only: SendWebhookJob)
 
-        expect(SendWebhookJob).to have_been_enqueued.once.with(
-          "customer.tax_provider_error",
-          customer,
-          provider: nil,
-          provider_code: nil,
-          provider_error: {
-            message: "The tax provider could not be reached after several attempts.",
-            error_code: "tax_provider_unavailable"
+        expect(Webhook.where(webhook_type: "customer.tax_provider_error").sole.payload).to eq(
+          "webhook_type" => "customer.tax_provider_error",
+          "object_type" => "tax_provider_customer_error",
+          "organization_id" => organization.id,
+          "tax_provider_customer_error" => {
+            "lago_customer_id" => customer.id,
+            "external_customer_id" => customer.external_id,
+            "tax_provider" => nil,
+            "tax_provider_code" => nil,
+            "provider_error" => {"message" => "Taxes could not be computed for this credit purchase.", "error_code" => "tax_provider_unavailable"}
           }
         )
       end

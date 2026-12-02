@@ -5,7 +5,7 @@ module Invoices
     Result = BaseResult[:invoice]
 
     EXHAUSTED_ERROR_CODE = "tax_provider_unavailable"
-    EXHAUSTED_ERROR_MESSAGE = "The tax provider could not be reached after several attempts."
+    EXHAUSTED_ERROR_MESSAGE = "Taxes could not be computed for this credit purchase."
 
     def initialize(invoice:, error_code:, error_message: nil, notify_customer: false)
       @invoice = invoice
