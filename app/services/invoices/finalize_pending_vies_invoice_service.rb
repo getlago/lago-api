@@ -22,7 +22,8 @@ module Invoices
         invoice.payment_due_date = payment_due_date
 
         Invoices::ComputeAmountsFromFees.call(invoice:)
-        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:)
+        # The purchase builder applied the contract's sections; this service only adds more.
+        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
         create_credit_note_credit if should_create_credit_note_credit?
         create_applied_prepaid_credit if should_create_applied_prepaid_credit?
