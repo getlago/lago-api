@@ -411,14 +411,19 @@ RSpec.describe UsageMonitoring::Alert do
   end
 
   describe "#watches_wallet?" do
-    it "is true for every alert evaluated on a wallet" do
-      described_class::WALLET_TYPES.each do |alert_type|
-        expect(build_stubbed(:alert, alert_type:).watches_wallet?).to be(true), alert_type
-      end
+    it "is true for the alerts evaluated on a wallet" do
+      expect(build_stubbed(:wallet_balance_amount_alert).watches_wallet?).to be(true)
+      expect(build_stubbed(:wallet_credits_balance_alert).watches_wallet?).to be(true)
+      expect(build_stubbed(:wallet_ongoing_balance_amount_alert).watches_wallet?).to be(true)
+      expect(build_stubbed(:wallet_credits_ongoing_balance_alert).watches_wallet?).to be(true)
     end
 
-    it "is false for an alert evaluated on usage" do
-      expect(build_stubbed(:alert, alert_type: "current_usage_amount").watches_wallet?).to be(false)
+    it "is false for the alerts evaluated on usage" do
+      expect(build_stubbed(:usage_current_amount_alert, subscription_external_id: "sub").watches_wallet?).to be(false)
+      expect(build_stubbed(:lifetime_usage_amount_alert, subscription_external_id: "sub").watches_wallet?).to be(false)
+      expect(build_stubbed(:billable_metric_current_usage_amount_alert, subscription_external_id: "sub").watches_wallet?).to be(false)
+      expect(build_stubbed(:billable_metric_current_usage_units_alert, subscription_external_id: "sub").watches_wallet?).to be(false)
+      expect(build_stubbed(:billable_metric_lifetime_usage_units_alert, subscription_external_id: "sub").watches_wallet?).to be(false)
     end
   end
 end
