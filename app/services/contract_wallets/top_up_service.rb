@@ -30,7 +30,7 @@ module ContractWallets
           contract_wallet.lock!("FOR NO KEY UPDATE")
           next result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
-          next result.forbidden_failure!(code: "contract_not_active") unless contract.active?
+          next result.forbidden_failure!(code: "contract_not_active") unless Contract::BILLABLE_STATUSES.include?(contract.status)
 
           unless ignore_top_up_limits?
             next below_minimum_failure if below_minimum?
@@ -117,7 +117,6 @@ module ContractWallets
       )
     end
 
-    # An explicit top-up waits for its payment: a nil invoice_requires_successful_payment reads that way.
     def create_wallet_transaction(credit_amount_cents:)
       contract_wallet.transactions.create!(
         organization:,
@@ -128,7 +127,8 @@ module ContractWallets
         purchase_amount_cents:,
         priority:,
         remaining_credit_amount_cents: 0,
-        invoice_requires_successful_payment: nil
+        # A paid top-up waits for its payment; a free one has no payment to wait for.
+        invoice_requires_successful_payment: purchase_amount_cents.zero? ? nil : true
       )
     end
   end
