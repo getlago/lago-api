@@ -130,6 +130,68 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     end
   end
 
+  context "when another contract of the plan is materializing in an open transaction", transaction: false do
+    let(:other_contract) do
+      create(:contract, organization:, catalog_plan:, customer: create(:customer, organization:), started_at: Time.zone.parse("2026-10-01"))
+    end
+    let(:plan_rate_card) { catalog_plan.applied_rate_cards.sole }
+    let(:materialized) { Queue.new }
+    let(:release) { Queue.new }
+    let(:holding_transaction) do
+      holder = other_contract
+      Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction do
+            described_class.call!(contract: holder)
+            materialized << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    # After the outer `before`, so the plan already has its rate card to lock.
+    before do
+      contract
+      holding_transaction
+      Timeout.timeout(10) { materialized.pop }
+    end
+
+    after do
+      release << true
+      Timeout.timeout(10) { holding_transaction.join }
+    end
+
+    it "materializes without waiting for it" do
+      materializing = ApplicationRecord.transaction do
+        ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '2s'")
+        described_class.call(contract:)
+      end
+
+      expect(materializing).to be_success
+      expect(contract.reload.applied_rate_cards.sole).to have_attributes(rate_card:)
+    end
+
+    it "holds a phase edit on the plan until it commits, then refuses the edit" do
+      editor = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          RatePhases::CreateService.call(plan_rate_card:, params: {code: "late", position: 1})
+        end
+      end
+      begin
+        Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+        expect(editor).to be_alive
+      ensure
+        release << true
+      end
+      edit = Timeout.timeout(10) { editor.value }
+
+      expect(edit).to be_failure
+      expect(edit.error.messages).to eq(rate_phase: ["plan_locked"])
+      expect(plan_rate_card.rate_phases).to be_empty
+    end
+  end
+
   context "with a priced metered advance plan rate card" do
     let(:rate_card) { create(:rate_card, :advance, organization:) }
 
