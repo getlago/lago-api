@@ -2420,6 +2420,40 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#credit_purchase_awaiting_taxes?" do
+    subject(:credit_purchase_awaiting_taxes?) { invoice.credit_purchase_awaiting_taxes? }
+
+    let(:invoice) { build(:invoice, :credit_purchase, status:, tax_status:) }
+    let(:status) { :open }
+    let(:tax_status) { :pending }
+
+    it { is_expected.to be(true) }
+
+    context "when the invoice is a draft" do
+      let(:status) { :draft }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is closed" do
+      let(:status) { :closed }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the taxes succeeded" do
+      let(:tax_status) { :succeeded }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription, status:, tax_status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
 
