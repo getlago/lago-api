@@ -238,6 +238,18 @@ RSpec.describe Invoices::GeneratePdfService do
       context "with FR country" do
         let(:country) { "FR" }
 
+        context "when the organization is a sandbox" do
+          let(:organization) { create(:organization, :sandbox, name: "LAGO") }
+
+          it "does not attach the CII XML" do
+            result = described_class.call(invoice:, context:)
+
+            expect(EInvoices::Invoices::Cii::CreateService).not_to have_received(:call)
+            expect(Utils::PdfAttachmentService).not_to have_received(:call!)
+            expect(result.invoice.file).to be_present
+          end
+        end
+
         it "generates the invoice with attached cii xml synchronously" do
           result = described_class.call(invoice:, context:)
 

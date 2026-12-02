@@ -82,7 +82,7 @@ RSpec.describe Invoices::GenerateXmlService do
     context "when the organization is a sandbox" do
       let(:organization) { create(:organization, :sandbox, name: "LAGO") }
 
-      it "does not generate the xml, as UBL has no test flag" do
+      it "does not generate the xml" do
         result = described_class.call(invoice:, context:)
 
         expect(result).to be_success

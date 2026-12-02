@@ -75,6 +75,9 @@ module CreditNotes
     end
 
     def should_generate_cii_einvoice_xml?
+      # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
+      return false if credit_note.organization.sandbox?
+
       credit_note.billing_entity.eligible_for_einvoicing?
     end
 

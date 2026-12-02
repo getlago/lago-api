@@ -58,7 +58,7 @@ module PaymentReceipts
     end
 
     def should_generate_xml?
-      # UBL has no standard test flag, so a sandbox document gets no XML that could pass for production
+      # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
       return false if payment_receipt.organization.sandbox?
       return true if context == "admin"
 

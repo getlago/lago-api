@@ -76,6 +76,9 @@ module PaymentReceipts
     end
 
     def should_generate_cii_einvoice_xml?
+      # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
+      return false if payment_receipt.organization.sandbox?
+
       payment_receipt.billing_entity.eligible_for_einvoicing?
     end
 

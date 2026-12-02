@@ -12,7 +12,7 @@ module EInvoices
       end
 
       def serialize
-        Cii::CrossIndustryInvoice.serialize(xml:, test: resource.organization.sandbox?) do
+        Cii::CrossIndustryInvoice.serialize(xml:) do
           Cii::Header.serialize(xml:, resource: invoice, type_code: invoice_type_code, notes:)
 
           xml.comment "Supply Chain Trade Transaction"

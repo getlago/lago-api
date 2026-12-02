@@ -97,7 +97,7 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
         create(:payment_receipt, payment:, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
       end
 
-      it "does not generate the xml, as UBL has no test flag" do
+      it "does not generate the xml" do
         result = described_class.call(payment_receipt:, context:)
 
         expect(result).to be_success

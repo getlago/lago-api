@@ -84,7 +84,7 @@ RSpec.describe CreditNotes::GenerateXmlService, type: :service do
       let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
       let(:credit_note) { create(:credit_note, status:, organization: sandbox_organization, billing_entity: sandbox_billing_entity) }
 
-      it "does not generate the xml, as UBL has no test flag" do
+      it "does not generate the xml" do
         result = described_class.call(credit_note:, context:)
 
         expect(result).to be_success
