@@ -17,11 +17,21 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
     create(:contract_rate_card, organization:, contract:, rate_card:, units: 1,
       effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: Time.utc(2026, 2, 1))
   end
+  let(:schedule) { Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule }
   let(:operations) do
     (1..3).map do |month|
-      create(:billing_operation, organization:, customer:, contract_rate_card:,
-        action_type: "close_fixed_arrears", billing_at: Time.utc(2026, month + 1, 1),
-        target_cycle_started_at: Time.utc(2026, month, 1))
+      cycle_started_at = Time.utc(2026, month, 1)
+      obligations = schedule.obligations_for_cycle(cycle_started_at)
+      if obligations.empty?
+        create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "close_fixed_arrears", billing_at: Time.utc(2026, month + 1, 1),
+          target_cycle_started_at: cycle_started_at)
+      else
+        planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(obligations.sole)
+        BillingOperations::CreateService.call!(
+          contract_rate_card:, action_type: "close_fixed_arrears", reason: :periodic_continuation, planned_operation:
+        ).operation
+      end
     end
   end
 
@@ -129,10 +139,13 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
           effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: Time.utc(2026, 2, 1))
       end
       let(:failing_operations) do
+        failing_schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: failing_card).schedule
         (1..2).map do |month|
-          create(:billing_operation, organization:, customer:, contract_rate_card: failing_card,
-            action_type: "close_fixed_arrears", billing_at: Time.utc(2026, month + 1, 1),
-            target_cycle_started_at: Time.utc(2026, month, 1))
+          obligation = failing_schedule.obligations_for_cycle(Time.utc(2026, month, 1)).sole
+          planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(obligation)
+          BillingOperations::CreateService.call!(
+            contract_rate_card: failing_card, action_type: "close_fixed_arrears", reason: :periodic_continuation, planned_operation:
+          ).operation
         end
       end
 

@@ -16,7 +16,7 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     end
   end
   let(:segments) do
-    [Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+    [Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
       ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate: standard_rate)]
   end
   let(:cycle) do
@@ -107,9 +107,9 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   context "with multiple priced segments" do
     let(:segments) do
       [
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
           ended_at: Time.zone.parse("2027-02-07T00:00:00Z"), rate: standard_rate),
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-07T00:00:00Z"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-07T00:00:00Z"),
           ended_at: Time.zone.parse("2027-03-01T00:00:00Z"),
           rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package"))
       ]
