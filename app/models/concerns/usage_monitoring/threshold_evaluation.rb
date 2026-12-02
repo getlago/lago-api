@@ -4,7 +4,7 @@ module UsageMonitoring
   module ThresholdEvaluation
     extend ActiveSupport::Concern
 
-    # A wallet alert is evaluated on the wallet itself, which ProcessAlertService reads back under the alert lock
+    # Only an alert evaluated on a wallet answers true, so ProcessAlertService reads the wallet back under the alert lock
     def watches_wallet?
       false
     end
