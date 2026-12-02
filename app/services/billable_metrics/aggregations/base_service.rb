@@ -254,24 +254,16 @@ module BillableMetrics
       end
 
       def apply_rounding(result)
-        return if billable_metric.rounding_function.blank?
-        return if event.present? # Rouding does not apply to the in advance billing
+        result.aggregation = round_units(result.aggregation)
+        result.full_units_number = round_units(result.full_units_number) if result.full_units_number.present?
+        result.current_usage_units = round_units(result.current_usage_units) if result.current_usage_units.present?
+      end
 
-        result.aggregation = BillableMetrics::Aggregations::ApplyRoundingService
-          .call(billable_metric:, units: result.aggregation)
-          .units
+      def round_units(units)
+        return units if billable_metric.rounding_function.blank?
+        return units if event.present? # Rouding does not apply to the in advance billing
 
-        if result.full_units_number.present?
-          result.full_units_number = BillableMetrics::Aggregations::ApplyRoundingService
-            .call(billable_metric:, units: result.full_units_number)
-            .units
-        end
-
-        if result.current_usage_units.present?
-          result.current_usage_units = BillableMetrics::Aggregations::ApplyRoundingService
-            .call(billable_metric:, units: result.current_usage_units)
-            .units
-        end
+        BillableMetrics::Aggregations::ApplyRoundingService.call(billable_metric:, units:).units
       end
 
       def load_initial_snapshots

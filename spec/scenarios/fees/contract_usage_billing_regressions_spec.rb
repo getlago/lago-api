@@ -323,13 +323,16 @@ RSpec.describe "Contract usage billing behavior" do
             perform_jobs: false)
           perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
 
-          fee = current_usage_fees.call.sole
-          [fee.units, fee.amount_cents]
+          rate_card = current_usage_rate_card.call
+          [rate_card[:units], rate_card[:amount_cents]]
         end
       end
 
-      let(:current_usage_fees) do
-        -> { Contracts::CurrentUsageService.call!(contract:, apply_taxes: false).rate_card_usages.sole.fees }
+      let(:current_usage_rate_card) do
+        -> {
+          api_call(perform_jobs: false) { get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage") }
+          json[:current_usage][:rate_cards].sole
+        }
       end
 
       let(:started_at) { Time.zone.parse("2026-11-20 00:00:00") }
@@ -364,7 +367,7 @@ RSpec.describe "Contract usage billing behavior" do
         # Units are the ceiled running total, the amount is ceil(cached prorated maximum) x 50 cents:
         # 7.571188657 * 8/14 = 4.32640 -> 5; + 9.552135703 * 6/14 = 8.42018 -> 9; a decrease keeps 9;
         # + 18.631375395 * 4/14 = 12.70358 -> 13.
-        expect(snapshots).to eq([[8, 250], [18, 450], [14, 450], [33, 650]])
+        expect(snapshots).to eq([["8.0", 250], ["18.0", 450], ["14.0", 450], ["33.0", 650]])
       end
 
       it "does not write billing state when current usage is read" do
@@ -375,7 +378,7 @@ RSpec.describe "Contract usage billing behavior" do
         end
         before_reads = persisted_state.call
 
-        2.times { current_usage_fees.call }
+        2.times { current_usage_rate_card.call }
 
         expect(persisted_state.call).to eq(before_reads)
       end
@@ -396,8 +399,10 @@ RSpec.describe "Contract usage billing behavior" do
             .to eq([216, 205, 0, 214].map { [it, {"region" => "eu"}] })
           # Same arithmetic as the ungrouped case, on the single "eu" group:
           # 4.32640 -> 5; 8.42018 -> 9; 9 after the decrease; 12.70358 -> 13, each x 50 cents.
-          expect(snapshots).to eq([[8, 250], [18, 450], [14, 450], [33, 650]])
-          expect(current_usage_fees.call.sole.grouped_by).to eq("region" => "eu")
+          expect(snapshots).to eq([["8.0", 250], ["18.0", 450], ["14.0", 450], ["33.0", 650]])
+          # The v2 response has no grouped_by, so the group is read from the service
+          current_usage_fees = Contracts::CurrentUsageService.call!(contract:, apply_taxes: false).rate_card_usages.sole.fees
+          expect(current_usage_fees.sole.grouped_by).to eq("region" => "eu")
         end
       end
     end

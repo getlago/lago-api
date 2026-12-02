@@ -598,6 +598,27 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           expect(result.aggregation).to eq(1)
           expect(result.current_usage_units).to eq(1)
         end
+
+        context "when rounding is configured" do
+          let(:billable_metric) do
+            create(
+              :billable_metric,
+              organization:,
+              aggregation_type: "unique_count_agg",
+              field_name: "unique_id",
+              recurring: true,
+              rounding_function: "round",
+              rounding_precision: -1
+            )
+          end
+
+          it "counts the rounded units" do
+            # 1 unique id rounded to tens = 0, for the units, the amount and the count
+            expect(result.aggregation).to eq(0)
+            expect(result.current_usage_units).to eq(0)
+            expect(result.count).to eq(0)
+          end
+        end
       end
 
       context "when cached aggregation is negative" do
@@ -654,6 +675,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           # 2 units - 1 cached = 1 new unit, + 4.5 cached prorated = 5.5 -> round to tens = 10
           expect(result.aggregation).to eq(10)
           expect(result.current_usage_units).to eq(0) # 2 rounded to tens
+          expect(result.count).to eq(5.5) # the prorated units before rounding
         end
 
         context "when the period started after the charge period" do
@@ -688,6 +710,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
             # 2 units - 1 cached = 1 new unit over 15 of 31 days = 0.48388, + 9.2 cached prorated = 9.68388 -> ceil to tens = 10
             expect(result.aggregation).to eq(10)
             expect(result.current_usage_units).to eq(10) # 2 ceiled to tens
+            expect(result.count).to eq(9.68388) # the prorated units before rounding
           end
         end
       end
@@ -1187,6 +1210,26 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
             expect(aggregation.full_units_number).to eq(1)
           end
         end
+
+        context "when rounding is configured" do
+          let(:billable_metric) do
+            create(
+              :billable_metric,
+              organization:,
+              aggregation_type: "unique_count_agg",
+              field_name: "unique_id",
+              recurring: true,
+              rounding_function: "round",
+              rounding_precision: -1
+            )
+          end
+
+          it "counts the rounded units of each group" do
+            # Per group: 1 unique id rounded to tens = 0, for the units, the amount and the count
+            expect(result.aggregations.map { [it.grouped_by["agent_name"], it.aggregation, it.current_usage_units, it.count] })
+              .to match_array([["aragorn", 0, 0, 0], ["frodo", 0, 0, 0]])
+          end
+        end
       end
 
       context "when rounding is configured" do
@@ -1221,9 +1264,9 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
 
         it "does not subtract the cached units from the rounded units of each group" do
           # Per group: 2 units - 1 cached = 1 new unit, + 4.5 cached prorated = 5.5 -> round to tens = 10;
-          # 2 units rounded to tens = 0
-          expect(result.aggregations.map { [it.grouped_by["agent_name"], it.aggregation, it.current_usage_units] })
-            .to match_array([["aragorn", 10, 0], ["frodo", 10, 0]])
+          # 2 units rounded to tens = 0; the count is the prorated units before rounding
+          expect(result.aggregations.map { [it.grouped_by["agent_name"], it.aggregation, it.current_usage_units, it.count] })
+            .to match_array([["aragorn", 10, 0, 5.5], ["frodo", 10, 0, 5.5]])
         end
 
         context "when the period started after the charge period" do
@@ -1259,9 +1302,10 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
 
           it "prorates only the raw new units of each group" do
             # Per group: 2 units - 1 cached = 1 new unit over 15 of 31 days = 0.48388,
-            # + 9.2 cached prorated = 9.68388 -> ceil to tens = 10; 2 units ceiled to tens = 10
-            expect(result.aggregations.map { [it.grouped_by["agent_name"], it.aggregation, it.current_usage_units] })
-              .to match_array([["aragorn", 10, 10], ["frodo", 10, 10]])
+            # + 9.2 cached prorated = 9.68388 -> ceil to tens = 10; 2 units ceiled to tens = 10;
+            # the count is the prorated units before rounding
+            expect(result.aggregations.map { [it.grouped_by["agent_name"], it.aggregation, it.current_usage_units, it.count] })
+              .to match_array([["aragorn", 10, 10, 9.68388], ["frodo", 10, 10, 9.68388]])
           end
         end
       end
