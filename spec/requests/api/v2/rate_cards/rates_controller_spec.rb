@@ -163,6 +163,25 @@ RSpec.describe Api::V2::RateCards::RatesController do
       expect(json[:rate][:min_amount_cents]).to eq(500)
     end
 
+    context "when updating the rate_properties" do
+      let(:update_params) { {rate_properties: {amount: "15"}} }
+
+      it "replans the cards using the rate after commit" do
+        expect { subject }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "when the body resends the current values" do
+      let(:update_params) { {code: rate.code, rate_properties: {amount: "10"}, min_amount_cents: 0} }
+
+      it "updates the rate without replanning the cards using it" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:success)
+      end
+    end
+
     context "when the rate does not exist" do
       subject { put_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/unknown", {rate: update_params}) }
 
