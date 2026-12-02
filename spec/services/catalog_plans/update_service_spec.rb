@@ -321,6 +321,30 @@ RSpec.describe CatalogPlans::UpdateService do
       end
     end
 
+    context "with a name next to changed metadata", versioning: true do
+      let(:catalog_plan) { create(:catalog_plan, name: "Before", code: "before", updated_at: 1.day.ago) }
+
+      context "when the name changes" do
+        let(:params) { {name: "New", metadata: {"tier" => "silver"}} }
+
+        it "moves updated_at with the plan save, in one version" do
+          expect { result }
+            .to change { catalog_plan.reload.updated_at }
+            .and change { catalog_plan.versions.count }.by(1)
+        end
+      end
+
+      context "when the name is the stored one" do
+        let(:params) { {name: "Before", metadata: {"tier" => "silver"}} }
+
+        it "moves updated_at by touching the plan, in one version" do
+          expect { result }
+            .to change { catalog_plan.reload.updated_at }
+            .and change { catalog_plan.versions.count }.by(1)
+        end
+      end
+    end
+
     context "with metadata that is not an object" do
       let(:params) { {name: "After", metadata: "abc"} }
 
