@@ -39,7 +39,7 @@ module ContractWallets
 
           wallet_transaction = create_wallet_transaction(credit_amount_cents: parsed.amount_cents)
 
-          if purchase_amount_cents.zero?
+          if free?
             CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
           else
             Invoices::CreateCreditPurchaseService.call!(wallet_transaction:)
@@ -66,6 +66,10 @@ module ContractWallets
 
     def purchase_amount_cents
       params.fetch(:purchase_amount_cents, 0)
+    end
+
+    def free?
+      purchase_amount_cents.zero?
     end
 
     def priority
@@ -128,7 +132,7 @@ module ContractWallets
         priority:,
         remaining_credit_amount_cents: 0,
         # A paid top-up waits for its payment; a free one has no payment to wait for.
-        invoice_requires_successful_payment: purchase_amount_cents.zero? ? nil : true
+        invoice_requires_successful_payment: free? ? nil : true
       )
     end
   end
