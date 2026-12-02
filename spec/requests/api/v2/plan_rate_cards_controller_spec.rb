@@ -18,6 +18,17 @@ RSpec.describe Api::V2::PlanRateCardsController do
 
     include_examples "requires API permission", "plan_rate_card", "write"
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rate_phases: [{rate_override: {rate_properties: {pricing_group_keys: ["region"]}}}]) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(PlanRateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_phases[0].rate_override.rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "assigns the rate card to the plan with a default rate phase" do
       subject
 

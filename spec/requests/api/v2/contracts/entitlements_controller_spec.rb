@@ -294,6 +294,72 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
+    context "with more entitlements or values than a contract holds" do
+      let(:feature_count) { 0 }
+      let(:value_count) { 1 }
+      let(:feature_codes) { bulk_create_features(organization, feature_count).keys }
+      # max and 50 more integer privileges: 51 privileges on seats.
+      let(:seats_privileges) { [privilege, *create_list(:privilege, 50, organization:, feature:, value_type: "integer")] }
+      let(:request_params) do
+        {entitlements: feature_codes.index_with { {} }.merge("seats" => seats_privileges.first(value_count).to_h { [it.code, 1] })}
+      end
+
+      before do
+        feature_codes
+        seats_privileges
+      end
+
+      context "with 200 entitlements after the write" do
+        let(:feature_count) { 199 }
+
+        it "accepts them" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json[:entitlements].size).to eq(200) # 199 bulk features + seats of the catalog plan
+        end
+      end
+
+      context "with 201 entitlements after the write" do
+        let(:feature_count) { 200 }
+
+        include_examples "a refused write", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "too_many_entitlements", field: "base", meta: {max_items: 200}}]}
+      end
+
+      context "with 50 values on an entitlement after the write" do
+        let(:value_count) { 50 }
+
+        it "accepts them" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json[:entitlements].sole[:values].size).to eq(50)
+        end
+      end
+
+      context "with 51 values on an entitlement after the write" do
+        let(:value_count) { 51 }
+
+        include_examples "a refused write", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "too_many_values", field: "entitlements.seats", meta: {max_items: 50}}]}
+      end
+
+      context "with both limits crossed" do
+        let(:feature_count) { 200 }
+        let(:value_count) { 51 }
+
+        include_examples "a refused write", :unprocessable_content,
+          {
+            code: "validation_errors",
+            details: [
+              {code: "too_many_entitlements", field: "base", meta: {max_items: 200}},
+              {code: "too_many_values", field: "entitlements.seats", meta: {max_items: 50}}
+            ]
+          }
+      end
+    end
+
     context "with a pending and an active contract sharing the external id" do
       let(:pending_contract) do
         create(:contract, :pending, organization:, customer:, catalog_plan:, external_id: "contract-1", code: "renewal")

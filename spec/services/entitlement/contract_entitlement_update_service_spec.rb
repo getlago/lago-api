@@ -102,12 +102,12 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           organization.webhook_endpoints.destroy_all
         end
 
-        it "logs nothing and reads the contract entitlements once" do
+        it "logs nothing and reads the contract entitlements only before and after the write, for the limits" do
           allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
 
           expect(result).to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).once
+          expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).twice
         end
       end
 
@@ -317,6 +317,235 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         it "sends nothing" do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
           expect(result.error.error_code).to eq("feature_not_found")
+        end
+      end
+    end
+
+    context "with the entitlement limits" do
+      let(:plan_feature_count) { 0 }
+      let(:body_feature_count) { 0 }
+      let(:extra_plan_value_count) { 0 }
+      let(:extra_privilege_count) { 0 }
+      let(:body_value_count) { 0 }
+      # Bulk features: the first plan_feature_count are granted by the catalog plan, the others are added by the body.
+      let(:bulk_features) { bulk_create_features(organization, plan_feature_count + body_feature_count) }
+      let(:body_feature_codes) { bulk_features.keys.drop(plan_feature_count) }
+      # More integer privileges on seats, which the catalog plan sets max and sso of: the first extra_plan_value_count
+      # get a catalog plan value, the next body_value_count are set by the body.
+      let(:extra_privileges) { create_list(:privilege, extra_privilege_count, organization:, feature: seats, value_type: "integer") }
+      let(:seats_params) do
+        extra_privileges.drop(extra_plan_value_count).first(body_value_count).to_h { [it.code, 1] }
+      end
+      let(:entitlements_params) do
+        params = body_feature_codes.index_with { {} }
+        (body_value_count > 0) ? params.merge("seats" => seats_params) : params
+      end
+
+      # rubocop:disable Rails/SkipsModelValidations
+      before do
+        now = Time.current
+        rows = bulk_features.values.first(plan_feature_count).map do |feature_id|
+          {organization_id: organization.id, catalog_plan_id: catalog_plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+        end
+        Entitlement::Entitlement.insert_all!(rows) if rows.any?
+
+        value_rows = extra_privileges.first(extra_plan_value_count).map do |privilege|
+          {
+            organization_id: organization.id, entitlement_entitlement_id: plan_entitlement.id,
+            entitlement_privilege_id: privilege.id, value: "1", created_at: now, updated_at: now
+          }
+        end
+        Entitlement::EntitlementValue.insert_all!(value_rows) if value_rows.any?
+      end
+      # rubocop:enable Rails/SkipsModelValidations
+
+      shared_examples "a refused write" do
+        it "writes nothing" do
+          expect { result }
+            .to not_change(Entitlement::Entitlement.with_discarded, :count)
+            .and not_change(Entitlement::EntitlementValue.with_discarded, :count)
+            .and not_change(Entitlement::SubscriptionFeatureRemoval, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.entitlements).to be_nil
+          expect(result.failed_field).to be_nil
+        end
+      end
+
+      context "with 200 entitlements after the write" do
+        let(:plan_feature_count) { 198 } # 198 bulk features and seats on the catalog plan
+        let(:body_feature_count) { 1 }
+
+        it "accepts them" do
+          expect(result).to be_success
+          expect(result.entitlements.size).to eq(200) # 198 bulk and seats on the catalog plan, 1 in the body
+        end
+      end
+
+      context "with 201 entitlements after the write" do
+        let(:plan_feature_count) { 198 }
+        let(:body_feature_count) { 2 } # 198 + seats + 2
+
+        it_behaves_like "a refused write"
+
+        it "returns too_many_entitlements on base" do
+          expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+          expect(result.error.meta).to eq(base: {max_items: 200})
+        end
+      end
+
+      context "with 50 values on a feature after the write" do
+        let(:extra_privilege_count) { 49 }
+        let(:body_value_count) { 48 } # max and sso of the catalog plan, plus 48
+
+        it "accepts them" do
+          expect(result).to be_success
+          expect(effective_values("seats").size).to eq(50)
+        end
+      end
+
+      context "with 51 values on a feature after the write" do
+        let(:extra_privilege_count) { 49 }
+        let(:body_value_count) { 49 } # max and sso of the catalog plan, plus 49
+
+        it_behaves_like "a refused write"
+
+        it "returns too_many_values on the entitlement" do
+          expect(result.error.messages).to eq("entitlements.seats": ["too_many_values"])
+          expect(result.error.codes).to eq("entitlements.seats": ["too_many_values"])
+          expect(result.error.meta).to eq("entitlements.seats": {max_items: 50})
+        end
+      end
+
+      context "with both limits crossed" do
+        let(:plan_feature_count) { 198 }
+        let(:body_feature_count) { 2 } # 198 + seats + 2
+        let(:extra_privilege_count) { 49 }
+        let(:body_value_count) { 49 }
+
+        it_behaves_like "a refused write"
+
+        it "returns both errors" do
+          expect(result.error.messages).to eq(base: ["too_many_entitlements"], "entitlements.seats": ["too_many_values"])
+          expect(result.error.meta).to eq(base: {max_items: 200}, "entitlements.seats": {max_items: 50})
+        end
+      end
+
+      context "with a contract already over the entitlement limit" do
+        let(:plan_feature_count) { 200 } # 201 with seats
+
+        context "when the write changes a value of an existing feature" do
+          let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(result.entitlements.size).to eq(201)
+            expect(effective_values("seats")).to eq("max" => 60, "sso" => true)
+          end
+        end
+
+        context "when the value equals the catalog plan value" do
+          let(:entitlements_params) { {"seats" => {"max" => 50}} }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(result.entitlements.size).to eq(201)
+          end
+        end
+
+        context "when the write adds a feature" do
+          let(:entitlements_params) { {"storage" => {"limit" => 10}} }
+
+          it_behaves_like "a refused write"
+
+          it "returns too_many_entitlements on base" do
+            expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+          end
+        end
+
+        context "when the write grants back a feature removed from the contract" do
+          let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+          before { create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats) }
+
+          it_behaves_like "a refused write"
+
+          it "counts it as an added entitlement" do
+            expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+            expect(Entitlement::SubscriptionFeatureRemoval.where(contract:).sole).not_to be_discarded
+          end
+        end
+      end
+
+      context "with a feature already over the value limit" do
+        let(:extra_privilege_count) { 50 }
+        let(:extra_plan_value_count) { 49 } # 51 values with max and sso
+
+        context "when the write changes one of its values" do
+          let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(effective_values("seats").size).to eq(51)
+          end
+        end
+
+        context "when the write adds a value" do
+          let(:body_value_count) { 1 }
+
+          it_behaves_like "a refused write"
+
+          it "returns too_many_values on the entitlement" do
+            expect(result.error.messages).to eq("entitlements.seats": ["too_many_values"])
+          end
+        end
+
+        context "when the write touches another feature" do
+          let(:entitlements_params) { {"storage" => {"limit" => 10}} }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(effective_values("seats").size).to eq(51)
+          end
+        end
+      end
+
+      context "with a contract without a catalog plan" do
+        let(:contract) { create(:contract, organization:, customer:, catalog_plan: nil) }
+
+        # rubocop:disable Rails/SkipsModelValidations
+        before do
+          now = Time.current
+          rows = bulk_create_features(organization, 200).values.map do |feature_id|
+            {organization_id: organization.id, contract_id: contract.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+          end
+          Entitlement::Entitlement.insert_all!(rows)
+        end
+        # rubocop:enable Rails/SkipsModelValidations
+
+        context "when the write adds a 201st feature" do
+          let(:entitlements_params) { {"storage" => {"limit" => 10}} }
+
+          it_behaves_like "a refused write"
+
+          it "returns too_many_entitlements on base" do
+            expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+          end
+        end
+      end
+
+      context "with the entitlement_events feature flag" do
+        let(:plan_feature_count) { 198 }
+        let(:body_feature_count) { 2 } # 198 + seats + 2
+
+        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+        it "sends no webhook and no activity log for a refused write" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+          expect(Utils::ActivityLog).not_to have_received(:produce)
         end
       end
     end

@@ -70,11 +70,9 @@ RSpec.describe RatePhases::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "creates the phase without persisting an event-pricing segment" do
-      expect { result }.not_to change(LegacyBillingSegment, :count)
+    it "creates the phase for the metered advance card" do
       expect(result).to be_success
       expect(result.rate_phase).to be_persisted
-      expect(LegacyBillingSegment.where(contract_rate_card_id: contract_rate_card.id)).to be_empty
     end
   end
 

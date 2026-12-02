@@ -12,7 +12,9 @@ module BillingOperations
     retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
     def perform(customer_id)
-      ProcessService.call!(customer: Customer.find(customer_id), timestamp: Time.current)
+      result = ProcessService.call(customer: Customer.find(customer_id), timestamp: Time.current)
+      ProcessJob.perform_later(customer_id) if result.has_more_operations
+      result.raise_if_error!
     end
   end
 end
