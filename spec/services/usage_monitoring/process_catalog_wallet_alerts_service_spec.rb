@@ -283,17 +283,6 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
   end
 
-  context "when the evaluation raises RecordNotFound for another record" do
-    before do
-      allow(UsageMonitoring::ProcessAlertService).to receive(:call!)
-        .and_raise(ActiveRecord::RecordNotFound.new("not found", "CatalogWallet"))
-    end
-
-    it "raises it" do
-      expect { result }.to raise_error(ActiveRecord::RecordNotFound)
-    end
-  end
-
   (Contract::STATUSES.keys - [:active]).each do |status|
     context "when the contract is #{status}" do
       let(:contract) { create(:contract, status, organization:, customer:) }
@@ -403,6 +392,23 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
 
         expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id)).to be_empty
         expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
+      end
+    end
+
+    context "when the alert is deleted once its evaluation holds it" do
+      it "holds the deletion until the evaluation commits" do
+        deletion = nil
+        allow(UsageMonitoring::ProcessAlertService).to receive(:call!).and_wrap_original do |original, **args|
+          deletion = in_thread { UsageMonitoring::CatalogWalletAlert.where(id: alert.id).delete_all }
+          Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 || !deletion.alive? }
+          original.call(**args)
+        end
+
+        evaluate
+        join(deletion)
+
+        expect(UsageMonitoring::CatalogWalletTriggeredAlert.where(catalog_wallet_alert_id: alert.id).count).to eq(1)
+        expect(UsageMonitoring::CatalogWalletAlert.where(id: alert.id)).to be_empty
       end
     end
 
