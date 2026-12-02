@@ -22,6 +22,12 @@ module Invoices
       super(nil)
     end
 
+    activity_loggable(
+      action: "invoice.one_off_created",
+      record: -> { result.invoice },
+      condition: -> { result.invoice&.finalized? }
+    )
+
     def call
       return result.not_found_failure!(resource: "customer") unless customer
       return result.not_found_failure!(resource: "fees") if fees.blank?
@@ -73,9 +79,6 @@ module Invoices
       return result if tax_deferred
 
       unless invoice.closed?
-        # Produced here rather than through activity_loggable: its condition runs before the
-        # service, when result.invoice does not exist yet, so the log was never sent.
-        Utils::ActivityLog.produce_after_commit(invoice, "invoice.one_off_created") if invoice.finalized?
         SendWebhookJob.perform_after_commit("invoice.one_off_created", invoice)
         GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
