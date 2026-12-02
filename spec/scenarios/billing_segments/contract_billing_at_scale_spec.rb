@@ -232,6 +232,12 @@ RSpec.describe "Annual billing for a contract with daily catalog prices" do
 
     sql_ms = 0
     queries = Hash.new(0)
+    jobs = Hash.new { |hash, name| hash[name] = {calls: 0, seconds: 0} }
+    job_subscriber = lambda do |_name, start, finish, _id, payload|
+      job = jobs[payload.fetch(:job).class.name]
+      job[:calls] += 1
+      job[:seconds] += finish - start
+    end
     subscriber = lambda do |_name, start, finish, _id, payload|
       next if payload[:cached] || %w[SCHEMA TRANSACTION].include?(payload[:name])
 
@@ -243,7 +249,9 @@ RSpec.describe "Annual billing for a contract with daily catalog prices" do
     gc_keys = %i[total_allocated_objects minor_gc_count major_gc_count]
     before = GC.stat
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record", monotonic: true) { yield }
+    result = ActiveSupport::Notifications.subscribed(job_subscriber, "perform.active_job", monotonic: true) do
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record", monotonic: true) { yield }
+    end
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     after = GC.stat
     gc_delta = gc_keys.index_with { |key| after.fetch(key) - before.fetch(key) }
@@ -253,6 +261,7 @@ RSpec.describe "Annual billing for a contract with daily catalog prices" do
       %w[SELECT INSERT UPDATE DELETE].index_with { |verb| queries["#{verb} #{table}"] }
     end
     warn "#{label}: fee SQL #{fee_sql.to_json}"
+    warn "#{label}: job wall #{jobs.to_json}, organization SELECTs #{queries["SELECT organizations"]}"
     result
   end
 end

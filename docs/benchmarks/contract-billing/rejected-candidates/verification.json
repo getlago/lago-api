@@ -1,0 +1,44 @@
+{
+  "baseline_application": "f349886ca63f0d01ff81d487be7637406bb2233e",
+  "decision": "Remove both prototypes; leave phase-copy production unchanged.",
+  "settled_application_diff": "git diff --exit-code HEAD -- app spec/services: exit 0",
+  "settled_harness": "Matches the measured common harness SHA-256 in measurements.json.",
+  "annual": {
+    "commands": "Nine commands retained in measurements.json and runs.txt.gz",
+    "expected_examples_per_command": 1,
+    "verified_examples_per_command": 1,
+    "failures": 0,
+    "outside_example_errors": 0,
+    "individual_exit_statuses": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "outer_launcher_exit_status": 127,
+    "outer_launcher_note": "Occurred after all nine successful container commands; cause not established."
+  },
+  "lookup": {
+    "commands": "Six commands retained in measurements.json and runs.txt.gz",
+    "checked_selections_per_command": 21900,
+    "individual_exit_statuses": [0, 0, 0, 0, 0, 0]
+  },
+  "evidence_validation": {
+    "result": "All 15 raw logs, recorded exit statuses, commands and source hashes agree with measurements.json. Monthly wall times and SQL counts sum to annual totals.",
+    "source_files_stable_during_each_run": true,
+    "rejected_patches_match_measured_source_hashes": true,
+    "rejected_patches_git_apply_check": 0
+  },
+  "final_rubocop": {
+    "command": "lago exec -T -w /app/.slim/worktrees/bil-1322-contract-schedule-once api bundle exec rubocop -a spec/scenarios/billing_segments/contract_billing_at_scale_spec.rb",
+    "exit_status": 0,
+    "files": 1,
+    "offenses": 0,
+    "note": "Duplicate custom-cop constant warnings were emitted."
+  },
+  "artifact_sha256": {
+    "measurements.json": "89299948fd7218dbedc723011007b3f16fef2a5845c397cc43d600df127ab8f8",
+    "runs.txt.gz": "54598b38382fbd9c975e1a31c135a3a36b28341e36e8cd9e5b029d16b301c5ff"
+  },
+  "not_run": [
+    "Combined prototypes",
+    "New Vernier profiles",
+    "Full test suite",
+    "Multiple-contract production load or production billing-window validation"
+  ]
+}

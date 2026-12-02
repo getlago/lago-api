@@ -1,0 +1,10 @@
+diff --git a/app/services/billing_operations/schedule_service.rb b/app/services/billing_operations/schedule_service.rb
+--- a/app/services/billing_operations/schedule_service.rb
++++ b/app/services/billing_operations/schedule_service.rb
+@@ -21,5 +21,5 @@
+             .where(organization_id: customer.organization_id, contracts: {organization_id: customer.organization_id, customer_id: customer.id})
+             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
+-            .preload(:latest_completed_periodic_operation, :earliest_pending_periodic_operation)
++            .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
+             .find_in_batches do |cards|
+               previous_operations_by_card = BillingOperation.latest_periodic_by_card(cards, organization_id: customer.organization_id, through: timestamp)
