@@ -621,7 +621,7 @@ RSpec.describe Organization do
   end
 
   describe "#premium_integrations_enabled?" do
-    (described_class::PREMIUM_INTEGRATIONS - %w[agent_storefront]).each do |integration|
+    described_class::PREMIUM_INTEGRATIONS.each do |integration|
       it_behaves_like "organization premium feature", integration
     end
   end
