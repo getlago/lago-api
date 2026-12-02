@@ -40,6 +40,7 @@ class Tax < ApplicationRecord
   belongs_to :organization
 
   validates :name, :rate, presence: true
+  validates :rate, numericality: {greater_than_or_equal_to: 0}
   validates :code, presence: true, uniqueness: {scope: :organization_id, conditions: -> { where(deleted_at: nil) }}
 
   scope :applied_to_organization, -> { where(applied_to_organization: true) }
