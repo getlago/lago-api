@@ -668,7 +668,13 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
 
       before do
         stale_wallet
-        wallet.update!(ongoing_balance_cents: 400)
+        # Moves the balance once the alert is locked, so a read before the lock would still see 600
+        allow(alert).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          original.call(*args) do
+            wallet.update!(ongoing_balance_cents: 400)
+            block.call
+          end
+        end
       end
 
       it "evaluates the balance read under the lock" do
@@ -687,7 +693,13 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
       before do
         create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, value: 500)
         stale_wallet
-        catalog_wallet.update!(balance_cents: 400)
+        # Moves the balance once the alert is locked, so a read before the lock would still see 600
+        allow(alert).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          original.call(*args) do
+            catalog_wallet.update!(balance_cents: 400)
+            block.call
+          end
+        end
       end
 
       it "triggers on the balance read under the lock" do
