@@ -32,7 +32,7 @@ module UsageMonitoring
       attr_reader :catalog_wallet
 
       def start(alert, funded)
-        return unless funded || alert.ongoing_balance?
+        return unless alert.baseline_due?(catalog_wallet)
 
         alert.update!(previous_value: alert.find_value(catalog_wallet), last_processed_at: Time.current)
         seed_alarms_already_past(alert, catalog_wallet) if funded
