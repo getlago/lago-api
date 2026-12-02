@@ -252,6 +252,16 @@ RSpec.describe PaymentProviders::StripeService do
         expect(connect("sk_test_123")).to be_success
         expect(connect("rk_test_123", code: "code_2")).to be_success
       end
+
+      it "refuses an update of a live connection, whose key an update cannot change" do
+        provider = create(:stripe_provider, organization: sandbox, code:, name:, secret_key: "sk_live_123")
+
+        result = described_class.new(membership.user).create_or_update(id: provider.id, organization_id: sandbox.id, code:, name: "Renamed")
+
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("payment_provider_unavailable_in_sandbox")
+        expect(provider.reload.name).to eq(name)
+      end
     end
 
     it "connects a live key in production" do

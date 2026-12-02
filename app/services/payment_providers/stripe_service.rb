@@ -35,7 +35,8 @@ module PaymentProviders
       stripe_provider.seller_profile = args[:seller_profile].presence if args.key?(:seller_profile)
       ApplicationRecord.transaction do
         if live_credentials_in_sandbox?(stripe_provider)
-          refuse_sandbox_credentials(field: :secret_key)
+          # An update keeps the key, so only a create can fix it.
+          is_new ? refuse_sandbox_credentials(field: :secret_key) : refuse_unavailable_in_sandbox
         else
           stripe_provider.save!
 
