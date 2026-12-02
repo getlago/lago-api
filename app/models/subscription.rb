@@ -268,7 +268,7 @@ class Subscription < ApplicationRecord
   end
 
   def should_sync_hubspot_subscription?
-    hubspot_integration_customer&.integration&.sync_subscriptions?
+    hubspot_integration_customer&.integration&.sync_subscriptions == true
   end
 
   def hubspot_integration_customer
