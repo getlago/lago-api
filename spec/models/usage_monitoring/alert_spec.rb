@@ -413,12 +413,12 @@ RSpec.describe UsageMonitoring::Alert do
   describe "#watches_wallet?" do
     it "is true for every alert evaluated on a wallet" do
       described_class::WALLET_TYPES.each do |alert_type|
-        expect(build(:alert, alert_type:).watches_wallet?).to be(true), alert_type
+        expect(build_stubbed(:alert, alert_type:).watches_wallet?).to be(true), alert_type
       end
     end
 
     it "is false for an alert evaluated on usage" do
-      expect(build(:alert, alert_type: "current_usage_amount").watches_wallet?).to be(false)
+      expect(build_stubbed(:alert, alert_type: "current_usage_amount").watches_wallet?).to be(false)
     end
   end
 end
