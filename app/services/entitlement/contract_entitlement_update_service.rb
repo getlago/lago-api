@@ -8,6 +8,7 @@ module Entitlement
     include ::Entitlement::Concerns::OverrideOwnerConcern
     include ::Entitlement::Concerns::EntryPathConcern
     include ::Entitlement::Concerns::ContractEntitlementEventsConcern
+    include ::Entitlement::Concerns::EntitlementLimitsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
 
@@ -22,16 +23,21 @@ module Entitlement
 
       ActiveRecord::Base.transaction do
         lock_contract!(contract)
-        # NOTE: Without entitlement_events, the write logs and sends nothing.
-        events = entitlements_params.present? && render_contract_entitlement_events?(contract)
-        if events
-          # A catalog plan write committed between the two reads would be sent as a change of this call.
+        if entitlements_params.present?
+          # The limits and the events compare the entitlements before and after the write: a catalog plan write
+          # committed between the two reads would count as a change of this call.
           contract.catalog_plan&.lock!("FOR SHARE")
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
         end
+        # NOTE: Without entitlement_events, the write logs and sends nothing.
+        events = entitlements_params.present? && render_contract_entitlement_events?(contract)
         update_entitlements
-        result.entitlements = SubscriptionEntitlement.for_contract(contract)
-        send_entitlement_events(entitlements_before, result.entitlements) if events
+        entitlements_after = SubscriptionEntitlement.for_contract(contract)
+        if entitlements_params.present?
+          check_entitlement_limits!(contract_counts(entitlements_before), contract_counts(entitlements_after), entitlements_params.keys)
+        end
+        send_entitlement_events(entitlements_before, entitlements_after) if events
+        result.entitlements = entitlements_after
       end
 
       result
@@ -104,6 +110,12 @@ module Entitlement
       # Newest first, in the order of the contract read.
       ordered_codes = after.keys.select { changed_codes.include?(it) } + (changed_codes - after.keys)
       send_contract_entitlement_events(contract, ordered_codes.map { [before[it], after[it]] })
+    end
+
+    # The effective entitlements of the contract (catalog plan ones, plus contract rows, minus removals) and the
+    # effective values of each, by feature code. An override equal to the plan value is not a row of its own.
+    def contract_counts(entitlements)
+      {entitlements: entitlements.size, values: entitlements.to_h { [it.code, it.privileges.size] }}
     end
 
     def render_by_code(contract_entitlements)
