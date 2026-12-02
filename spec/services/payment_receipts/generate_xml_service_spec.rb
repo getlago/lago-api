@@ -19,8 +19,8 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
   let(:status) { :finalized }
   let(:blank_xml_path) { Rails.root.join("spec/fixtures/blank.xml") }
   let(:fake_xml) { "<xml>content</xml>" }
-  let(:create_xml_result) { EInvoices::Invoices::Ubl::CreateService::Result.new.tap { |result| result.xml = fake_xml } }
-  let(:xml_service) { EInvoices::Invoices::Ubl::CreateService }
+  let(:create_xml_result) { EInvoices::Payments::Ubl::CreateService::Result.new.tap { |result| result.xml = fake_xml } }
+  let(:xml_service) { EInvoices::Payments::Ubl::CreateService }
 
   let_it_be(:organization, refind: true) { create_default(:organization, name: "LAGO") }
   let_it_be(:einvoicing) { true }
@@ -42,7 +42,7 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
   describe "#call" do
     before do
       allow(xml_service).to receive(:call)
-        .with(payment_receipt:)
+        .with(payment:)
         .and_return(create_xml_result)
     end
 
@@ -52,6 +52,7 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
       expect(result.payment_receipt.xml_file).to be_present
       expect(result.payment_receipt.xml_file.filename.to_s).to eq("#{payment_receipt.number}.xml")
       expect(result.payment_receipt.xml_file.content_type).to eq("application/xml")
+      expect(result.payment_receipt.xml_file.download).to eq(fake_xml)
     end
 
     context "when the worker stops during the storage upload" do
