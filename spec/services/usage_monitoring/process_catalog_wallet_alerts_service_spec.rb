@@ -186,12 +186,14 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
   end
 
   context "when an alert raises" do
-    let(:ongoing_alert) do
-      create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+    # The ongoing balance alert is created second with the lower id, so only the id order evaluates it first.
+    # Both would cross: the balance and the never synced ongoing balance read 15, under the 20 line.
+    let(:alert) do
+      create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000002", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
     end
-    # Both would cross: the balance and the never synced ongoing balance read 15, under the 20 line
-    let(:first_alert) { [alert, ongoing_alert].min_by(&:id) }
-    let(:second_alert) { [alert, ongoing_alert].max_by(&:id) }
+    let(:ongoing_alert) do
+      create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+    end
 
     before do
       create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000)
@@ -204,23 +206,26 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
 
     context "when the second one raises" do
-      let(:failing_alert) { second_alert }
+      let(:failing_alert) { alert }
 
       it "keeps the crossing of the alert evaluated before it, as v1 does" do
         expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
-        expect(first_alert.all_triggered_alerts.count).to eq(1)
+        expect(ongoing_alert.reload.previous_value).to eq(1_500)
+        expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
+        expect(alert.reload.previous_value).to eq(12_000)
+        expect(alert.all_triggered_alerts).to be_empty
       end
     end
 
     context "when the first one raises" do
-      let(:failing_alert) { first_alert }
+      let(:failing_alert) { ongoing_alert }
 
       it "stops the run, as v1 does, leaving the alert after it to the next run" do
         expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
-        expect(second_alert.reload.previous_value).to eq(12_000)
-        expect(second_alert.all_triggered_alerts).to be_empty
+        expect(alert.reload.previous_value).to eq(12_000)
+        expect(alert.all_triggered_alerts).to be_empty
       end
     end
   end
