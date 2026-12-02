@@ -85,7 +85,8 @@ module BillableMetrics
           target_result.aggregation = result_with_proration.negative? ? 0 : result_with_proration
           target_result.current_usage_units = aggregation_without_proration.current_usage_units
         else
-          target_result.aggregation = value_without_proration
+          # Nothing is subtracted here, so the value is rounded as before: the unique count reads it as its count
+          target_result.aggregation = round_units(value_without_proration)
           target_result.current_usage_units = aggregation_without_proration.current_usage_units
         end
 
@@ -109,6 +110,12 @@ module BillableMetrics
       private
 
       attr_reader :base_aggregator
+
+      # Units stay raw so handle_current_usage compares them with the raw cached aggregation:
+      # the outer aggregate rounds them once.
+      def aggregate_without_proration(options:)
+        base_aggregator.aggregate(options:, round: false)
+      end
     end
   end
 end
