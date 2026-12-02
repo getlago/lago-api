@@ -291,6 +291,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_code).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -496,6 +502,14 @@ RSpec.describe Fee do
         end
       end
 
+      context "when it is a credit purchase fee" do
+        let(:fee) { build(:credit_purchase_fee, invoice_display_name:) }
+
+        it "returns the fee type" do
+          expect(fee_invoice_name).to eq("credit_purchase")
+        end
+      end
+
       context "when it is an pay_in_advance charge fee" do
         let(:fee) { build(:fee, charge:, fee_type: "charge", invoice_display_name:) }
         let(:charge) { create(:standard_charge, :pay_in_advance, invoice_display_name: charge_invoice_display_name) }
@@ -584,6 +598,14 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      let(:fee) { build(:credit_purchase_fee) }
+
+      it "returns the fee type" do
+        expect(fee.item_name).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -656,6 +678,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns 'credit'" do
         expect(described_class.new(fee_type: "credit").item_description).to eq("credit")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_description).to eq("credit_purchase")
       end
     end
 
@@ -734,6 +762,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns catalog wallet transaction" do
+        expect(described_class.new(fee_type: "credit_purchase").item_type).to eq("CatalogWalletTransaction")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -789,6 +823,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns wallet transaction" do
         expect(described_class.new(fee_type: "credit").item_source).to eq("consumed_credits")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns nil" do
+        expect(build(:credit_purchase_fee).item_source).to be_nil
       end
     end
 
@@ -866,6 +906,15 @@ RSpec.describe Fee do
 
       it "returns the wallet transaction id" do
         expect(described_class.new(fee_type: "credit", invoiceable: wallet_transaction).item_id)
+          .to eq(wallet_transaction.id)
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+
+      it "returns the catalog wallet transaction id" do
+        expect(described_class.new(fee_type: "credit_purchase", invoiceable: wallet_transaction).item_id)
           .to eq(wallet_transaction.id)
       end
     end
