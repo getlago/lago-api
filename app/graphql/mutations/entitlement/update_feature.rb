@@ -3,6 +3,8 @@
 module Mutations
   module Entitlement
     class UpdateFeature < BaseMutation
+      graphql_name "UpdateFeature"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

@@ -21,11 +21,12 @@ module Billing
           terms = Terms.new(
             timing: rate_card.billing_timing, prorated: rate_card.proration?,
             billing_scope: contract_rate_card.billing_scope,
-            due_on_coverage_end: contract_rate_card.regroups_paid_fees?
+            regroups_paid_fees: contract_rate_card.regroups_paid_fees?
           )
 
           result.schedule = Schedule.new(
             rates:,
+            billable_metric: rate_card.product.metered? ? rate_card.product.billable_metric : nil,
             terms:,
             phases:,
             starts_at: contract_rate_card.effective_date_in_customer_timezone,

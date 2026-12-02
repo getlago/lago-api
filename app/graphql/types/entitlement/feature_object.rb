@@ -3,6 +3,8 @@
 module Types
   module Entitlement
     class FeatureObject < Types::BaseObject
+      graphql_name "FeatureObject"
+
       field :id, ID, null: false
 
       field :code, String, null: false

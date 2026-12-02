@@ -19,14 +19,42 @@ RSpec.describe BillableMetric do
       expect(subject).to have_many(:fees).through(:charges)
       expect(subject).to have_many(:subscriptions).through(:plans)
       expect(subject).to have_many(:invoices).through(:fees)
-      expect(subject).to have_many(:filters).dependent(:delete_all)
+      expect(subject).to have_many(:coupon_targets)
+      expect(subject).to have_many(:coupons).through(:coupon_targets)
+      expect(subject).to have_many(:groups).dependent(:delete_all)
+      expect(subject).to have_many(:filters).order(:key).dependent(:delete_all).class_name("BillableMetricFilter")
       expect(subject).to have_many(:product_filter_values).through(:filters)
       expect(subject).to have_many(:netsuite_mappings).dependent(:destroy)
     end
   end
 
   describe "Clickhouse associations", clickhouse: true do
-    it { is_expected.to have_many(:activity_logs).class_name("Clickhouse::ActivityLog") }
+    it do
+      expect(subject).to have_many(:activity_logs).class_name("Clickhouse::ActivityLog").order(logged_at: :desc)
+      expect(described_class.reflect_on_association(:activity_logs).options).to include(as: :resource)
+    end
+  end
+
+  describe "Scopes" do
+    describe ".with_expression" do
+      it "returns the metrics with an expression" do
+        with_expression = create(:billable_metric, expression: "1 + event.timestamp")
+        create(:billable_metric, expression: "")
+        create(:billable_metric, expression: nil)
+
+        expect(described_class.with_expression).to eq([with_expression])
+      end
+    end
+  end
+
+  describe "soft deletion" do
+    it "hides discarded metrics behind the default scope" do
+      discarded = create(:billable_metric, :discarded)
+
+      expect(described_class.discard_column).to eq(:deleted_at)
+      expect(described_class.all).not_to include(discarded)
+      expect(described_class.with_discarded).to include(discarded)
+    end
   end
 
   it { validate_presence_of(:field_name) }

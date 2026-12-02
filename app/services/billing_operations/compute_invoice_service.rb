@@ -54,7 +54,7 @@ module BillingOperations
     def attach_metered_fees(operation, segments, filtered_aggregations)
       cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments:, obligation: operation).cycle_usage_tracker
       segments.each do |segment|
-        fees = compute_metered_fees(segment, filtered_aggregations, cycle_usage_tracker, operation.cycle_coverage_window)
+        fees = compute_metered_fees(segment, filtered_aggregations, cycle_usage_tracker, operation)
         outputs[segment] = fees
       end
     end
@@ -64,11 +64,11 @@ module BillingOperations
       [fee_result.fee, fee_result.true_up_fee].compact
     end
 
-    def compute_metered_fees(segment, filtered_aggregations, cycle_usage_tracker, cycle_coverage_window)
+    def compute_metered_fees(segment, filtered_aggregations, cycle_usage_tracker, operation)
       fees_result = ::Fees::ChargeService.call!(
         invoice:,
         cycle_usage_tracker:,
-        metered_item: build_metered_item(segment, cycle_coverage_window),
+        metered_item: build_metered_item(segment, operation),
         billing_context: Billing::Context.from(contract: segment.contract),
         options: ::Fees::ChargeService::Options.new(
           context: charge_service_context(segment),
@@ -118,12 +118,15 @@ module BillingOperations
       @customer_provider_taxation = invoice.customer.tax_customer.present?
     end
 
-    def build_metered_item(segment, cycle_coverage_window)
+    def build_metered_item(segment, operation)
       max_timestamp = if segment.recurring_advance_invoiceable?
         ::BillingSegment.inclusive_end(segment.started_at)
       end
 
-      ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: segment, max_timestamp:, cycle_coverage_window:)
+      ::Fees::ChargeService::MeteredItem.from_billing_segment(
+        billing_segment: segment, max_timestamp:, cycle_coverage_window: operation.cycle_coverage_window,
+        cycle_duration_in_days: operation.cycle_duration_in_days
+      )
     end
 
     def charge_service_context(segment)

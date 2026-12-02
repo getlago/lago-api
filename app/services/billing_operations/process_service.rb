@@ -2,7 +2,7 @@
 
 module BillingOperations
   class ProcessService < BaseService
-    Result = BaseResult[:invoices, :processed_operations_count]
+    Result = BaseResult[:invoices, :processed_operations_count, :has_more_operations]
     EmptyInvoice = Class.new(StandardError)
     def initialize(customer:, timestamp:)
       @customer = customer
@@ -13,15 +13,22 @@ module BillingOperations
     def call
       result.invoices = []
       result.processed_operations_count = 0
+      result.has_more_operations = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
-        due_operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
+        operations = due_operations.to_a
+        made_progress = false
+        operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
           invoice = process_invoice_batch(batch)
+          # Skipped operations are removed from the batch; empty billing still counts as progress.
+          made_progress ||= batch.any?
           result.invoices << invoice if invoice
         rescue BaseService::FailedResult => error
           @first_error ||= error
         end
-        finalize_generating_invoices
+        finalized_invoices = finalize_generating_invoices
+        delete_terminated_contract_snapshots(operations, finalized_invoices)
         result.invoices.each(&:reload)
+        result.has_more_operations = made_progress && processable_operations.exists?
       end
       raise @first_error if @first_error
 
@@ -35,16 +42,19 @@ module BillingOperations
     attr_reader :customer, :timestamp
 
     def due_operations
-      customer_contracts = customer.contracts.where(organization_id: customer.organization_id).eligible_for_billing(timestamp)
-      operations = customer.billing_operations.due_for_processing(timestamp)
-        .where(organization_id: customer.organization_id, action_type: BillingOperation::PERIODIC_ACTIONS.keys)
-        .joins(:customer, :contract_rate_card).where(customers: {deleted_at: nil, organization_id: customer.organization_id})
-        .merge(ContractRateCard.kept.where(organization_id: customer.organization_id, contract_id: customer_contracts.select(:id)))
-        .earliest_per_contract_rate_card
+      operations = processable_operations.earliest_per_contract_rate_card
 
       BillingOperation.from(operations, :billing_operations)
         .includes(contract_rate_card: {contract: :customer, rate_card: {product: :billable_metric}})
         .order(:billing_at, :contract_rate_card_id, :created_at, :id)
+    end
+
+    def processable_operations
+      customer_contracts = customer.contracts.where(organization_id: customer.organization_id).eligible_for_billing(timestamp)
+      customer.billing_operations.due_for_processing(timestamp)
+        .where(organization_id: customer.organization_id, action_type: BillingOperation::PERIODIC_ACTIONS.keys)
+        .joins(:customer, :contract_rate_card).where(customers: {deleted_at: nil, organization_id: customer.organization_id})
+        .merge(ContractRateCard.kept.where(organization_id: customer.organization_id, contract_id: customer_contracts.select(:id)))
     end
 
     def invoice_kind(operation)
@@ -235,7 +245,7 @@ module BillingOperations
 
       Schedule::BuildPlannedOperation.call!(
         schedule: Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule,
-        after_operation: operation
+        previous_operation: operation
       ).planned_operation
     end
 
@@ -244,12 +254,25 @@ module BillingOperations
         .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
 
       customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids)
-        .order(:issuing_date, :id).each do |invoice|
+        .order(:issuing_date, :id).to_a.each do |invoice|
         if invoice.advance_charges?
           Invoices::FinalizeAndPublishAdvanceChargesService.call!(invoice:)
         elsif invoice.contract?
           Invoices::FinalizeContractInvoiceService.call!(invoice:)
         end
+      end
+    end
+
+    # A retry finalizes the invoices of operations that an earlier run completed
+    def delete_terminated_contract_snapshots(operations, finalized_invoices)
+      finalized_card_ids = BillingOperation.where(organization_id: customer.organization_id, invoice_id: finalized_invoices.map(&:id))
+        .pluck(:contract_rate_card_id)
+      contract_ids = ContractRateCard.with_discarded
+        .where(organization_id: customer.organization_id, id: operations.map(&:contract_rate_card_id) + finalized_card_ids)
+        .select(:contract_id)
+
+      customer.contracts.terminated.where(organization_id: customer.organization_id, id: contract_ids).find_each do |contract|
+        RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
       end
     end
 

@@ -368,6 +368,24 @@ RSpec.describe Contracts::CurrentUsageService do
     end
   end
 
+  context "with a non-recurring weighted sum and the product catalog flag disabled" do
+    let(:timestamp) { Time.zone.parse("2027-01-17") }
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+    let(:early_event_properties) { {value: 31} }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-16"),
+        rate_properties: {"amount" => "5"})
+      organization.disable_feature_flag!(:product_catalog)
+    end
+
+    it "carries the opening quantity into the eventless segment" do
+      # 31 × 6/31 from Jan 10 to Jan 16 at €2, then 31 × 1/31 through Jan 17 at €5.
+      expect(result.rate_card_usages.sole.fees.map { |fee| [fee.units, fee.amount_cents] }).to eq([[6, 1200], [1, 500]])
+      expect(result.amount_cents).to eq(1200 + 500)
+    end
+  end
+
   context "when a metered card has no current obligation" do
     let(:rate) do
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-03-01"),

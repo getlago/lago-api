@@ -38,6 +38,7 @@ module Invoices
         invoice.save!
 
         invoice.credit_notes.each(&:finalized!)
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
       end
 
       result.invoice = invoice.reload

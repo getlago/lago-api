@@ -13,7 +13,7 @@ module Fees
       :current_usage_units, :full_units_number, :count, :options,
       keyword_init: true
     ) do
-      alias_method :billable_units, :aggregation
+      include ChargeModels::AggregationResult
     end
 
     def initialize(fee:, metered_item:, timezone:)

@@ -3,6 +3,8 @@
 module Types
   module Payloads
     class RegisterUserType < Types::BaseObject
+      graphql_name "RegisterUser"
+
       field :membership, Types::MembershipType, null: false
       field :organization, Types::Organizations::OrganizationType, null: false
       field :token, String, null: false

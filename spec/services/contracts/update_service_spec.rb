@@ -88,6 +88,8 @@ RSpec.describe Contracts::UpdateService do
   end
 
   it "sets the window dates in the customer timezone" do
+    travel_to(Time.zone.parse("2026-10-15T00:00:00"))
+
     result = described_class.call(contract:, params: {started_at: "2026-11-01T00:00:00", ended_at: "2026-12-01T00:00:00"})
 
     expect(result).to be_success
@@ -390,6 +392,7 @@ RSpec.describe Contracts::UpdateService do
 
         expect(old_wallet.reload).to be_discarded
         expect(old_allocation.reload).to be_discarded
+        expect(old_allocation.updated_at).to eq(old_allocation.deleted_at)
       end
 
       it "gives the contract no wallet from the new plan" do

@@ -3,6 +3,8 @@
 module Types
   module Orders
     class UpdateInput < Types::BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Order input arguments"
 
       argument :execute_at, GraphQL::Types::ISO8601DateTime, required: false

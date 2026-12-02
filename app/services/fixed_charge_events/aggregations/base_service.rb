@@ -4,7 +4,7 @@ module FixedChargeEvents
   module Aggregations
     class BaseService < BaseService
       class Result < BaseResult[:count, :aggregation, :current_usage_units, :full_units_number, :total_aggregated_units, :aggregator, :grouped_by]
-        alias_method :billable_units, :aggregation
+        include ChargeModels::AggregationResult
       end
 
       PerEventAggregationResult = BaseResult[:event_aggregation]

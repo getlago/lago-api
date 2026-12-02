@@ -23,6 +23,8 @@ RSpec.describe Integrations::BaseIntegration do
   it { is_expected.to have_many(:integration_items).dependent(:destroy) }
   it { is_expected.to have_many(:integration_resources).dependent(:destroy) }
 
+  it { expect(described_class.table_name).to eq("integrations") }
+
   describe ".secrets_json" do
     it { expect(integration.secrets_json).to eq(secrets) }
   end

@@ -10,6 +10,8 @@ RSpec.describe Customer do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class).to be_soft_deletable }
+
   it { is_expected.to belong_to(:applied_dunning_campaign).optional }
   it { is_expected.to belong_to(:billing_entity).optional }
   it { is_expected.to have_many(:daily_usages) }
@@ -41,6 +43,8 @@ RSpec.describe Customer do
 
   describe "enums" do
     it { is_expected.to define_enum_for(:account_type).with_values(described_class::ACCOUNT_TYPES).backed_by_column_of_type(:enum).with_suffix(:account).validating }
+    it { is_expected.to define_enum_for(:finalize_zero_amount_invoice).with_values(inherit: 0, skip: 1, finalize: 2).with_prefix }
+    it { is_expected.to define_enum_for(:customer_type).with_values(company: "company", individual: "individual").backed_by_column_of_type(:enum).with_prefix.validating(allowing_nil: true) }
   end
 
   describe "Clickhouse associations", clickhouse: true do
@@ -119,6 +123,12 @@ RSpec.describe Customer do
 
       expect(normalized_customer.firstname).to eq("")
       expect(normalized_customer.lastname).to eq("")
+    end
+
+    it "sanitizes the email" do
+      normalized_customer = build(:customer, email: " john\u200B\u2013doe@example.com ")
+
+      expect(normalized_customer.email).to eq("john-doe@example.com")
     end
   end
 
@@ -409,6 +419,7 @@ RSpec.describe Customer do
     end
 
     it { is_expected.to validate_inclusion_of(:customer_type).in_array(described_class::CUSTOMER_TYPES.keys) }
+    it { is_expected.to validate_inclusion_of(:payment_provider).in_array(%w[stripe gocardless cashfree adyen flutterwave moneyhash]).allow_nil }
 
     describe "x402_agent_address validation" do
       subject(:customer) { build(:customer, x402_agent_address:) }
@@ -1207,6 +1218,18 @@ RSpec.describe Customer do
         expect(customer).to be_valid
         expect(customer.sequential_id).to eq(6)
         expect(customer.slug).to eq("ORG-55-006")
+      end
+    end
+
+    context "with a discarded customer" do
+      before { create(:customer, organization:, sequential_id: 5, deleted_at: Time.current) }
+
+      it "counts the discarded customer in the sequence" do
+        customer.save
+        organization_id_substring = organization.id.last(4).upcase
+
+        expect(customer.sequential_id).to eq(6)
+        expect(customer.slug).to eq("LAG-#{organization_id_substring}-006")
       end
     end
   end

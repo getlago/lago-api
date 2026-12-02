@@ -88,13 +88,17 @@ module Invoices
       true
     end
 
+    # A regenerated advance_charges invoice applies no coupon and no wallet.
     def should_create_coupon_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
       return false unless regenerated_invoice.fees_amount_cents&.positive?
 
       true
     end
 
     def should_create_applied_prepaid_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
+
       regenerated_invoice.total_amount_cents&.positive? && wallets.any?
     end
 
@@ -108,7 +112,7 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice: regenerated_invoice).call!
+      credit_result = Credits::CreditNoteService.call!(invoice: regenerated_invoice)
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits
     end

@@ -19,6 +19,8 @@ RSpec.describe Api::V2::RateCards::RatesController do
       }
     end
 
+    around { |example| travel_to(Time.utc(2026, 11, 30)) { example.run } }
+
     include_examples "requires API permission", "rate_card", "write"
 
     it "appends a rate to the rate card" do

@@ -78,10 +78,10 @@ RSpec.describe ActiveJob::MeteredItemSerializer do
       expect(serialized.keys).to include(*charge_metered_item.source.class.members.map(&:to_s))
     end
 
-    it "serializes every billing segment source initializer attribute" do
-      serialized = ActiveJob::Arguments.serialize([billing_segment_metered_item]).first
+    it "omits the coverage window used only by synchronous pricing" do
+      serialized = ActiveJob::Arguments.serialize([billing_segment_metered_item_with_max_timestamp]).first
 
-      expect(serialized.keys).to include(*billing_segment_metered_item.source.class.members.map(&:to_s))
+      expect(serialized).not_to have_key("cycle_coverage_window")
     end
 
     it "serializes the charge source attributes and ignores billing segment attributes" do
@@ -205,23 +205,21 @@ RSpec.describe ActiveJob::MeteredItemSerializer do
         .to raise_error(ActiveJob::DeserializationError)
     end
 
-    it "round trips the billing segment max timestamp and coverage window" do
+    it "round trips the billing segment max timestamp without the synchronous coverage window" do
       serialized = JSON.parse(ActiveJob::Arguments.serialize([billing_segment_metered_item_with_max_timestamp]).to_json).first
       deserialized = ActiveJob::Arguments.deserialize([serialized]).first
 
       expect(deserialized.source.max_timestamp).to eq(billing_segment_max_timestamp)
-      expect(deserialized.source.cycle_coverage_window).to eq(cycle_coverage_window)
+      expect(deserialized.source.cycle_coverage_window).to be_nil
     end
 
-    it "deserializes a billing segment job without a max timestamp or coverage window" do
+    it "deserializes a billing segment job without a max timestamp" do
       serialized = ActiveJob::Arguments.serialize([billing_segment_metered_item]).first
       serialized.delete("max_timestamp")
-      serialized.delete("cycle_coverage_window")
 
       deserialized = ActiveJob::Arguments.deserialize([serialized]).first
 
       expect(deserialized.source.max_timestamp).to be_nil
-      expect(deserialized.source.cycle_coverage_window).to be_nil
     end
 
     context "when the in-memory segment changes after the job is queued" do

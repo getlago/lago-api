@@ -2,6 +2,8 @@
 
 module Types
   class MutationType < Types::BaseObject
+    graphql_name "Mutation"
+
     field :login_user, mutation: Mutations::LoginUser
     field :register_user, mutation: Mutations::RegisterUser
 
@@ -92,6 +94,8 @@ module Types
 
     field :mark_order_form_as_signed, mutation: Mutations::OrderForms::MarkAsSigned
 
+    field :copy_to_production, mutation: Mutations::CopyToProduction::Copy
+
     field :create_add_on, mutation: Mutations::AddOns::Create
     field :create_applied_coupon, mutation: Mutations::AppliedCoupons::Create
     field :destroy_add_on, mutation: Mutations::AddOns::Destroy
@@ -144,6 +148,7 @@ module Types
     field :fetch_integration_accounts, mutation: Mutations::IntegrationItems::FetchAccounts
     field :fetch_integration_customers, mutation: Mutations::IntegrationItems::FetchCustomers
     field :fetch_integration_items, mutation: Mutations::IntegrationItems::FetchItems
+    field :fetch_integration_tax_codes, mutation: Mutations::IntegrationItems::FetchTaxCodes
 
     field :sync_hubspot_integration_invoice, mutation: Mutations::Integrations::Hubspot::SyncInvoice
     field :sync_integration_credit_note, mutation: Mutations::Integrations::SyncCreditNote
@@ -267,6 +272,7 @@ module Types
 
     field :create_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Create
     field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
+    field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
@@ -331,6 +337,7 @@ module Types
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
+    field :remove_contract_entitlement, mutation: Mutations::Entitlement::RemoveContractEntitlement
     field :remove_subscription_entitlement, mutation: Mutations::Entitlement::RemoveSubscriptionEntitlement
 
     field :ask_finance_assistant, mutation: Mutations::FinanceAssistant::Ask

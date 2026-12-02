@@ -3,8 +3,8 @@
 module Fees
   class ChargeService
     module Sources
-      BillingSegment = Data.define(:billing_segment, :product_filter, :max_timestamp, :cycle_coverage_window) do
-        def initialize(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil)
+      BillingSegment = Data.define(:billing_segment, :product_filter, :max_timestamp, :cycle_coverage_window, :cycle_duration_in_days) do
+        def initialize(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil, cycle_duration_in_days: nil)
           unless billing_segment.is_a?(::BillingSegment)
             raise ArgumentError, "billing_segment must be a BillingSegment"
           end
@@ -91,10 +91,15 @@ module Fees
 
         def aggregation_boundaries
           window = boundaries.aggregation_boundaries
+          if cycle_duration_in_days && billable_metric.weighted_sum_agg? && billable_metric.recurring? && rate_card.arrears?
+            return window.merge(charges_duration: cycle_duration_in_days)
+          end
           return window unless cycle_weighted_sum?
 
           cutoff = [max_timestamp, billing_segment.ended_at].min if max_timestamp
-          window.merge(charges_duration: cycle_coverage_days, to_datetime: cutoff || billing_segment.ended_at, max_timestamp: cutoff)
+          # Recurring usage projects the current level to the segment end, but never reads future events.
+          ends_at = billable_metric.recurring? ? billing_segment.ended_at : cutoff || billing_segment.ended_at
+          window.merge(charges_duration: cycle_coverage_days, to_datetime: ends_at, max_timestamp: cutoff)
         end
 
         def properties

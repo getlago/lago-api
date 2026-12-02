@@ -97,6 +97,139 @@ RSpec.describe BillableMetrics::Aggregations::MaxService do
     expect(result.count).to eq(5)
   end
 
+  context "with percentage pricing and a monetary allowance" do
+    subject(:price) do
+      ChargeModels::Factory.new_instance(
+        pricing_structure: metered_item.pricing_structure,
+        aggregation_result: max_service.aggregate
+      ).apply
+    end
+
+    let(:allowance) { "5" }
+    let(:free_events) { nil }
+    let(:minimum) { nil }
+    let(:maximum) { nil }
+    let(:charge) do
+      create(:percentage_charge, organization:, billable_metric:, properties: {
+        rate: "10", fixed_amount: "2", free_units_per_total_aggregation: allowance,
+        free_units_per_events: free_events, per_transaction_min_amount: minimum, per_transaction_max_amount: maximum
+      }.compact)
+    end
+    let(:events) do
+      [create(:event, organization_id: organization.id, subscription:, customer:, code: billable_metric.code,
+        timestamp: to_datetime - 1.day, properties: {total_count: 6})]
+    end
+
+    it "deducts the allowance without requiring transaction bounds on subscription charges" do
+      expect(price.amount).to eq(BigDecimal("2.1")) # (Max6 − allowance5) × 10% + $2.
+      expect(price.amount_details).to eq(
+        units: "6.0", free_units: "5.0", free_events: 0, paid_units: "1.0", rate: BigDecimal("10"),
+        per_unit_total_amount: BigDecimal("0.1"), paid_events: 1, fixed_fee_unit_amount: BigDecimal("2"),
+        fixed_fee_total_amount: "2.0", min_max_adjustment_total_amount: "0.0"
+      )
+    end
+
+    context "when the allowance equals the maximum" do
+      let(:allowance) { "6" }
+
+      it "keeps the fixed fee on the threshold event" do
+        expect(price.amount).to eq(2)
+        expect(price.amount_details).to include(free_units: "6.0", free_events: 0, paid_units: "0.0", paid_events: 1)
+      end
+    end
+
+    context "when the allowance exceeds the maximum" do
+      let(:allowance) { "7" }
+
+      it "makes the event free, including its fixed fee" do
+        expect(price.amount).to eq(0)
+        expect(price.amount_details).to include(free_units: "6.0", free_events: 1, paid_units: "0.0", paid_events: 0)
+      end
+    end
+
+    context "without an allowance" do
+      let(:allowance) { "0" }
+
+      it "retains the ordinary maximum and fixed fee" do
+        expect(price.amount).to eq(BigDecimal("2.6")) # Max6 × 10% + $2.
+      end
+    end
+
+    context "with a free event" do
+      let(:allowance) { nil }
+      let(:free_events) { 1 }
+
+      it "does not charge a percentage or fixed fee" do
+        expect(price.amount).to eq(0)
+      end
+
+      context "with a monetary allowance smaller than the event" do
+        let(:allowance) { "5" }
+
+        it "stops free usage when either allowance is exhausted" do
+          expect(price.amount).to eq(BigDecimal("2.1")) # The $5 allowance ends before the free six-unit event.
+        end
+      end
+    end
+
+    context "without events" do
+      let(:events) { [] }
+
+      it "does not create usage or a fixed fee" do
+        expect(price.amount).to eq(0)
+      end
+    end
+
+    context "with a transaction minimum", :premium do
+      let(:minimum) { "3" }
+
+      it "applies the minimum after the allowance and reports only its adjustment" do
+        expect(price.amount).to eq(3)
+        expect(price.amount_details).to include(free_units: "5.0", paid_units: "1.0", min_max_adjustment_total_amount: "0.9")
+      end
+    end
+
+    context "with a transaction maximum", :premium do
+      let(:maximum) { "2" }
+
+      it "applies the maximum after the allowance and fixed fee" do
+        expect(price.amount).to eq(2)
+        expect(price.amount_details).to include(free_units: "5.0", paid_units: "1.0", min_max_adjustment_total_amount: "-0.1")
+      end
+    end
+
+    context "with pricing groups" do
+      let(:grouped_by) { ["region"] }
+      let(:charge) { super().tap { |charge| charge.properties["pricing_group_keys"] = grouped_by } }
+      let(:events) do
+        [[6, "EU"], [8, "US"]].map do |value, region|
+          create(:event, organization_id: organization.id, subscription:, customer:, code: billable_metric.code,
+            timestamp: to_datetime - 1.day, properties: {total_count: value, region:})
+        end
+      end
+
+      it "deducts the allowance independently in each pricing group" do
+        expect(price.grouped_results.map { |group| [group.grouped_by, group.amount] })
+          .to match_array([[{"region" => "EU"}, BigDecimal("2.1")], [{"region" => "US"}, BigDecimal("2.3")]])
+      end
+    end
+
+    context "with ClickHouse events", clickhouse: true do
+      let(:event_store_class) { Events::Stores::ClickhouseStore }
+
+      before do
+        events.each do |event|
+          create(:clickhouse_events_enriched, organization:, subscription:, customer:, billable_metric:,
+            timestamp: event.timestamp, properties: event.properties, value: "6", decimal_value: 6)
+        end
+      end
+
+      it "applies the same monetary allowance" do
+        expect(price.amount).to eq(BigDecimal("2.1")) # (Max6 − allowance5) × 10% + $2.
+      end
+    end
+  end
+
   context "when the event store fails and the metric uses rounding" do
     let(:events) { [] }
     let(:billable_metric) do

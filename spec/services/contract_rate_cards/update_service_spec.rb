@@ -59,6 +59,29 @@ RSpec.describe ContractRateCards::UpdateService do
     end
   end
 
+  context "when billing_scope is explicitly nil" do
+    let(:params) { {billing_scope: nil} }
+
+    it "preserves the scope, billing clock and unit rows" do
+      original_clock = contract_rate_card.reload.next_billing_at
+      original_terms = contract_rate_card.terms.map(&:attributes)
+
+      expect(result).to be_success
+      expect(contract_rate_card.reload).to have_attributes(billing_scope: "segment", next_billing_at: original_clock)
+      expect(contract_rate_card.terms.map(&:attributes)).to eq(original_terms)
+    end
+  end
+
+  context "when billing_scope is unknown" do
+    let(:params) { {billing_scope: "unknown"} }
+
+    it "rejects the edit without changing the scope" do
+      expect(result).to be_failure
+      expect(result.error.messages[:billing_scope]).to eq(["value_is_invalid"])
+      expect(contract_rate_card.reload.billing_scope).to eq("segment")
+    end
+  end
+
   context "when units are explicitly nil" do
     let(:params) { {units: nil} }
 

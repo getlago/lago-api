@@ -346,6 +346,27 @@ RSpec.describe DailyUsages::ComputeContractService do
     end
   end
 
+  context "when an eventless weighted slice rounds to zero" do
+    let(:billable_metric) do
+      create(:billable_metric, organization:, aggregation_type: :weighted_sum_agg, recurring: true, field_name: "quantity",
+        weighted_interval: :seconds, rounding_function: "floor", rounding_precision: 0)
+    end
+    let(:event_timestamps) { [] }
+
+    before do
+      create_event(Time.zone.parse("2027-02-05"), properties: {quantity: 1})
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-10"),
+        rate_properties: {"amount" => "3"})
+    end
+
+    it "retains its closing active units even though its weighted units and local count are zero" do
+      charge_usage = result.daily_usages.sole.usage.fetch("charges_usage").sole
+
+      expect(charge_usage.slice("units", "events_count", "total_aggregated_units", "amount_cents"))
+        .to eq("units" => "0.0", "events_count" => 1, "total_aggregated_units" => "1.0", "amount_cents" => 0)
+    end
+  end
+
   context "when the rate changes twice inside the usage date" do
     let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, currency: "EUR", billing_timing: "advance") }
     let(:event_timestamps) { [Time.zone.parse("2027-02-10 04:00:00")] }

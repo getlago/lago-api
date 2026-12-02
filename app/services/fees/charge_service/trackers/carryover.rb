@@ -37,7 +37,6 @@ module Fees
         end
 
         def self.action_for(previous:, segment:)
-          # shortcut: assume effective exclusions stay stable; revisit when handling overlapping product filters.
           if Array(previous.rate_properties["pricing_group_keys"]) != Array(segment.rate_properties["pricing_group_keys"])
             return ACTIONS.fetch(:reset)
           end

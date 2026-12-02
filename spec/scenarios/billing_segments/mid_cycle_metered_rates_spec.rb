@@ -62,6 +62,14 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     end
   end
 
+  def daily_usage(usage_date)
+    travel_to((usage_date + 1.day).in_time_zone(customer.applicable_timezone) + 5.minutes) do
+      DailyUsages::ComputeContractJob.perform_now(contract, timestamp: Time.current)
+      contract.daily_usages.where(usage_date:).sole.usage.fetch("charges_usage").sole
+        .slice("units", "total_aggregated_units", "events_count", "amount_cents")
+    end
+  end
+
   def bill
     travel_to(close) do
       expect(customer.invoices).to be_empty
@@ -72,6 +80,10 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
 
   def segment_fees(invoice)
     invoice.fees.order(Arel.sql("properties->>'from_datetime'")).map { |fee| [fee.rate_card_rate.code, fee.units, fee.amount_cents] }
+  end
+
+  def fee_coverage(from, to)
+    [from.utc.iso8601(6), BillingSegment.inclusive_end(to).utc.iso8601(6)]
   end
 
   context "when both rates are graduated" do
@@ -132,6 +144,73 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       invoice = bill
       expect(segment_fees(invoice)).to eq([["old", 2, 2 * 100], ["new", 1, (3 + 4) * 100]])
       expect(invoice.fees.find_by!(rate_card_rate: card.rates.find_by!(code: "new")).events_count).to eq(1)
+    end
+  end
+
+  context "when regional usage switches from standard to volume" do
+    let(:new_model) { :volume }
+    let(:old_price) { super().merge(pricing_group_keys: ["region"]) }
+    let(:new_price) do
+      {pricing_group_keys: ["region"], volume_ranges: [
+        {to_value: "3", per_unit_amount: "5", flat_amount: "0"},
+        {to_value: nil, per_unit_amount: "2", flat_amount: "0"}
+      ]}
+    end
+
+    shared_examples "invoices volume tiers independently by region" do
+      it "carries each region's earlier units into tier selection but bills only local units and events" do
+        old_events.each { |region, values| values.each { |value| event(start, value, region:) } }
+        add_rate
+        new_events.each { |region, values| values.each { |value| event(switch, value, region:) } }
+
+        invoice = bill
+        expect(invoice).to be_finalized
+        expect(invoice.total_amount_cents).to eq(invoice_total)
+        fees = invoice.fees.to_a
+        expect(fees.map { |fee| [fee.rate_card_rate.code, fee.grouped_by, fee.units, fee.amount_cents, fee.events_count] })
+          .to match_array(expected_fees)
+        expect(fees.map { |fee| [fee.rate_card_rate.code, fee.properties.values_at("from_datetime", "to_datetime")] }.uniq)
+          .to match_array([["old", fee_coverage(start, switch)], ["new", fee_coverage(switch, close)]])
+      end
+    end
+
+    context "with Count aggregation" do
+      let(:aggregation_type) { :count_agg }
+      let(:old_events) { {"EU" => [10, 20, 30], "US" => [10], "APAC" => [10, 20]} }
+      let(:new_events) { {"EU" => [40], "US" => [20], "LATAM" => [10, 20]} }
+      let(:invoice_total) { 600 + 1700 }
+      let(:expected_fees) do
+        # EU closes at 4 units and uses the $2 tier; US and LATAM close at 2 and use the $5 tier.
+        [
+          ["old", {"region" => "EU"}, 3, 3 * 100, 3],
+          ["old", {"region" => "US"}, 1, 1 * 100, 1],
+          ["old", {"region" => "APAC"}, 2, 2 * 100, 2],
+          ["new", {"region" => "EU"}, 1, 1 * 200, 1],
+          ["new", {"region" => "US"}, 1, 1 * 500, 1],
+          ["new", {"region" => "LATAM"}, 2, 2 * 500, 2]
+        ]
+      end
+
+      include_examples "invoices volume tiers independently by region"
+    end
+
+    context "with Sum aggregation" do
+      let(:old_events) { {"EU" => [8], "US" => [1], "APAC" => [2]} }
+      let(:new_events) { {"EU" => [3], "US" => [1], "LATAM" => [2]} }
+      let(:invoice_total) { 1100 + 2100 }
+      let(:expected_fees) do
+        # EU closes at 11 units and uses the $2 tier; US and LATAM close at 2 and use the $5 tier.
+        [
+          ["old", {"region" => "EU"}, 8, 8 * 100, 1],
+          ["old", {"region" => "US"}, 1, 1 * 100, 1],
+          ["old", {"region" => "APAC"}, 2, 2 * 100, 1],
+          ["new", {"region" => "EU"}, 3, 3 * 200, 1],
+          ["new", {"region" => "US"}, 1, 1 * 500, 1],
+          ["new", {"region" => "LATAM"}, 2, 2 * 500, 1]
+        ]
+      end
+
+      include_examples "invoices volume tiers independently by region"
     end
   end
 
@@ -321,11 +400,17 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   context "with maximum aggregation" do
     let(:aggregation_type) { :max_agg }
 
-    it "retains the first segment's maximum when the next event is smaller" do
+    it "carries the higher maximum and adds both segment quantities in reports" do
       event(start, 10)
       add_rate
       event(switch, 3)
+
       expect(usage_cents(switch + 1.day)).to eq([1000, 2000])
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "20.0", events_count: 2, amount_cents: 1000 + 2000)
+      expect(daily_usage(switch.to_date + 1.day))
+        .to eq("units" => "20.0", "total_aggregated_units" => "20.0", "events_count" => 2, "amount_cents" => 1000 + 2000)
+
       invoice = bill
       expect(segment_fees(invoice)).to eq([["old", 10, 1000], ["new", 10, 2000]])
       expect(invoice.fees.order(Arel.sql("properties->>'from_datetime'")).pluck(:events_count)).to eq([1, 1])
@@ -501,6 +586,8 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     end
 
     it "weights the accumulated units for the days served at each price" do
+      usage_cents(close - 1.second)
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count)).to eq(units: "62.0", events_count: 2)
       expect(segment_fees(bill).map(&:last)).to eq([15 * 100, 32 * 200]) # 31 × 15/31, then 62 × 16/31.
     end
 
@@ -530,11 +617,17 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   context "with latest aggregation" do
     let(:aggregation_type) { :latest_agg }
 
-    it "retains the latest timestamped value through an eventless segment" do
+    it "carries the latest timestamped value without new events and adds both segment quantities in reports" do
       event(start + 2.days, 7)
       add_rate
       event(start, 10, received_at: switch + 1.day)
+
       expect(usage_cents(switch + 2.days)).to eq([700, 1400])
+      expect(json.fetch(:current_usage).fetch(:rate_cards).sole.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "14.0", events_count: 2, amount_cents: 700 + 1400)
+      expect(daily_usage(switch.to_date + 2.days))
+        .to eq("units" => "14.0", "total_aggregated_units" => "14.0", "events_count" => 2, "amount_cents" => 700 + 1400)
+
       invoice = bill
       expect(segment_fees(invoice)).to eq([["old", 7, 700], ["new", 7, 1400]])
       expect(invoice.fees.order(Arel.sql("properties->>'from_datetime'")).pluck(:events_count)).to eq([2, 0])
@@ -639,6 +732,29 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
 
         include_examples "prices the segment's closing value"
       end
+    end
+  end
+
+  context "with non-recurring Unique Count" do
+    let(:aggregation_type) { :unique_count_agg }
+
+    it "counts distinct identifiers separately under each rate and adds both segment counts in reports" do
+      event(start, "A", operation_type: "add")
+      event(start + 1.day, "B", operation_type: "add")
+      add_rate
+      event(switch, "A", operation_type: "add")
+      event(switch + 1.hour, "C", operation_type: "add")
+
+      # A and B cost $1 each under the old rate; A and C cost $2 each under the new rate.
+      expect(usage_cents(switch + 1.day)).to eq([2 * 100, 2 * 200])
+      usage = json.fetch(:current_usage).fetch(:rate_cards).sole
+      expect(usage.fetch(:segments).pluck(:units)).to eq(%w[2.0 2.0])
+      expect(usage.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "4.0", events_count: 2 + 2, amount_cents: 2 * 100 + 2 * 200)
+      expect(daily_usage(switch.to_date + 1.day))
+        .to eq("units" => "4.0", "total_aggregated_units" => "4.0", "events_count" => 2 + 2, "amount_cents" => 2 * 100 + 2 * 200)
+
+      expect(segment_fees(bill)).to eq([["old", 2, 2 * 100], ["new", 2, 2 * 200]])
     end
   end
 
@@ -771,7 +887,7 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       event(start, 31)
       add_rate
       event(switch, 31)
-      expect(usage_cents(switch + 1.day)).to eq([1500, 400]) # 62 units active for one of 31 days at $2.
+      expect(usage_cents(switch + 1.day)).to eq([1500, 6400]) # Project 62 active units through all 16 new-rate days, at $2/31.
       expect(segment_fees(bill)).to eq([["old", 15, 1500], ["new", 32, 6400]]) # 31 × 15/31, then 62 × 16/31.
     end
 
@@ -796,22 +912,23 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       it "replaces the fallback price when the second rate is created after its usage" do
         event(start, 31)
         event(switch, 31)
-        expect(usage_cents(switch + 12.hours)).to eq([1600]) # (31 × 15 + 62 × 0.5) / 31 at $1.
+        # Recurring usage projects the current 62-unit balance; non-recurring usage counts only elapsed time.
+        expect(usage_cents(switch + 12.hours)).to eq([recurring ? 4700 : 1600]) # (31 × 15 + 62 × 16) / 31, or 0.5 elapsed new-rate days.
 
         add_rate(at: switch + 13.hours)
 
-        expect(usage_cents(switch + 1.day)).to eq([1500, 400]) # 31 × 15/31 at $1; 62 × 1/31 at $2.
+        expect(usage_cents(switch + 1.day)).to eq([1500, recurring ? 6400 : 400]) # New rate: 62 × 16/31 projected, or 1/31 elapsed.
         expect(segment_fees(bill)).to eq([["old", 15, 1500], ["new", 32, 6400]])
       end
 
       it "updates the second segment's opening quantity for a late first-segment event" do
         event(start, 31)
         add_rate
-        expect(usage_cents(switch + 1.day)).to eq([1500, 200])
+        expect(usage_cents(switch + 1.day)).to eq([1500, recurring ? 3200 : 200]) # New rate: 31 × 16/31 projected, or 1/31 elapsed.
 
         event(start + 9.days, 31, received_at: switch + 2.days)
 
-        expect(usage_cents(switch + 3.days)).to eq([2100, 1200]) # Old: 31 × 15/31 + 31 × 6/31; new: 62 × 3/31 at $2.
+        expect(usage_cents(switch + 3.days)).to eq([2100, recurring ? 6400 : 1200]) # Old: 15 + 6 units; new: 62 × 16/31 projected, or 3/31 elapsed.
         expect(segment_fees(bill)).to eq([["old", 21, 2100], ["new", 32, 6400]])
       end
     end
@@ -822,6 +939,42 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       let(:recurring) { false }
 
       include_examples "recomputes weighted history across a rate change"
+    end
+
+    context "with a cycle starting and ending at local midnight in Asia/Kolkata" do
+      let(:timezone) { "Asia/Kolkata" }
+      let(:customer) { create(:customer, organization:, timezone:, currency: "USD") }
+      let(:zone) { Time.find_zone!(timezone) }
+      let(:start) { zone.local(2027, 1, 1) }
+      let(:switch) { Time.utc(2027, 1, 16) } # Arrears rates take effect at UTC midnight (05:30 in Kolkata).
+      let(:close) { zone.local(2027, 2, 1) }
+
+      shared_examples "invoices weighted usage in the customer's timezone" do
+        it "bills the active quantity across both local segments without a second event" do
+          event(start, 31 * 48)
+          add_rate
+
+          invoice = bill
+          expect(invoice).to be_finalized
+          expect(invoice.total_amount_cents).to eq(731 * 100 + 757 * 200)
+          # A quantity of 31 × 48 over 31 days contributes one unit per half-hour:
+          # 15 × 48 + 11 at $1, then 15 × 48 + 37 at $2.
+          expect(invoice.fees.order(Arel.sql("properties->>'from_datetime'")).map { |fee|
+            [fee.rate_card_rate.code, fee.units, fee.amount_cents, fee.events_count, fee.properties.values_at("from_datetime", "to_datetime")]
+          }).to eq([
+            ["old", 731, 731 * 100, 1, fee_coverage(start, switch)],
+            ["new", 757, 757 * 200, 0, fee_coverage(switch, close)]
+          ])
+        end
+      end
+
+      include_examples "invoices weighted usage in the customer's timezone"
+
+      context "when the metric is non-recurring" do
+        let(:recurring) { false }
+
+        include_examples "invoices weighted usage in the customer's timezone"
+      end
     end
 
     context "when the metric is non-recurring and the second segment has no events" do
@@ -841,6 +994,19 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
 
         expect(segment_fees(invoice)).to eq([["old", 15, 1500], ["new", 16, 3200]]) # 31 × 15/31 at $1, then 31 × 16/31 at $2.
         expect(invoice.total_amount_cents).to eq(1500 + 3200)
+      end
+
+      context "when the product catalog flag is disabled after the switch" do
+        let(:new_price) { old_price }
+
+        it "still invoices the full 31 days of weighted usage" do
+          expect(usage_cents(switch + 1.day)).to eq([1500, 100]) # 15 old-rate days and one new-rate day, both at $1/day.
+          travel_to(switch + 1.day) { organization.disable_feature_flag!(:product_catalog) }
+
+          invoice = bill
+          expect(segment_fees(invoice)).to eq([["old", 15, 1500], ["new", 16, 1600]]) # 31 × 15/31 and 31 × 16/31 at $1.
+          expect(invoice.total_amount_cents).to eq(3100)
+        end
       end
     end
 
@@ -908,7 +1074,7 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
         event(start, 20)
         add_rate
 
-        expect(usage_cents(switch + 1.day)).to eq([1500, 200])
+        expect(usage_cents(switch + 1.day)).to eq([1500, 1000]) # Project 20 × 5/20 units through the contract end at $2.
         expect(segment_fees(bill)).to eq([["old", 15, 1500], ["new", 5, 1000]]) # 20 × 15/20, then 20 × 5/20.
       end
     end
@@ -916,21 +1082,22 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
     context "when a draft covers only part of the calendar month", :premium do
       let(:first_price_at) { start + 4.days }
       let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD", invoice_grace_period: 3) }
+      let(:opening_units) { recurring ? 31 : 27 }
 
       shared_examples "refreshes weighted usage over priced coverage" do
-        it "uses the 27 priced days for current usage, the invoice and draft refresh" do
-          event(first_price_at, 27)
+        it "uses full-cycle days for recurring usage and priced days for non-recurring usage" do
+          event(first_price_at, opening_units)
           add_rate
-          expect(usage_cents(switch + 1.day)).to eq([1100, 200]) # 27 × 11/27 at $1, then 27 × 1/27 at $2.
+          expect(usage_cents(switch + 1.day)).to eq([1100, recurring ? 3200 : 200]) # New rate: 31 × 16/31 projected, or 27 × 1/27 elapsed.
           invoice = bill
           expect(invoice).to be_draft
           expect(segment_fees(invoice)).to eq([["old", 11, 1100], ["new", 16, 3200]]) # Jan 5–15, then Jan 16–31.
 
-          event(switch, 27, received_at: close + 1.hour)
+          event(switch, opening_units, received_at: close + 1.hour)
           travel_to(close + 2.hours) do
             api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
           end
-          expect(segment_fees(invoice.reload)).to eq([["old", 11, 1100], ["new", 32, 6400]]) # 54 × 16/27.
+          expect(segment_fees(invoice.reload)).to eq([["old", 11, 1100], ["new", 32, 6400]]) # Recurring: 62 × 16/31; non-recurring: 54 × 16/27.
         end
       end
 
@@ -952,7 +1119,7 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
         add_rate
         event(switch, 62, region: "US")
 
-        expect(usage_cents(switch + 1.day)).to eq([1500, (1 + 2) * 200])
+        expect(usage_cents(switch + 1.day)).to eq([1500, (16 + 32) * 200]) # Project both regions through all 16 new-rate days.
         expect(bill.fees.where(rate_card_rate: card.rates.find_by!(code: "new")).pluck(:grouped_by, :units, :events_count))
           .to match_array([[{"region" => "EU"}, 16, 0], [{"region" => "US"}, 32, 1]])
       end

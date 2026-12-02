@@ -396,6 +396,7 @@ ALTER TABLE IF EXISTS ONLY public.wallets_invoice_custom_sections DROP CONSTRAIN
 ALTER TABLE IF EXISTS ONLY public.invoice_settlements DROP CONSTRAINT IF EXISTS fk_rails_2ffeff5323;
 ALTER TABLE IF EXISTS ONLY public.credits DROP CONSTRAINT IF EXISTS fk_rails_2fd7ee65e6;
 ALTER TABLE IF EXISTS ONLY public.payment_requests DROP CONSTRAINT IF EXISTS fk_rails_2fb2147151;
+ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_2f6be314eb;
 ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_2ea4db3a4c;
 ALTER TABLE IF EXISTS ONLY public.refunds DROP CONSTRAINT IF EXISTS fk_rails_2dc6171f57;
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_2cad4a133e;
@@ -433,6 +434,7 @@ ALTER TABLE IF EXISTS ONLY public.credits DROP CONSTRAINT IF EXISTS fk_rails_1db
 ALTER TABLE IF EXISTS ONLY public.applied_usage_thresholds DROP CONSTRAINT IF EXISTS fk_rails_1d112bf8a0;
 ALTER TABLE IF EXISTS ONLY public.recurring_aggregation_snapshots DROP CONSTRAINT IF EXISTS fk_rails_1c2315fb03;
 ALTER TABLE IF EXISTS ONLY public.rate_phases DROP CONSTRAINT IF EXISTS fk_rails_1c069c1c44;
+ALTER TABLE IF EXISTS ONLY public.entitlement_subscription_feature_removals DROP CONSTRAINT IF EXISTS fk_rails_1b4075efd9;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_catalog_wallet_alert_thresholds DROP CONSTRAINT IF EXISTS fk_rails_1b40486fac;
 ALTER TABLE IF EXISTS ONLY public.billing_entities_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_19c47827ba;
 ALTER TABLE IF EXISTS ONLY public.catalog_plans DROP CONSTRAINT IF EXISTS fk_rails_19759667f5;
@@ -549,6 +551,7 @@ DROP INDEX IF EXISTS public.index_wallets_on_billing_entity_id;
 DROP INDEX IF EXISTS public.index_wallets_invoice_custom_sections_unique;
 DROP INDEX IF EXISTS public.index_wallets_invoice_custom_sections_on_wallet_id;
 DROP INDEX IF EXISTS public.index_wallets_invoice_custom_sections_on_organization_id;
+DROP INDEX IF EXISTS public.index_wallet_transactions_pending_gated_top_ups;
 DROP INDEX IF EXISTS public.index_wallet_transactions_on_wallet_id;
 DROP INDEX IF EXISTS public.index_wallet_transactions_on_voided_invoice_id;
 DROP INDEX IF EXISTS public.index_wallet_transactions_on_payment_method_id;
@@ -1231,9 +1234,12 @@ DROP INDEX IF EXISTS public.idx_usage_thresholds_on_amount_subscription_recurrin
 DROP INDEX IF EXISTS public.idx_usage_thresholds_on_amount_plan_recurring;
 DROP INDEX IF EXISTS public.idx_unique_tax_code_per_organization;
 DROP INDEX IF EXISTS public.idx_unique_privilege_removal_per_subscription;
+DROP INDEX IF EXISTS public.idx_unique_privilege_removal_per_contract;
 DROP INDEX IF EXISTS public.idx_unique_feature_removal_per_subscription;
+DROP INDEX IF EXISTS public.idx_unique_feature_removal_per_contract;
 DROP INDEX IF EXISTS public.idx_unique_feature_per_subscription;
 DROP INDEX IF EXISTS public.idx_unique_feature_per_plan;
+DROP INDEX IF EXISTS public.idx_unique_feature_per_contract;
 DROP INDEX IF EXISTS public.idx_unique_feature_per_catalog_plan;
 DROP INDEX IF EXISTS public.idx_subscription_unique;
 DROP INDEX IF EXISTS public.idx_recurring_aggregation_snapshots_unique;
@@ -3283,7 +3289,8 @@ CREATE TABLE public.billing_operations (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
-    coverage_ended_at timestamp(6) without time zone
+    coverage_ended_at timestamp(6) without time zone,
+    cycle_duration_in_days integer
 );
 
 
@@ -4197,7 +4204,8 @@ CREATE TABLE public.entitlement_entitlements (
     updated_at timestamp(6) without time zone NOT NULL,
     subscription_id uuid,
     catalog_plan_id uuid,
-    CONSTRAINT entitlement_check_exactly_one_parent CHECK ((num_nonnulls(plan_id, catalog_plan_id, subscription_id) = 1))
+    contract_id uuid,
+    CONSTRAINT entitlement_check_exactly_one_parent CHECK ((num_nonnulls(plan_id, catalog_plan_id, subscription_id, contract_id) = 1))
 );
 
 
@@ -4243,12 +4251,14 @@ CREATE TABLE public.entitlement_subscription_feature_removals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     organization_id uuid NOT NULL,
     entitlement_feature_id uuid,
-    subscription_id uuid NOT NULL,
+    subscription_id uuid,
     deleted_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     entitlement_privilege_id uuid,
-    CONSTRAINT check_exactly_one_feature_or_privilege_removal CHECK (((entitlement_feature_id IS NOT NULL) <> (entitlement_privilege_id IS NOT NULL)))
+    contract_id uuid,
+    CONSTRAINT check_exactly_one_feature_or_privilege_removal CHECK (((entitlement_feature_id IS NOT NULL) <> (entitlement_privilege_id IS NOT NULL))),
+    CONSTRAINT entitlement_removal_check_exactly_one_owner CHECK ((num_nonnulls(subscription_id, contract_id) = 1))
 );
 
 
@@ -4885,7 +4895,9 @@ CREATE VIEW public.exports_entitlement_entitlements AS
     ee.subscription_id AS lago_subscription_id,
     ee.deleted_at,
     ee.created_at,
-    ee.updated_at
+    ee.updated_at,
+    ee.catalog_plan_id AS lago_catalog_plan_id,
+    ee.contract_id AS lago_contract_id
    FROM public.entitlement_entitlements ee;
 
 
@@ -5217,6 +5229,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 4 THEN 'commitment'::text
             WHEN 5 THEN 'fixed_charge'::text
             WHEN 6 THEN 'product'::text
+            WHEN 7 THEN 'credit_purchase'::text
             ELSE 'unknown'::text
         END, 'code',
         CASE f.fee_type
@@ -5225,6 +5238,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 3 THEN 'credit'::character varying
             WHEN 5 THEN fao.code
             WHEN 6 THEN pr.code
+            WHEN 7 THEN 'credit_purchase'::character varying
             ELSE p.code
         END, 'name',
         CASE f.fee_type
@@ -5233,6 +5247,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 3 THEN 'credit'::character varying
             WHEN 5 THEN fao.name
             WHEN 6 THEN pr.name
+            WHEN 7 THEN 'credit_purchase'::character varying
             ELSE p.name
         END, 'description',
         CASE f.fee_type
@@ -5241,6 +5256,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 3 THEN 'credit'::character varying
             WHEN 5 THEN fao.description
             WHEN 6 THEN (pr.description)::character varying
+            WHEN 7 THEN 'credit_purchase'::character varying
             ELSE p.description
         END, 'invoice_display_name', COALESCE(f.invoice_display_name,
         CASE f.fee_type
@@ -5253,6 +5269,7 @@ CREATE VIEW public.exports_fees AS
                 WHEN ((pr.invoice_display_name)::text !~ '^[[:space:]]*$'::text) THEN pr.invoice_display_name
                 ELSE NULL::character varying
             END, pr.name)
+            WHEN 7 THEN 'credit_purchase'::character varying
             ELSE p.invoice_display_name
         END), 'filters', ( SELECT json_agg(json_build_object('id', cf.id, 'charge_id', cf.charge_id, 'properties', cf.properties, 'invoice_display_name', cf.invoice_display_name)) AS json_agg
            FROM public.charge_filters cf
@@ -5263,6 +5280,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 3 THEN f.invoiceable_id
             WHEN 5 THEN fao.id
             WHEN 6 THEN pr.id
+            WHEN 7 THEN f.invoiceable_id
             ELSE f.subscription_id
         END, 'item_type',
         CASE f.fee_type
@@ -5271,6 +5289,7 @@ CREATE VIEW public.exports_fees AS
             WHEN 3 THEN 'wallet_transaction'::text
             WHEN 5 THEN 'add_on'::text
             WHEN 6 THEN 'product'::text
+            WHEN 7 THEN 'catalog_wallet_transaction'::text
             ELSE 'subscription'::text
         END, 'grouped_by', f.grouped_by) AS item,
     f.pay_in_advance,
@@ -5537,6 +5556,7 @@ CREATE VIEW public.exports_invoices AS
             WHEN 4 THEN 'advance_charges'::text
             WHEN 5 THEN 'progressive_billing'::text
             WHEN 6 THEN 'contract'::text
+            WHEN 7 THEN 'credit_purchase'::text
             ELSE NULL::text
         END AS invoice_type,
         CASE i.status
@@ -5979,7 +5999,7 @@ CREATE VIEW public.exports_product_filters AS
     pf.created_at,
     GREATEST(pf.updated_at, pfv_stats.updated_at) AS updated_at,
     pf.deleted_at,
-    COALESCE(pfv_stats.kept_values, '[]'::json) AS "values"
+    COALESCE(pfv_stats.kept_values, '[]'::json) AS filter_values
    FROM (public.product_filters pf
      LEFT JOIN LATERAL ( SELECT max(pfv.updated_at) AS updated_at,
             json_agg(json_build_object('key', bmf.key, 'value', pfv.value) ORDER BY pfv.created_at, pfv.id) FILTER (WHERE (pfv.deleted_at IS NULL)) AS kept_values
@@ -6701,7 +6721,8 @@ CREATE TABLE public.integration_items (
     external_name character varying,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    organization_id uuid NOT NULL
+    organization_id uuid NOT NULL,
+    tax_rate numeric
 );
 
 
@@ -10190,6 +10211,13 @@ CREATE UNIQUE INDEX idx_unique_feature_per_catalog_plan ON public.entitlement_en
 
 
 --
+-- Name: idx_unique_feature_per_contract; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_unique_feature_per_contract ON public.entitlement_entitlements USING btree (contract_id, entitlement_feature_id) WHERE ((contract_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: idx_unique_feature_per_plan; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10204,10 +10232,24 @@ CREATE UNIQUE INDEX idx_unique_feature_per_subscription ON public.entitlement_en
 
 
 --
+-- Name: idx_unique_feature_removal_per_contract; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_unique_feature_removal_per_contract ON public.entitlement_subscription_feature_removals USING btree (contract_id, entitlement_feature_id) WHERE ((contract_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: idx_unique_feature_removal_per_subscription; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX idx_unique_feature_removal_per_subscription ON public.entitlement_subscription_feature_removals USING btree (subscription_id, entitlement_feature_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: idx_unique_privilege_removal_per_contract; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_unique_privilege_removal_per_contract ON public.entitlement_subscription_feature_removals USING btree (contract_id, entitlement_privilege_id) WHERE ((contract_id IS NOT NULL) AND (deleted_at IS NULL));
 
 
 --
@@ -14989,6 +15031,13 @@ CREATE INDEX index_wallet_transactions_on_wallet_id ON public.wallet_transaction
 
 
 --
+-- Name: index_wallet_transactions_pending_gated_top_ups; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_wallet_transactions_pending_gated_top_ups ON public.wallet_transactions USING btree (created_at) WHERE ((status = 0) AND (transaction_type = 0) AND invoice_requires_successful_payment);
+
+
+--
 -- Name: index_wallets_invoice_custom_sections_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15821,6 +15870,14 @@ ALTER TABLE ONLY public.usage_monitoring_catalog_wallet_alert_thresholds
 
 
 --
+-- Name: entitlement_subscription_feature_removals fk_rails_1b4075efd9; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_subscription_feature_removals
+    ADD CONSTRAINT fk_rails_1b4075efd9 FOREIGN KEY (contract_id) REFERENCES public.contracts(id);
+
+
+--
 -- Name: rate_phases fk_rails_1c069c1c44; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -16114,6 +16171,14 @@ ALTER TABLE ONLY public.refunds
 
 ALTER TABLE ONLY public.fees
     ADD CONSTRAINT fk_rails_2ea4db3a4c FOREIGN KEY (subscription_id) REFERENCES public.subscriptions(id);
+
+
+--
+-- Name: entitlement_entitlements fk_rails_2f6be314eb; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_entitlements
+    ADD CONSTRAINT fk_rails_2f6be314eb FOREIGN KEY (contract_id) REFERENCES public.contracts(id);
 
 
 --
@@ -19219,6 +19284,12 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201165244'),
+('20261130102733'),
+('20261130053741'),
+('20261127095418'),
+('20261127095413'),
+('20261126155955'),
 ('20261125113444'),
 ('20261125113441'),
 ('20261124113226'),
@@ -19248,6 +19319,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261120155610'),
 ('20261119191519'),
 ('20261119191515'),
+('20261119120000'),
 ('20261118162728'),
 ('20261118162726'),
 ('20261118155959'),
@@ -19263,6 +19335,9 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261116121442'),
 ('20261116121439'),
 ('20261116121436'),
+('20261114014959'),
+('20261114014956'),
+('20261114014953'),
 ('20261113204932'),
 ('20261113162250'),
 ('20261112145548'),

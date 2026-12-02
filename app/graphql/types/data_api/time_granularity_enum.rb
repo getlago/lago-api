@@ -3,6 +3,8 @@
 module Types
   module DataApi
     class TimeGranularityEnum < Types::BaseEnum
+      graphql_name "TimeGranularityEnum"
+
       value :daily
       value :weekly
       value :monthly

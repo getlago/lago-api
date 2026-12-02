@@ -25,9 +25,9 @@ RSpec.describe ContractRateCard do
       expect(contract_rate_card).to belong_to(:rate_card)
       expect(contract_rate_card).to have_many(:terms).order([:effective_date, :created_at, :id]).class_name("ContractRateCardTerm").inverse_of(:contract_rate_card)
       expect(contract_rate_card).to have_many(:rate_phases).order(:position)
-      expect(contract_rate_card).to have_many(:billing_operations)
       expect(contract_rate_card).to have_one(:earliest_pending_periodic_operation).class_name("BillingOperation")
       expect(contract_rate_card).to have_one(:latest_completed_periodic_operation).class_name("BillingOperation")
+      expect(contract_rate_card).to have_many(:billing_operations).inverse_of(:contract_rate_card)
       expect(contract_rate_card).to have_many(:daily_usages)
       expect(contract_rate_card).to have_many(:fees)
       expect(contract_rate_card).to have_one(:product).through(:rate_card)
@@ -129,6 +129,7 @@ RSpec.describe ContractRateCard do
 
   describe "validations" do
     it { is_expected.to validate_presence_of(:billing_anchor_date) }
+    it { is_expected.to validate_presence_of(:next_billing_at).on(:create) }
     it { is_expected.to validate_presence_of(:effective_date) }
 
     describe "billing_scope validation" do
@@ -198,6 +199,18 @@ RSpec.describe ContractRateCard do
       it "persists the default cycle scope" do
         expect(card.reload.billing_scope).to eq("cycle")
       end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_card) { create(:contract_rate_card) }
+
+    before { discarded_card.discard! }
+
+    it "hides discarded cards behind the default scope" do
+      expect(discarded_card.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_card)
+      expect(described_class.with_discarded).to include(discarded_card)
     end
   end
 

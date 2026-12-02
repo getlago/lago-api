@@ -2,7 +2,7 @@
 
 module BillingOperations
   module Schedule
-    # Fills due obligations; caller holds the customer billing-schedule lock.
+    # Fills obligations due through the timestamp under the caller's billing-schedule lock.
     class DueOperationsService < BaseService
       Result = BaseResult[:billing_operations]
 

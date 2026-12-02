@@ -13,6 +13,14 @@ RSpec.describe CreditNoteItem do
   it { is_expected.to belong_to(:fee) }
   it { is_expected.to belong_to(:organization) }
 
+  describe "monetization" do
+    let(:credit_note_item) { build(:credit_note_item, amount_cents: 100, amount_currency: "USD") }
+
+    it "reads the amount as Money in its currency" do
+      expect(credit_note_item.amount).to eq(Money.new(100, "USD"))
+    end
+  end
+
   describe "#applied_taxes" do
     subject(:applied_taxes) { credit_note_item.applied_taxes }
 

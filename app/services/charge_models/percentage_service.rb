@@ -7,7 +7,7 @@ module ChargeModels
     def compute_amount
       # Max aggregation does not provide running totals for free units.
       # Use per-event aggregation for its free units, even without transaction min/max amounts.
-      return transaction_pricing[:amount] if should_apply_min_max? || closing_maximum_pricing?
+      return transaction_pricing[:amount] if should_apply_min_max? || maximum_pricing?
 
       compute_percentage_amount + compute_fixed_amount
     end
@@ -57,7 +57,7 @@ module ChargeModels
     end
 
     def compute_fixed_amount
-      if closing_maximum_pricing?
+      if maximum_pricing?
         return (aggregation_result.count - free_units_count) * fixed_amount
       end
 
@@ -71,7 +71,7 @@ module ChargeModels
     # TODO: add memoization as this method is being called 4 times in the class
     # TODO: resect properties[:exclude_event] flag
     def free_units_value
-      return transaction_pricing[:free_units] if closing_maximum_pricing?
+      return transaction_pricing[:free_units] if maximum_pricing?
 
       return 0 if last_running_total.zero?
       if free_units_per_events > 0 && free_units_per_events < (aggregation_result.options[:running_total]&.count || 0)
@@ -84,7 +84,7 @@ module ChargeModels
     end
 
     def free_units_count
-      return transaction_pricing[:free_events] if closing_maximum_pricing?
+      return transaction_pricing[:free_events] if maximum_pricing?
 
       [
         free_units_per_events,
@@ -139,9 +139,9 @@ module ChargeModels
       !aggregation_result.closing_units.nil?
     end
 
-    def closing_maximum_pricing?
-      # Without free units or transaction min/max amounts, closing units can be priced directly.
-      closing_maximum? &&
+    def maximum_pricing?
+      # Local and carried maxima share allowance handling; neither supplies running totals.
+      (closing_maximum? || aggregation_result.aggregator.is_a?(BillableMetrics::Aggregations::MaxService)) &&
         (should_apply_min_max? || free_units_per_events.positive? || free_units_per_total_aggregation.positive?)
     end
 

@@ -34,7 +34,7 @@ module ContractRateCards
 
         contract_rate_card.lock!
         contract_rate_card.terms.delete_all(:delete_all) if params.key?(:units)
-        contract_rate_card.assign_attributes(params.slice(:billing_anchor_date, :billing_scope))
+        contract_rate_card.assign_attributes(params.slice(:billing_anchor_date, :billing_scope).compact)
         contract_rate_card.updated_at = Time.current if params.key?(:units)
         contract_rate_card.save!
         if params.key?(:units) && params[:units].present?

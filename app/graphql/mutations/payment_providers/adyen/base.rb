@@ -4,6 +4,8 @@ module Mutations
   module PaymentProviders
     module Adyen
       class Base < BaseMutation
+        graphql_name "Base"
+
         include AuthenticableApiUser
         include RequiredOrganization
 

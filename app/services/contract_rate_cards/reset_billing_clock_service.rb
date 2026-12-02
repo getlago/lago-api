@@ -39,8 +39,8 @@ module ContractRateCards
     attr_reader :contract_rate_card, :timestamp
 
     def planning
-      previous = contract_rate_card.latest_completed_periodic_operation
-      previous ? {after_operation: previous} : {at: contract_rate_card.effective_date_in_customer_timezone}
+      previous_operation = contract_rate_card.latest_completed_periodic_operation
+      previous_operation ? {previous_operation:} : {at: contract_rate_card.effective_date_in_customer_timezone}
     end
   end
 end

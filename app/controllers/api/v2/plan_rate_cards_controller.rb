@@ -63,7 +63,7 @@ module Api
         )
 
         if result.success?
-          render_applied_rate_cards(result.plan_rate_cards.includes(:catalog_plan, :rate_card))
+          render_applied_rate_cards(result.plan_rate_cards.includes(:catalog_plan, rate_card: [:product, :product_filter]))
         else
           render_error_response(result)
         end

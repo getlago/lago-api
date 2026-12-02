@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class FeeInput < BaseInputObject
+      graphql_name "FeeInput"
+
       description "Fee input for creating invoice"
 
       argument :add_on_id, ID, required: false
