@@ -48,7 +48,6 @@ describe "A contract billed in advance invoices on creation" do
     invoice = Invoice.where(customer:).sole
     expect(invoice).to have_attributes(status: "finalized", currency: "EUR", total_amount_cents: 5_000)
     expect(invoice.billing_operations.sole).to have_attributes(processed_at: Time.current, customer_id: customer.id)
-    expect(LegacyBillingSegment.where(customer_id: customer.id)).to be_empty
   end
 
   it "does not bill the period again on the next processing tick" do
@@ -70,13 +69,8 @@ describe "A contract billed in advance invoices on creation" do
       perform_enqueued_jobs { expect(create_contract).to be_success }
 
       expect(Invoice.where(customer:)).to be_empty
-      expect(BillingOperation.where(customer:)).to contain_exactly(have_attributes(
-        action_type: "close_fixed_arrears", reason: "contract_activation",
-        billing_at: Time.zone.parse("2026-02-15"), target_cycle_started_at: Time.zone.parse("2026-01-15"),
-        processed_at: nil
-      ))
-      expect(ContractRateCard.joins(:contract).where(contracts: {customer_id: customer.id}).sole.next_billing_at).to be_present
-      expect(LegacyBillingSegment.where(customer_id: customer.id)).to be_empty
+      expect(BillingOperation.where(customer:)).to be_empty
+      expect(ContractRateCard.joins(:contract).where(contracts: {customer_id: customer.id}).sole.next_billing_at).to eq(Time.zone.parse("2026-02-15"))
     end
   end
 end

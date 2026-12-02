@@ -85,6 +85,52 @@ RSpec.describe Utils::Entitlement do
     end
   end
 
+  describe ".non_string_privilege_code_index" do
+    subject(:index) { utils_entitlement.non_string_privilege_code_index(privileges_params) }
+
+    context "when privileges params are nil" do
+      let(:privileges_params) { nil }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when privileges params are empty" do
+      let(:privileges_params) { [] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are strings or symbols" do
+      let(:privileges_params) { [{code: "a"}, {code: :b}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are blank" do
+      let(:privileges_params) { [{code: nil}, {code: ""}, {code: " "}, {code: false}, {}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are an empty list or an empty object" do
+      let(:privileges_params) { [{code: []}, {code: {}}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are not strings" do
+      let(:privileges_params) { [{code: "a"}, {code: 1.5}, {code: 2}] }
+
+      it { expect(index).to eq(1) }
+    end
+
+    context "when a code is true" do
+      let(:privileges_params) { [{code: "a"}, {code: true}] }
+
+      it { expect(index).to eq(1) }
+    end
+  end
+
   describe ".privilege_config" do
     it "keeps the select_options of a select privilege only" do
       expect(utils_entitlement.privilege_config("select", %w[pro basic])).to eq("select_options" => %w[pro basic])
