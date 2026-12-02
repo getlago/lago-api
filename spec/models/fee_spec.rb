@@ -1249,6 +1249,14 @@ RSpec.describe Fee do
       end
     end
 
+    context "when fee_type is credit_purchase" do
+      let(:fee) { create(:credit_purchase_fee, amount_cents:) }
+
+      it "returns 0" do
+        expect(subject).to eq(0)
+      end
+    end
+
     context "when fee_type is credit" do
       let(:wallet) { create(:wallet, balance_cents: 500, customer: invoice.customer) }
       let(:wallet_transaction) { create(:wallet_transaction, wallet:, remaining_amount_cents: 500) }

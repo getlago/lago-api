@@ -391,6 +391,34 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when the invoice is a credit purchase", :premium do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, status: :finalized, payment_status: :pending, fees_amount_cents: 1000,
+            sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000)
+        end
+
+        before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+        it "voids the invoice without creating a credit note" do
+          expect { void_service.call }.not_to change(CreditNote, :count)
+
+          expect(invoice.reload).to be_voided
+        end
+
+        context "when the void asks for a credit amount" do
+          let(:params) { {generate_credit_note: true, credit_amount: 100} }
+
+          it "fails without voiding the invoice" do
+            result = nil
+            expect { result = void_service.call }.not_to change(CreditNote, :count)
+
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages).to eq({credit_refund_amount: ["total_amount_exceeds_invoice_amount"]})
+            expect(invoice.reload).to be_finalized
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }

@@ -307,6 +307,8 @@ class Fee < ApplicationRecord
   end
 
   def creditable_amount_cents
+    return 0 if credit_purchase?
+
     remaining_amount = amount_cents - credited_amount_cents
 
     if credit?

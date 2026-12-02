@@ -3113,6 +3113,19 @@ RSpec.describe Invoice do
         expect(invoice.available_to_credit_amount_cents).to eq(80 + 16)
       end
     end
+
+    context "when invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(invoice.available_to_credit_amount_cents).to eq(0)
+      end
+    end
   end
 
   describe ".file_url" do
@@ -3219,6 +3232,16 @@ RSpec.describe Invoice do
       let(:invoice) { create(:invoice, :credit, version_number: 2, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000, taxes_amount_cents: 200, coupons_amount_cents: 100, progressive_billing_credit_amount_cents: 50) }
 
       it "returns the correct creditable amount" do
+        expect(invoice.creditable_amount_cents).to eq(0)
+      end
+    end
+
+    context "when invoice is a credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, version_number: 2, status: :finalized, payment_status: :succeeded, total_amount_cents: 160, total_paid_amount_cents: 80) }
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 160, precise_amount_cents: 160) }
+
+      it "returns 0" do
         expect(invoice.creditable_amount_cents).to eq(0)
       end
     end
@@ -3395,6 +3418,22 @@ RSpec.describe Invoice do
         end
       end
     end
+
+    context "when invoice is a credit purchase" do
+      # A fresh instance escapes the outer available_to_credit_amount_cents stub.
+      subject(:refundable_amount_cents) { described_class.find(invoice.id).refundable_amount_cents }
+
+      let(:invoice) do
+        create(:invoice, :credit_purchase, version_number: 2, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(refundable_amount_cents).to eq(0)
+      end
+    end
   end
 
   describe "#refunded_amount_cents" do
@@ -3551,6 +3590,19 @@ RSpec.describe Invoice do
         allow(invoice).to receive(:creditable_amount_cents).and_return(700)
         # total_due = 1000 - 200 - 300 = 500, creditable = 700, min(500, 700) = 500
         expect(invoice.offsettable_amount_cents).to eq(500)
+      end
+    end
+
+    context "with credit purchase invoices" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(invoice.offsettable_amount_cents).to eq(0)
       end
     end
   end
