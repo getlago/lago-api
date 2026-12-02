@@ -298,7 +298,7 @@ RSpec.describe Invoices::CreateOneOffService do
       it "does not produce an activity log" do
         result = described_class.call(**args)
 
-        expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").with(result.invoice)
+        expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
       end
 
       context "with custom sections applied at the billing entity level" do
@@ -351,13 +351,13 @@ RSpec.describe Invoices::CreateOneOffService do
       end
 
       context "when the billing entity does not finalize zero amount invoices" do
-        before { billing_entity.update!(finalize_zero_amount_invoice: false) }
+        let(:billing_entity) { create(:billing_entity, organization:, finalize_zero_amount_invoice: false) }
 
         it "closes the invoice without an activity log" do
           result = described_class.call(**args)
 
           expect(result.invoice).to be_closed
-          expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").with(result.invoice)
+          expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
         end
       end
     end

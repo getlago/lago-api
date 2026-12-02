@@ -242,12 +242,8 @@ class BaseService
 
   Result = BaseResult
 
-  # Produces the `action` activity log of `record` around #call. `record` and `condition` run on the
-  # service instance. When `condition` runs depends on the action:
-  #   - `*.updated`: before the service, because the log wraps it to diff the record. The condition
-  #     sees the inputs only.
-  #   - any other action: after the service, so the condition can read what it built
-  #     (`result.invoice&.finalized?`), and any state the service changed.
+  # The condition runs before the service when the action matches /updated/, whose log wraps it to
+  # diff the record, and after a successful service otherwise, so it can read the result.
   def self.activity_loggable(action:, record:, condition: -> { true }, after_commit: true)
     use(Middlewares::ActivityLogMiddleware, action:, record:, condition:, after_commit:)
   end

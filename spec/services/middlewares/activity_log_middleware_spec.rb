@@ -115,21 +115,24 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
 
         activity_loggable(action:, record: -> { subscription }, condition: -> { result.subscription&.name == "Updated Subscription" })
 
-        def initialize(subscription:, rename: true)
+        def initialize(subscription:, rename: true, fail: false)
           @subscription = subscription
           @rename = rename
+          @fail = fail
           super()
         end
 
         def call
           subscription.update!(name: "Updated Subscription") if rename
           result.subscription = subscription
+          return result.service_failure!(code: "failed", message: "failed") if fail
+
           result
         end
 
         private
 
-        attr_reader :subscription, :rename
+        attr_reader :subscription, :rename, :fail
       end
     end
 
@@ -147,6 +150,13 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
       it "produces nothing when the condition is false after the service" do
         service_class.call(subscription:, rename: false)
 
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+
+      it "produces nothing when the service fails, even if the condition holds on its own result" do
+        result = service_class.call(subscription:, fail: true)
+
+        expect(result).to be_failure
         expect(Utils::ActivityLog).not_to have_received(:produce)
       end
     end

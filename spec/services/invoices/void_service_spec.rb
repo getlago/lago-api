@@ -92,7 +92,7 @@ RSpec.describe Invoices::VoidService do
         end
 
         it "produces an activity log" do
-          invoice = described_class.call(invoice:).invoice
+          described_class.call(invoice:)
 
           expect(Utils::ActivityLog).to have_produced("invoice.voided").after_commit.with(invoice)
         end

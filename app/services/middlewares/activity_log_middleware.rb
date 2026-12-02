@@ -3,21 +3,21 @@
 module Middlewares
   class ActivityLogMiddleware < BaseMiddleware
     def call(&block)
-      return call_next(&block) if kwargs.nil?
-
       log_kwargs = {after_commit:}.compact
 
       case action
       when /updated/
         # The log wraps the service to diff the record, so the condition is decided before it runs.
-        return call_next(&block) unless produce_activity_log?
-
-        Utils::ActivityLog.produce(record, action, **log_kwargs) { call_next(&block) }
+        if produce_activity_log?
+          Utils::ActivityLog.produce(record, action, **log_kwargs) { call_next(&block) }
+        else
+          call_next(&block)
+        end
 
       else
-        # Decided after the service runs, so a condition can read what it built (result.invoice).
+        # Decided after a successful service, so a condition can read what it built (result.invoice).
         call_next(&block).tap do |result|
-          Utils::ActivityLog.produce(record, action, **log_kwargs) { result } if produce_activity_log?
+          Utils::ActivityLog.produce(record, action, **log_kwargs) { result } if result.success? && produce_activity_log?
         end
       end
     end
