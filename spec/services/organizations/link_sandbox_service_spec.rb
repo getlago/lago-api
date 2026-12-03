@@ -27,6 +27,17 @@ RSpec.describe Organizations::LinkSandboxService do
     expect(result.sandbox_organization).to have_attributes(environment: "sandbox", premium_integrations: %w[okta])
   end
 
+  it "turns off e-invoicing on the target's billing entities" do
+    einvoicing_entity = create(:billing_entity, organization: target, country: "FR", einvoicing: true)
+    other_entity = create(:billing_entity, organization: target)
+    production_entity = create(:billing_entity, organization: production, country: "FR", einvoicing: true)
+
+    expect(result).to be_success
+    expect(einvoicing_entity.reload.einvoicing).to be(false)
+    expect(other_entity.reload.einvoicing).to be(false)
+    expect(production_entity.reload.einvoicing).to be(true)
+  end
+
   it "keeps the target's members that production also has, with the same roles" do
     create(:membership, user: member, organization: target, roles: %i[admin])
 
@@ -267,8 +278,11 @@ RSpec.describe Organizations::LinkSandboxService do
     end
 
     it "rolls the link back" do
+      einvoicing_entity = create(:billing_entity, organization: target, country: "FR", einvoicing: true)
+
       expect(result).to be_failure
       expect(target.reload).to have_attributes(environment: "production", production_organization_id: nil)
+      expect(einvoicing_entity.reload.einvoicing).to be(true)
     end
   end
 
