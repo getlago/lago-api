@@ -7,6 +7,24 @@ RSpec.describe ContractRateCard do
 
   it_behaves_like "paper_trail traceable"
 
+  context "when the billing clock moves", versioning: true do
+    let(:contract_rate_card) { create(:contract_rate_card, next_billing_at: Time.utc(2026, 11, 1)) }
+
+    it "records no version for the clock alone" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1)) }
+        .not_to change { contract_rate_card.versions.count }
+    end
+
+    it "records an edit made with it, and its snapshot keeps the clock" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1), billing_anchor_date: Date.new(2026, 11, 15)) }
+        .to change { contract_rate_card.versions.count }.by(1)
+
+      version = contract_rate_card.versions.last
+      expect(version.changeset.keys).to include("billing_anchor_date")
+      expect(version.reify.next_billing_at).to eq(Time.utc(2026, 11, 1))
+    end
+  end
+
   describe "enums" do
     it do
       expect(contract_rate_card).to define_enum_for(:billing_scope)
