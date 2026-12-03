@@ -148,7 +148,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
           expect(integration_resource.resource_type).to eq("payment")
         end
 
-        it_behaves_like "throttles!", :netsuite, :xero
+        it_behaves_like "throttles!", :netsuite, :xero, :quickbooks
       end
 
       context "when response is a hash" do
@@ -175,7 +175,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
             expect(integration_resource.resource_type).to eq("payment")
           end
 
-          it_behaves_like "throttles!", :netsuite, :xero
+          it_behaves_like "throttles!", :netsuite, :xero, :quickbooks
         end
 
         context "when payment is not created" do
@@ -195,7 +195,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
             expect { service_call }.not_to change(IntegrationResource, :count)
           end
 
-          it_behaves_like "throttles!", :netsuite, :xero
+          it_behaves_like "throttles!", :netsuite, :xero, :quickbooks
         end
       end
     end
@@ -241,7 +241,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
           expect { service_call }.to have_enqueued_job(SendWebhookJob)
         end
 
-        it_behaves_like "throttles!", :netsuite, :xero
+        it_behaves_like "throttles!", :netsuite, :xero, :quickbooks
       end
 
       context "when it is a request limit error" do
@@ -269,6 +269,43 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
         expect(lago_client).to have_received(:post_with_response)
           .with(hash_including(action_name: "xero-create-payment"), anything)
+      end
+    end
+  end
+
+  describe "with a QuickBooks integration" do
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+    let(:quickbooks_input) do
+      Integrations::Aggregator::Payments::Payloads::Quickbooks.new(integration:, payment:).body
+    end
+
+    context "when QuickBooks creates the payment" do
+      let(:response) do
+        body = File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/quickbooks_create_payment_response.json"))
+        instance_double(Net::HTTPOK, body:)
+      end
+
+      before { allow(lago_client).to receive(:post_with_response).and_return(response) }
+
+      it "sends the payment with the create-payment action and stores its QuickBooks id" do
+        result = service_call
+
+        expect(lago_client).to have_received(:post_with_response)
+          .with({action_name: "create-payment", input: quickbooks_input}, hash_including("Provider-Config-Key" => "quickbooks"))
+        expect(result.external_id).to eq("2367")
+        expect(IntegrationResource.find_by(syncable: payment, resource_type: "payment").external_id).to eq("2367")
+      end
+    end
+
+    context "when QuickBooks rate limits the call" do
+      before do
+        allow(lago_client).to receive(:post_with_response)
+          .and_raise(LagoHttpClient::HttpError.new(429, {fault: {type: "ThrottlingFault"}}.to_json, nil))
+      end
+
+      it "retries at the next window" do
+        expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
       end
     end
   end
