@@ -29,7 +29,7 @@ module Entitlement
         result.not_found_failure!(resource: "privilege").raise_if_error! if privilege.nil? || privilege.reload.discarded?
         before_render = find_contract_entitlement_before!
         delete_contract_entitlement_value_if_exists
-        add_privilege_removal_if_value_is_in_plan
+        add_contract_privilege_removal_if_value_is_in_plan(contract, feature, privilege)
         send_contract_entitlement_updated_events(before_render)
       end
 
@@ -82,20 +82,10 @@ module Entitlement
     def delete_contract_entitlement_value_if_exists
       entitlement = contract.entitlements.find_by(feature:)
       return unless entitlement
-      entitlement.values.where(privilege:).update_all(discarded_columns) # rubocop:disable Rails/SkipsModelValidations
+
+      discard_contract_privilege_value(entitlement, privilege)
 
       discard_empty_contract_entitlement(entitlement) if contract_plan_entitlements(contract).where(feature:).exists?
-    end
-
-    # A contract stores a removal only when its plan sets the value.
-    def add_privilege_removal_if_value_is_in_plan
-      plan_entitlements = contract_plan_entitlements(contract).where(feature:)
-      return unless EntitlementValue.where(entitlement: plan_entitlements, privilege:).exists?
-
-      SubscriptionFeatureRemoval.insert_all( # rubocop:disable Rails/SkipsModelValidations
-        [{organization_id: organization.id, contract_id: contract.id, entitlement_privilege_id: privilege.id}],
-        unique_by: :idx_unique_privilege_removal_per_contract
-      )
     end
   end
 end

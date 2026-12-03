@@ -2,19 +2,22 @@
 
 module Entitlement
   # Merges an entitlements map into the overrides of a contract. A value equal to the catalog plan
-  # value drops the override, as on v1 subscriptions.
+  # value drops the override, as on v1 subscriptions. With `full: true` (GraphQL), each feature of the map takes
+  # exactly the values sent: a privilege left out no longer applies to the contract. REST keeps merging.
   class ContractEntitlementUpdateService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::OverrideOwnerConcern
     include ::Entitlement::Concerns::EntryPathConcern
     include ::Entitlement::Concerns::ContractEntitlementEventsConcern
     include ::Entitlement::Concerns::EntitlementLimitsConcern
+    include ::Entitlement::Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
 
-    def initialize(contract:, entitlements_params:)
+    def initialize(contract:, entitlements_params:, full: false)
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
+      @full = full
       super
     end
 
@@ -27,6 +30,7 @@ module Entitlement
           # The limits and the events compare the entitlements before and after the write: a catalog plan write
           # committed between the two reads would count as a change of this call.
           contract.catalog_plan&.lock!("FOR SHARE")
+          lock_features! if full?
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
         end
         # NOTE: Without entitlement_events, the write logs and sends nothing.
@@ -53,8 +57,18 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params
+    attr_reader :contract, :entitlements_params, :full
     delegate :organization, to: :contract
+    alias_method :full?, :full
+
+    # A full input removes the privileges left out, so it takes the lock of ContractFeaturePrivilegeRemoveService on
+    # each feature, in id order against deadlocks, before it reads their privileges and entitlements. lock! reloads
+    # the feature, so update_entitlements reads the privileges after it.
+    def lock_features!
+      organization.features.where(code: entitlements_params.keys).order(:id).each do |feature|
+        lock_feature_for_contract_removal!(feature, path: :"entitlements.#{feature.code}")
+      end
+    end
 
     def update_entitlements
       return if entitlements_params.blank?
@@ -86,7 +100,8 @@ module Entitlement
           privilege_params:,
           plan_entitlement: plan_entitlements_by_feature_id[feature.id],
           sub_entitlement: contract_entitlements_by_feature_id[feature.id],
-          path:
+          path:,
+          full:
         )
       end
     end

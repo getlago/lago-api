@@ -904,6 +904,272 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       end
     end
 
+    context "when the body leaves out a privilege that the contract overrides" do
+      let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+      before { described_class.call(contract:, entitlements_params: {"seats" => {"sso" => false}}) }
+
+      it "keeps the override, as a merge" do
+        expect(result).to be_success
+        expect(effective_values("seats")).to eq("max" => 60, "sso" => false)
+        expect(Entitlement::SubscriptionFeatureRemoval.where(contract:)).to be_empty
+      end
+
+      it "takes no lock on the features" do
+        queries = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { queries << it.payload[:sql] }
+
+        result
+
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+        expect(queries).not_to include(a_string_matching(/FROM "entitlement_features".*FOR KEY SHARE/m))
+      end
+    end
+
+    context "with full: true" do
+      subject(:result) { described_class.call(contract:, entitlements_params:, full: true) }
+
+      let(:removals) { Entitlement::SubscriptionFeatureRemoval.where(contract:) }
+
+      it "takes exactly the values sent and removes the plan privilege left out" do
+        expect(result).to be_success
+
+        expect(contract.entitlements.sole.values.map { [it.privilege.code, it.value] }).to eq([["max", "60"]])
+        expect(removals.map { [it.entitlement_privilege_id, it.entitlement_feature_id] }).to eq([[seats_sso.id, nil]])
+        expect(effective_values("seats")).to eq("max" => 60)
+        expect(result.entitlements.map(&:code)).to eq(["seats"])
+        expect(result.entitlements.sole.privileges.map { [it.code, it.value, it.plan_value] }).to eq([["max", "60", "50"]])
+      end
+
+      it "locks the features of the input after the catalog plan and before reading their entitlements" do
+        queries = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { queries << it.payload[:sql] }
+
+        result
+
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+        plan_lock = queries.index { it.match?(/FROM "catalog_plans".*FOR SHARE/m) }
+        feature_lock = queries.index { it.match?(/FROM "entitlement_features".*FOR KEY SHARE/m) }
+        entitlements_read = queries.index { it.match?(/FROM "entitlement_entitlements"/) }
+        expect([plan_lock, feature_lock, entitlements_read]).to all(be_present)
+        expect(plan_lock).to be < feature_lock
+        expect(feature_lock).to be < entitlements_read
+      end
+
+      context "when the contract already overrides the left-out privilege" do
+        before { described_class.call(contract:, entitlements_params: {"seats" => {"sso" => false}}) }
+
+        it "discards the override and stores one removal" do
+          expect(result).to be_success
+
+          expect(contract.entitlements.sole.values.map { [it.privilege.code, it.value] }).to eq([["max", "60"]])
+          expect(removals.map(&:entitlement_privilege_id)).to eq([seats_sso.id])
+          expect(effective_values("seats")).to eq("max" => 60)
+        end
+      end
+
+      context "when the input equals the catalog plan values" do
+        let(:entitlements_params) { {"seats" => {"max" => 50, "sso" => true}} }
+
+        before { described_class.call(contract:, entitlements_params: {"seats" => {"max" => 60, "sso" => false}}) }
+
+        it "restores the plan default" do
+          expect(result).to be_success
+
+          expect(contract.entitlements.reload).to be_empty
+          expect(removals).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "with a feature that the catalog plan does not grant" do
+        let(:entitlements_params) { {"storage" => {"limit" => 10}} }
+
+        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+        it "creates it with the values sent and sends one created event" do
+          values = [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+          contract_entitlement = {lago_contract_id: contract.id, feature_code: "storage", source: "contract", values:}
+
+          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.created", contract, {contract_entitlement:})
+          expect(SendWebhookJob).to have_been_enqueued.once
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            contract, "contract_entitlement.created", after_commit: true,
+            activity_object: contract_entitlement,
+            changes: {"values" => [nil, values]}
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(effective_values("storage")).to eq("limit" => 10)
+        end
+      end
+
+      context "with a feature removed from the contract" do
+        before do
+          create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats)
+          organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"])
+        end
+
+        it "grants it back with the values sent only and sends one created event" do
+          values = [{privilege_code: "max", value: 60, plan_value: 50, source: "contract"}]
+
+          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.created", contract, {contract_entitlement: hash_including(feature_code: "seats", values:)})
+          expect(SendWebhookJob).to have_been_enqueued.once
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            contract, "contract_entitlement.created", hash_including(changes: {"values" => [nil, values]})
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(removals.map { [it.entitlement_feature_id, it.entitlement_privilege_id] }).to eq([[nil, seats_sso.id]])
+        end
+      end
+
+      context "with the entitlement_events feature flag" do
+        let(:entitlements_params) { {"seats" => {"max" => 50}} }
+
+        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+        it "sends one updated event for the removal of the left-out privilege" do
+          values_before = [
+            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+            {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+          ]
+          values_after = [{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}]
+          contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: values_after}
+
+          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.updated", contract, {contract_entitlement:})
+          expect(SendWebhookJob).to have_been_enqueued.once
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            contract, "contract_entitlement.updated", after_commit: true,
+            activity_object: contract_entitlement,
+            changes: {"values" => [values_before, values_after]}
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).once
+        end
+
+        context "when the same input runs again" do
+          before { described_class.call(contract:, entitlements_params:, full: true) }
+
+          # As a merge, the empty contract row of a value equal to the plan value is created then discarded again.
+          it "changes no value or removal and sends nothing" do
+            expect { result }
+              .to not_change(Entitlement::Entitlement, :count)
+              .and not_change(Entitlement::EntitlementValue.with_discarded, :count)
+              .and not_change(Entitlement::SubscriptionFeatureRemoval.with_discarded, :count)
+              .and not_have_enqueued_job(SendWebhookJob)
+
+            expect(result).to be_success
+            expect(Utils::ActivityLog).to have_received(:produce).once # the first call
+          end
+        end
+      end
+
+      context "with a privilege deleted before the call" do
+        before do
+          described_class.call(contract:, entitlements_params: {"seats" => {"sso" => false}})
+          Entitlement::PrivilegeDestroyService.call!(privilege: seats_sso)
+        end
+
+        it "stores no removal for it" do
+          expect(result).to be_success
+
+          expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract:)).to be_empty
+          expect(effective_values("seats")).to eq("max" => 60)
+        end
+      end
+
+      context "with a feature deleted before the call" do
+        before { Entitlement::FeatureDestroyService.call!(feature: storage) }
+
+        let(:entitlements_params) { {"seats" => {"max" => 60}, "storage" => {"limit" => 10}} }
+
+        it "fails on the entry and rolls back" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("feature_not_found")
+          expect(result.failed_field).to eq(:"entitlements.storage")
+          expect(contract.entitlements.reload).to be_empty
+          expect(removals).to be_empty
+        end
+      end
+
+      context "with a terminated contract" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:) }
+
+        it "refuses the write" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(base: ["contract_not_editable"])
+          expect(removals).to be_empty
+        end
+      end
+
+      context "with more entitlements than the limit after the write" do
+        let(:entitlements_params) { {"storage" => {"limit" => 10}} }
+
+        before { stub_const("Entitlement::Concerns::EntitlementLimitsConcern::MAX_ENTITLEMENTS", 1) }
+
+        it "returns too_many_entitlements on base" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(base: ["too_many_entitlements"])
+          expect(contract.entitlements.reload).to be_empty
+        end
+      end
+
+      context "with more values than the limit on a feature after the write" do
+        let(:entitlements_params) { {"seats" => {"max" => 60, "sso" => false, "tier" => "gold"}} }
+
+        before { stub_const("Entitlement::Concerns::EntitlementLimitsConcern::MAX_ENTITLEMENT_VALUES", 2) }
+
+        it "returns too_many_values on the entitlement" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq("entitlements.seats": ["too_many_values"])
+          expect(contract.entitlements.reload).to be_empty
+        end
+      end
+
+      context "with an invalid value" do
+        let(:entitlements_params) { {"seats" => {"max" => "many"}} }
+
+        it "fails on the path of the entry" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(max_privilege_value: ["value_is_invalid"])
+          expect(result.error.codes).to eq("entitlements.seats.max": ["value_is_invalid"])
+          expect(removals).to be_empty
+        end
+      end
+
+      context "with an unknown feature" do
+        let(:entitlements_params) { {"seats" => {"max" => 60}, "unknown" => {"max" => 1}} }
+
+        it "fails on the entry and rolls back" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("feature_not_found")
+          expect(result.failed_field).to eq(:"entitlements.unknown")
+          expect(removals).to be_empty
+        end
+      end
+
+      context "with an unknown privilege" do
+        let(:entitlements_params) { {"seats" => {"max" => 60, "unknown" => 1}} }
+
+        it "fails on the entry" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("privilege_not_found")
+          expect(result.failed_field).to eq(:"entitlements.seats.unknown")
+          expect(removals).to be_empty
+        end
+      end
+
+      context "without a contract" do
+        let(:contract) { nil }
+
+        it "returns a not found failure" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("contract_not_found")
+        end
+      end
+    end
+
     context "when a concurrent request creates the same entitlement" do
       before do
         # The concurrent request inserts its row after this one read the contract entitlements.
