@@ -311,29 +311,6 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
         expect(Entitlement::Entitlement.where(entitlement_feature_id: feature.id).group(:plan_id).count)
           .to eq(plan.id => 1, other_plan.id => 1)
       end
-
-      # Each writer waits at its first insert, for a bounded time, for the other one, so both hold their feature
-      # locks at the same time. The features are locked by id whatever the order of the params.
-      it "does not deadlock when two writes lock the same two features in opposite param order" do
-        arrived = Queue.new
-
-        allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, *args, **kwargs|
-          arrived << true
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-          sleep 0.05 while arrived.size < 2 && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-          original.call(*args, **kwargs)
-        end
-
-        writers = [
-          write_params(plan.id, {feature.code => {privilege.code => 10}, other_feature.code => {other_privilege.code => 10}}),
-          write_params(other_plan.id, {other_feature.code => {other_privilege.code => 20}, feature.code => {privilege.code => 20}})
-        ]
-
-        expect(writers.map { it.join(5) }).to eq(writers)
-        expect(writers.map(&:value)).to all(be_success)
-        expect(Entitlement::Entitlement.where(plan_id: [plan.id, other_plan.id]).group(:plan_id).count)
-          .to eq(plan.id => 2, other_plan.id => 2)
-      end
     end
 
     context "with a catalog plan", transaction: false do

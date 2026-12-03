@@ -66,7 +66,7 @@ module Entitlement
     # the feature, so update_entitlements reads the privileges after it.
     def lock_features!
       organization.features.where(code: entitlements_params.keys).order(:id).each do |feature|
-        lock_feature_for_contract_removal!(feature, path: :"entitlements.#{feature.code}")
+        lock_feature_for_removal!(feature, path: :"entitlements.#{feature.code}")
       end
     end
 

@@ -110,6 +110,7 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService, transaction: 
       expect(result.error.resource).to eq("feature")
       expect(Entitlement::Entitlement.where(entitlement_feature_id: feature_id).count).to eq(0)
       expect(Entitlement::EntitlementValue.where(entitlement_privilege_id: privilege.id).count).to eq(0)
+      expect(SendWebhookJob).not_to have_been_enqueued.with("subscription.updated", anything)
     end
 
     context "with a full replace omitting a feature of the plan and of the subscription" do
