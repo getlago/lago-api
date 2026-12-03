@@ -62,19 +62,24 @@ RSpec.describe Events::Stores::PostgresStore do
   end
 
   describe "#grouped_prorated_unique_count" do
-    let(:organization) { create(:organization) }
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
     let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
-    let(:subscription) { create(:subscription, customer:, started_at: Time.utc(2026, 10, 1)) }
+    let(:started_at) { Time.utc(2026, 10, 1) }
+    let(:subscription) { create(:subscription, customer:, started_at:) }
+    let(:billing_context) { Billing::Context.from(subscription:) }
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :unique_count_agg, recurring: true, field_name: "unique_id") }
+    let(:from_datetime) { Time.utc(2026, 11, 1, 4) }
+    let(:to_datetime) { Time.utc(2026, 11, 2, 5) - Rational(1, 1_000_000) }
+    let(:charges_duration) { 30 }
+    let(:added_at) { Time.utc(2026, 10, 15) }
+    let(:removed_at) { Time.utc(2026, 11, 1, 4, 30) }
+
     let(:event_store) do
       described_class.new(
         code: billable_metric.code,
-        billing_context: Billing::Context.from(subscription:),
-        boundaries: {
-          from_datetime: Time.utc(2026, 11, 1, 4),
-          to_datetime: Time.utc(2026, 11, 2, 5) - Rational(1, 1_000_000),
-          charges_duration: 30
-        },
+        billing_context:,
+        boundaries: {from_datetime:, to_datetime:, charges_duration:},
         filters: {grouped_by: ["region"]}
       ).tap do |store|
         store.aggregation_property = billable_metric.field_name
@@ -83,10 +88,10 @@ RSpec.describe Events::Stores::PostgresStore do
     end
 
     before do
-      create(:event, organization:, subscription:, customer:, code: billable_metric.code,
-        timestamp: Time.utc(2026, 10, 15), properties: {unique_id: "a", region: "EU"})
-      create(:event, organization:, subscription:, customer:, code: billable_metric.code,
-        timestamp: Time.utc(2026, 11, 1, 4, 30), properties: {unique_id: "a", region: "EU", operation_type: "remove"})
+      create(:event, organization:, external_subscription_id: billing_context.external_id, code: billable_metric.code,
+        timestamp: added_at, properties: {unique_id: "a", region: "EU"})
+      create(:event, organization:, external_subscription_id: billing_context.external_id, code: billable_metric.code,
+        timestamp: removed_at, properties: {unique_id: "a", region: "EU", operation_type: "remove"})
     end
 
     it "includes removal day in the customer timezone across the fall-back transition" do
@@ -95,6 +100,51 @@ RSpec.describe Events::Stores::PostgresStore do
       # New York's November 1 lasts 25 hours but contributes one of the cycle's 30 calendar days.
       expect(result.groups).to eq("region" => "EU")
       expect(result.value.round(8)).to eq((1.to_d / 30).round(8))
+    end
+
+    context "with a historical recurring identifier" do
+      let(:started_at) { Time.utc(2027, 1, 1, 5) }
+      let(:from_datetime) { started_at + 15.days }
+      let(:to_datetime) { started_at + 31.days - Rational(1, 1_000_000) }
+      let(:charges_duration) { 31 }
+      let(:added_at) { started_at + 1.hour }
+
+      shared_examples "grouped historical removal proration" do |days_before_window|
+        [
+          ["several days before", -6.days, days_before_window],
+          ["immediately before", -Rational(1, 1_000_000), days_before_window],
+          ["exactly at", 0, 1]
+        ].each do |timing, offset, expected_days|
+          context "when removal occurs #{timing} the window start" do
+            let(:removed_at) { from_datetime + offset }
+
+            it "includes the removal day only as allowed by the billing context" do
+              result = event_store.grouped_prorated_unique_count.sole
+
+              expect(result.groups).to eq("region" => "EU")
+              expect(result.value.round(8)).to eq((expected_days.to_d / charges_duration).round(8))
+            end
+          end
+        end
+      end
+
+      [false, true].each do |product_catalog_enabled|
+        context "with the product catalog #{product_catalog_enabled ? "enabled" : "disabled"}" do
+          let(:feature_flags) { product_catalog_enabled ? ["product_catalog"] : [] }
+
+          context "with a subscription" do
+            # Legacy proration clamps a historical removal to the window start and includes that day.
+            it_behaves_like "grouped historical removal proration", 1
+          end
+
+          context "with a contract" do
+            let(:contract) { create(:contract, customer:, started_at:) }
+            let(:billing_context) { Billing::Context.from(contract:) }
+
+            it_behaves_like "grouped historical removal proration", 0
+          end
+        end
+      end
     end
   end
 

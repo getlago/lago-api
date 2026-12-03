@@ -6,7 +6,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
   subject(:event_store) do
     described_class.new(
       code:,
-      billing_context: Billing::Context.from(subscription:),
+      billing_context:,
       boundaries:,
       filters: {
         grouped_by:,
@@ -33,6 +33,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
 
   let_it_be(:customer) { create_default(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:, started_at:) }
+  let(:billing_context) { Billing::Context.from(subscription:) }
 
   let(:started_at) { DateTime.parse("2023-03-15") }
   let(:code) { billable_metric.code }
@@ -1060,8 +1061,10 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         end
       end
 
-      context "with historical recurring identifiers" do
+      context "with historical recurring identifiers on a contract" do
         let(:started_at) { Time.zone.parse("2027-01-01") }
+        let(:contract) { create(:contract, customer:, started_at:, external_id: subscription.external_id) }
+        let(:billing_context) { Billing::Context.from(contract:) }
         let(:boundaries) do
           {from_datetime: started_at + 15.days, to_datetime: started_at.end_of_month.end_of_day, charges_duration: 31}
         end
