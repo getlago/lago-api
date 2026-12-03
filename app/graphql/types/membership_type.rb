@@ -2,6 +2,8 @@
 
 module Types
   class MembershipType < Types::BaseObject
+    graphql_name "Membership"
+
     field :id, ID, null: false
 
     field :organization, Types::Organizations::OrganizationType, null: false

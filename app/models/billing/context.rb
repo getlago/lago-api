@@ -2,18 +2,6 @@
 
 module Billing
   class Context
-    def self.from(subscription: nil, contract: nil)
-      new(subscription:, contract:)
-    end
-
-    def initialize(subscription: nil, contract: nil)
-      if [subscription, contract].compact.one?
-        @record = subscription || contract
-      else
-        raise ArgumentError, "exactly one of subscription or contract is required"
-      end
-    end
-
     delegate :external_id,
       :applicable_billing_entity_id,
       :organization,
@@ -30,6 +18,18 @@ module Billing
       :anniversary?,
       :fees,
       to: :record
+
+    def self.from(subscription: nil, contract: nil)
+      new(subscription:, contract:)
+    end
+
+    def initialize(subscription: nil, contract: nil)
+      if [subscription, contract].compact.one?
+        @record = subscription || contract
+      else
+        raise ArgumentError, "exactly one of subscription or contract is required"
+      end
+    end
 
     def subscription_id
       return record.id if subscription?
@@ -129,9 +129,41 @@ module Billing
       raise_contract_context_not_supported(:downgraded?)
     end
 
+    # End of the latest charges period billed before the time given: by a periodic or terminating invoice of a
+    # subscription, or by a processed arrears close of a contract card, as a contract's cards bill on their own
+    # dates. Loaded once per time and card, as every filter and group of a charge aggregates with the same one.
+    def last_billed_charges_to_datetime(before:, contract_rate_card: nil)
+      @last_billed_charges_to_datetime ||= {}
+      cache_key = [before, contract_rate_card&.id]
+      return @last_billed_charges_to_datetime[cache_key] if @last_billed_charges_to_datetime.key?(cache_key)
+
+      @last_billed_charges_to_datetime[cache_key] = if subscription?
+        last_billed_subscription_period_end(before:)
+      elsif contract_rate_card
+        last_closed_coverage_end(before:, contract_rate_card:)
+      end
+    end
+
     private
 
     attr_reader :record
+
+    def last_billed_subscription_period_end(before:)
+      record.invoice_subscriptions
+        .where(invoicing_reason: %i[subscription_periodic subscription_terminating])
+        .where(charges_to_datetime: ...before)
+        .maximum(:charges_to_datetime)
+    end
+
+    # Coverage is half-open: its inclusive end is the charges_to_datetime of the period it billed
+    def last_closed_coverage_end(before:, contract_rate_card:)
+      coverage_ended_at = BillingOperation.completed
+        .where(organization_id:, contract_rate_card_id: contract_rate_card.id, action_type: "close_metered_arrears")
+        .where(coverage_ended_at: ..before)
+        .maximum(:coverage_ended_at)
+
+      coverage_ended_at && BillingSegment.inclusive_end(coverage_ended_at)
+    end
 
     def raise_contract_context_not_supported(method_name)
       raise NotImplementedError, "contract-backed billing contexts do not have #{method_name} yet"

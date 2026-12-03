@@ -2,3 +2,10 @@
 sv:
   document:
     page_numbering: Sida %{current} av %{total}
+    sandbox_watermark:
+      not_valid:
+        credit_note: Inte en giltig kreditfaktura
+        document: Inte ett giltigt dokument
+        invoice: Inte en giltig faktura
+        payment_receipt: Inte ett giltigt kvitto
+      sandbox: Sandlåda

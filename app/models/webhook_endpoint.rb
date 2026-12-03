@@ -21,7 +21,8 @@ class WebhookEndpoint < ApplicationRecord
     default: STANDARD_WEBHOOKS_SIGNATURE_ALGO
   )
 
-  V1_SIGNATURE_ALGOS = (SIGNATURE_ALGOS.map(&:to_s) - [STANDARD_WEBHOOKS_SIGNATURE_ALGO]).freeze
+  # v1 REST and GraphQL offer every algorithm and default to jwt.
+  V1_SIGNATURE_ALGO_RULE = SignatureAlgoRule.new(allowed_values: SIGNATURE_ALGOS.map(&:to_s).freeze, default: "jwt")
 
   WEBHOOK_EVENT_TYPE_CONFIG = YAML.safe_load_file(
     Rails.root.join("config/webhook_event_types.yml"),
@@ -43,29 +44,18 @@ class WebhookEndpoint < ApplicationRecord
 
   V2_ERROR_CODES = {invalid_types: "value_is_invalid", exceeded_limit: "exceeded_limit"}.freeze
 
+  enum :signature_algo, SIGNATURE_ALGOS
+
   belongs_to :organization
   has_many :webhooks, dependent: :delete_all
   has_many :signing_keys, class_name: "WebhookEndpointSigningKey", dependent: :delete_all
 
   validates :webhook_url, presence: true, url: {block_private_addresses: true}
   validates :webhook_url, uniqueness: {scope: :organization_id}
-  validate :max_webhook_endpoints, on: :create
+  validate :validate_max_webhook_endpoints, on: :create
   validate :validate_event_types, if: :event_types_changed?
 
   before_validation :normalize_event_types, if: :event_types_changed?
-
-  enum :signature_algo, SIGNATURE_ALGOS
-
-  # v1 REST, GraphQL and the app offer standard_webhooks only behind its rollout flag.
-  def self.v1_signature_algo_rule(organization)
-    allowed_values = if organization.feature_flag_enabled?(:standard_webhooks_signature)
-      SIGNATURE_ALGOS.map(&:to_s)
-    else
-      V1_SIGNATURE_ALGOS
-    end
-
-    SignatureAlgoRule.new(allowed_values: allowed_values.freeze, default: "jwt")
-  end
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[webhook_url]
@@ -90,7 +80,7 @@ class WebhookEndpoint < ApplicationRecord
 
   private
 
-  def max_webhook_endpoints
+  def validate_max_webhook_endpoints
     errors.add(:base, :exceeded_limit) if organization &&
       organization.webhook_endpoints.reload.count >= LIMIT
   end

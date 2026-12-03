@@ -3,6 +3,8 @@
 module Types
   module Customers
     class CreateCustomerInput < BaseInputObject
+      graphql_name "CreateCustomerInput"
+
       description "Create Customer input arguments"
 
       argument :account_type, Types::Customers::AccountTypeEnum, required: false

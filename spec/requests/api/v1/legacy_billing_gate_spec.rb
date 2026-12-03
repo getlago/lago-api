@@ -5,6 +5,15 @@ require "rails_helper"
 RSpec.describe "v1 pricing endpoints on a product-catalog organization", type: :request do
   let_it_be(:organization) { create_default(:organization, feature_flags: ["product_catalog"]) }
   let_it_be(:plan) { create_default(:plan, organization:) }
+  let(:feature) { create(:feature, organization:) }
+  let(:privilege) { create(:privilege, organization:, feature:, code: "max_users", value_type: "integer") }
+  let(:entitlement) { create(:entitlement, organization:, plan:, feature:) }
+  let(:entitlement_value) { create(:entitlement_value, entitlement:, privilege:, organization:, value: "10") }
+  let(:subscription) { create(:subscription, organization:, plan:, external_id: "sub_entitlements") }
+  let(:subscription_entitlement) { create(:entitlement, organization:, plan: nil, subscription:, feature:) }
+  let(:subscription_entitlement_value) do
+    create(:entitlement_value, entitlement: subscription_entitlement, privilege:, organization:, value: "10")
+  end
 
   it "rejects legacy pricing fields on plan creation" do
     post_with_token(organization, "/api/v1/plans", {plan: {name: "Legacy", code: "legacy", interval: "monthly", amount_cents: 100, amount_currency: "USD", pay_in_advance: false}})
@@ -93,5 +102,98 @@ RSpec.describe "v1 pricing endpoints on a product-catalog organization", type: :
     put_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/charges/#{charge.code}", {charge: {invoice_display_name: "x"}})
     expect(response).to have_http_status(:forbidden)
     expect(json[:code]).to eq("legacy_billing_disabled")
+  end
+
+  it "forbids v1 plan entitlement writes" do
+    entitlement_value
+    body = {entitlements: {feature.code => {privilege.code => 99}}}
+
+    expect do
+      post_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements", body)
+      expect(response).to have_http_status(:forbidden)
+      expect(json[:code]).to eq("legacy_billing_disabled")
+
+      patch_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements", body)
+      expect(response).to have_http_status(:forbidden)
+      expect(json[:code]).to eq("legacy_billing_disabled")
+    end.to not_change(Entitlement::Entitlement, :count)
+      .and not_change(Entitlement::EntitlementValue, :count)
+
+    expect(entitlement_value.reload.value).to eq("10")
+  end
+
+  it "forbids deleting v1 plan entitlements and privileges" do
+    entitlement_value
+
+    delete_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements/#{feature.code}/privileges/#{privilege.code}")
+    expect(response).to have_http_status(:forbidden)
+    expect(json[:code]).to eq("legacy_billing_disabled")
+
+    delete_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements/#{feature.code}")
+    expect(response).to have_http_status(:forbidden)
+    expect(json[:code]).to eq("legacy_billing_disabled")
+
+    expect(entitlement.reload.deleted_at).to be_nil
+    expect(entitlement_value.reload.deleted_at).to be_nil
+  end
+
+  it "keeps v1 plan entitlement reads open" do
+    entitlement_value
+
+    get_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements")
+    expect(response).to have_http_status(:success)
+    expect(json[:entitlements].map { it[:code] }).to eq([feature.code])
+
+    get_with_token(organization, "/api/v1/plans/#{plan.code}/entitlements/#{feature.code}")
+    expect(response).to have_http_status(:success)
+    expect(json[:entitlement][:code]).to eq(feature.code)
+  end
+
+  it "forbids v1 subscription entitlement writes" do
+    subscription_entitlement_value
+    body = {entitlements: {feature.code => {privilege.code => 99}}}
+
+    expect do
+      patch_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements", body)
+      expect(response).to have_http_status(:forbidden)
+      expect(json[:code]).to eq("legacy_billing_disabled")
+    end.to not_change(Entitlement::Entitlement, :count)
+      .and not_change(Entitlement::EntitlementValue, :count)
+
+    expect(subscription_entitlement_value.reload.value).to eq("10")
+  end
+
+  it "forbids deleting v1 subscription entitlements and privileges" do
+    subscription_entitlement_value
+
+    delete_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements/#{feature.code}/privileges/#{privilege.code}")
+    expect(response).to have_http_status(:forbidden)
+    expect(json[:code]).to eq("legacy_billing_disabled")
+
+    delete_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements/#{feature.code}")
+    expect(response).to have_http_status(:forbidden)
+    expect(json[:code]).to eq("legacy_billing_disabled")
+
+    expect(subscription_entitlement.reload.deleted_at).to be_nil
+    expect(subscription_entitlement_value.reload.deleted_at).to be_nil
+    expect(Entitlement::SubscriptionFeatureRemoval.where(subscription:)).to be_empty
+  end
+
+  it "keeps v1 subscription entitlement reads open" do
+    subscription_entitlement_value
+
+    get_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements")
+    expect(response).to have_http_status(:success)
+    expect(json[:entitlements].map { it[:code] }).to eq([feature.code])
+  end
+
+  # The shared beta route serves the same controller, so it is refused too.
+  it "forbids subscription entitlement writes on the shared v2 beta route" do
+    subscription_entitlement_value
+
+    patch_with_token(organization, "/api/v2/subscriptions/#{subscription.external_id}/entitlements", {entitlements: {feature.code => {privilege.code => 99}}})
+    expect(response).to have_http_status(:forbidden)
+    expect(json[:code]).to eq("legacy_billing_disabled")
+    expect(subscription_entitlement_value.reload.value).to eq("10")
   end
 end

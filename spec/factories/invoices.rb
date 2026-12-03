@@ -29,6 +29,10 @@ FactoryBot.define do
       invoice_type { :credit }
     end
 
+    trait :credit_purchase do
+      invoice_type { :credit_purchase }
+    end
+
     trait :dispute_lost do
       payment_dispute_lost_at { DateTime.current - 1.day }
     end
@@ -92,6 +96,7 @@ FactoryBot.define do
 
     trait :progressive_billing_invoice do
       invoice_type { :progressive_billing }
+      progressive_billing_trigger { "usage_threshold" }
       with_subscriptions
       after :create do |invoice|
         create(:applied_usage_threshold, invoice:, organization: invoice.organization)

@@ -3,6 +3,8 @@
 module Types
   module ChargeModels
     class VolumeRange < Types::BaseObject
+      graphql_name "VolumeRange"
+
       field :from_value, GraphQL::Types::BigInt, null: false
       field :to_value, GraphQL::Types::BigInt, null: true
 

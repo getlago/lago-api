@@ -30,6 +30,9 @@ RSpec.describe InvoiceSubscription do
   let(:fixed_charges_to_datetime) { "2022-01-31 23:59:59" }
 
   it { is_expected.to belong_to(:organization) }
+  it { is_expected.to belong_to(:invoice) }
+  it { is_expected.to belong_to(:subscription) }
+  it { is_expected.to have_one(:customer).through(:subscription) }
 
   describe ".order_by_subscription_invoice_name" do
     let(:invoice) { create(:invoice, customer:, organization:) }
@@ -672,6 +675,23 @@ RSpec.describe InvoiceSubscription do
   describe "#subscription_amount_currency" do
     it "returns the currency of the subscription amount" do
       expect(invoice_subscription.subscription_amount_currency).to eq(subscription.plan.amount_currency)
+    end
+  end
+
+  describe "monetized amounts" do
+    before do
+      create(:fee, subscription_id: subscription.id, invoice_id: invoice.id, amount_cents: 50)
+      create(:charge_fee, subscription_id: subscription.id, invoice_id: invoice.id, charge: create(:standard_charge), amount_cents: 200)
+      create(:fixed_charge_fee, subscription_id: subscription.id, invoice_id: invoice.id, amount_cents: 25)
+    end
+
+    it "returns each amount as money in the plan currency" do
+      currency = subscription.plan.amount_currency
+
+      expect(invoice_subscription.subscription_amount).to eq(Money.new(50, currency))
+      expect(invoice_subscription.charge_amount).to eq(Money.new(200, currency))
+      expect(invoice_subscription.fixed_charge_amount).to eq(Money.new(25, currency))
+      expect(invoice_subscription.total_amount).to eq(Money.new(275, currency)) # 50 subscription + 200 charge + 25 fixed charge
     end
   end
 

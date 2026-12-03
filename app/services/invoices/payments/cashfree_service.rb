@@ -81,7 +81,7 @@ module Invoices
       end
 
       def client
-        @client ||= LagoHttpClient::Client.new(::PaymentProviders::CashfreeProvider::BASE_URL)
+        @client ||= LagoHttpClient::Client.new(cashfree_payment_provider.base_url)
       end
 
       def create_payment_link(body)
@@ -124,7 +124,7 @@ module Invoices
             payment_type: "one-time"
           },
           link_id: "#{SecureRandom.uuid}.#{invoice.payment_attempts}",
-          link_amount: invoice.total_due_amount_cents / 100.to_f,
+          link_amount: Money.from_cents(invoice.total_due_amount_cents, invoice.currency).to_f,
           link_currency: invoice.currency.upcase,
           link_purpose: invoice.id,
           link_expiry_time: payment_intent.expires_at.iso8601,
