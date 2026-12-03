@@ -303,6 +303,12 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         it "sends the payment with the create-payment action and stores its QuickBooks id" do
           result = service_call
 
+          expect(lago_client).to have_received(:post_with_response).with(
+            hash_including(input: {query: "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = '#{integration_customer.external_customer_id}' " \
+              "AND TxnDate = '#{payment.created_at.in_time_zone(customer.applicable_timezone).to_date.iso8601}'"}),
+            anything
+          )
+
           expect(lago_client).to have_received(:post_with_response)
             .with({action_name: "create-payment", input: quickbooks_input}, hash_including("Provider-Config-Key" => "quickbooks"))
           expect(result.external_id).to eq("2367")
@@ -355,9 +361,8 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
             .and_return(instance_double(Net::HTTPOK, body: "{}"))
         end
 
-        it "sends the error webhook and creates nothing" do
-          expect { service_call }.to have_enqueued_job(SendWebhookJob)
-            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_lookup_failed")))
+        it "raises so the job retries the lookup, and creates nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("payment_lookup_failed") }
           expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
         end
       end

@@ -52,4 +52,37 @@ RSpec.describe Integrations::Aggregator::Payments::CreateJob do
       end
     end
   end
+
+  describe "QuickBooks retry after a server error" do
+    let(:customer) { payment.customer }
+
+    before do
+      create(:quickbooks_customer, customer:, integration: create(:quickbooks_integration, organization: customer.organization))
+      allow(Integrations::Aggregator::Payments::CreateService).to receive(:call)
+        .and_raise(LagoHttpClient::HttpError.new(502, "{}", nil))
+    end
+
+    it "schedules the next attempt at least 6 minutes later" do
+      freeze_time do
+        described_class.perform_now(payment:)
+
+        retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
+        expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+      end
+    end
+  end
+
+  describe "after the last timeout attempt" do
+    subject(:create_job) { described_class.new(payment:) }
+
+    before do
+      allow(Integrations::Aggregator::Payments::CreateService).to receive(:call).and_raise(Net::ReadTimeout.new)
+      create_job.exception_executions = {"[Net::ReadTimeout]" => 25}
+    end
+
+    it "raises and schedules nothing" do
+      expect { create_job.perform_now }.to raise_error(Net::ReadTimeout)
+      expect(ActiveJob::Base.queue_adapter.enqueued_jobs).to be_empty
+    end
+  end
 end

@@ -62,7 +62,7 @@ module Integrations
 
           raise e
         rescue Integrations::Aggregator::BasePayload::Failure => e
-          raise if provider != "quickbooks" || e.code == "invoice_missing"
+          raise if provider != "quickbooks" || %w[invoice_missing payment_lookup_failed].include?(e.code)
 
           deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
           result
