@@ -4,12 +4,14 @@ module BillingOperations
   class CreateService < BaseService
     Result = BaseResult[:operation]
 
-    def initialize(contract_rate_card:, action_type:, reason:, planned_operation:, operation_id: nil)
+    def initialize(contract_rate_card:, action_type:, reason:, planned_operation:, operation_id: nil, units_before: nil, units_after: nil)
       @operation_id = operation_id
       @contract_rate_card = contract_rate_card
       @action_type = action_type
       @reason = reason
       @planned_operation = planned_operation
+      @units_before = units_before
+      @units_after = units_after
       super
     end
 
@@ -25,13 +27,14 @@ module BillingOperations
         billing_at: planned_operation.billing_at,
         target_cycle_started_at: planned_operation.cycle_started_at,
         coverage_started_at: planned_operation.coverage_started_at,
-        coverage_ended_at: planned_operation.coverage_ended_at
+        coverage_ended_at: planned_operation.coverage_ended_at,
+        units_before:, units_after:
       ) do |operation|
         obligation = planned_operation.obligation
         obligation.segments.each_with_index do |segment, position|
           operation.segments.build(organization: contract_rate_card.organization, position:,
             started_at: segment.started_at, ended_at: segment.ended_at,
-            proration_ratio: obligation.proration_ratio_for(segment),
+            proration_ratio: proration_ratio(obligation, segment),
             rate_card_rate: segment.rate, rate_override: obligation.cycle.phase.rate_override)
         end
       end
@@ -42,6 +45,13 @@ module BillingOperations
 
     private
 
-    attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id
+    def proration_ratio(obligation, segment)
+      return obligation.proration_ratio_for(segment) unless reason.to_s == "contract_units_change" && contract_rate_card.rate_card.proration?
+
+      window = obligation.cycle.calendar.interval_containing(segment.started_at)
+      ((segment.ended_at.to_r - segment.started_at.to_r) / (window.end.to_r - window.begin.to_r)).to_d(30)
+    end
+
+    attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id, :units_before, :units_after
   end
 end

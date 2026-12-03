@@ -61,6 +61,15 @@ RSpec.describe ContractRateCardTerm do
     end
   end
 
+  it "allows scheduled terms to share a request date with starting and previously applied units" do
+    starting = create(:contract_rate_card_term)
+    2.times do
+      create(:contract_rate_card_term, organization: starting.organization, contract_rate_card: starting.contract_rate_card,
+        effective_date: starting.effective_date, application_timing: :next_billing_cycle)
+    end
+    expect(starting.contract_rate_card.terms.count).to eq(3)
+  end
+
   describe "application_timing persistence" do
     let(:unit) { create(:contract_rate_card_term, application_timing: :next_billing_cycle) }
 
@@ -83,6 +92,17 @@ RSpec.describe ContractRateCardTerm do
         expect(unit).not_to be_valid
         expect(unit.errors.attribute_names).to include(:application_timing)
       end
+    end
+  end
+
+  describe "#starts_at" do
+    let(:customer) { build(:customer, timezone: "America/New_York") }
+    let(:contract) { build(:contract, customer:) }
+    let(:card) { build(:contract_rate_card, contract:) }
+    let(:term) { build(:contract_rate_card_term, contract_rate_card: card, effective_date: Date.new(2026, 9, 1)) }
+
+    it "starts at midnight in the customer timezone" do
+      expect(term.starts_at).to eq(Time.utc(2026, 9, 1, 4))
     end
   end
 end

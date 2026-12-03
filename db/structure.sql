@@ -589,6 +589,7 @@ DROP INDEX IF EXISTS public.index_usage_attribution_values_on_customer_id;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_parent_id;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_organization_id_and_code;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_organization_id;
+DROP INDEX IF EXISTS public.index_units_reconciliation_history;
 DROP INDEX IF EXISTS public.index_unique_transaction_id;
 DROP INDEX IF EXISTS public.index_unique_terminating_invoice_subscription;
 DROP INDEX IF EXISTS public.index_unique_starting_invoice_subscription;
@@ -747,6 +748,7 @@ DROP INDEX IF EXISTS public.index_plan_rate_cards_by_cursor;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_organization_id;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_customer_id;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_billing_entity_id;
+DROP INDEX IF EXISTS public.index_pending_units_reconciliations;
 DROP INDEX IF EXISTS public.index_pending_signups_on_user_id;
 DROP INDEX IF EXISTS public.index_pending_signups_on_signup_secret_digest;
 DROP INDEX IF EXISTS public.index_pending_signups_on_open_expires_at;
@@ -1023,6 +1025,7 @@ DROP INDEX IF EXISTS public.index_customers_by_cursor;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_organization_id;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_customer_id_and_key;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_customer_id;
+DROP INDEX IF EXISTS public.index_current_contract_rate_card_terms;
 DROP INDEX IF EXISTS public.index_cs_admin_audit_logs_on_organization_id;
 DROP INDEX IF EXISTS public.index_cs_admin_audit_logs_on_actor_user_id;
 DROP INDEX IF EXISTS public.index_credits_on_progressive_billing_invoice_id;
@@ -1068,7 +1071,6 @@ DROP INDEX IF EXISTS public.index_contracts_invoice_custom_sections_on_organizat
 DROP INDEX IF EXISTS public.index_contracts_by_status_cursor;
 DROP INDEX IF EXISTS public.index_contracts_by_cursor;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_terms_on_organization_id;
-DROP INDEX IF EXISTS public.index_contract_rate_cards_terms_on_card_and_effective_date;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_rate_card_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_organization_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_next_billing_at;
@@ -1077,6 +1079,7 @@ DROP INDEX IF EXISTS public.index_contract_rate_cards_on_deleted_at;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_contract_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_contract_and_rate_card;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_by_cursor;
+DROP INDEX IF EXISTS public.index_contract_rate_card_terms_by_date;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_tax_id;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_organization_id;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_commitment_id_and_tax_id;
@@ -3296,7 +3299,9 @@ CREATE TABLE public.billing_operations (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
-    coverage_ended_at timestamp(6) without time zone
+    coverage_ended_at timestamp(6) without time zone,
+    units_before numeric,
+    units_after numeric
 );
 
 
@@ -11369,6 +11374,13 @@ CREATE INDEX index_commitments_taxes_on_tax_id ON public.commitments_taxes USING
 
 
 --
+-- Name: index_contract_rate_card_terms_by_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_contract_rate_card_terms_by_date ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date);
+
+
+--
 -- Name: index_contract_rate_cards_by_cursor; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11422,13 +11434,6 @@ CREATE INDEX index_contract_rate_cards_on_organization_id ON public.contract_rat
 --
 
 CREATE INDEX index_contract_rate_cards_on_rate_card_id ON public.contract_rate_cards USING btree (rate_card_id);
-
-
---
--- Name: index_contract_rate_cards_terms_on_card_and_effective_date; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_contract_rate_cards_terms_on_card_and_effective_date ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date);
 
 
 --
@@ -11744,6 +11749,13 @@ CREATE INDEX index_cs_admin_audit_logs_on_actor_user_id ON public.cs_admin_audit
 --
 
 CREATE INDEX index_cs_admin_audit_logs_on_organization_id ON public.cs_admin_audit_logs USING btree (organization_id);
+
+
+--
+-- Name: index_current_contract_rate_card_terms; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_current_contract_rate_card_terms ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date) WHERE (application_timing = 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing);
 
 
 --
@@ -13679,6 +13691,13 @@ CREATE INDEX index_pending_signups_on_user_id ON public.pending_signups USING bt
 
 
 --
+-- Name: index_pending_units_reconciliations; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_pending_units_reconciliations ON public.billing_operations USING btree (billing_at, customer_id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL) AND (reason = 'contract_units_change'::public.billing_operation_reason));
+
+
+--
 -- Name: index_pending_vies_checks_on_billing_entity_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -14782,6 +14801,13 @@ CREATE UNIQUE INDEX index_unique_terminating_invoice_subscription ON public.invo
 --
 
 CREATE UNIQUE INDEX index_unique_transaction_id ON public.events USING btree (organization_id, external_subscription_id, transaction_id);
+
+
+--
+-- Name: index_units_reconciliation_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_units_reconciliation_history ON public.billing_operations USING btree (contract_rate_card_id, billing_at) WHERE (reason = 'contract_units_change'::public.billing_operation_reason);
 
 
 --
@@ -19300,6 +19326,7 @@ SET search_path TO "$user", public;
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261130102733'),
 ('20261130053741'),
+('20261127132448'),
 ('20261127095418'),
 ('20261127095413'),
 ('20261126155955'),
@@ -19307,6 +19334,9 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261126143529'),
 ('20261125113444'),
 ('20261125113441'),
+('20261124154243'),
+('20261124154241'),
+('20261124154238'),
 ('20261124113226'),
 ('20261124100203'),
 ('20261123224020'),
