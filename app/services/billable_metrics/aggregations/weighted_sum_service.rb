@@ -112,7 +112,7 @@ module BillableMetrics
       end
 
       # A stale snapshot comes from a filter or grouping change that the cached rows predate too: the history
-      # counts again until the next snapshot.
+      # counts again until the next snapshot, events dated in billed periods but ingested late included.
       def latest_value
         return @latest_value if defined?(@latest_value)
 
@@ -382,12 +382,14 @@ module BillableMetrics
       end
 
       def grouped_latest_values_from_events
+        return @grouped_latest_values_from_events if defined?(@grouped_latest_values_from_events)
+
         store = event_store.for_window(to_datetime: previous_period_end)
         store.use_from_boundary = false
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
-        [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
+        @grouped_latest_values_from_events = [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
       end
     end
   end

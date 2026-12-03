@@ -95,6 +95,23 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
         expect(result.snapshots.map(&:units)).to eq([10])
       end
 
+      context "when the period was closed with other priced filters" do
+        subject(:fetch_service) do
+          described_class.new(
+            key:, filter: charge_filter, grouped_by_keys:, from_datetime:, period_attributes: {priced_product_filter_ids: []}
+          )
+        end
+
+        before { ContractRecurringAggregationSnapshot.find_each { it.update!(priced_product_filter_ids: [product_filter.id]) } }
+
+        it "returns no snapshot, as stale" do
+          result = fetch_service.call
+
+          expect(result.period).to be_nil
+          expect(result.stale).to be(true)
+        end
+      end
+
       context "when a filter of the product was created since the snapshot" do
         before { create(:product_filter, organization:, product:, created_at: watermark + 1.minute) }
 
@@ -502,16 +519,43 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
       before { create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3) }
 
-      it "returns no snapshot" do
-        expect(fetch_service.call.snapshots).to be_nil
+      it "returns no snapshot, as stale" do
+        result = fetch_service.call
+
+        expect(result.snapshots).to be_nil
+        expect(result.stale).to be(true)
       end
     end
 
-    context "when the charge is no longer grouped" do
-      before { create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3) }
+    context "when read without the grouped_by keys of the snapshots" do
+      before do
+        create_snapshot(
+          to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3, events_count: 1,
+          presentation_breakdowns: [{"groups" => {"cloud" => "aws"}, "value" => "3.0"}]
+        )
+        create_snapshot(
+          to_datetime: previous_to_datetime, grouped_by: {"region" => "us"}, units: 4, events_count: 2,
+          presentation_breakdowns: [{"groups" => {"cloud" => "aws"}, "value" => "1.5"}, {"groups" => {"cloud" => "gcp"}, "value" => "2.5"}]
+        )
+      end
 
-      it "returns no snapshot" do
-        expect(fetch_service.call.snapshots).to be_nil
+      it "returns the sum of the groups, as an ungrouped read counts them together" do
+        result = fetch_service.call
+
+        expect(result.period).to eq(described_class::Period.new(to_datetime: previous_to_datetime, watermark:))
+        expect(result.snapshots).to eq(
+          [
+            described_class::Snapshot.new(
+              grouped_by: {},
+              units: 7, # 3 eu + 4 us
+              events_count: 3,
+              # aws: 3.0 eu + 1.5 us, gcp: 2.5 us
+              presentation_breakdowns: [{groups: {"cloud" => "aws"}, value: "4.5"}, {groups: {"cloud" => "gcp"}, value: "2.5"}],
+              to_datetime: previous_to_datetime,
+              watermark:
+            )
+          ]
+        )
       end
     end
 
@@ -554,8 +598,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
             create(:charge_filter, charge: previous_charge, created_at: watermark - 1.month, deleted_at: watermark + 1.minute)
           end
 
-          it "returns no snapshot, as the previous buckets no longer hold the same events" do
-            expect(fetch_service.call.snapshots).to be_nil
+          it "returns no snapshot, without a period of its own to call stale" do
+            result = fetch_service.call
+
+            expect(result.snapshots).to be_nil
+            expect(result.stale).to be(false)
           end
         end
       end
@@ -608,8 +655,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
           create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 10)
         end
 
-        it "returns no snapshot" do
-          expect(fetch_service.call.snapshots).to be_nil
+        it "returns the sum of its own groups rather than the previous subscription's period" do
+          result = fetch_service.call
+
+          expect(result.snapshots.map { [it.grouped_by, it.units] }).to eq([[{}, 10]])
+          expect(result.period.inherited).to be(false)
         end
       end
 
