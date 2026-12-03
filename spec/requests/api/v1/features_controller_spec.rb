@@ -356,6 +356,17 @@ RSpec.describe Api::V1::FeaturesController do
         expect(json[:features].first[:code]).to eq("storage")
       end
     end
+
+    context "with an array search_term" do
+      let(:params) { {search_term: ["a", "b"]} }
+
+      it "searches its text and returns no feature" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:features]).to eq([])
+      end
+    end
   end
 
   describe "GET /api/v1/features/:code" do
