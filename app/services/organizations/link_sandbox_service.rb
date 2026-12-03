@@ -106,6 +106,8 @@ module Organizations
         "sandbox_has_extra_premium_integrations"
       elsif (target.feature_flags.select { FeatureFlag.valid?(it) } - production.feature_flags).any?
         "sandbox_has_extra_feature_flags"
+      elsif target.x402_connections.any?(&:mainnet?)
+        "sandbox_has_mainnet_x402_connection"
       elsif ((production.authentication_methods & AuthenticationMethods::FREE_AUTHENTICATION_METHODS) - target.authentication_methods).any?
         "sandbox_has_stricter_authentication"
       elsif target.invites.pending.exists?

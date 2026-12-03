@@ -142,6 +142,26 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_has_extra_feature_flags")
     end
 
+    context "when production runs x402 on mainnet" do
+      let(:production) { create(:organization, premium_integrations: %w[okta], feature_flags: %w[x402_mainnet]) }
+
+      it "refuses a target with a mainnet x402 connection" do
+        target.update!(feature_flags: %w[x402_mainnet])
+        create(:x402_connection, :mainnet, organization: target)
+
+        expect(refusal).to eq("sandbox_has_mainnet_x402_connection")
+      end
+
+      it "links a target whose kept x402 connections run on testnet, and keeps them enabled" do
+        connection = create(:x402_connection, organization: target)
+        create(:x402_connection, :mainnet, :discarded, :saved_before_switch, organization: target)
+
+        expect(result).to be_success
+        expect(target.reload.feature_flags).to eq(%w[x402_mainnet])
+        expect(connection.reload.environment_enabled?).to be(true)
+      end
+    end
+
     it "refuses a target whose free login methods are stricter" do
       target.update!(authentication_methods: %w[google_oauth])
 
