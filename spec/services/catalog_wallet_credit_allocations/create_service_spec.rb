@@ -76,6 +76,20 @@ describe CatalogWalletCreditAllocations::CreateService do
     )
   end
 
+  context "when events are off" do
+    subject(:result) { described_class.call(catalog_wallet:, params:, emit_events: false) }
+
+    it "creates the rule without logging it" do
+      expect(result).to be_success
+      expect(result.credit_allocation).to be_persisted
+      expect(Utils::ActivityLog).not_to have_received(:produce)
+    end
+
+    it "enqueues no job" do
+      expect { result }.not_to have_enqueued_job
+    end
+  end
+
   context "with a product filter rule" do
     let(:product_filter) { create(:product_filter, organization:, product:, code: "premium_model") }
     let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }

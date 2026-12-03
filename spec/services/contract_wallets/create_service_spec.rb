@@ -79,6 +79,131 @@ describe ContractWallets::CreateService do
     end
   end
 
+  context "with credit allocations" do
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+    let(:billing_cycle_params) do
+      {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10}
+    end
+    let(:ongoing_balance_params) do
+      {
+        code: "top_up",
+        trigger: "ongoing_balance",
+        credit_amount: "50",
+        threshold_credits: "0",
+        purchase_amount_cents: 0,
+        invoice_requires_successful_payment: false,
+        priority: 1
+      }
+    end
+    let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params] }
+    let(:params) { super().merge(credit_allocations:) }
+    let(:written_rows) do
+      -> {
+        [
+          CatalogWallet.count, CatalogWalletCreditAllocation.count, CatalogWalletAppliedTax.count,
+          CatalogWalletSelector.count, Metadata::ItemMetadata.count
+        ]
+      }
+    end
+
+    before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current) }
+
+    it "creates the wallet with its rules in request order" do
+      expect(result).to be_success
+      expect(result.contract_wallet.credit_allocations.order(:created_at, :id).map { it.slice(:code, :trigger, :product_id, :credit_amount_cents, :threshold_amount_cents, :priority) })
+        .to eq([
+          {"code" => "monthly_credits", "trigger" => "billing_cycle", "product_id" => product.id, "credit_amount_cents" => 10_000, "threshold_amount_cents" => nil, "priority" => 10},
+          {"code" => "top_up", "trigger" => "ongoing_balance", "product_id" => nil, "credit_amount_cents" => 5_000, "threshold_amount_cents" => 0, "priority" => 1}
+        ])
+    end
+
+    it "logs the wallet creation only" do
+      result
+
+      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_received(:produce).with(result.contract_wallet, "contract_wallet.created", after_commit: true)
+    end
+
+    it "enqueues no job" do
+      expect { result }.not_to have_enqueued_job
+    end
+
+    context "when a rule has too many decimals" do
+      let(:ongoing_balance_params) { super().merge(credit_amount: "100.005") }
+
+      it "fails on that rule and writes nothing" do
+        expect { result }.not_to change(&written_rows)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"credit_allocations[1].credit_amount": ["value_is_invalid"]})
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "when the contract does not price the product" do
+      let(:billing_cycle_params) { super().merge(product_code: create(:product, organization:).code) }
+
+      it "fails on the product of that rule and writes nothing" do
+        expect { result }.not_to change(&written_rows)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"credit_allocations[0].product_code": ["product_not_priced"]})
+      end
+    end
+
+    context "when a rule has no priority" do
+      let(:billing_cycle_params) { super().except(:priority) }
+
+      it "fails on the priority of that rule and writes nothing" do
+        expect { result }.not_to change(&written_rows)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"credit_allocations[0].priority": ["value_is_mandatory"]})
+      end
+    end
+
+    context "with two ongoing_balance rules" do
+      let(:credit_allocations) { [ongoing_balance_params, ongoing_balance_params.merge(code: "second_top_up")] }
+
+      it "fails on the trigger of the second rule and writes nothing" do
+        expect { result }.not_to change(&written_rows)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"credit_allocations[1].trigger": ["value_already_exist"]})
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "with two rules sharing a code" do
+      let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params.merge(code: "monthly_credits")] }
+
+      it "fails on the code of the second rule and writes nothing" do
+        expect { result }.not_to change(&written_rows)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"credit_allocations[1].code": ["value_already_exist"]})
+      end
+    end
+
+    context "with a null list" do
+      let(:credit_allocations) { nil }
+
+      it "creates the wallet without rules" do
+        expect(result).to be_success
+        expect(result.contract_wallet.credit_allocations).to be_empty
+      end
+    end
+
+    context "with an empty list" do
+      let(:credit_allocations) { [] }
+
+      it "creates the wallet without rules" do
+        expect(result).to be_success
+        expect(result.contract_wallet.credit_allocations).to be_empty
+      end
+    end
+  end
+
   context "when the contract is pending" do
     let(:contract) { create(:contract, :pending, organization:, customer:) }
 
@@ -150,13 +275,17 @@ describe ContractWallets::CreateService do
       ["a fractional top-up maximum", {top_up_max_amount_cents: 60_000.5}, {top_up_max_amount_cents: ["value_is_invalid"]}],
       ["a top-up minimum above the maximum", {top_up_min_amount_cents: 50_001}, {top_up_max_amount_cents: ["value_is_out_of_range"]}, {top_up_max_amount_cents: {min: 50_001}}],
       ["an excluded scope", {applies_to: {exclude: [{type: "fee_type", code: "fixed"}]}}, {"applies_to.exclude": ["not_supported"]}],
-      ["a selector that does not exist", {applies_to: {include: [{type: "product", code: "unknown"}]}}, {"applies_to.include[0].code": ["product_not_found"]}]
+      ["a selector that does not exist", {applies_to: {include: [{type: "product", code: "unknown"}]}}, {"applies_to.include[0].code": ["product_not_found"]}],
+      ["credit allocations that are a string", {credit_allocations: "monthly"}, {credit_allocations: ["value_is_invalid"]}],
+      ["credit allocations that are an object", {credit_allocations: {code: "monthly"}}, {credit_allocations: ["value_is_invalid"]}],
+      ["a credit allocation that is a string", {credit_allocations: ["monthly"]}, {"credit_allocations[0]": ["value_is_invalid"]}],
+      ["a credit allocation that is a number", {credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", threshold_credits: "0", purchase_amount_cents: 0, invoice_requires_successful_payment: false, priority: 1}, 1]}, {"credit_allocations[1]": ["value_is_invalid"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
         let(:params) { super().merge(overrides) }
 
         it "fails on that field and writes nothing" do
-          expect { result }.not_to change { [CatalogWallet.count, CatalogWalletAppliedTax.count, CatalogWalletSelector.count, Metadata::ItemMetadata.count] }
+          expect { result }.not_to change { [CatalogWallet.count, CatalogWalletAppliedTax.count, CatalogWalletSelector.count, Metadata::ItemMetadata.count, CatalogWalletCreditAllocation.count] }
 
           expect(result).not_to be_success
           expect(result.error.messages).to eq(messages)
