@@ -352,5 +352,20 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(contract_rate_card.reload.discarded?).to be(true)
       expect(json[:applied_rate_card][:deleted_at]).to eq(contract_rate_card.deleted_at.iso8601(6))
     end
+
+    context "when a contract credit allocation names the rate card's product" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+
+      before { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: rate_card.product) }
+
+      it "refuses the removal and keeps the applied rate card" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "attached_to_credit_allocations", field: "rate_card", meta: {}}])
+        expect(contract_rate_card.reload).not_to be_discarded
+      end
+    end
   end
 end
