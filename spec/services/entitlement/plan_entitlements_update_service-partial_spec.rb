@@ -390,6 +390,137 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           end
         end
       end
+
+      context "when replace_values is left at its default" do
+        let(:entitlement_value2) { create(:entitlement_value, entitlement:, privilege: privilege2, organization:, value: 3) }
+
+        before { entitlement_value2 }
+
+        context "with an empty map for the feature" do
+          let(:entitlements_params) { {feature.code => {}} }
+
+          it "keeps the values of the feature and sends no event" do
+            expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+            expect(result).to be_success
+            expect(entitlement.values.reload).to match_array([entitlement_value, entitlement_value2])
+            expect(Utils::ActivityLog).not_to have_received(:produce)
+          end
+        end
+
+        context "with a map that leaves out a privilege" do
+          let(:entitlements_params) { {feature.code => {privilege.code => 60}} }
+
+          it "merges: the privilege left out keeps its value" do
+            expect(result).to be_success
+            expect(entitlement_value.reload.value).to eq("60")
+            expect(entitlement_value2.reload).not_to be_discarded
+            expect(entitlement_value2.value).to eq("3")
+          end
+        end
+      end
+
+      context "with replace_values" do
+        subject(:result) do
+          described_class.call(organization:, plan:, entitlements_params:, partial: true, replace_values: true)
+        end
+
+        let(:entitlement_value) { create(:entitlement_value, entitlement:, privilege:, organization:, value: 50) }
+        let(:entitlement_value2) { create(:entitlement_value, entitlement:, privilege: privilege2, organization:, value: 3) }
+        let(:other_entitlement) { create(:entitlement, :catalog_plan, catalog_plan: plan, feature: new_feature) }
+        let(:other_value) { create(:entitlement_value, entitlement: other_entitlement, privilege: new_privilege, organization:, value: 7) }
+        let(:entitlements_params) { {feature.code => {privilege.code => 60}} }
+
+        before do
+          entitlement_value2
+          other_value
+        end
+
+        it "updates the given value in place, discards the one left out and keeps the other features" do
+          expect(result).to be_success
+
+          expect(entitlement.values.reload.map { [it.id, it.value] }).to eq([[entitlement_value.id, "60"]])
+          expect(entitlement_value2.reload).to be_discarded
+          expect(other_value.reload).not_to be_discarded
+          expect(other_value.value).to eq("7")
+          expect(plan.entitlements.reload).to match_array([entitlement, other_entitlement])
+        end
+
+        it "logs and notifies the entitlement once as updated" do
+          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
+
+          expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.updated", entitlement)
+          # Values are rendered newest privilege first: max_admins was created after max.
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            entitlement, "plan_entitlement.updated", after_commit: true,
+            changes: {"values" => [[{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}], [{privilege_code: "max", value: 60}]]},
+            activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 60}])
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).once
+        end
+
+        context "when the call repeats the stored state" do
+          # The state the call above leaves: max is 60 and max_admins was discarded.
+          let(:entitlement_value) { create(:entitlement_value, entitlement:, privilege:, organization:, value: 60) }
+          let(:entitlement_value2) do
+            create(:entitlement_value, entitlement:, privilege: privilege2, organization:, value: 3, deleted_at: Time.current)
+          end
+
+          it "changes nothing and sends no event" do
+            expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+            expect(result).to be_success
+            expect(entitlement.values.reload.map { [it.id, it.value] }).to eq([[entitlement_value.id, "60"]])
+            expect(Utils::ActivityLog).not_to have_received(:produce)
+          end
+        end
+
+        context "with an empty map for the feature" do
+          let(:entitlements_params) { {feature.code => {}} }
+
+          it "keeps the entitlement with no values and notifies it as updated" do
+            expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
+
+            expect(result).to be_success
+            expect(entitlement.reload).not_to be_discarded
+            expect(entitlement.values.reload).to be_empty
+            expect(other_value.reload).not_to be_discarded
+            expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.updated", entitlement)
+          end
+        end
+
+        context "with a feature the plan does not grant" do
+          let(:added_feature) { create(:feature, organization:, code: "seats") }
+          let(:added_privilege) { create(:privilege, organization:, feature: added_feature, code: "max", value_type: "integer") }
+          let(:entitlements_params) { {added_feature.code => {added_privilege.code => 50}} }
+
+          it "creates the entitlement with its values and notifies it as created" do
+            expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
+
+            added = plan.entitlements.find_by!(feature: added_feature)
+            expect(added.values.sole.value).to eq("50")
+            expect(entitlement.values.reload).to match_array([entitlement_value, entitlement_value2])
+            expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", added)
+          end
+        end
+
+        context "with more than 50 values for the feature" do
+          # max and 50 more privileges: 51 values, one over the limit of 50.
+          let(:more_privileges) { create_list(:privilege, 50, organization:, feature:, value_type: "integer") }
+          let(:entitlements_params) do
+            {feature.code => {privilege.code => 60}.merge(more_privileges.to_h { [it.code, 1] })}
+          end
+
+          it "refuses it and writes nothing" do
+            expect { result }.not_to change(Entitlement::EntitlementValue.with_discarded, :count)
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq("entitlements.#{feature.code}": ["too_many_values"])
+            expect(result.error.meta).to eq("entitlements.#{feature.code}": {max_items: 50})
+            expect(entitlement_value2.reload).not_to be_discarded
+          end
+        end
+      end
     end
 
     context "when a feature value is null on a legacy plan" do
