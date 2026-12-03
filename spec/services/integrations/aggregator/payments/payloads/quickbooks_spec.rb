@@ -122,8 +122,17 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
         end
       end
 
-      context "when the shares don't add up to the payment amount" do
+      context "when the payment is above what the invoices still owe" do
         let(:payment) { create(:payment, payable: payment_request, amount_cents: 9_000, amount_currency: "USD") }
+
+        it "pays each invoice its share and leaves the rest unapplied" do
+          expect(body["TotalAmt"]).to eq(90)
+          expect(body["Line"].sum { |line| line["Amount"] }).to eq(75)
+        end
+      end
+
+      context "when the payment is below what the invoices still owe" do
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 6_000, amount_currency: "USD") }
 
         it "refuses the split" do
           expect { body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("payment_split_mismatch") }

@@ -374,10 +374,10 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         end
       end
 
-      context "when a payment request's shares don't add up to the payment amount" do
+      context "when a payment request's payment is below what its invoices still owe" do
         let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
         let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000) }
-        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 400) }
+        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 1_400) }
 
         before do
           create(:payment_request_applied_invoice, payment_request:, invoice:)
