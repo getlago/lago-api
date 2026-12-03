@@ -846,9 +846,22 @@ RSpec.describe Fees::ChargeService do
         context "when the snapshot closes an older period" do
           let(:previous_to_datetime) { BillingSegment.inclusive_end(Time.utc(2026, 7, 1)) }
 
-          it "reads the full history" do
-            # 4 from the July event for the 11 days before the August event, 4 + 6 for the 20 days after it, over 31 days
-            expect(result.fees.sole.units.round(5)).to eq(BigDecimal("7.87097")) # (4 * 11 + 10 * 20) / 31
+          it "starts from the snapshot plus the events of the unbilled period after it" do
+            # 100 + 4 from the July event for the 11 days before the August event, 104 + 6 for the 20 days after it, over 31 days
+            expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+          end
+
+          context "when a close was processed since the snapshot" do
+            before do
+              create(:billing_operation, organization:, contract_rate_card:, action_type: "close_metered_arrears",
+                reason: :periodic_continuation, billing_at: Time.utc(2026, 8, 1), target_cycle_started_at: Time.utc(2026, 7, 1),
+                coverage_ended_at: Time.utc(2026, 8, 1), processed_at: Time.utc(2026, 8, 1))
+            end
+
+            it "reads the full history" do
+              # 4 from the July event for the 11 days before the August event, 4 + 6 for the 20 days after it, over 31 days
+              expect(result.fees.sole.units.round(5)).to eq(BigDecimal("7.87097")) # (4 * 11 + 10 * 20) / 31
+            end
           end
         end
       end
