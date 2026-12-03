@@ -6,12 +6,14 @@ module CatalogWalletCreditAllocations
 
     activity_loggable(
       action: "contract_wallet_credit_allocation.created",
-      record: -> { result.credit_allocation }
+      record: -> { result.credit_allocation },
+      condition: -> { emit_events }
     )
 
-    def initialize(catalog_wallet:, params:)
+    def initialize(catalog_wallet:, params:, emit_events: true)
       @catalog_wallet = catalog_wallet
       @params = params
+      @emit_events = emit_events
       super
     end
 
@@ -47,7 +49,7 @@ module CatalogWalletCreditAllocations
 
     private
 
-    attr_reader :catalog_wallet, :params
+    attr_reader :catalog_wallet, :params, :emit_events
 
     # Activation catches up the cycles since the contract start; a credit allocation added later starts at the next one.
     def date_first_grant

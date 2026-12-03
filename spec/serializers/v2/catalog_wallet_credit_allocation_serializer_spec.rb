@@ -50,6 +50,25 @@ describe V2::CatalogWalletCreditAllocationSerializer do
     expect(payload).to eq(billing_cycle_payload)
   end
 
+  describe ".listed" do
+    subject(:listed) { described_class.listed(catalog_wallet.credit_allocations) }
+
+    let(:older_allocation) do
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, code: "annual_gpu", created_at: 1.day.ago)
+    end
+
+    before do
+      older_allocation
+      allocation
+      create(:catalog_wallet_transaction, :billing_cycle_grant, organization:, catalog_wallet:, credit_allocation: older_allocation)
+    end
+
+    it "lists the credit allocations newest first, with their grant counts from one grouped column" do
+      expect(listed.map(&:code)).to eq(%w[monthly_gpu annual_gpu])
+      expect(listed.map { it[:granted_billing_cycles] }).to eq([0, 1])
+    end
+  end
+
   context "with grants" do
     let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
 

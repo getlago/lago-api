@@ -8,6 +8,8 @@ module V2
 
     PRELOADS = [:product, {product_filter: :product}, {catalog_wallet: %i[contract customer]}].freeze
 
+    def self.listed(relation) = relation.with_granted_billing_cycles.preload(PRELOADS).order(::CursorPagination::DEFAULT_SORT)
+
     def serialize
       {
         lago_id: model.id,
