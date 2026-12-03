@@ -4,7 +4,7 @@ module Clickhouse
   class ActivityLog < BaseRecord
     RESOURCE_TYPES_WITH_DISCARDED = %w[
       BillableMetric Plan CatalogPlan Customer BillingEntity Coupon ProductCategory Product ProductFilter RateCard
-      RateCardRate PlanRateCard ContractRateCard PlanWallet CatalogWallet
+      RateCardRate PlanRateCard ContractRateCard PlanWallet CatalogWallet CatalogWalletCreditAllocation
     ].freeze
 
     RESOURCE_TYPES = {
@@ -30,6 +30,7 @@ module Clickhouse
       plan_wallet: "PlanWallet",
       contract_rate_card: "ContractRateCard",
       contract_wallet: "CatalogWallet",
+      contract_wallet_credit_allocation: "CatalogWalletCreditAllocation",
       contract: "Contract",
       quote: "Quote",
       order_form: "OrderForm",
@@ -129,6 +130,9 @@ module Clickhouse
       contract_wallet_created: "contract_wallet.created",
       contract_wallet_updated: "contract_wallet.updated",
       contract_wallet_deleted: "contract_wallet.deleted",
+      contract_wallet_credit_allocation_created: "contract_wallet_credit_allocation.created",
+      contract_wallet_credit_allocation_updated: "contract_wallet_credit_allocation.updated",
+      contract_wallet_credit_allocation_deleted: "contract_wallet_credit_allocation.deleted",
       contract_created: "contract.created",
       contract_updated: "contract.updated",
       contract_published: "contract.published",
