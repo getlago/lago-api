@@ -416,6 +416,7 @@ RSpec.describe ::V1::FeeSerializer do
         "description" => nil,
         "precise_unit_amount" => "0.8",
         "precise_coupons_amount_cents" => "0.0",
+        "progressive_billing_credit_amount_cents" => 0,
         "sub_total_excluding_taxes_amount_cents" => 8000,
         "sub_total_excluding_taxes_precise_amount_cents" => "8000.0",
         "events_count" => nil,
