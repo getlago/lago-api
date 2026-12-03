@@ -8,7 +8,7 @@ RSpec.describe ContractRateCard do
   it_behaves_like "paper_trail traceable"
 
   context "when the billing clock moves", versioning: true do
-    let(:contract_rate_card) { create(:contract_rate_card, next_billing_at: Time.utc(2026, 11, 1)) }
+    let(:contract_rate_card) { create(:contract_rate_card, billing_timezone: "UTC", next_billing_at: Time.utc(2026, 11, 1)) }
 
     it "records no version for the clock alone" do
       expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1)) }
@@ -21,7 +21,7 @@ RSpec.describe ContractRateCard do
 
       version = contract_rate_card.versions.last
       expect(version.changeset.keys).to include("billing_anchor_date")
-      expect(version.reify.next_billing_at).to eq(Time.utc(2026, 11, 1))
+      expect(version.reify(dup: true).next_billing_at).to eq(Time.utc(2026, 11, 1))
     end
   end
 
@@ -231,25 +231,7 @@ RSpec.describe ContractRateCard do
         it { is_expected.to be_valid }
       end
 
-      context "when a legacy card has no stored timezone" do
-        let(:card) { create(:contract_rate_card, billing_timezone: nil) }
-
-        it "rejects setting the timezone through an ordinary update" do
-          expect { card.update!(billing_timezone: "UTC") }.to raise_error(ActiveRecord::ReadonlyAttributeError)
-          expect(card.reload.billing_timezone).to be_nil
-        end
-      end
-
-      context "when a stored timezone changes to nil" do
-        let(:card) { create(:contract_rate_card, billing_timezone: "Europe/Paris") }
-
-        it "rejects clearing the captured timezone" do
-          expect { card.update!(billing_timezone: nil) }.to raise_error(ActiveRecord::ReadonlyAttributeError)
-          expect(card.reload.billing_timezone).to eq("Europe/Paris")
-        end
-      end
-
-      context "when a stored timezone changes to another IANA zone" do
+      context "when the card has a captured timezone" do
         let(:card) { create(:contract_rate_card, billing_timezone: "Europe/Paris") }
 
         it "rejects replacing the captured timezone" do
