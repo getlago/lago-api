@@ -181,6 +181,31 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
     end
   end
 
+  context "when a feature of the catalog plan has no name" do
+    let(:query) do
+      <<~GQL
+        query($catalogPlanId: ID!) {
+          catalogPlanEntitlements(catalogPlanId: $catalogPlanId) {
+            collection { code name }
+          }
+        }
+      GQL
+    end
+
+    before do
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:, code: "unnamed", name: nil))
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:, code: "named", name: "Named"))
+    end
+
+    it "returns every entitlement with a null name for the nameless one" do
+      expect(result["errors"]).to be_nil
+      expect(result.dig("data", "catalogPlanEntitlements", "collection")).to match_array([
+        {"code" => "unnamed", "name" => nil},
+        {"code" => "named", "name" => "Named"}
+      ])
+    end
+  end
+
   context "when the catalog plan does not exist" do
     let(:catalog_plan_id) { SecureRandom.uuid }
 
