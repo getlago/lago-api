@@ -59,7 +59,7 @@ module Invoices
     end
 
     def should_generate_xml?
-      # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
+      # The admin context skips the e-invoicing eligibility check, which refuses sandboxes
       return false if invoice.organization.sandbox?
       return false if invoice.product_catalog?
       return true if context == "admin"

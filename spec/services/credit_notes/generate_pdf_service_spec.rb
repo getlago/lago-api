@@ -173,7 +173,11 @@ RSpec.describe CreditNotes::GeneratePdfService do
 
         context "when the organization is a sandbox" do
           let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
-          let(:credit_note) { create(:credit_note, invoice:, customer:, organization: sandbox_organization) }
+          let(:sandbox_customer) { create(:customer, organization: sandbox_organization) }
+          let(:sandbox_invoice) { create(:invoice, customer: sandbox_customer, organization: sandbox_organization) }
+          let(:credit_note) do
+            create(:credit_note, invoice: sandbox_invoice, customer: sandbox_customer, organization: sandbox_organization)
+          end
 
           it "does not attach the CII XML" do
             result = described_class.call(credit_note:, context:)
