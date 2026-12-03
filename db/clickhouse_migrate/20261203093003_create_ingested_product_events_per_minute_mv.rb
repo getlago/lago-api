@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
-class CreateIngestedProductEventsPerMinuteMv < ActiveRecord::Migration[8.0]
-  # Product catalog organizations send to product_events_raw when its topic is configured, and to
-  # events_raw otherwise, so each event is counted once, by one of the two views.
+class CreateIngestedProductEventsPerMinuteMv < ActiveRecord::Migration[8.1]
+  # Each event goes to one of the two raw tables, so it is counted once, by one of the two views:
+  # v1 events of a product catalog organization go to product_events_raw when the product topic
+  # is configured and to events_raw otherwise; v2 events always go to the product topic. Without
+  # that topic, v2 events of a PostgreSQL-store organization reach neither table and are not
+  # counted, so the product topic is a precondition of this count.
   def up
     return unless table_exists?(:product_events_raw)
 

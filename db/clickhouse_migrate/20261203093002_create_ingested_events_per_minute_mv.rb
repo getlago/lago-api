@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-class CreateIngestedEventsPerMinuteMv < ActiveRecord::Migration[8.0]
+class CreateIngestedEventsPerMinuteMv < ActiveRecord::Migration[8.1]
   # Bucketed on the insert time, not the event timestamp: a backdated event counts in the minute
-  # it arrived, so a minute that has passed never changes.
+  # it arrived, so a minute stops changing once it has settled (see ingested_events_per_minute).
   def up
     safety_assured do
       execute <<~SQL
