@@ -6,13 +6,15 @@ module Integrations
       module Payloads
         # The input of Nango's create-payment action: the payment against the synced invoice, marked with the Lago note.
         class Quickbooks < BasePayload
+          include Integrations::Aggregator::QuickbooksAmounts
+
           def body
             amount = money(payment.amount_cents)
 
             {
               "CustomerRef" => {"value" => integration_customer.external_customer_id},
               "TotalAmt" => amount,
-              "TxnDate" => payment.created_at.utc.to_date.iso8601,
+              "TxnDate" => payment.created_at.in_time_zone(customer.applicable_timezone).to_date.iso8601,
               "PrivateNote" => "Lago Payment: #{payment.id}",
               "Line" => [
                 {
@@ -25,16 +27,19 @@ module Integrations
 
           private
 
-          # Without an account mapping, QuickBooks deposits the payment to Undeposited Funds.
+          # Without an account mapping, QuickBooks deposits the payment to Undeposited Funds. The fallback item is a
+          # QuickBooks item, not an account, so it never stands in for the mapping.
           def deposit_account
-            account_id = account_item&.external_id
+            account_id = lookup_collection_mapping(:account, with_fallback_item: false)&.external_id
             account_id ? {"DepositToAccountRef" => {"value" => account_id}} : {}
           end
 
-          # Integer cents as a JSON number in currency units: 10007 is 100.07, 200 is 2.
           def money(amount_cents)
-            value = BigDecimal(amount_cents) / Money::Currency.new(payment.amount_currency).subunit_to_unit
-            value.frac.zero? ? value.to_i : value.to_f
+            quickbooks_amount(amount_cents, Money::Currency.new(payment.amount_currency))
+          end
+
+          def customer
+            invoice.customer
           end
         end
       end

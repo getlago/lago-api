@@ -34,6 +34,40 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
       )
     end
 
+    context "with whole amounts" do
+      it "sends an integer in USD" do
+        payment.update!(amount_cents: 200)
+
+        expect(body["TotalAmt"]).to eq(2).and be_an(Integer)
+      end
+
+      it "sends the amount as is in JPY, which has no subunit" do
+        payment.update!(amount_cents: 1_500, amount_currency: "JPY")
+
+        expect(body["TotalAmt"]).to eq(1_500).and be_an(Integer)
+      end
+    end
+
+    context "when the payment is made late in the UTC day for a customer ahead of UTC" do
+      let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo") }
+
+      before { payment.update!(created_at: Time.zone.parse("2026-12-02T23:00:00Z")) }
+
+      it "dates it in the customer's timezone" do
+        expect(body["TxnDate"]).to eq("2026-12-03")
+      end
+    end
+
+    context "with a fallback item and no account mapping" do
+      before do
+        create(:quickbooks_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "77"})
+      end
+
+      it "leaves the deposit account to QuickBooks" do
+        expect(body).not_to have_key("DepositToAccountRef")
+      end
+    end
+
     context "with an account mapping" do
       before do
         create(:quickbooks_collection_mapping, integration:, mapping_type: :account, settings: {external_id: "35"})
