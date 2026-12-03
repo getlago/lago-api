@@ -15,12 +15,7 @@ module Api
         before_action :find_credit_allocation, only: %i[show update destroy]
 
         def index
-          render_credit_allocations(
-            contract_wallet.credit_allocations
-              .with_granted_billing_cycles
-              .preload(::V2::CatalogWalletCreditAllocationSerializer::PRELOADS)
-              .order(::CursorPagination::DEFAULT_SORT)
-          )
+          render_credit_allocations(::V2::CatalogWalletCreditAllocationSerializer.listed(contract_wallet.credit_allocations))
         end
 
         def show
