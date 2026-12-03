@@ -150,7 +150,7 @@ describe CatalogWalletCreditAllocation do
     end
   end
 
-  describe "#next_grant_at" do
+  describe "next_grant_at persistence" do
     let(:rule) { create(:catalog_wallet_credit_allocation) }
 
     it "is nil on a new rule" do
