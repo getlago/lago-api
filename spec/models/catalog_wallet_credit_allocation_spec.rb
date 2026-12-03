@@ -52,6 +52,41 @@ describe CatalogWalletCreditAllocation do
         expect(statements.size).to eq(1)
       end
     end
+
+    describe ".naming_slice_of" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:organization) { catalog_wallet.organization }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_rule) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:) }
+      let(:filter_rule) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: nil, product_filter:) }
+      let(:other_product_rule) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: create(:product, organization:)) }
+      let(:ongoing_balance_rule) { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:) }
+      let(:rules) { described_class.where(catalog_wallet:).naming_slice_of(rate_card) }
+
+      before do
+        product_rule
+        filter_rule
+        other_product_rule
+        ongoing_balance_rule
+      end
+
+      context "with a product rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:) }
+
+        it "returns the rule naming the product only" do
+          expect(rules).to eq([product_rule])
+        end
+      end
+
+      context "with a filter rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+
+        it "returns the rule naming the filter only" do
+          expect(rules).to eq([filter_rule])
+        end
+      end
+    end
   end
 
   describe "validations" do

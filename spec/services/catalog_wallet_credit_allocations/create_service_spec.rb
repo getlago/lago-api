@@ -76,6 +76,15 @@ describe CatalogWalletCreditAllocations::CreateService do
     )
   end
 
+  it "checks the pricing under the contract lock" do
+    statements = capture_sql { result }
+
+    lock_index = statements.index { it.match?(/FROM "contracts".*FOR SHARE/) }
+    pricing_index = statements.index { it.match?(/FROM "contract_rate_cards"/) }
+
+    expect(lock_index).to be < pricing_index
+  end
+
   context "when events are off" do
     subject(:result) { described_class.call(catalog_wallet:, params:, emit_events: false) }
 
@@ -329,6 +338,16 @@ describe CatalogWalletCreditAllocations::CreateService do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ForbiddenFailure)
       expect(result.error.code).to eq("wallet_terminated")
+    end
+
+    context "with an invalid request" do
+      let(:params) { billing_cycle_params.except(:credit_amount) }
+
+      it "refuses the write before validating the request" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("wallet_terminated")
+      end
     end
   end
 

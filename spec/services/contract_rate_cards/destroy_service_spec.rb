@@ -111,6 +111,98 @@ RSpec.describe ContractRateCards::DestroyService do
     end
   end
 
+  context "when a contract rule names the card's slice" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:phase) { create(:rate_phase, :contract_level, organization:, contract_rate_card:) }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:allocation) do
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: contract_rate_card.rate_card.product)
+    end
+
+    before do
+      phase
+      allocation
+    end
+
+    it "fails with an attached_to_credit_allocations error and keeps the card" do
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq(rate_card: ["attached_to_credit_allocations"])
+      expect(contract_rate_card.reload).not_to be_discarded
+      expect(phase.reload).not_to be_discarded
+      expect(activity_log_calls).to be_empty
+    end
+
+    context "when the rule is deleted" do
+      let(:allocation) do
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: contract_rate_card.rate_card.product,
+          deleted_at: Time.current)
+      end
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the wallet is deleted" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, deleted_at: Time.current) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the wallet belongs to another contract" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the rule is an ongoing_balance rule" do
+      let(:allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when catalog_wallets is off" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the card prices a filter of that product" do
+      let(:product_filter) { create(:product_filter, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product: product_filter.product, product_filter:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+      end
+
+      context "when the rule names that filter" do
+        let(:allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: nil, product_filter:)
+        end
+
+        it "fails with an attached_to_credit_allocations error and keeps the card" do
+          expect(result.error.messages).to eq(rate_card: ["attached_to_credit_allocations"])
+          expect(contract_rate_card.reload).not_to be_discarded
+        end
+      end
+    end
+  end
+
   context "when the card is missing" do
     let(:contract_rate_card) { nil }
 
