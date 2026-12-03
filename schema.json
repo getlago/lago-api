@@ -1107,6 +1107,24 @@
               "deprecationReason": null
             },
             {
+              "name": "contract_wallet_credit_allocation_created",
+              "description": "contract_wallet_credit_allocation.created",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "contract_wallet_credit_allocation_updated",
+              "description": "contract_wallet_credit_allocation.updated",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "contract_wallet_credit_allocation_deleted",
+              "description": "contract_wallet_credit_allocation.deleted",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "contract_created",
               "description": "contract.created",
               "isDeprecated": false,
@@ -85641,6 +85659,12 @@
             {
               "name": "contract_wallet",
               "description": "CatalogWallet",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "contract_wallet_credit_allocation",
+              "description": "CatalogWalletCreditAllocation",
               "isDeprecated": false,
               "deprecationReason": null
             },
