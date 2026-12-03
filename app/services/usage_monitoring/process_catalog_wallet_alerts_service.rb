@@ -31,6 +31,12 @@ module UsageMonitoring
     def evaluate_all
       exception_to_raise = nil
 
+      begin
+        start_waiting_alerts
+      rescue => e
+        exception_to_raise = e
+      end
+
       catalog_wallet.alerts.order(:id).each do |alert|
         evaluate(alert)
       rescue => e
@@ -40,32 +46,26 @@ module UsageMonitoring
       raise exception_to_raise if exception_to_raise
     end
 
+    # As in v1, a balance change only dispatches this run, so the alerts waiting for a funded wallet start here, from the
+    # committed balance: a debit committed before the run is taken into the baseline
+    def start_waiting_alerts
+      CatalogWalletAlerts::BaselineService.call!(catalog_wallet:) if catalog_wallet.alerts.exists?(previous_value: nil)
+    end
+
     # One transaction per alert, so one that raises rolls back only its own evaluation
     def evaluate(alert)
       ActiveRecord::Base.transaction do
         # The wallet before the alert: the history takes this lock anyway, and taken after the alert it deadlocks with a
-        # deletion holding the wallet. The reload also gives baseline_due? the last committed balance
+        # deletion holding the wallet. The reload also gives the evaluation the last committed balance
         catalog_wallet.lock!("FOR KEY SHARE")
         # Read again under the lock, held until the evaluation commits: a termination or a wallet deletion may have
         # deleted the alert since the run loaded it, or a baseline set it
         current = alert.class.lock.find_by(id: alert.id)
-        next unless current
+        # Still without a baseline, it waits for the credit that funds the wallet and dispatches the next run
+        next if current.nil? || current.previous_value.nil?
 
-        if current.previous_value.nil?
-          report_missing_baseline(current) if current.baseline_due?(catalog_wallet)
-        else
-          ProcessAlertService.call!(alert: current, alertable: catalog_wallet, current_metrics: catalog_wallet)
-        end
+        ProcessAlertService.call!(alert: current, alertable: catalog_wallet, current_metrics: catalog_wallet)
       end
-    end
-
-    # Taken now, the baseline would swallow the crossing that brought the wallet here, so it is reported, not taken
-    def report_missing_baseline(alert)
-      message = "[alerts] catalog wallet alert without a baseline"
-      context = {alert_id: alert.id, catalog_wallet_id: catalog_wallet.id, organization_id: catalog_wallet.organization_id}
-
-      Rails.logger.warn("#{message} #{context.map { |k, v| "#{k}=#{v}" }.join(" ")}")
-      Sentry.capture_message(message, level: :warning, extra: context)
     end
   end
 end

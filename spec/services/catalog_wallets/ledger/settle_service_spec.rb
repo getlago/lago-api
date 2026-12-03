@@ -52,55 +52,6 @@ describe CatalogWallets::Ledger::SettleService do
     end
   end
 
-  context "when the wallet has an alert waiting for its first credit" do
-    let(:customer) { create(:customer, organization:) }
-    let(:contract) { create(:contract, organization:, customer:) }
-    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
-    let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet) }
-
-    before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, value: 2_000) }
-
-    it "takes its baseline at the credit and announces nothing" do
-      freeze_time do
-        result
-
-        expect(alert.reload).to have_attributes(previous_value: 10_000, last_processed_at: Time.current)
-        expect(alert.all_triggered_alerts).to be_empty
-      end
-    end
-
-    it "reads the contract without locking it" do
-      statements = capture_sql { result }
-
-      expect(statements).not_to include(a_string_matching(/FROM "contracts".* FOR /))
-    end
-
-    context "when the contract is pending" do
-      let(:contract) { create(:contract, :pending, organization:, customer:) }
-
-      it "leaves the alert waiting" do
-        result
-
-        expect(alert.reload).to have_attributes(previous_value: nil, last_processed_at: nil)
-      end
-    end
-
-    context "when the contract was activated since the wallet was loaded" do
-      let(:contract) { create(:contract, :pending, organization:, customer:) }
-
-      before do
-        wallet_transaction
-        Contract.find(contract.id).update!(status: :active, started_at: 1.minute.ago)
-      end
-
-      it "takes its baseline" do
-        result
-
-        expect(alert.reload.previous_value).to eq(10_000)
-      end
-    end
-  end
-
   context "when the entry is loaded without its wallet" do
     subject(:result) { described_class.call(wallet_transaction: loaded_transaction) }
 

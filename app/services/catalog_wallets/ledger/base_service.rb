@@ -18,18 +18,10 @@ module CatalogWallets
       def move_balance(wallet, by:)
         wallet.balance_cents += by
         wallet.save!
-        start_alerts(wallet) if by.positive?
 
         after_commit { CatalogWallets::ThresholdTopUpService.call(wallet:) }
+        # Only dispatched, as in v1: an alert never fails or rolls back a balance change
         UsageMonitoring::DispatchCatalogWalletAlertsService.call!(catalog_wallet: wallet)
-      end
-
-      # Right after the credit, so a debit later in the same transaction is evaluated from the baseline, not taken into
-      # it. Activation locks the contract before the wallet, so it is read unlocked, fresh since the wallet was reloaded
-      def start_alerts(wallet)
-        return unless wallet.contract.active?
-
-        UsageMonitoring::CatalogWalletAlerts::BaselineService.call!(catalog_wallet: wallet)
       end
     end
   end

@@ -102,7 +102,7 @@ describe CatalogWallets::Ledger::DebitService do
     end
   end
 
-  context "when a credit starts the wallet's alert before the debit", :premium do
+  context "when the wallet's first credit and a debit reach its alert", :premium do
     let(:wallet) { create(:catalog_wallet, organization:, customer:) }
     let(:credit) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 12_000) }
     let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet) }
@@ -113,31 +113,37 @@ describe CatalogWallets::Ledger::DebitService do
       end
     end
 
-    def credit_then_debit
+    def settle_credit
       CatalogWallets::Ledger::SettleService.call!(wallet_transaction: credit)
+    end
+
+    def debit
       described_class.call!(wallet:, reason: "void", consumptions: [{inbound_transaction: credit, credit_amount_cents: 10_500}])
     end
 
-    def expect_one_alert_for_the_drop_from_120_to_15
+    def evaluate
+      perform_enqueued_jobs(only: UsageMonitoring::ProcessCatalogWalletAlertsJob)
+    end
+
+    it "evaluates the debit from the credit when the credit's run starts the alert first" do
+      settle_credit
+      evaluate
+      debit
+      evaluate
+
       triggered = alert.all_triggered_alerts.sole
       expect(triggered).to have_attributes(kind: "triggered", previous_value: 12_000, current_value: 12_000 - 10_500)
       expect(triggered.crossed_thresholds.pluck("code")).to match_array(%w[low critical])
       expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", triggered)
     end
 
-    it "evaluates the debit from the credit when both commit together" do
-      perform_enqueued_jobs(only: UsageMonitoring::ProcessCatalogWalletAlertsJob) do
-        ApplicationRecord.transaction { credit_then_debit }
-      end
+    it "takes a debit committed before the alert's first run into its baseline, as v1 does" do
+      settle_credit
+      debit
+      evaluate
 
-      expect_one_alert_for_the_drop_from_120_to_15
-    end
-
-    it "evaluates the debit from the credit when both commit before the evaluation runs" do
-      credit_then_debit
-      perform_enqueued_jobs(only: UsageMonitoring::ProcessCatalogWalletAlertsJob)
-
-      expect_one_alert_for_the_drop_from_120_to_15
+      expect(alert.reload.previous_value).to eq(12_000 - 10_500) # credit - debit
+      expect(alert.all_triggered_alerts).to be_empty
     end
   end
 
