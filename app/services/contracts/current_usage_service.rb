@@ -57,7 +57,7 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :units_histories
 
     delegate :customer, to: :contract
 
@@ -87,7 +87,7 @@ module Contracts
         if metered_cards.any?
           ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {product: {filters: {values: :billable_metric_filter}}}).call
         end
-        ActiveRecord::Associations::Preloader.new(records: fixed_cards, associations: :terms).call if fixed_cards.any?
+        @units_histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization, contract_rate_cards: fixed_cards).histories
       end
       codes = cards.filter_map { |card| card.rate_card.applied_pricing_unit_code.presence }.uniq
       @pricing_units_by_code = codes.any? ? contract.organization.pricing_units.where(code: codes).index_by(&:code) : {}
@@ -168,6 +168,11 @@ module Contracts
         billing_segment = BillingSegments::BuildService.call!(
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
+        if card.product.fixed?
+          billing_segment = BillingOperations::ResolveFixedUnitsService.call!(
+            segments: [billing_segment], cycle: obligation.cycle, units_histories:
+          ).segments.sole
+        end
         RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment))
       end
       RateCardUsage.new(
