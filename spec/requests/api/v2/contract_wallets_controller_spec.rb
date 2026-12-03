@@ -250,6 +250,63 @@ describe Api::V2::ContractWalletsController do
       end
     end
 
+    context "with the credit_allocations expansion", :bullet do
+      let(:query) { {expands: %w[credit_allocations]} }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+      let(:monthly_rule) do
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, product:, code: "monthly_credits",
+          billing_cycles: 3, created_at: 2.days.ago)
+      end
+      let(:storage_rule) do
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, product:, code: "storage_credits",
+          created_at: 3.days.ago)
+      end
+      let(:refill_rule) do
+        create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: contract_wallet, code: "top_up",
+          created_at: 1.day.ago)
+      end
+      let(:deleted_rule) do
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, product:, code: "old_credits",
+          deleted_at: Time.current)
+      end
+      let(:grant) do
+        create(:catalog_wallet_transaction, :billing_cycle_grant, organization:, catalog_wallet: contract_wallet,
+          credit_allocation: monthly_rule)
+      end
+      let(:rules) { [storage_rule, monthly_rule, refill_rule, deleted_rule, grant] }
+
+      before { rules }
+
+      it "embeds the kept rules as the rule endpoint lists them, reading the grants once" do
+        statements = capture_sql { subject }
+        expanded = json[:contract_wallet]
+
+        expect(response).to have_http_status(:success)
+        expect(expanded.keys).to eq(flat_keys + [:credit_allocations])
+        expect(expanded[:credit_allocations].map { it.slice(:code, :granted_billing_cycles, :remaining_billing_cycles) }).to eq([
+          {code: "top_up", granted_billing_cycles: nil, remaining_billing_cycles: nil},
+          {code: "monthly_credits", granted_billing_cycles: 1, remaining_billing_cycles: 2},
+          {code: "storage_credits", granted_billing_cycles: 0, remaining_billing_cycles: nil}
+        ])
+        expect(statements.grep(/catalog_wallet_transactions/).size).to eq(1)
+
+        get_with_token(organization, "/api/v2/contracts/#{external_id}/wallets/#{code}/credit_allocations")
+
+        expect(expanded[:credit_allocations]).to eq(json[:credit_allocations])
+      end
+
+      context "when the wallet has no rules" do
+        let(:rules) { [] }
+
+        it "embeds an empty list" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract_wallet][:credit_allocations]).to eq([])
+        end
+      end
+    end
+
     context "when it does not exist" do
       let(:code) { "unknown" }
 
@@ -437,12 +494,90 @@ describe Api::V2::ContractWalletsController do
     end
 
     context "with nested credit allocations" do
-      let(:create_params) { super().merge(credit_allocations: [{code: "monthly", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100.00"}]) }
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+      let(:billing_cycle_params) do
+        {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, rate_amount: "1.0"}
+      end
+      let(:ongoing_balance_params) do
+        {
+          code: "top_up",
+          trigger: "ongoing_balance",
+          credit_amount: "50",
+          threshold_credits: "0",
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false,
+          priority: 1
+        }
+      end
+      let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params] }
+      let(:create_params) { super().merge(credit_allocations:) }
 
-      it "adds the wallet without them" do
-        expect { subject }.not_to change(CatalogWalletCreditAllocation, :count)
+      before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current) }
+
+      it "adds the wallet with its rules and renders the wallet alone" do
+        subject
 
         expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet].keys).to eq(flat_keys)
+        expect(contract.wallets.sole.credit_allocations.map { [it.code, it.credit_amount_cents, it.threshold_amount_cents] })
+          .to match_array([["monthly_credits", 10_000, nil], ["top_up", 5_000, 0]])
+      end
+
+      context "when a rule has an unknown key" do
+        before { allow(ContractWallets::CreateService).to receive(:call).and_call_original }
+
+        it "passes each rule to the service without it" do
+          subject
+
+          expect(ContractWallets::CreateService).to have_received(:call).with(
+            contract:,
+            params: hash_including("credit_allocations" => [billing_cycle_params.except(:rate_amount).stringify_keys, ongoing_balance_params.stringify_keys])
+          )
+        end
+      end
+
+      context "when a rule has too many decimals" do
+        let(:ongoing_balance_params) { super().merge(credit_amount: "100.005") }
+
+        it "returns a validation error on that rule and adds nothing" do
+          expect { subject }.not_to change { [CatalogWallet.count, CatalogWalletCreditAllocation.count] }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "credit_allocations[1].credit_amount", meta: {}}])
+        end
+      end
+
+      context "with two ongoing_balance rules" do
+        let(:credit_allocations) { [ongoing_balance_params, ongoing_balance_params.merge(code: "second_top_up")] }
+
+        it "returns a validation error on the trigger of the second rule and adds nothing" do
+          expect { subject }.not_to change { [CatalogWallet.count, CatalogWalletCreditAllocation.count] }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_already_exist", field: "credit_allocations[1].trigger", meta: {}}])
+        end
+      end
+
+      context "with a null list" do
+        let(:credit_allocations) { nil }
+
+        it "adds the wallet without rules" do
+          expect { subject }.to change(CatalogWallet, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(CatalogWalletCreditAllocation.count).to eq(0)
+        end
+      end
+
+      context "with a null element" do
+        let(:credit_allocations) { [nil] }
+
+        it "adds the wallet without rules" do
+          expect { subject }.to change(CatalogWallet, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(CatalogWalletCreditAllocation.count).to eq(0)
+        end
       end
     end
 
@@ -510,7 +645,10 @@ describe Api::V2::ContractWalletsController do
         ["an unknown tax application", {tax_application: "tax_free"}, "value_is_invalid", "tax_application", {allowed_values: %w[tax_on_consumption tax_on_purchase]}],
         ["a top-up minimum above the maximum", {top_up_min_amount_cents: 50_001}, "value_is_out_of_range", "top_up_max_amount_cents", {min: 50_001}],
         ["an excluded scope", {applies_to: {exclude: [{type: "fee_type", code: "fixed"}]}}, "not_supported", "applies_to.exclude"],
-        ["a selector that does not exist", {applies_to: {include: [{type: "fee_type", code: "metered"}, {type: "product", code: "unknown"}]}}, "product_not_found", "applies_to.include[1].code"]
+        ["a selector that does not exist", {applies_to: {include: [{type: "fee_type", code: "metered"}, {type: "product", code: "unknown"}]}}, "product_not_found", "applies_to.include[1].code"],
+        ["credit allocations that are a string", {credit_allocations: "monthly"}, "value_is_invalid", "credit_allocations"],
+        ["credit allocations that are an object", {credit_allocations: {code: "monthly"}}, "value_is_invalid", "credit_allocations"],
+        ["a credit allocation that is not an object", {credit_allocations: ["monthly"]}, "value_is_invalid", "credit_allocations[0]"]
       ].each do |description, overrides, code, field, meta|
         context "with #{description}" do
           let(:create_params) { super().merge(overrides) }
@@ -611,6 +749,21 @@ describe Api::V2::ContractWalletsController do
 
         expect(response).to have_http_status(:success)
         expect(contract_wallet.reload.metadata).to be_nil
+      end
+    end
+
+    context "with credit allocations" do
+      let(:update_params) { {priority: 20, credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", priority: 1}]} }
+      let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, code: "monthly_credits") }
+
+      before { credit_allocation }
+
+      it "updates the wallet and leaves its rules unchanged" do
+        expect { subject }.not_to change { contract_wallet.credit_allocations.map(&:attributes) }
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet]).to include(lago_id: contract_wallet.id, priority: 20)
+        expect(contract_wallet.credit_allocations.map(&:code)).to eq(["monthly_credits"])
       end
     end
 
