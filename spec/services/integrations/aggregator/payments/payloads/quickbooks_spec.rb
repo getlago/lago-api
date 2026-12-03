@@ -105,6 +105,8 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
       end
 
       it "pays each invoice its total less its credit note offsets and succeeded direct payments" do
+        # 7_000 total - 500 credit note offset - 2_000 succeeded direct payment = 4_500 (the failed 1_000 payment
+        # is ignored), and 3_000 for the other invoice: 7_500 in all.
         expect(body["TotalAmt"]).to eq(75)
         expect(body["Line"]).to contain_exactly(
           {"Amount" => 45, "LinkedTxn" => [{"TxnId" => integration_invoice.external_id, "TxnType" => "Invoice"}]},
