@@ -352,6 +352,17 @@ describe Api::V2::PlanWalletsController do
       end
     end
 
+    context "with credit allocations" do
+      let(:create_params) { super().merge(credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", priority: 1}]) }
+
+      it "adds the wallet template without them" do
+        expect { subject }.to change(PlanWallet, :count).by(1)
+
+        expect(response).to have_http_status(:success)
+        expect(PlanWalletCreditAllocation.count).to eq(0)
+      end
+    end
+
     describe "validations" do
       [
         ["a priority below 1", {priority: 0}, "value_is_out_of_range", "priority", {min: 1}],
@@ -488,6 +499,18 @@ describe Api::V2::PlanWalletsController do
           expect(json[:details]).to eq([{code: "plan_locked", field: "code", meta: {}}])
           expect(plan_wallet.reload.code).to eq("ai_credits")
         end
+      end
+    end
+
+    context "with credit allocations" do
+      let(:update_params) { {priority: 20, credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", priority: 1}]} }
+
+      it "updates the wallet template without them" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:plan_wallet]).to include(lago_id: plan_wallet.id, priority: 20)
+        expect(PlanWalletCreditAllocation.count).to eq(0)
       end
     end
 

@@ -8,6 +8,7 @@ module V2
 
     expandable :taxes, serializer: ::V2::TaxSerializer
     expandable :metadata, serializer: ::V1::MetadataSerializer
+    expandable :credit_allocations, serializer: ::V2::CatalogWalletCreditAllocationSerializer
 
     PRELOADS = [:contract, :customer, SELECTORS_PRELOAD].freeze
 
@@ -36,5 +37,8 @@ module V2
 
     # The kept taxes, latest linked first.
     def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
+
+    # The kept credit allocations, newest first, counted in one query.
+    def credit_allocations = ::V2::CatalogWalletCreditAllocationSerializer.listed(model.credit_allocations)
   end
 end

@@ -14,7 +14,7 @@ module Api
       def create
         result = ::ContractWallets::CreateService.call(
           contract: find_contract(params[:contract_external_id]),
-          params: contract_wallet_params
+          params: contract_wallet_params.merge(nested_credit_allocations_params(:contract_wallet))
         )
 
         if result.success?

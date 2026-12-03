@@ -6,6 +6,9 @@ module V2
 
     PRELOADS = [:product, {product_filter: :product}, {catalog_wallet: %i[contract customer]}].freeze
 
+    # A list of credit allocations as the API renders it: counted in one grouped query, newest first.
+    def self.listed(relation) = relation.with_granted_billing_cycles.preload(PRELOADS).order(::CursorPagination::DEFAULT_SORT)
+
     def serialize
       {
         lago_id: model.id,
