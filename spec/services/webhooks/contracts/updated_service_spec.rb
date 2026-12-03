@@ -57,6 +57,8 @@ RSpec.describe Webhooks::Contracts::UpdatedService do
             "product_code" => "platform",
             "product_filter_code" => nil,
             "units" => "2.0",
+            "scheduled_units" => nil,
+            "scheduled_units_effective_at" => nil,
             "effective_date" => "2026-01-01",
             "billing_anchor_date" => "2026-01-01",
             "billing_scope" => "cycle",
