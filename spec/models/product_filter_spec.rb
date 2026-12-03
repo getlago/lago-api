@@ -41,6 +41,26 @@ RSpec.describe ProductFilter do
     end
   end
 
+  describe "Scopes" do
+    describe "default scope" do
+      let(:product) { create(:product) }
+      let(:newer) { create(:product_filter, organization: product.organization, product:, created_at: 1.day.ago) }
+      let(:older) { create(:product_filter, organization: product.organization, product:, created_at: 2.days.ago) }
+      let(:discarded) { create(:product_filter, organization: product.organization, product:, deleted_at: Time.current) }
+
+      before do
+        newer
+        older
+        discarded
+      end
+
+      it "returns kept filters ordered by creation date" do
+        expect(described_class.where(product:)).to eq([older, newer])
+        expect(described_class.with_discarded.where(product:)).to match_array([older, newer, discarded])
+      end
+    end
+  end
+
   describe "validations" do
     it { is_expected.to validate_presence_of(:name) }
     it { is_expected.to validate_presence_of(:code) }

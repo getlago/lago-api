@@ -11,10 +11,12 @@ module PaymentProviders
     SUCCESS_STATUSES = %w[paid_out].freeze
     FAILED_STATUSES = %w[cancelled customer_approval_denied failed charged_back].freeze
 
+    secrets_accessors :access_token
+
+    delegate :environment, to: :class
+
     validates :access_token, presence: true
     validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
-
-    secrets_accessors :access_token
 
     def self.auth_site
       if Rails.env.production?
@@ -32,8 +34,6 @@ module PaymentProviders
     def self.sandbox_environment?
       environment == SANDBOX_ENVIRONMENT
     end
-
-    delegate :environment, to: :class
 
     def test_mode_credentials?
       self.class.sandbox_environment?

@@ -7,6 +7,8 @@ RSpec.describe PaymentProviders::AdyenProvider do
 
   it { is_expected.to validate_length_of(:success_redirect_url).is_at_most(1024).allow_nil }
   it { is_expected.to validate_presence_of(:name) }
+  it { is_expected.to validate_presence_of(:api_key) }
+  it { is_expected.to validate_presence_of(:merchant_account) }
 
   describe "validations" do
     let(:errors) { provider.errors }
