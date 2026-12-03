@@ -85,7 +85,8 @@ module DailyUsages
 
     def with_usage_only(rate_card_usage)
       segments = rate_card_usage.segments.filter_map do |segment|
-        fees = segment.fees.select(&:non_zero?)
+        # A rounded weighted contribution can be zero while its closing active balance is not.
+        fees = segment.fees.select { |fee| fee.non_zero? || (fee.total_aggregated_units || 0).nonzero? }
         segment.with(fees:) if fees.any?
       end
 

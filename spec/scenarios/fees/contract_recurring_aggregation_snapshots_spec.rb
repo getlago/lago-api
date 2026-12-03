@@ -341,8 +341,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     let(:billed) do
       {
         march_invoice: [{amount_cents: 1600, units: 16, events_count: 4}],
-        # The card's usage adds up the running totals of its slices: 28 at $1 + 32 at $2
-        april_usage: [{amount_cents: 2800 + 6400, units: 28 + 32, events_count: 6 + 7}],
+        # Report the active slice's balance (28 + 4) and event count, but sum both slices' amounts.
+        april_usage: [{amount_cents: 2800 + 6400, units: 32, events_count: 7}],
         # One close at the end of April bills both slices: 16 + 7 + 5 by 15 April, then + 4
         april_invoice: [
           {amount_cents: 2800, units: 28, events_count: 6},
@@ -383,7 +383,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       # 100 more units and 1 more event than the March snapshot holds, in both slices
       let(:edited_billed) do
         {
-          april_usage: [{amount_cents: 12800 + 26400, units: 128 + 132, events_count: 7 + 8}],
+          april_usage: [{amount_cents: 12800 + 26400, units: 132, events_count: 8}],
           april_invoice: [
             {amount_cents: 12800, units: 128, events_count: 7},
             {amount_cents: 26400, units: 132, events_count: 8}

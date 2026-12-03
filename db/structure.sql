@@ -3289,7 +3289,8 @@ CREATE TABLE public.billing_operations (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
-    coverage_ended_at timestamp(6) without time zone
+    coverage_ended_at timestamp(6) without time zone,
+    cycle_duration_in_days integer
 );
 
 
@@ -19284,6 +19285,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201165244'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),

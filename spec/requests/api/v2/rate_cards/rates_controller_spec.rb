@@ -20,7 +20,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
       }
     end
 
-    before { travel_to(Time.zone.parse("2026-11-01")) }
+    around { |example| travel_to(Time.utc(2026, 11, 30)) { example.run } }
 
     include_examples "requires API permission", "rate_card", "write"
 

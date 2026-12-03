@@ -52,6 +52,41 @@ RSpec.describe Resolvers::ContractUsagesResolver do
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "contracts:view"
 
+  context "with a recurring sum across a rate change" do
+    let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :sum_agg, field_name: "quantity", recurring: true) }
+    let(:query) do
+      <<~GQL
+        query($contractId: ID!) {
+          contractUsages(contractId: $contractId) {
+            collection { units eventsCount amountCents }
+          }
+        }
+      GQL
+    end
+
+    before do
+      contract_rate_card
+      rate
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-07"),
+        rate_properties: {"amount" => "5"})
+      [["2027-01-10", 16], ["2027-02-05", 12], ["2027-02-08", 4]].each do |date, quantity|
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: billable_metric.code, timestamp: Time.zone.parse(date), properties: {quantity:})
+      end
+    end
+
+    it "returns the closing quantity and event count, but sums both segment amounts" do
+      result = execute_graphql(
+        current_user: membership.user, current_organization: organization,
+        permissions: required_permission, query:, variables: {contractId: contract.id}
+      )
+
+      expect(result["data"]["contractUsages"]["collection"]).to eq([
+        {"units" => 32.0, "eventsCount" => 3, "amountCents" => (28 * 200 + 32 * 500).to_s}
+      ]) # January's 16 units plus February's 12 and 4, with the cumulative balance priced at each rate.
+    end
+  end
+
   context "with a priced rate card" do
     before do
       contract_rate_card

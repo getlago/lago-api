@@ -108,6 +108,25 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
     expect(result.count).to eq(7)
   end
 
+  describe "#per_event_aggregation" do
+    let(:to_datetime) { from_datetime.end_of_day }
+    let(:charges_duration) { 2 }
+    let(:events_values) do
+      [
+        {timestamp: from_datetime, value: 6, region: "eu"},
+        {timestamp: from_datetime + 12.hours, value: 12, region: "us"},
+        {timestamp: from_datetime + 12.hours, value: -8, region: "eu"}
+      ]
+    end
+    let(:grouped_by_values) { {"region" => "eu"} }
+
+    it "weights only the selected pricing group's deltas over the full cycle" do
+      result = aggregator.per_event_aggregation(grouped_by_values:)
+
+      expect(result.event_aggregation).to eq([3, -2]) # 6 * 24/48, then -8 * 12/48.
+    end
+  end
+
   context "when using presentation_by" do
     let(:presentation_by) { ["region"] }
 
@@ -153,7 +172,7 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
 
       expect(result.aggregation.round(5).to_s).to eq("0.0")
       expect(result.count).to eq(0)
-      expect(result.options).to eq({})
+      expect(result.options).to eq({weighted_opening_units: 0})
     end
   end
 
@@ -167,6 +186,65 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       expect(result.count).to eq(0)
       expect(result.current_usage_units).to eq(0)
       expect(result.options).to eq({running_total: []})
+    end
+  end
+
+  context "with cycle carryover variation" do
+    let(:events_values) { [] }
+    let(:opening_variations) { {nil => BigDecimal("31.5")} }
+    let(:cycle_usage_tracker) do
+      instance_double(Fees::ChargeService::Trackers::CycleCarryoverVariation,
+        carryover_variation?: true, opening_variations:, apply_closing_values?: false, apply_carry_over?: false)
+    end
+
+    before do
+      allow(cycle_usage_tracker).to receive(:each_opening_balance) do |groups:, **, &block|
+        groups.each { |group| block.call(group, BigDecimal("31.5")) }
+      end
+    end
+
+    shared_examples "weights the opening variation" do
+      it "retains the raw opening quantity without adding events or tier carryover" do
+        result = aggregator.aggregate(cycle_usage_tracker:)
+
+        expect(result).to have_attributes(aggregation: BigDecimal("31.5"), variation: 0, count: 0,
+          carryover_variation: BigDecimal("31.5"), carryover_units: nil)
+      end
+    end
+
+    include_examples "weights the opening variation"
+
+    context "when the period filter reports no local events" do
+      let(:bypass_aggregation) { true }
+
+      include_examples "weights the opening variation"
+    end
+
+    shared_examples "weights an eventless pricing group" do
+      let(:grouped_by) { ["region"] }
+      let(:opening_variations) { {{"region" => "EU"} => BigDecimal("31.5")} }
+
+      it "uses the carried group without reading recurring history" do
+        result = aggregator.aggregate(cycle_usage_tracker:)
+
+        expect(result.aggregations.sole).to have_attributes(grouped_by: {"region" => "EU"},
+          aggregation: BigDecimal("31.5"), variation: 0, count: 0,
+          carryover_variation: BigDecimal("31.5"), carryover_units: nil)
+      end
+    end
+
+    context "with an eventless pricing group" do
+      include_examples "weights an eventless pricing group"
+    end
+
+    context "with ClickHouse events", clickhouse: true do
+      let(:event_store_class) { Events::Stores::ClickhouseStore }
+
+      include_examples "weights the opening variation"
+
+      context "with an eventless pricing group" do
+        include_examples "weights an eventless pricing group"
+      end
     end
   end
 
@@ -212,6 +290,34 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       expect(result.variation).to eq(0)
       expect(result.total_aggregated_units).to eq(1000)
       expect(result.recurring_updated_at).to eq(from_datetime)
+    end
+
+    context "with many recurring pricing groups" do
+      let(:grouped_by) { ["region"] }
+      let(:regions) { Array.new(24) { |index| "region-#{index}" } }
+      let(:events_values) { regions.map { |region| {timestamp: from_datetime + 1.day, value: 2, region:} } }
+      let(:initial_value) { regions.map { |region| snapshot(units: 1, grouped_by: {"region" => region}) } }
+      let(:closing_group_reads) { [] }
+
+      before do
+        allow(event_store).to receive(:grouped_last_event).and_wrap_original do |query|
+          query.call.each do |row|
+            allow(row).to receive(:[]).and_wrap_original do |read, key|
+              closing_group_reads << row if key == :groups
+              read.call(key)
+            end
+          end
+        end
+      end
+
+      it "matches the actual last events to the recurring quantities with one group-key read per row" do
+        results = aggregator.aggregate.aggregations
+
+        expect(results).to match_array(regions.map do |region|
+          have_attributes(grouped_by: {"region" => region}, recurring_units: 3, recurring_updated_at: from_datetime + 1.day)
+        end)
+        expect(closing_group_reads.size).to eq(regions.size)
+      end
     end
 
     context "with a snapshot of the previous period" do

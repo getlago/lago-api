@@ -5,25 +5,21 @@ require "rails_helper"
 RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   subject(:payload) { described_class.new(usage).serialize }
 
-  let(:usage) { RateCardUsage.new(contract_rate_card:, obligation:, rate_phase: nil, segments: usage_segments) }
-  let(:usage_segments) do
-    segments.zip(segment_fees).map do |segment, fees|
-      RateCardUsageSegment.new(
-        billing_segment: build_stubbed(:billing_segment, contract_rate_card:, rate_card_rate: segment.rate,
-          started_at: segment.started_at, ended_at: BillingSegment.inclusive_end(segment.ended_at)),
-        fees:
-      )
-    end
+  let(:usage) do
+    RateCardUsage.new(contract_rate_card:, obligation:, rate_phase: nil,
+      segments: [RateCardUsageSegment.new(billing_segment:, fees:)], timestamp: BillingSegment.inclusive_end(segments.last.ended_at))
   end
   let(:segments) do
     [Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
-      ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate: standard_rate)]
+      ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate: billing_segment.rate_card_rate)]
   end
   let(:cycle) do
     Billing::Cycle.new(index: 0, started_at: segments.first.started_at, ended_at: segments.last.ended_at,
       phase: Billing::Phase.default, calendar: nil)
   end
-  let(:obligation) { Billing::Obligation.new(cycle:, segments:, billing_at: Time.zone.parse("2027-03-01T00:00:00Z"), terms: nil) }
+  let(:obligation) do
+    Billing::Obligation.new(cycle:, segments:, billing_at: Time.zone.parse("2027-03-01T00:00:00Z"), terms: nil, billable_metric:)
+  end
   let(:customer) { build_stubbed(:customer, timezone: "UTC") }
   let(:billable_metric) { build_stubbed(:billable_metric, code: "api_calls", name: "API calls", aggregation_type: "sum_agg") }
   let(:product) { build_stubbed(:product, billable_metric:, code: "api") }
@@ -39,7 +35,15 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   end
   let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly", currency: "EUR") }
   let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:, contract: build_stubbed(:contract, customer:)) }
-  let(:standard_rate) { build_stubbed(:rate_card_rate, rate_card:, rate_model: "standard") }
+  let(:billing_segment) do
+    build_stubbed(
+      :billing_segment,
+      contract_rate_card:,
+      started_at: Time.zone.parse("2027-02-01"),
+      ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01")),
+      rate_card_rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "standard")
+    )
+  end
   let(:fees) do
     [
       build_stubbed(:fee, units: BigDecimal("2.5"), total_aggregated_units: BigDecimal("2.5"), events_count: 3,
@@ -48,9 +52,8 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
         amount_cents: 200, taxes_amount_cents: 0, grouped_by: {"region" => "eu-east"})
     ]
   end
-  let(:segment_fees) { [fees] }
-  let(:expected_rate_model) { "standard" }
 
+  let(:expected_rate_model) { "standard" }
   let(:expected_payload) do
     {
       from_datetime: Time.zone.parse("2027-02-01T00:00:00Z"),
@@ -105,20 +108,144 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   end
 
   context "with multiple priced segments" do
+    let(:expected_rate_model) { "package" }
+    let(:second_segment) do
+      build_stubbed(:billing_segment, contract_rate_card:,
+        started_at: Time.zone.parse("2027-02-07"), ended_at: billing_segment.ended_at,
+        rate_card_rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package"))
+    end
     let(:segments) do
       [
-        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
-          ended_at: Time.zone.parse("2027-02-07T00:00:00Z"), rate: standard_rate),
-        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-07T00:00:00Z"),
-          ended_at: Time.zone.parse("2027-03-01T00:00:00Z"),
-          rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package"))
+        Billing::Segments::Slice.new(started_at: billing_segment.started_at,
+          ended_at: second_segment.started_at, rate: billing_segment.rate_card_rate),
+        Billing::Segments::Slice.new(started_at: second_segment.started_at,
+          ended_at: Time.zone.parse("2027-03-01"), rate: second_segment.rate_card_rate)
       ]
     end
-    let(:segment_fees) { fees.map { |fee| [fee] } }
-    let(:expected_rate_model) { "package" }
+    let(:usage) do
+      super().with(segments: [
+        RateCardUsageSegment.new(billing_segment:, fees: [fees.first]),
+        RateCardUsageSegment.new(billing_segment: second_segment, fees: [fees.last])
+      ])
+    end
 
     it "serializes the latest segment's rate model with usage from both segments" do
       expect(payload).to eq(expected_payload)
+    end
+  end
+
+  context "with many fee groups" do
+    let(:fees) do
+      Array.new(24) do |index|
+        Fee.new(units: 1, total_aggregated_units: 1, events_count: 1, amount_cents: 100, taxes_amount_cents: 0,
+          grouped_by: {"region" => index.to_s})
+      end
+    end
+    let(:grouped_by_reads) { [] }
+
+    before do
+      fees.each do |fee|
+        allow(fee).to receive(:grouped_by).and_wrap_original do |original|
+          grouped_by_reads << fee
+          original.call
+        end
+      end
+    end
+
+    it "reads group keys in a bounded number of passes over the fees" do
+      expect(payload[:charges_usage].sole[:grouped_usage].size).to eq(fees.size)
+      expect(grouped_by_reads.size).to be <= 6 * fees.size
+    end
+  end
+
+  context "with closing recurring quantities" do
+    let(:billable_metric) { super().tap { |metric| metric.recurring = true } }
+    let(:billing_segment) { super().tap { |segment| segment.ended_at = BillingSegment.inclusive_end(Time.zone.parse("2027-02-15")) } }
+    let(:closing_billing_segment) do
+      build_stubbed(:billing_segment, contract_rate_card:, rate_card_rate: billing_segment.rate_card_rate,
+        started_at: Time.zone.parse("2027-02-15"), ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01")))
+    end
+    let(:segments) do
+      [
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01"),
+          ended_at: Time.zone.parse("2027-02-15"), rate: billing_segment.rate_card_rate),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-15"),
+          ended_at: Time.zone.parse("2027-03-01"), rate: billing_segment.rate_card_rate)
+      ]
+    end
+    let(:closing_fees) do
+      [
+        build_stubbed(:fee, units: BigDecimal(0), total_aggregated_units: BigDecimal(0), events_count: 5,
+          amount_cents: 0, taxes_amount_cents: 0, grouped_by: {"region" => "eu-west"}),
+        build_stubbed(:fee, units: BigDecimal(1), total_aggregated_units: BigDecimal(1), events_count: 1,
+          amount_cents: 0, taxes_amount_cents: 0, grouped_by: {"region" => "eu-central"})
+      ]
+    end
+    let(:usage) do
+      super().with(
+        segments: [
+          RateCardUsageSegment.new(billing_segment:, fees:),
+          RateCardUsageSegment.new(billing_segment: closing_billing_segment, fees: closing_fees)
+        ]
+      )
+    end
+
+    it "uses closing quantities for new and existing groups without dropping earlier amounts" do
+      expect(payload).to eq(
+        from_datetime: Time.zone.parse("2027-02-01T00:00:00Z"),
+        to_datetime: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01T00:00:00Z")),
+        issuing_date: "2027-03-01",
+        currency: "EUR",
+        amount_cents: 700,
+        total_amount_cents: 700,
+        taxes_amount_cents: 0,
+        lago_invoice_id: nil,
+        charges_usage: [
+          {
+            units: "1.0",
+            total_aggregated_units: "1.0",
+            events_count: 6,
+            amount_cents: 700,
+            pricing_unit_details: nil,
+            amount_currency: "EUR",
+            contract_rate_card: {lago_id: contract_rate_card.id},
+            rate_card: {lago_id: rate_card.id, code: "api_monthly", rate_model: "standard"},
+            product: {lago_id: product.id, code: "api"},
+            product_filter: {lago_id: product_filter.id, code: "eu", values: {"region" => %w[eu-west eu-east]}},
+            billable_metric: {lago_id: billable_metric.id, name: "API calls", code: "api_calls", aggregation_type: "sum_agg"},
+            filters: [],
+            grouped_usage: [
+              {
+                units: "0.0",
+                total_aggregated_units: "0.0",
+                events_count: 5,
+                amount_cents: 500,
+                pricing_unit_details: nil,
+                grouped_by: {"region" => "eu-west"},
+                filters: []
+              },
+              {
+                units: "0.0",
+                total_aggregated_units: "0.0",
+                events_count: 0,
+                amount_cents: 200,
+                pricing_unit_details: nil,
+                grouped_by: {"region" => "eu-east"},
+                filters: []
+              },
+              {
+                units: "1.0",
+                total_aggregated_units: "1.0",
+                events_count: 1,
+                amount_cents: 0,
+                pricing_unit_details: nil,
+                grouped_by: {"region" => "eu-central"},
+                filters: []
+              }
+            ]
+          }
+        ]
+      )
     end
   end
 end

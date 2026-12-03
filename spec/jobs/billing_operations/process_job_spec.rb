@@ -117,7 +117,7 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
 
     before do
       allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
-        if args.fetch(:billing_segments).any? { |segment| segment.contract_rate_card_id == failing_card.id }
+        if args.fetch(:segments_by_operation).keys.any? { |operation| operation.contract_rate_card_id == failing_card.id }
           raise BaseService::FailedResult.new(failure, "cannot bill")
         end
 

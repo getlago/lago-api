@@ -13,13 +13,14 @@ module BillableMetrics
       def compute_aggregation(*)
         return empty_result if should_bypass_aggregation?
 
-        weighted_result = event_store.weighted_sum(initial_value: period_initial_value)
+        initial_value = period_initial_value
+        weighted_result = event_store.weighted_sum(initial_value:)
 
+        result.options = {weighted_opening_units: event_store.weighted_opening_units(initial_value:)}
         result.aggregation = weighted_result.value.ceil(20)
         result.count = weighted_result.events_count
         result.variation = weighted_result.variation
         result.total_aggregated_units = result.variation
-        result.options = {}
 
         compute_breakdowns(billable_metric.recurring? ? latest_breakdowns : []) if presentation_by.present?
 
@@ -42,7 +43,8 @@ module BillableMetrics
       def compute_grouped_by_aggregation(*)
         return empty_results if should_bypass_aggregation?
 
-        aggregations = event_store.grouped_weighted_sum(initial_values: grouped_latest_values)
+        initial_values = grouped_latest_values
+        aggregations = event_store.grouped_weighted_sum(initial_values:)
         if aggregations.blank?
           empty_results
           # No group carried over or in the period: the bucket closes at zero units
@@ -50,12 +52,8 @@ module BillableMetrics
           return result
         end
 
-        latest_values = []
-        last_events = []
-        if billable_metric.recurring?
-          latest_values = grouped_latest_values
-          last_events = event_store.grouped_last_event
-        end
+        latest_values = initial_values.index_by { it[:groups] }
+        last_events = event_store.grouped_last_event.index_by { it[:groups] } if billable_metric.recurring?
 
         if presentation_by.present?
           compute_breakdowns(billable_metric.recurring? ? grouped_latest_breakdowns : [])
@@ -67,7 +65,10 @@ module BillableMetrics
 
         result.aggregations = aggregations.map do |aggregation|
           group_result = BillableMetrics::Aggregations::BaseService::Result.new
-          group_result.grouped_by = aggregation.groups
+          groups = aggregation.groups
+          latest_value = latest_values[groups]&.[](:value) || 0
+          group_result.grouped_by = groups
+          group_result.options = {weighted_opening_units: event_store.weighted_opening_units(initial_value: latest_value)}
 
           group_result.aggregation = aggregation.value
           group_result.count = aggregation.events_count
@@ -75,12 +76,9 @@ module BillableMetrics
           group_result.total_aggregated_units = group_result.variation
 
           if billable_metric.recurring?
-            latest_value = latest_values.find { |c| c[:groups] == aggregation.groups }&.[](:value) || 0
-            last_event = last_events.find { |c| c[:groups] == aggregation.groups }
-
             group_result.total_aggregated_units = latest_value + group_result.variation
             group_result.recurring_units = group_result.total_aggregated_units
-            group_result.recurring_updated_at = last_event&.[](:timestamp) || from_datetime
+            group_result.recurring_updated_at = last_events[groups]&.[](:timestamp) || from_datetime
           end
 
           group_result
@@ -90,6 +88,10 @@ module BillableMetrics
       end
 
       private
+
+      def compute_per_event_aggregation(**)
+        event_store.weighted_events_values
+      end
 
       def compute_breakdowns(previous_breakdowns)
         initial_values = previous_breakdowns.map(&:with_indifferent_access)
@@ -106,6 +108,7 @@ module BillableMetrics
       end
 
       def period_initial_value
+        return carryover_variations.fetch(nil, 0) if carryover_variations
         return 0 unless billable_metric.recurring?
 
         latest_value
@@ -295,6 +298,7 @@ module BillableMetrics
       end
 
       def grouped_latest_values
+        return carryover_variations.map { |groups, value| {groups:, value:} } if carryover_variations
         return @grouped_latest_values if defined?(@grouped_latest_values)
 
         if latest_snapshots
