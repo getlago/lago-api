@@ -28,6 +28,7 @@ module Integrations
           return result unless integration.sync_payments
           return result unless paid_invoices.all?(&:finalized?)
           return result if paid_invoices.any?(&:product_catalog?)
+          return result if invoice.is_a?(PaymentRequest) && provider != "quickbooks"
           return result if payload.integration_payment
 
           throttle!(:netsuite, :xero, :quickbooks)
