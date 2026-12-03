@@ -254,7 +254,10 @@ module Entitlement
         value = validate_value(value, privilege, path:)
         entitlement_value = entitlement.values.find { it.entitlement_privilege_id == privilege.id }
 
-        save_value_at!(path) do
+        # GraphQL clients of a catalog plan read every value failure on <privilege>_privilege_value, as validate_value
+        # names it. A legacy plan keeps privilege.value for v1 and the plan mutations.
+        value_field = :"#{privilege.code}_privilege_value" if catalog_plan?
+        save_value_at!(path, value_field:) do
           if entitlement_value
             # A value equal once cast keeps its stored form: rewriting a legacy "t" as "true" would be a change.
             unless Utils::Entitlement.same_value?(privilege.value_type, entitlement_value.read_attribute(:value), value)

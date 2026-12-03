@@ -21,6 +21,16 @@ module Mutations
         # A missing or discarded plan is answered not found (plan) by the service.
         catalog_plan = current_organization.catalog_plans.find_by(id: catalog_plan_id)
         feature_code = entitlement[:feature_code]
+        privilege_codes = Array(entitlement[:privileges]).map(&:privilege_code)
+
+        # A map keeps one value per privilege, so a repeated code is refused, as the REST v2 features endpoint does.
+        repeated_index = privilege_codes.each_index.find { privilege_codes.index(privilege_codes[it]) != it }
+        if repeated_index
+          return validation_error(
+            messages: {BaseService::ValidationFailure.item_field(:privileges, repeated_index, :privilege_code) => ["value_already_exist"]}
+          )
+        end
+
         # Omitted privileges are no values: a catalog plan refuses a nil map.
         privileges = Array(entitlement[:privileges]).to_h { [it.privilege_code, it.value] }
 

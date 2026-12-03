@@ -267,6 +267,17 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
         expect(Utils::ActivityLog).to have_received(:produce).once
       end
 
+      context "when a value is refused by the entitlement value" do
+        let(:entitlements_params) { {feature.code => {privilege.code => nil}} }
+
+        it "fails on the path of the privilege with the key of the privilege value and writes nothing" do
+          expect { result }.not_to change { entitlement_value.reload.value }
+
+          expect(result.error.messages).to eq({max_privilege_value: ["value_is_mandatory"]})
+          expect(result.error.codes).to eq({"entitlements.#{feature.code}.max": ["value_is_mandatory"]})
+        end
+      end
+
       context "when a value of a kept entitlement changes" do
         let(:entitlements_params) { {feature.code => {privilege2.code => 5}} }
 

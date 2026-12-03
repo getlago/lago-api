@@ -244,6 +244,26 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     end
   end
 
+  context "when a string value is empty" do
+    let(:privileges) { [{privilegeCode: "label", value: ""}] }
+
+    before { create(:privilege, organization:, feature:, code: "label", value_type: "string") }
+
+    it "returns value_is_mandatory on the privilege value and writes nothing" do
+      expect_unprocessable_entity(execution, details: {labelPrivilegeValue: ["value_is_mandatory"]})
+      expect(catalog_plan.entitlements.where(feature:)).to be_empty
+    end
+  end
+
+  context "when a privilege code is repeated" do
+    let(:privileges) { [{privilegeCode: "max", value: "1"}, {privilegeCode: "max_admins", value: "3"}, {privilegeCode: "max", value: "2"}] }
+
+    it "returns value_already_exist on the repeated privilege and writes nothing" do
+      expect_unprocessable_entity(execution, details: {"privileges[2].privilegeCode": ["value_already_exist"]})
+      expect(catalog_plan.entitlements.where(feature:)).to be_empty
+    end
+  end
+
   context "when the plan already holds 200 entitlements" do
     before do
       now = Time.current
