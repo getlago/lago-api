@@ -286,6 +286,38 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
       let(:query_records) { [] }
       let(:query_response) { instance_double(Net::HTTPOK, body: {records: query_records}.to_json) }
+      let(:auto_apply_credit) { false }
+
+      before do
+        allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call).and_return(
+          Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = auto_apply_credit }
+        )
+      end
+
+      context "when QuickBooks applies open credits by itself" do
+        let(:auto_apply_credit) { true }
+
+        before { allow(lago_client).to receive(:post_with_response) }
+
+        it "sends quickbooks_auto_apply_credit_on and calls nothing" do
+          expect { service_call }.to have_enqueued_job(SendWebhookJob)
+            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "quickbooks_auto_apply_credit_on")))
+          expect(lago_client).not_to have_received(:post_with_response)
+          expect(IntegrationResource.where(syncable: payment)).to be_empty
+        end
+      end
+
+      context "when the QuickBooks preferences cannot be read" do
+        let(:auto_apply_credit) { nil }
+
+        before { allow(lago_client).to receive(:post_with_response) }
+
+        it "sends quickbooks_preferences_lookup_failed and calls nothing" do
+          expect { service_call }.to have_enqueued_job(SendWebhookJob)
+            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "quickbooks_preferences_lookup_failed")))
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
 
       context "when QuickBooks creates the payment" do
         let(:response) do

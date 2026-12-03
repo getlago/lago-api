@@ -34,6 +34,7 @@ module Integrations
           throttle!(:netsuite, :xero, :quickbooks)
 
           input = payload.body
+          check_quickbooks_auto_apply_credit! if provider == "quickbooks"
           result.external_id = existing_quickbooks_payment_id(input) if provider == "quickbooks"
           send_payment(input) unless result.external_id
 

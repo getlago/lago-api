@@ -287,6 +287,24 @@ module Integrations
         raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
       end
 
+      # QuickBooks spends every open credit (overpayments, credit memos) on the next invoice created while
+      # "Automatically apply credits" is on, so its books would no longer match Lago: nothing is sent until it is
+      # turned off. The setting is read at most once every 10 minutes per integration.
+      def check_quickbooks_auto_apply_credit!
+        auto_apply_credit = Rails.cache.fetch(
+          "integrations/quickbooks/#{integration.id}/auto_apply_credit", expires_in: 10.minutes, skip_nil: true
+        ) do
+          Integrations::Aggregator::FetchQuickbooksPreferencesService.call(integration:).auto_apply_credit
+        end
+
+        code = if auto_apply_credit.nil?
+          "quickbooks_preferences_lookup_failed"
+        elsif auto_apply_credit
+          "quickbooks_auto_apply_credit_on"
+        end
+        raise Integrations::Aggregator::BasePayload::Failure.new(nil, code:) if code
+      end
+
       # The QuickBooks Fault ({"Error" => [...], "type" => ...}) that Nango returns inside its error body.
       # The Nango error shape around it is not documented, so the whole parsed body is searched.
       def quickbooks_fault(http_error)
