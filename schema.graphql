@@ -7899,6 +7899,7 @@ type Fee implements InvoiceItem {
   pricingUnitUsage: PricingUnitUsage
   product: Product
   productFilter: ProductFilter
+  progressiveBillingCreditAmountCents: BigInt
   properties: FeeProperties
   rateCardRate: RateCardRate
   rateModel: RateCardRateModelEnum
