@@ -15,8 +15,9 @@ module RecurringAggregationSnapshots
       end
 
       # Whether a weighted sum starts from this period's level. An older period misses the levels of the
-      # periods closed since: only an own period no invoice closed a later one after, as the events dated
-      # since then are added to it. last_billed_charges_to_datetime is a block, as it queries the invoices.
+      # periods billed since: only an own period no later invoice or processed close followed, as the events
+      # dated since then are added to it. last_billed_charges_to_datetime is a block, as it queries the
+      # invoices of a subscription or the billing operations of a contract card.
       def weighted_sum_start?(from_datetime)
         if to_datetime.between?(from_datetime - 1.second, from_datetime)
           true

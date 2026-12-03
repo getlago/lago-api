@@ -737,6 +737,46 @@ RSpec.describe Fees::ChargeService do
       end
     end
 
+    context "with a weighted sum cached aggregation closing an earlier period, snapshots off" do
+      let(:organization) { create(:organization) }
+      let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+
+      def close_month(card, month_start)
+        coverage_ended_at = month_start + 1.month
+        create(:billing_operation, organization:, contract_rate_card: card, action_type: "close_metered_arrears",
+          reason: :periodic_continuation, billing_at: coverage_ended_at, target_cycle_started_at: month_start,
+          coverage_ended_at:, processed_at: coverage_ended_at)
+      end
+
+      # The card's June close wrote the cached row; July ended but is not billed yet
+      before do
+        close_month(contract_rate_card, Time.utc(2026, 6, 1))
+        create(:cached_aggregation, organization:, charge: nil, contract:, product:, external_subscription_id: contract.external_id,
+          current_aggregation: 100, timestamp: BillingSegment.inclusive_end(Time.utc(2026, 7, 1)), created_at: Time.utc(2026, 7, 1, 1))
+      end
+
+      it "adds the events of the unbilled July to the cached level" do
+        # 100 + 4 from July for the 11 days before the August event, 104 + 6 for the 20 days after it, over 31 days
+        expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+      end
+
+      context "when the card's July close was processed" do
+        before { close_month(contract_rate_card, Time.utc(2026, 7, 1)) }
+
+        it "starts from the cached level alone" do
+          expect(result.fees.sole.units.round(5)).to eq(BigDecimal("103.87097")) # (100 * 11 + 106 * 20) / 31
+        end
+      end
+
+      context "when only another card of the contract closed July" do
+        before { close_month(create(:contract_rate_card, organization:, contract:), Time.utc(2026, 7, 1)) }
+
+        it "still adds the events of the unbilled July" do
+          expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+        end
+      end
+    end
+
     context "with a snapshot of the previous segment" do
       let(:organization) { create(:organization, feature_flags: %w[recurring_aggregation_snapshots persisted_recurring_values]) }
       let(:previous_watermark) { watermark - 30.seconds } # after both events were ingested

@@ -129,9 +129,9 @@ module Billing
       raise_contract_context_not_supported(:downgraded?)
     end
 
-    # End of the latest charges period a periodic or terminating invoice billed before the time given.
-    # Loaded once per context, as every filter and group of a charge aggregates with the same one.
-    # A contract's cards bill on their own dates, so its periods are read per card.
+    # End of the latest charges period billed before the time given: by a periodic or terminating invoice of a
+    # subscription, or by a processed arrears close of a contract card, as a contract's cards bill on their own
+    # dates. Loaded once per time and card, as every filter and group of a charge aggregates with the same one.
     def last_billed_charges_to_datetime(before:, contract_rate_card: nil)
       @last_billed_charges_to_datetime ||= {}
       cache_key = [before, contract_rate_card&.id]
