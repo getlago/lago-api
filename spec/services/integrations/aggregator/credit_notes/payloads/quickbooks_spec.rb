@@ -141,6 +141,37 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
       end
     end
 
+    context "with the sandbox matrix numbers" do
+      # Real Lago credit notes from the 2026-12-03 sandbox run, each matched by QuickBooks to the cent.
+      let(:items) do
+        [create(:credit_note_item, credit_note:, fee: subscription_fee, precise_amount_cents: item_amount, amount_cents: item_amount.round, amount_currency: currency)]
+      end
+
+      context "with a partial credit note on a 20% coupon invoice (memo 2413)" do
+        let(:item_amount) { BigDecimal("3333") }
+        let(:precise_coupons_adjustment_amount_cents) { BigDecimal("666.6") }
+        let(:taxes_amount_cents) { 533 }
+        let(:total_amount_cents) { 3_199 }
+
+        it "sends 33.33, -6.67 and 5.33 of tax" do
+          expect(amounts(payload.body)).to eq([33.33, -6.67])
+          expect(payload.body["txnTaxDetail"]["totalTax"]).to eq(5.33)
+        end
+      end
+
+      context "with a prorated termination credit note (memo 2414)" do
+        let(:item_amount) { BigDecimal("45054.09677") }
+        let(:precise_coupons_adjustment_amount_cents) { BigDecimal("9010.81935") }
+        let(:taxes_amount_cents) { 7_209 }
+        let(:total_amount_cents) { 43_252 }
+
+        it "sends 450.54, -90.11 and 72.09 of tax" do
+          expect(amounts(payload.body)).to eq([450.54, -90.11])
+          expect(payload.body["txnTaxDetail"]["totalTax"]).to eq(72.09)
+        end
+      end
+    end
+
     context "without tax" do
       let(:taxes_amount_cents) { 0 }
       let(:total_amount_cents) { 2_700 }
