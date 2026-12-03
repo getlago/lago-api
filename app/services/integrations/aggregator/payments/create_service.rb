@@ -101,8 +101,7 @@ module Integrations
         end
 
         def process_hash_result(body)
-          # Nango's create-payment action returns the QuickBooks payment itself.
-          return result.external_id = body["id"]&.to_s.presence if provider == "quickbooks"
+          return process_quickbooks_result(body) if provider == "quickbooks"
 
           external_id = body["succeededPayment"]&.first.try(:[], "id")
 
@@ -114,6 +113,14 @@ module Integrations
 
             deliver_error_webhook(customer:, code:, message:)
           end
+        end
+
+        # Nango's create-payment action returns the QuickBooks payment itself.
+        def process_quickbooks_result(body)
+          result.external_id = body["id"]&.to_s.presence
+          return if result.external_id
+
+          deliver_error_webhook(customer:, code: "payment_id_missing", message: "QuickBooks returned no payment id")
         end
 
         def process_string_result(body)

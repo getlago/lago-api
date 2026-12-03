@@ -5,6 +5,8 @@ module Integrations
     module Invoices
       module Payloads
         class Quickbooks < BasePayload
+          include Integrations::Aggregator::QuickbooksAmounts
+
           MAX_CURRENCY_DECIMALS = 2
           MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
@@ -96,15 +98,8 @@ module Integrations
             invoice.payment_due_date.strftime("%Y-%m-%d")
           end
 
-          # Integer cents as a JSON number in currency units, divided as a BigDecimal: 10007 is 100.07, 10000 is 100.
           def money(amount_cents)
-            json_number(BigDecimal(amount_cents) / currency.subunit_to_unit)
-          end
-
-          # An Integer when whole, otherwise the Float that prints as the same decimal, since a BigDecimal is
-          # serialized as a JSON string.
-          def json_number(value)
-            value.frac.zero? ? value.to_i : value.to_f
+            quickbooks_amount(amount_cents, currency)
           end
 
           def fee_lines

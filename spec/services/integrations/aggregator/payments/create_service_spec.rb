@@ -253,6 +253,70 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         end
       end
     end
+
+    context "with a QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+      let(:quickbooks_input) do
+        Integrations::Aggregator::Payments::Payloads::Quickbooks.new(integration:, payment:).body
+      end
+
+      context "when QuickBooks creates the payment" do
+        let(:response) do
+          body = File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/quickbooks_create_payment_response.json"))
+          instance_double(Net::HTTPOK, body:)
+        end
+
+        before { allow(lago_client).to receive(:post_with_response).and_return(response) }
+
+        it "sends the payment with the create-payment action and stores its QuickBooks id" do
+          result = service_call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "create-payment", input: quickbooks_input}, hash_including("Provider-Config-Key" => "quickbooks"))
+          expect(result.external_id).to eq("2367")
+          expect(IntegrationResource.find_by(syncable: payment, resource_type: "payment").external_id).to eq("2367")
+        end
+      end
+
+      context "when QuickBooks answers without a payment id" do
+        before { allow(lago_client).to receive(:post_with_response).and_return(instance_double(Net::HTTPOK, body: "{}")) }
+
+        it "sends the error webhook and links nothing" do
+          expect { service_call }.to have_enqueued_job(SendWebhookJob)
+            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_id_missing")))
+          expect(IntegrationResource.where(syncable: payment)).to be_empty
+        end
+      end
+
+      context "when QuickBooks rate limits the call" do
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .and_raise(LagoHttpClient::HttpError.new(429, {fault: {type: "ThrottlingFault"}}.to_json, nil))
+        end
+
+        it "retries at the next window" do
+          expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+        end
+      end
+
+      context "when a payment request's shares don't add up to the payment amount" do
+        let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000) }
+        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 400) }
+
+        before do
+          create(:payment_request_applied_invoice, payment_request:, invoice:)
+          allow(lago_client).to receive(:post_with_response)
+        end
+
+        it "sends the error webhook and books nothing" do
+          expect { service_call }.to have_enqueued_job(SendWebhookJob)
+            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_split_mismatch")))
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+    end
   end
 
   describe "Nango action" do
@@ -269,60 +333,6 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
         expect(lago_client).to have_received(:post_with_response)
           .with(hash_including(action_name: "xero-create-payment"), anything)
-      end
-    end
-  end
-
-  describe "with a QuickBooks integration" do
-    let(:integration) { create(:quickbooks_integration, organization:) }
-    let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
-    let(:quickbooks_input) do
-      Integrations::Aggregator::Payments::Payloads::Quickbooks.new(integration:, payment:).body
-    end
-
-    context "when QuickBooks creates the payment" do
-      let(:response) do
-        body = File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/quickbooks_create_payment_response.json"))
-        instance_double(Net::HTTPOK, body:)
-      end
-
-      before { allow(lago_client).to receive(:post_with_response).and_return(response) }
-
-      it "sends the payment with the create-payment action and stores its QuickBooks id" do
-        result = service_call
-
-        expect(lago_client).to have_received(:post_with_response)
-          .with({action_name: "create-payment", input: quickbooks_input}, hash_including("Provider-Config-Key" => "quickbooks"))
-        expect(result.external_id).to eq("2367")
-        expect(IntegrationResource.find_by(syncable: payment, resource_type: "payment").external_id).to eq("2367")
-      end
-    end
-
-    context "when QuickBooks rate limits the call" do
-      before do
-        allow(lago_client).to receive(:post_with_response)
-          .and_raise(LagoHttpClient::HttpError.new(429, {fault: {type: "ThrottlingFault"}}.to_json, nil))
-      end
-
-      it "retries at the next window" do
-        expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
-      end
-    end
-
-    context "when a payment request's shares don't add up to the payment amount" do
-      let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
-      let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000) }
-      let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 400) }
-
-      before do
-        create(:payment_request_applied_invoice, payment_request:, invoice:)
-        allow(lago_client).to receive(:post_with_response)
-      end
-
-      it "sends the error webhook and books nothing" do
-        expect { service_call }.to have_enqueued_job(SendWebhookJob)
-          .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_split_mismatch")))
-        expect(lago_client).not_to have_received(:post_with_response)
       end
     end
   end
