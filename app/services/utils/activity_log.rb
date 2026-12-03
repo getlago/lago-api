@@ -241,6 +241,7 @@ module Utils
       return nil if IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES.include?(object.class.name)
       return object.external_id if object.is_a?(Customer)
       return object.contract.customer&.external_id if object.is_a?(ContractRateCard)
+      return object.catalog_wallet.customer&.external_id if object.is_a?(CatalogWalletCreditAllocation)
 
       object.customer&.external_id
     end
