@@ -81,7 +81,10 @@ RSpec.describe CreditNotes::GenerateXmlService, type: :service do
 
     context "when the organization is a sandbox" do
       let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
-      let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
+      # Saved before sandboxes refused e-invoicing, so the XML must still be skipped
+      let(:sandbox_billing_entity) do
+        build(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true).tap { it.save!(validate: false) }
+      end
       let(:sandbox_customer) { create(:customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity) }
       let(:sandbox_invoice) do
         create(:invoice, customer: sandbox_customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity)

@@ -81,6 +81,10 @@ RSpec.describe Invoices::GenerateXmlService do
 
     context "when the organization is a sandbox" do
       let(:organization) { create(:organization, :sandbox, name: "LAGO") }
+      # Saved before sandboxes refused e-invoicing, so the XML must still be skipped
+      let(:billing_entity) do
+        build(:billing_entity, organization:, country: "FR", einvoicing:).tap { it.save!(validate: false) }
+      end
 
       it "does not generate the xml" do
         result = described_class.call(invoice:, context:)
