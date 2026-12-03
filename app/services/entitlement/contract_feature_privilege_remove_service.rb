@@ -6,7 +6,7 @@ module Entitlement
     include Concerns::OwnerLockConcern
     include Concerns::OverrideOwnerConcern
     include Concerns::ContractEntitlementEventsConcern
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureRemovalsConcern
 
     # entitlement: the feature as it applies to the contract after the removal.
     Result = BaseResult[:feature_code, :privilege_code, :entitlement]

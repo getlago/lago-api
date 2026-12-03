@@ -2,7 +2,7 @@
 
 module Entitlement
   class FeatureUpdateService < BaseService
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:feature]
 

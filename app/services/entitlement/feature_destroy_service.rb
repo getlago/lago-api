@@ -2,7 +2,7 @@
 
 module Entitlement
   class FeatureDestroyService < BaseService
-    include Concerns::ContractRemovalsConcern
+    include Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:feature]
 
