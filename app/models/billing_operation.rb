@@ -10,6 +10,7 @@ class BillingOperation < ApplicationRecord
   }.freeze
 
   ACTION_TYPES = (PERIODIC_ACTIONS.keys + ["reconcile_advance_coverage"]).index_by(&:to_sym).freeze
+  ADVANCE_RENEWALS = ACTION_TYPES.values_at(:renew_fixed_advance, :renew_recurring_metered_advance).freeze
 
   REASONS = {
     contract_activation: "contract_activation",
@@ -22,23 +23,65 @@ class BillingOperation < ApplicationRecord
   }.freeze
 
   CANCELLATION_REASONS = {
+    rate_change: "rate_change",
     contract_termination: "contract_termination"
   }.freeze
+
+  enum :reason, REASONS, validate: true
+  enum :cancellation_reason, CANCELLATION_REASONS, prefix: true, validate: {allow_nil: true}
 
   belongs_to :organization
   belongs_to :customer, -> { with_discarded }
   belongs_to :contract_rate_card, -> { with_discarded }
   belongs_to :invoice, optional: true
+  has_many :segments, -> { order(:position) }, class_name: "BillingOperationSegment", inverse_of: :billing_operation
 
-  enum :reason, REASONS, validate: true
-  enum :cancellation_reason, CANCELLATION_REASONS, prefix: true, validate: {allow_nil: true}
+  scope :pending, -> { where(processed_at: nil, cancelled_at: nil) }
+  scope :completed, -> { where.not(processed_at: nil) }
+  scope :periodic, -> { where(action_type: PERIODIC_ACTIONS.keys).where.not(reason: :late_payment) }
+  scope :reconciliation_sources, ->(at:) {
+    periodic.where(action_type: "renew_fixed_advance", cancelled_at: nil, created_at: ..at)
+      .where("processed_at IS NULL OR processed_at >= ?", at)
+      .order(:target_cycle_started_at, :billing_at, :id)
+  }
+  scope :to_cancel_on_termination, ->(timestamp:, effective_end:, include_renewals:) {
+    future = pending.where("billing_at > ?", timestamp)
+    if include_renewals
+      renewals = pending.periodic.where(action_type: ADVANCE_RENEWALS)
+      future.or(renewals.where("coverage_ended_at > ?", effective_end))
+    else
+      future
+    end
+  }
+  scope :latest_periodic_per_card, ->(organization_id:, action_type:) {
+    periodic.where(organization_id:, action_type:, cancelled_at: nil)
+      .select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
+      .order(:contract_rate_card_id, billing_at: :desc, created_at: :desc, id: :desc)
+  }
+  scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
+  scope :earliest_per_contract_rate_card, -> {
+    select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
+      .reorder(:contract_rate_card_id, :billing_at, :created_at, :id)
+  }
 
   validates :action_type, inclusion: {in: ACTION_TYPES.values}
-  validates :billing_at, :target_cycle_started_at, presence: true
+  validates :billing_at, :target_cycle_started_at, :coverage_started_at, :coverage_ended_at, presence: true
+  validates :coverage_ended_at, comparison: {greater_than: :coverage_started_at}, if: -> { coverage_started_at.present? && coverage_ended_at.present? }
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
 
-  scope :pending, -> { where(processed_at: nil, cancelled_at: nil) }
+  def self.latest_periodic_by_card(cards, organization_id:, through:)
+    history = cards.group_by(&:periodic_billing_action).filter_map do |action_type, group|
+      latest_periodic_per_card(organization_id:, action_type:).where(contract_rate_card_id: group.map(&:id)) if action_type
+    end
+    return {} if history.empty?
+
+    history.reduce(:or).where(billing_at: ..through).index_by(&:contract_rate_card_id)
+  end
+
+  def due_for_processing?(timestamp:)
+    processed_at.nil? && cancelled_at.nil? && billing_at <= timestamp
+  end
 
   private
 
@@ -94,6 +137,8 @@ end
 #  billing_at              :datetime         not null
 #  cancellation_reason     :enum
 #  cancelled_at            :datetime
+#  coverage_ended_at       :datetime
+#  coverage_started_at     :datetime
 #  processed_at            :datetime
 #  reason                  :enum             not null
 #  target_cycle_started_at :datetime         not null
@@ -110,6 +155,7 @@ end
 #  index_billing_operations_on_customer_id                (customer_id)
 #  index_billing_operations_on_invoice_id                 (invoice_id)
 #  index_billing_operations_on_organization_id            (organization_id)
+#  index_pending_billing_operations_on_card_and_date      (contract_rate_card_id,billing_at) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
 #  index_pending_billing_operations_on_org_and_date       (organization_id,billing_at,id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
 #  index_pending_billing_operations_on_org_customer_date  (organization_id,customer_id,billing_at,id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
 #

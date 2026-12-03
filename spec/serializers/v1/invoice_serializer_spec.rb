@@ -41,6 +41,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       "currency" => invoice.currency,
       "fees_amount_cents" => invoice.fees_amount_cents,
       "progressive_billing_credit_amount_cents" => invoice.progressive_billing_credit_amount_cents,
+      "progressive_billing_trigger" => invoice.progressive_billing_trigger,
       "coupons_amount_cents" => invoice.coupons_amount_cents,
       "credit_notes_amount_cents" => invoice.credit_notes_amount_cents,
       "prepaid_credit_amount_cents" => invoice.prepaid_credit_amount_cents,
@@ -86,6 +87,22 @@ RSpec.describe ::V1::InvoiceSerializer do
       result = JSON.parse(serializer.to_json)
 
       expect(result["invoice"]["applied_usage_thresholds"].count).to eq(1)
+    end
+
+    it "reports a usage threshold trigger when none was recorded" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["progressive_billing_trigger"]).to eq("usage_threshold")
+    end
+
+    context "when the invoice was triggered by a wallet expiration" do
+      let(:invoice) { create(:invoice, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      it "serializes the recorded trigger" do
+        result = JSON.parse(serializer.to_json)
+
+        expect(result["invoice"]["progressive_billing_trigger"]).to eq("wallet_expiration")
+      end
     end
   end
 
@@ -221,6 +238,34 @@ RSpec.describe ::V1::InvoiceSerializer do
       expect(result["invoice"]["fees"].count).to eq(2)
       expect(result["invoice"]["fees"].first["presentation_breakdowns"]).to eq([{"presentation_by" => {"department" => "engineering"}, "units" => "60.0"}])
       expect(result["invoice"]["fees"].second["presentation_breakdowns"]).to eq([])
+    end
+  end
+
+  context "when includes fees of a credit purchase invoice" do
+    subject(:serializer) { described_class.new(purchase_invoice, root_name: "invoice", includes: %i[fees]) }
+
+    let(:purchase_invoice) { create(:invoice, :credit_purchase) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+    let(:fee) { create(:credit_purchase_fee, invoice: purchase_invoice, wallet_transaction:, invoice_display_name: nil) }
+
+    before { fee }
+
+    it "returns the credit purchase fee" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["fees"]).to eq([JSON.parse(::V1::FeeSerializer.new(fee).serialize.to_json)])
+      expect(result["invoice"]["fees"].sole["item"]).to eq(
+        "type" => "credit_purchase",
+        "code" => "credit_purchase",
+        "name" => "credit_purchase",
+        "description" => "credit_purchase",
+        "invoice_display_name" => "credit_purchase",
+        "filters" => nil,
+        "filter_invoice_display_name" => nil,
+        "lago_item_id" => wallet_transaction.id,
+        "item_type" => "CatalogWalletTransaction",
+        "grouped_by" => {}
+      )
     end
   end
 

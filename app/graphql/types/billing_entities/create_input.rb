@@ -3,6 +3,8 @@
 module Types
   module BillingEntities
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Billing Entity input arguments"
 
       argument :code, String, required: true

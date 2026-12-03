@@ -60,6 +60,9 @@ RSpec.describe Webhooks::Fees::PayInAdvanceCreatedService do
           "lago_invoice_id" => nil,
           "external_customer_id" => customer.external_id,
           "external_contract_id" => contract.external_id,
+          "lago_wallet_id" => nil,
+          "wallet_code" => nil,
+          "lago_wallet_transaction_id" => nil,
           "billing_timing" => "advance",
           "event_transaction_id" => "tx_1"
         )

@@ -148,5 +148,60 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
         expect(result.error.messages[:currencies]).to eq ["invalid_format"]
       end
     end
+
+    context "with a QuickBooks tax mapping" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate:) }
+      let(:tax_rate) { "0" }
+      let(:create_args) do
+        {
+          mapping_type: :tax,
+          integration_id: integration.id,
+          external_id: tax_code.external_id,
+          external_name: "Lago Tax"
+        }
+      end
+
+      context "when the tax code has a 0% rate" do
+        it "stores the tax code id" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(result.integration_collection_mapping.reload).to have_attributes(
+            mapping_type: "tax",
+            external_id: tax_code.external_id
+          )
+        end
+      end
+
+      context "when the tax code has a non-zero rate" do
+        let(:tax_rate) { "8.0" }
+
+        it "returns a validation error and creates nothing" do
+          tax_code
+
+          expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
+          expect(service_call.error.messages[:external_id]).to eq(["tax_rate_must_be_zero"])
+        end
+      end
+
+      context "when the id is not a stored tax code" do
+        let(:create_args) { {mapping_type: :tax, integration_id: integration.id, external_id: "unknown-id"} }
+
+        it "returns a validation error and creates nothing" do
+          expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
+          expect(service_call.error.messages[:external_id]).to eq(["tax_code_not_found"])
+        end
+      end
+    end
+
+    context "with a Netsuite tax mapping on an id that is not stored" do
+      let(:create_args) { {mapping_type: :tax, integration_id: integration.id, external_id: "unknown-id"} }
+
+      it "creates the mapping without checking tax codes" do
+        expect { service_call }.to change(IntegrationCollectionMappings::NetsuiteCollectionMapping, :count).by(1)
+        expect(service_call.error).to be_nil
+      end
+    end
   end
 end

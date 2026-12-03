@@ -3,6 +3,8 @@
 module Types
   module OrderForms
     class MarkAsSignedInput < Types::BaseInputObject
+      graphql_name "MarkAsSignedInput"
+
       description "Mark Order Form as signed input arguments"
 
       argument :execute_at, GraphQL::Types::ISO8601DateTime, required: false

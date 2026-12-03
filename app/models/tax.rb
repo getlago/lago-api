@@ -35,11 +35,12 @@ class Tax < ApplicationRecord
   has_many :fixed_charges, through: :fixed_charges_taxes
   has_many :rate_cards_taxes, class_name: "RateCard::AppliedTax", dependent: :destroy
   has_many :rate_cards, through: :rate_cards_taxes
+  has_many :catalog_wallet_applied_taxes, dependent: :destroy
 
   belongs_to :organization
 
   validates :name, :rate, presence: true
-  validates :code, presence: true, uniqueness: {scope: :organization_id}
+  validates :code, presence: true, uniqueness: {scope: :organization_id, conditions: -> { where(deleted_at: nil) }}
 
   scope :applied_to_organization, -> { where(applied_to_organization: true) }
   scope :applied_to_billing_entity, ->(billing_entity) {

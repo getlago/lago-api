@@ -6,7 +6,7 @@ RSpec.describe Api::V2::PlanRateCardsController do
   let(:organization) { create(:organization) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:rate_card) { create(:rate_card, organization:) }
-  let(:flat_keys) { %i[lago_id plan_code rate_card_code units created_at updated_at deleted_at] }
+  let(:flat_keys) { %i[lago_id plan_code rate_card_code product_code product_filter_code units created_at updated_at deleted_at] }
 
   describe "POST /api/v2/plans/:plan_code/applied_rate_cards" do
     subject { post_with_token(organization, "/api/v2/plans/#{plan_code}/applied_rate_cards", {applied_rate_card: create_params}) }
@@ -17,6 +17,17 @@ RSpec.describe Api::V2::PlanRateCardsController do
     end
 
     include_examples "requires API permission", "plan_rate_card", "write"
+
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rate_phases: [{rate_override: {rate_properties: {pricing_group_keys: ["region"]}}}]) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(PlanRateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_phases[0].rate_override.rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
 
     it "assigns the rate card to the plan with a default rate phase" do
       subject
@@ -67,6 +78,33 @@ RSpec.describe Api::V2::PlanRateCardsController do
       expect(json[:applied_rate_cards].map { |i| i[:lago_id] }).to eq([plan_rate_card.id])
       expect(json[:applied_rate_cards].sole.keys).to eq(flat_keys)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
+    end
+
+    context "with a default card and filtered cards of one product" do
+      let(:product) { create(:product, organization:, code: "api") }
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, rate_card: create(:rate_card, organization:, product:)) }
+      let(:queries) { Hash.new(0) }
+
+      before do
+        %w[eu us].each do |filter_code|
+          product_filter = create(:product_filter, organization:, product:, code: filter_code)
+          create(:plan_rate_card, organization:, catalog_plan:, rate_card: create(:rate_card, organization:, product:, product_filter:))
+        end
+      end
+
+      it "tells the cards apart, loading the products and filters once" do
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, event|
+          %w[products product_filters].each { |table| queries[table] += 1 if event[:sql].include?(%(FROM "#{table}")) }
+        end
+
+        subject
+
+        expect(json[:applied_rate_cards].map { [it[:product_code], it[:product_filter_code]] })
+          .to match_array([["api", nil], ["api", "eu"], ["api", "us"]])
+        expect(queries).to eq("products" => 1, "product_filters" => 1)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
     end
 
     context "with include_total_count" do

@@ -19,11 +19,26 @@ RSpec.describe Organizations::CreateSelfServeService do
     expect(production.reload.sandbox_organization).to eq(sandbox)
   end
 
+  it "opens both organizations by default" do
+    expect(result.organization.activation_status).to eq("active")
+    expect(result.sandbox_organization.activation_status).to eq("active")
+  end
+
+  context "with a production waiting for a payment method" do
+    let(:options) { {activation_status: "pending_payment_method"} }
+
+    it "creates the production pending and the sandbox open" do
+      expect(result.organization.reload.activation_status).to eq("pending_payment_method")
+      expect(result.sandbox_organization.reload.activation_status).to eq("active")
+    end
+  end
+
   it "gives each organization its own API key and billing entity" do
     production = result.organization
     sandbox = result.sandbox_organization
 
-    expect(production.api_keys.sole.value).not_to eq(sandbox.api_keys.sole.value)
+    expect(production.api_keys.sole.value).to match(/\Alago_production_\h{8}-/)
+    expect(sandbox.api_keys.sole.value).to match(/\Alago_sandbox_\h{8}-/)
     expect(production.billing_entities.sole).to have_attributes(id: production.id, code: "acme_corp",
       document_numbering: "per_billing_entity")
     expect(sandbox.billing_entities.sole).to have_attributes(id: sandbox.id, code: "acme_corp_sandbox",

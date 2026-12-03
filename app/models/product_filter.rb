@@ -14,11 +14,15 @@ class ProductFilter < ApplicationRecord
   has_many :values, class_name: "ProductFilterValue"
   has_many :billable_metric_filters, through: :values
   has_many :rate_cards
+  has_many :contract_alerts,
+    ->(product_filter) { where(organization_id: product_filter.organization_id) },
+    class_name: "UsageMonitoring::ContractAlert"
 
   delegate :attached_to_plan_or_subscription?, to: :product
 
   def attached_to_subscriptions?
-    ContractRateCard.joins(:rate_card).where(rate_cards: {product_filter_id: id}).exists?
+    ContractRateCard.joins(:rate_card, :contract).where(rate_cards: {product_filter_id: id})
+      .merge(Contract.not_canceled).exists?
   end
 
   validates :name, presence: true

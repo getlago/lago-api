@@ -6,6 +6,15 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
   subject(:result) { described_class.call(contract_rate_card:) }
 
   let(:organization) { create(:organization) }
+  let(:billing_scope) { "cycle" }
+  let(:contract_rate_card) do
+    create(
+      :contract_rate_card,
+      organization:, contract:, rate_card:, billing_scope:,
+      billing_anchor_date: Date.new(2026, 1, 1),
+      effective_date: Date.new(2026, 1, 15)
+    )
+  end
   let(:customer) { create(:customer, organization:, timezone:) }
   let(:timezone) { "UTC" }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
@@ -16,14 +25,18 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
   let(:ended_at) { nil }
   let(:terminated_at) { nil }
 
-  let(:contract_rate_card) do
-    create(
-      :contract_rate_card,
-      organization:, contract:, rate_card:,
-      billing_anchor_date: Date.new(2026, 1, 1),
-      effective_date: Date.new(2026, 1, 15),
-      next_billing_at: Time.utc(2026, 2, 1)
-    )
+  def due_obligations(schedule, by:)
+    obligations = []
+    obligation = schedule.next_obligation(from: contract_rate_card.effective_date.in_time_zone(timezone))
+    while obligation && obligation.billing_at <= by
+      obligations << obligation
+      obligation = schedule.next_obligation(from: obligation.segments.last.ended_at)
+    end
+    obligations
+  end
+
+  def due_segments(schedule, by:)
+    due_obligations(schedule, by:).flat_map(&:segments)
   end
 
   before do
@@ -41,36 +54,88 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     expect(result.schedule).to be_a(Billing::RateCards::Schedule)
   end
 
+  context "with multiple rates in the first cycle" do
+    before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 20)) }
+
+    it "uses the same rates without requerying a loaded association, regardless of input order" do
+      contract_rate_card
+      rate_card.rates.reload
+      rate_card.rates.target.sort_by!(&:effective_from).reverse!
+      earlier_rate, later_rate = rate_card.rates.target.reverse
+      queries = []
+      subscriber = ->(_name, _start, _finish, _id, payload) {
+        queries << payload[:sql] if payload[:sql].match?(/SELECT .*rate_card_rates/i)
+      }
+      loaded = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        described_class.call!(contract_rate_card:).schedule
+      end
+      expect(queries.size).to eq(0)
+
+      rate_card.rates.reset
+      unloaded = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        described_class.call!(contract_rate_card:).schedule
+      end
+      expect(queries.size).to eq(1)
+      loaded_obligation = loaded.obligation_at(Time.utc(2026, 1, 15))
+      unloaded_obligation = unloaded.obligation_at(Time.utc(2026, 1, 15))
+      expect(loaded_obligation.billing_at).to eq(unloaded_obligation.billing_at)
+      expect([loaded_obligation.cycle.index, loaded_obligation.cycle.started_at, loaded_obligation.cycle.ended_at])
+        .to eq([unloaded_obligation.cycle.index, unloaded_obligation.cycle.started_at, unloaded_obligation.cycle.ended_at])
+      expect(loaded_obligation.segments).to all(be_a(Billing::Segments::Slice))
+      expect(loaded_obligation.segments.map { [it.started_at, it.ended_at, it.rate.id] })
+        .to eq([[Time.utc(2026, 1, 15), Time.utc(2026, 1, 20), earlier_rate.id],
+          [Time.utc(2026, 1, 20), Time.utc(2026, 2, 1), later_rate.id]])
+      expect(unloaded_obligation.segments.map { [it.started_at, it.ended_at, it.rate.id] })
+        .to eq(loaded_obligation.segments.map { [it.started_at, it.ended_at, it.rate.id] })
+    end
+
+    it "groups them by cycle by default" do
+      obligation = result.schedule.obligation_at(Time.utc(2026, 1, 15))
+      expect(obligation.billing_at).to eq(Time.utc(2026, 2, 1))
+      expect(obligation.segments.size).to eq(2)
+    end
+
+    context "when the attachment bills by segment" do
+      let(:billing_scope) { "segment" }
+
+      it "propagates the scope to the schedule" do
+        obligation = result.schedule.obligation_at(Time.utc(2026, 1, 15))
+        expect(obligation.billing_at).to eq(Time.utc(2026, 1, 20))
+        expect(obligation.segments.size).to eq(1)
+      end
+    end
+  end
+
   it "carries the card's anchor, timing and end onto the schedule" do
-    segment = result.schedule.segments_due_by(Time.utc(2026, 3, 1)).first
+    obligation = due_obligations(result.schedule, by: Time.utc(2026, 3, 1)).first
+    segment = obligation.segments.first
 
     expect(result).to be_success
     expect(segment.started_at...segment.ended_at).to eq(Time.utc(2026, 1, 15)...Time.utc(2026, 2, 1))
-    expect(segment.billing_at).to eq(Time.utc(2026, 2, 1))
+    expect(obligation.billing_at).to eq(Time.utc(2026, 2, 1))
   end
 
-  # Persisted billing history does not change the schedule: callers replay from the card's start.
-  context "when the card has already been billed for some cycles" do
-    # The card's own first three cycles: anchored Jan 1 and attached Jan 15, the first is a stub
-    # running to the anchor's next boundary rather than a whole month.
+  # Completed operations record prior billing without changing the card's schedule origin.
+  context "when billing operations have already been completed for some cycles" do
+    let(:successor) do
+      create(:contract_rate_card, organization:, contract:, rate_card:,
+        effective_date: Date.new(2026, 7, 1), billing_anchor_date: Date.new(2026, 1, 1))
+    end
+
     before do
       [[Time.utc(2026, 1, 15), Time.utc(2026, 2, 1)],
         [Time.utc(2026, 2, 1), Time.utc(2026, 3, 1)],
         [Time.utc(2026, 3, 1), Time.utc(2026, 4, 1)]].each do |opens_at, closes_at|
-        create(
-          :billing_segment,
-          organization:, contract:, customer:, contract_rate_card:,
-          rate_card_rate: rate_card.rates.sole,
-          cycle_started_at: opens_at, started_at: opens_at, billing_at: closes_at,
-          ended_at: BillingSegment.inclusive_end(closes_at)
-        )
+        create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "close_fixed_arrears", billing_at: closes_at,
+          target_cycle_started_at: opens_at, processed_at: closes_at)
       end
     end
 
     it "replays every cycle from the card's start" do
-      cycles = result.schedule.segments_due_by(Time.utc(2026, 6, 1))
+      cycles = due_obligations(result.schedule, by: Time.utc(2026, 6, 1)).map(&:cycle)
 
-      expect(cycles.map { [it.cycle_index, it.started_at, it.ended_at] }).to eq(
+      expect(cycles.map { [it.index, it.started_at, it.ended_at] }).to eq(
         [[0, Time.utc(2026, 1, 15), Time.utc(2026, 2, 1)],
           [1, Time.utc(2026, 2, 1), Time.utc(2026, 3, 1)],
           [2, Time.utc(2026, 3, 1), Time.utc(2026, 4, 1)],
@@ -81,67 +146,59 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
     it "does not carry billing history into a separate attachment of the same rate card" do
       contract_rate_card.discard!
-      successor = create(:contract_rate_card, organization:, contract:, rate_card:,
-        effective_date: Date.new(2026, 7, 1), billing_anchor_date: Date.new(2026, 1, 1))
       schedule = described_class.call!(contract_rate_card: successor).schedule
 
-      expect(schedule.segments_due_by(Time.utc(2026, 8, 1)).map(&:cycle_index)).to eq([0])
+      expect(schedule.obligation_at(Time.utc(2026, 7, 1)).cycle.index).to eq(0)
     end
   end
 
-  context "when the first cycle of an attachment is persisted" do
+  context "when a completed operation exists for the first cycle" do
     before do
-      create(:billing_segment, organization:, contract:, customer:, contract_rate_card:,
-        rate_card_rate: rate_card.rates.sole,
-        cycle_started_at: Time.utc(2026, 1, 15), started_at: Time.utc(2026, 1, 15),
-        ended_at: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), billing_at: Time.utc(2026, 2, 1))
+      create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 2, 1),
+        target_cycle_started_at: Time.utc(2026, 1, 15), processed_at: Time.utc(2026, 2, 1))
     end
 
-    it "still replays from midnight of the card's effective date" do
+    it "still replays from the start of the card's effective date" do
       expect(result).to be_success
-      expect(result.schedule.segments_due_by(Time.utc(2026, 2, 1)).sole.cycle_started_at)
+      expect(result.schedule.obligation_at(Time.utc(2026, 1, 15)).cycle.started_at)
         .to eq(Time.utc(2026, 1, 15))
     end
   end
 
-  context "with persisted advance segments" do
+  context "with a completed operation for the last advance slice" do
     let(:product) { create(:product, :fixed, organization:) }
-    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance", proration: true) }
-    let(:billed_segment) do
-      create(:billing_segment, organization:, contract:, customer:, contract_rate_card:,
-        rate_card_rate: rate_card.rates.sole, status: :done,
-        cycle_started_at: Time.utc(2026, 1, 15), started_at: Time.utc(2026, 1, 15),
-        ended_at: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), billing_at: Time.utc(2026, 1, 15))
+    let(:rate_card) { create(:rate_card, :advance, organization:, product:, proration: true) }
+    let(:later_rate) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 20))
+    end
+    let(:billing_operation) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "renew_fixed_advance", billing_at: Time.utc(2026, 1, 20),
+        target_cycle_started_at: Time.utc(2026, 1, 15), processed_at: Time.utc(2026, 1, 20))
     end
 
-    it "replays the whole cycle when only its last slice is persisted" do
-      create(:rate_phase, :contract_level, organization:, contract_rate_card:, code: "intro", billing_interval_cycle_count: 1)
-      new_rate = create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 20))
-      create(:billing_segment, organization:, contract:, customer:, contract_rate_card:,
-        rate_card_rate: new_rate, cycle_started_at: Time.utc(2026, 1, 15), started_at: Time.utc(2026, 1, 20),
-        ended_at: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), billing_at: Time.utc(2026, 1, 20))
-
-      segments = result.schedule.segments_due_by(Time.utc(2026, 2, 1))
-
-      expect(segments.map { |segment| [segment.cycle_index, segment.cycle_started_at, segment.rate_phase_code] })
-        .to eq([[0, Time.utc(2026, 1, 15), "intro"], [0, Time.utc(2026, 1, 15), "intro"], [1, Time.utc(2026, 2, 1), nil]])
+    before do
+      create(:rate_phase, :contract_level, organization:, contract_rate_card:, code: "intro",
+        billing_interval_cycle_count: 1)
+      later_rate
+      billing_operation
     end
 
-    it "measures consumption against the saved segment after the card terminates" do
-      persisted = billed_segment
+    it "replays the whole cycle when only its last slice was billed" do
+      obligations = due_obligations(result.schedule, by: Time.utc(2026, 2, 1))
+
+      expect(later_rate).to be_persisted
+      expect(obligations.flat_map { |obligation| obligation.segments.map { [obligation.cycle.index, obligation.cycle.started_at, obligation.cycle.phase.code] } })
+        .to eq([[0, Time.utc(2026, 1, 15), "intro"],
+          [0, Time.utc(2026, 1, 15), "intro"], [1, Time.utc(2026, 2, 1), nil]])
+    end
+
+    it "has no further obligation after the card terminates" do
       contract.update!(ended_at: Time.utc(2026, 1, 20, 12))
-      segment = Billing::Segments::Segment.new(
-        started_at: persisted.started_at, ended_at: BillingSegment.exclusive_end(persisted.ended_at),
-        rate: persisted.rate_card_rate
-      )
       schedule = described_class.call!(contract_rate_card:).schedule
 
-      consumed = [Time.utc(2026, 1, 20), Time.utc(2026, 1, 20, 12), Time.utc(2026, 2, 1)]
-        .map { |at| schedule.consumed_ratio(segment:, at:) }
-
-      # The original segment covers 17 days, even though the card has now ended inside it.
-      expect(consumed).to eq([5.fdiv(17), 6.fdiv(17), 1.0])
-      expect(schedule.billing_at(timestamp: contract.ended_at, target: "next")).to be_nil
+      expect(schedule.next_obligation(from: contract.ended_at)&.billing_at).to be_nil
     end
   end
 
@@ -150,7 +207,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     let(:timezone) { "Europe/Paris" }
 
     it "opens the first cycle at the start of the signing day there" do
-      cycle = result.schedule.segments_due_by(Time.utc(2026, 3, 1)).first
+      cycle = due_obligations(result.schedule, by: Time.utc(2026, 3, 1)).first.cycle
 
       expect(cycle.started_at).to eq(Time.utc(2026, 1, 14, 23))
     end
@@ -165,8 +222,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
         :contract_rate_card,
         organization:, contract:, rate_card:,
         billing_anchor_date: contract.effective_billing_anchor_date,
-        effective_date: contract.started_at.in_time_zone(timezone).to_date,
-        next_billing_at: Time.utc(2026, 2, 15)
+        effective_date: contract.started_at.in_time_zone(timezone).to_date
       )
     end
 
@@ -179,9 +235,9 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     end
 
     it "opens a single first cycle, not a one-day stub before the anchor" do
-      first = result.schedule.segments_due_by(Time.utc(2026, 4, 1)).first
+      first = due_obligations(result.schedule, by: Time.utc(2026, 4, 1)).first.cycle
 
-      expect(first.cycle_index).to eq(0)
+      expect(first.index).to eq(0)
       expect(first.started_at).to eq(Time.utc(2026, 1, 14, 5))
       expect(first.ended_at).to eq(Time.utc(2026, 2, 14, 5))
     end
@@ -199,13 +255,14 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     end
     let(:ended_at) { Time.utc(2026, 1, 20, 14, 30) }
 
-    def final_slice = result.schedule.segments_due_by(Time.utc(2026, 6, 1)).last
+    def final_obligation = due_obligations(result.schedule, by: Time.utc(2026, 6, 1)).last
+    def final_slice = final_obligation.segments.last
 
     # The card opened Jan 15 and closed part-way through the 20th: six days begun, out of the
     # 31 in the January interval the slice sits in.
     it "closes where service stopped, and still bills that day whole" do
       expect(final_slice.ended_at).to eq(ended_at)
-      expect(final_slice.proration_ratio).to eq(6.fdiv(31))
+      expect(final_obligation.cycle.calendar.proration_ratio(final_slice.started_at, final_slice.ended_at)).to eq(6.fdiv(31))
     end
 
     # The one instant where the two readings differ. Service ran for none of the 20th, so the
@@ -216,7 +273,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
       it "bills nothing for the day it ended on" do
         expect(final_slice.ended_at).to eq(ended_at)
-        expect(final_slice.proration_ratio).to eq(5.fdiv(31))
+        expect(final_obligation.cycle.calendar.proration_ratio(final_slice.started_at, final_slice.ended_at)).to eq(5.fdiv(31))
       end
     end
 
@@ -229,7 +286,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
       it "counts the days where the customer is" do
         expect(final_slice.ended_at).to eq(ended_at)
-        expect(final_slice.proration_ratio).to eq(6.fdiv(31))
+        expect(final_obligation.cycle.calendar.proration_ratio(final_slice.started_at, final_slice.ended_at)).to eq(6.fdiv(31))
       end
     end
   end
@@ -242,11 +299,12 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     let(:ended_at) { Time.utc(2026, 3, 1) }
     let(:terminated_at) { Time.utc(2026, 1, 20, 14, 30) }
 
-    def final_slice = result.schedule.segments_due_by(Time.utc(2026, 6, 1)).last
+    def final_obligation = due_obligations(result.schedule, by: Time.utc(2026, 6, 1)).last
+    def final_slice = final_obligation.segments.last
 
     it "closes where the termination stopped service" do
       expect(final_slice.ended_at).to eq(terminated_at)
-      expect(final_slice.proration_ratio).to eq(6.fdiv(31))
+      expect(final_obligation.cycle.calendar.proration_ratio(final_slice.started_at, final_slice.ended_at)).to eq(6.fdiv(31))
     end
 
     context "when the planned end came first" do
@@ -256,6 +314,11 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       it "closes at the planned end" do
         expect(final_slice.ended_at).to eq(ended_at)
       end
+
+      it "carries termination as the continuation date at the actual billing end" do
+        expect(final_obligation.billing_at).to eq(ended_at)
+        expect(final_obligation.operation_billing_at(after: Time.utc(2026, 1, 15))).to eq(terminated_at)
+      end
     end
   end
 
@@ -264,17 +327,17 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
     it "builds a schedule from the card's rates" do
       expect(result).to be_success
-      expect(result.schedule.segments_due_by(Time.utc(2026, 2, 1)).sole.rate).to eq(rate_card.rates.sole)
+      expect(due_segments(result.schedule, by: Time.utc(2026, 2, 1)).sole.rate).to eq(rate_card.rates.sole)
     end
   end
 
   describe "phases" do
     # No phases at all: the card bills on its own cadence forever, which is one open phase.
     it "gives a card without phases a single open phase" do
-      cycles = result.schedule.segments_due_by(Time.utc(2026, 3, 1))
+      cycles = due_obligations(result.schedule, by: Time.utc(2026, 3, 1)).map(&:cycle)
 
-      expect(cycles.map(&:rate_override)).to eq([nil, nil])
-      expect(cycles.map { |cycle| cycle.rate_phase_code }).to eq([nil, nil])
+      expect(cycles.map { it.phase.rate_override }).to eq([nil, nil])
+      expect(cycles.map { it.phase.code }).to eq([nil, nil])
     end
 
     context "with a bounded phase carrying an interval override" do
@@ -298,17 +361,17 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       # Two weekly cycles, then the card's own monthly cadence takes over: the default phase
       # is appended because every configured phase is bounded.
       it "uses the override cadence and then falls back to the card's" do
-        cycles = result.schedule.segments_due_by(Time.utc(2026, 4, 1))
+        cycles = due_obligations(result.schedule, by: Time.utc(2026, 4, 1)).map(&:cycle)
 
-        expect(cycles.first(2).map { |cycle| [cycle.started_at.to_date.to_s, cycle.rate_phase_code] }).to eq(
+        expect(cycles.first(2).map { |cycle| [cycle.started_at.to_date.to_s, cycle.phase.code] }).to eq(
           [["2026-01-15", "weekly_intro"], ["2026-01-22", "weekly_intro"]]
         )
         expect(cycles[2].started_at.to_date.to_s).to eq("2026-01-29")
-        expect(cycles[2].rate_phase_code).to be_nil
+        expect(cycles[2].phase.code).to be_nil
       end
 
       it "carries the override so the caller can price the cycle with it" do
-        expect(result.schedule.segments_due_by(Time.utc(2026, 2, 1)).first.rate_override).to eq(rate_override)
+        expect(due_obligations(result.schedule, by: Time.utc(2026, 2, 1)).first.cycle.phase.rate_override).to eq(rate_override)
       end
     end
   end
@@ -332,8 +395,8 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     end
 
     it "takes the cadence from the rate in force when the window opens" do
-      segments = result.schedule.segments_due_by(Time.utc(2026, 3, 1))
-        .select { |segment| segment.cycle_started_at == Time.utc(2026, 1, 15) }
+      segments = due_obligations(result.schedule, by: Time.utc(2026, 3, 1))
+        .select { it.cycle.started_at == Time.utc(2026, 1, 15) }.flat_map(&:segments)
 
       expect(segments.first.started_at...segments.last.ended_at)
         .to eq(Time.utc(2026, 1, 15)...Time.utc(2026, 2, 1))
@@ -341,8 +404,8 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
     # The later rate is not ignored — it cuts the cycle into two priced windows instead.
     it "bills the change as a segment rather than as a new cadence" do
-      segments = result.schedule.segments_due_by(Time.utc(2026, 3, 1))
-        .select { it.cycle_started_at == Time.utc(2026, 1, 15) }
+      segments = due_obligations(result.schedule, by: Time.utc(2026, 3, 1))
+        .select { it.cycle.started_at == Time.utc(2026, 1, 15) }.flat_map(&:segments)
 
       expect(segments.map { |segment| [segment.started_at, segment.ended_at] }).to eq(
         [[Time.utc(2026, 1, 15), Time.utc(2026, 1, 15, 8)],
@@ -363,18 +426,18 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     end
 
     it "still schedules the card, on the cadence the coming rate asks for" do
-      segments = result.schedule.segments_due_by(Time.utc(2026, 5, 1))
+      obligations = due_obligations(result.schedule, by: Time.utc(2026, 5, 1))
 
       expect(result).to be_success
-      expect(segments.map(&:cycle_index)).to eq([2, 3])
-      expect(segments.map { |segment| segment.started_at.to_date.to_s }).to eq(%w[2026-03-01 2026-04-01])
+      expect(obligations.map { it.cycle.index }).to eq([2, 3])
+      expect(obligations.map { it.segments.first.started_at.to_date.to_s }).to eq(%w[2026-03-01 2026-04-01])
     end
 
     it "bills nothing until the rate lands, then bills normally" do
-      expect(result.schedule.segments_due_by(Time.utc(2026, 3, 1))).to be_empty
-      segments = result.schedule.segments_due_by(Time.utc(2026, 5, 1))
+      expect(due_segments(result.schedule, by: Time.utc(2026, 3, 1))).to be_empty
+      obligations = due_obligations(result.schedule, by: Time.utc(2026, 5, 1))
 
-      expect(segments.map { |segment| [segment.cycle_index, segment.started_at.to_date.to_s] })
+      expect(obligations.map { [it.cycle.index, it.segments.first.started_at.to_date.to_s] })
         .to eq([[2, "2026-03-01"], [3, "2026-04-01"]])
     end
   end

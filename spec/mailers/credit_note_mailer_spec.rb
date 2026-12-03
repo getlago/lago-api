@@ -12,6 +12,13 @@ RSpec.describe CreditNoteMailer do
   end
 
   describe "#created" do
+    it_behaves_like "a customer-facing mail" do
+      let(:organization) { credit_note.organization }
+      let(:mail) { credit_note_mailer.with(credit_note:).created }
+      let(:subject_line) { "Your credit note from #{credit_note.billing_entity.name} ##{credit_note.number}" }
+      let(:original_recipients) { [credit_note.customer.email] }
+    end
+
     specify do
       mailer = credit_note_mailer.with(credit_note:).created
 

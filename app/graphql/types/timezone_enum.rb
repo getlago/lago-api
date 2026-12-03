@@ -2,6 +2,8 @@
 
 module Types
   class TimezoneEnum < Types::BaseEnum
+    graphql_name "TimezoneEnum"
+
     Timezones.all
       .uniq { |tz| tz.tzinfo.identifier }
       .each_with_object([]) { |tz, result| result << tz.tzinfo.identifier }

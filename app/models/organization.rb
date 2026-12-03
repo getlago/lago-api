@@ -8,8 +8,6 @@ class Organization < ApplicationRecord
   include HasFeatureFlags
   include Organizations::Sluggable
 
-  self.ignored_columns += [:clickhouse_aggregation, :pre_filter_events, :clickhouse_deduplication_enabled]
-
   EMAIL_SETTINGS = [
     "invoice.finalized",
     "credit_note.created",
@@ -45,6 +43,85 @@ class Organization < ApplicationRecord
     pro: 2,
     enterprise: Float::INFINITY
   }.freeze
+
+  ENVIRONMENTS = {
+    production: "production",
+    sandbox: "sandbox"
+  }.freeze
+
+  # A self-serve production organization can wait for a payment method before it opens; every other one is active.
+  # The API key cache keeps the organization's attributes, so a change of status calls
+  # `ApiKeys::CacheService.expire_all_cache(organization)` in an `after_commit` block, or REST reads the old one.
+  ACTIVATION_STATUSES = {
+    pending_payment_method: "pending_payment_method",
+    active: "active"
+  }.freeze
+
+  EVENTS_STORES = {
+    clickhouse: "clickhouse",
+    postgres: "postgres"
+  }.freeze
+
+  DOCUMENT_NUMBERINGS = [
+    :per_customer,
+    :per_organization
+  ].freeze
+
+  NON_PREMIUM_INTEGRATIONS = %w[
+    anrok
+  ].freeze
+
+  PREMIUM_INTEGRATIONS = %w[
+    beta_payment_authorization
+    netsuite
+    okta
+    entra_id
+    avalara
+    xero
+    quickbooks
+    progressive_billing
+    lifetime_usage
+    hubspot
+    auto_dunning
+    revenue_analytics
+    salesforce
+    api_permissions
+    revenue_share
+    remove_branding_watermark
+    manual_payments
+    from_email
+    issue_receipts
+    preview
+    multi_entities_pro
+    multi_entities_enterprise
+    analytics_dashboards
+    forecasted_usage
+    projected_usage
+    custom_roles
+    events_targeting_wallets
+    security_logs
+    granular_lifetime_usage
+    order_forms
+    revenue_recognition
+    agent_storefront
+  ].freeze
+
+  SECURITY_LOGS_RETENTION_DAYS = 90
+
+  INTEGRATIONS = (NON_PREMIUM_INTEGRATIONS + PREMIUM_INTEGRATIONS).freeze
+
+  self.ignored_columns += [:clickhouse_aggregation, :pre_filter_events, :clickhouse_deduplication_enabled]
+
+  # Declared, so the model loads in older migrations that run before the columns exist. Saving still fails there:
+  # the validations read `self_serve` and `production_organization_id`, which do not exist yet either.
+  attribute :environment, :string
+  attribute :activation_status, :string
+
+  enum :document_numbering, DOCUMENT_NUMBERINGS, validate: true
+  enum :environment, ENVIRONMENTS, validate: true
+  enum :activation_status, ACTIVATION_STATUSES, prefix: true, validate: true
+
+  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
   has_many :activity_logs, class_name: "Clickhouse::ActivityLog"
   has_many :ai_conversations
@@ -134,6 +211,8 @@ class Organization < ApplicationRecord
   has_many :subscription_activities, class_name: "UsageMonitoring::SubscriptionActivity"
   has_many :alerts, class_name: "UsageMonitoring::Alert"
   has_many :triggered_alerts, -> { triggered }, class_name: "UsageMonitoring::TriggeredAlert"
+  has_many :contract_alerts, class_name: "UsageMonitoring::ContractAlert"
+  has_many :contract_activities, class_name: "UsageMonitoring::ContractActivity"
   has_many :pending_vies_checks
 
   has_many :stripe_payment_providers, class_name: "PaymentProviders::StripeProvider"
@@ -144,7 +223,9 @@ class Organization < ApplicationRecord
   has_many :hubspot_integrations, class_name: "Integrations::HubspotIntegration"
   has_many :netsuite_integrations, class_name: "Integrations::NetsuiteIntegration"
   has_many :xero_integrations, class_name: "Integrations::XeroIntegration"
+  has_many :quickbooks_integrations, class_name: "Integrations::QuickbooksIntegration"
   has_one :salesforce_integration, class_name: "Integrations::SalesforceIntegration"
+  has_many :agent_storefront_integrations, class_name: "Integrations::AgentStorefrontIntegration"
 
   has_one :applied_dunning_campaign, -> { where(applied_to_organization: true) }, class_name: "DunningCampaign"
   has_one :default_billing_entity, -> { active.order(created_at: :asc) }, class_name: "BillingEntity"
@@ -160,67 +241,15 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
-  ENVIRONMENTS = {
-    production: "production",
-    sandbox: "sandbox"
-  }.freeze
+  scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
-  EVENTS_STORES = {
-    clickhouse: "clickhouse",
-    postgres: "postgres"
-  }.freeze
+  PREMIUM_INTEGRATIONS.each do |premium_integration|
+    scope "with_#{premium_integration}_support", -> { where("? = ANY(premium_integrations)", premium_integration) }
 
-  DOCUMENT_NUMBERINGS = [
-    :per_customer,
-    :per_organization
-  ].freeze
-
-  NON_PREMIUM_INTEGRATIONS = %w[
-    anrok
-  ].freeze
-
-  PREMIUM_INTEGRATIONS = %w[
-    beta_payment_authorization
-    netsuite
-    okta
-    entra_id
-    avalara
-    xero
-    progressive_billing
-    lifetime_usage
-    hubspot
-    auto_dunning
-    revenue_analytics
-    salesforce
-    api_permissions
-    revenue_share
-    remove_branding_watermark
-    manual_payments
-    from_email
-    issue_receipts
-    preview
-    multi_entities_pro
-    multi_entities_enterprise
-    analytics_dashboards
-    forecasted_usage
-    projected_usage
-    custom_roles
-    events_targeting_wallets
-    security_logs
-    granular_lifetime_usage
-    order_forms
-    revenue_recognition
-  ].freeze
-
-  SECURITY_LOGS_RETENTION_DAYS = 90
-
-  INTEGRATIONS = (NON_PREMIUM_INTEGRATIONS + PREMIUM_INTEGRATIONS).freeze
-
-  enum :document_numbering, DOCUMENT_NUMBERINGS, validate: true
-  # Declared, so the model loads in older migrations that run before the column exists. Saving still fails there:
-  # the validations read `self_serve` and `production_organization_id`, which do not exist yet either.
-  attribute :environment, :string
-  enum :environment, ENVIRONMENTS, validate: true
+    define_method("#{premium_integration}_enabled?") do
+      License.premium? && premium_integrations.include?(premium_integration)
+    end
+  end
 
   validates :country, country_code: true, unless: -> { country.nil? }
   validates :default_currency, inclusion: {in: currency_list}
@@ -255,21 +284,10 @@ class Organization < ApplicationRecord
   validate :validate_customer_portal_locked_fields
   validate :validate_environment_link,
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
-
-  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
+  validate :validate_activation_status, if: :activation_status_pending_payment_method?
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
-
-  scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
-
-  PREMIUM_INTEGRATIONS.each do |premium_integration|
-    scope "with_#{premium_integration}_support", -> { where("? = ANY(premium_integrations)", premium_integration) }
-
-    define_method("#{premium_integration}_enabled?") do
-      License.premium? && premium_integrations.include?(premium_integration)
-    end
-  end
 
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
@@ -300,6 +318,10 @@ class Organization < ApplicationRecord
 
   def x402_payments_enabled?
     License.premium? && feature_flag_enabled?(:x402_payments)
+  end
+
+  def agent_storefront_enabled?
+    License.premium? && premium_integrations.include?("agent_storefront") && feature_flag_enabled?(:agent_storefront)
   end
 
   def using_lifetime_usage?
@@ -392,6 +414,21 @@ class Organization < ApplicationRecord
     max_wallets if events_targeting_wallets_enabled?
   end
 
+  # With self-serve off, every organization answers as a standalone production one, sandboxes included.
+  def effective_environment
+    Lago::SelfServe.enabled? ? environment : ENVIRONMENTS[:production]
+  end
+
+  # With self-serve off, every organization counts as active, as the GraphQL environment fields answer production.
+  # Everything that shows or enforces the status reads this, never the column, so the UI and the API agree.
+  def effective_activation_status
+    Lago::SelfServe.enabled? ? activation_status : ACTIVATION_STATUSES[:active]
+  end
+
+  def awaiting_payment_method?
+    effective_activation_status == ACTIVATION_STATUSES[:pending_payment_method]
+  end
+
   private
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
@@ -430,6 +467,12 @@ class Organization < ApplicationRecord
     errors.add(:environment, :invalid) if sandbox? && persisted? && sandbox_organization.present?
   end
 
+  # Mirrors check_organizations_on_activation_status: only a self-serve production organization can wait for a
+  # payment method.
+  def validate_activation_status
+    errors.add(:activation_status, :invalid) unless self_serve? && production?
+  end
+
   def set_hmac_key
     loop do
       self.hmac_key = SecureRandom.uuid
@@ -451,6 +494,7 @@ end
 # Database name: primary
 #
 #  id                            :uuid             not null, primary key
+#  activation_status             :enum             default("active"), not null
 #  address_line1                 :string
 #  address_line2                 :string
 #  api_key                       :string

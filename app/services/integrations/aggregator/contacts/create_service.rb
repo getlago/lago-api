@@ -4,6 +4,8 @@ module Integrations
   module Aggregator
     module Contacts
       class CreateService < BaseService
+        QUICKBOOKS_DUPLICATE_NAME_ERROR_CODE = "6240"
+
         def initialize(integration:, customer:, subsidiary_id:)
           @customer = customer
           @subsidiary_id = subsidiary_id
@@ -21,10 +23,14 @@ module Integrations
             "create-contact"
           when "avalara"
             "create-customer"
+          when "quickbooks"
+            "create-customer"
           end
         end
 
         def call
+          return create_in_quickbooks if provider == "quickbooks"
+
           Integrations::Hubspot::Contacts::DeployPropertiesService.call(integration:)
 
           throttle!(:anrok, :hubspot, :netsuite, :xero)
@@ -45,6 +51,7 @@ module Integrations
           result
         rescue LagoHttpClient::HttpError => e
           raise RequestLimitError.new(e) if request_limit_error?(e)
+          raise_if_quickbooks_rate_limited!(e)
 
           code = code(e)
           message = message(e)
@@ -59,12 +66,62 @@ module Integrations
         attr_reader :customer, :subsidiary_id
 
         def params
-          Integrations::Aggregator::Contacts::Payloads::Factory.new_instance(
+          payload.create_body
+        end
+
+        def payload
+          @payload ||= Integrations::Aggregator::Contacts::Payloads::Factory.new_instance(
             integration:,
             integration_customer: nil,
             customer:,
             subsidiary_id:
-          ).create_body
+          )
+        end
+
+        def create_in_quickbooks
+          create_quickbooks_customer(payload.create_body)
+          return result if result.failure?
+
+          deliver_success_webhook(customer:, webhook_code:)
+
+          result
+        end
+
+        # QuickBooks refuses a DisplayName already used by another customer, vendor or employee. When the
+        # customer holding it is one Lago created in an earlier attempt that did not store its id, that id is
+        # kept. Otherwise the call is made once more with the external id appended, and not retried again.
+        def create_quickbooks_customer(body, retry_with_unique_name: true)
+          trigger_quickbooks_action(body)
+        rescue LagoHttpClient::HttpError => e
+          raise unless quickbooks_duplicate_name_error?(e)
+
+          existing = Integrations::Aggregator::Contacts::FindQuickbooksCustomerService.call(
+            integration:,
+            display_name: body["DisplayName"],
+            notes_marker: payload.notes_marker
+          )
+          return lookup_failed(existing.error) unless existing.success?
+
+          if existing.contact_id
+            result.contact_id = existing.contact_id
+            return
+          end
+
+          unique_body = payload.with_unique_display_name(body) if retry_with_unique_name
+          raise unless unique_body
+
+          create_quickbooks_customer(unique_body, retry_with_unique_name: false)
+        end
+
+        def quickbooks_duplicate_name_error?(http_error)
+          Array(quickbooks_fault(http_error)&.dig("Error")).any? do |error|
+            error.is_a?(Hash) && (error["code"] || error["Code"]).to_s == QUICKBOOKS_DUPLICATE_NAME_ERROR_CODE
+          end
+        end
+
+        def lookup_failed(error)
+          deliver_error_webhook(customer:, code: error.code, message: error.error_message)
+          result.service_failure!(code: error.code, message: error.error_message)
         end
       end
     end
