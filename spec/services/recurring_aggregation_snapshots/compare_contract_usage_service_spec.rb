@@ -191,9 +191,33 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
     let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
     let(:snapshot_to_datetime) { BillingSegment.inclusive_end(Time.zone.parse("2027-01-01")) }
 
+    # January was billed since the snapshot, so its level misses January's events
+    before do
+      create(:billing_operation, organization:, contract_rate_card: contract.applied_rate_cards.sole,
+        action_type: "close_metered_arrears", reason: :periodic_continuation, billing_at: segment_started_at,
+        target_cycle_started_at: Time.zone.parse("2027-01-01"), coverage_ended_at: segment_started_at,
+        processed_at: segment_started_at)
+    end
+
     it "does not count it as read from a snapshot nor report its difference" do
       expect(result.snapshot_items_count).to eq(0)
       expect(result.rows).to be_empty
+    end
+  end
+
+  context "when the period after the snapshot is not billed yet" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+    let(:snapshot_to_datetime) { BillingSegment.inclusive_end(Time.zone.parse("2027-01-01")) }
+    # No event before the contract starts
+    let(:snapshot_units) { 0 }
+
+    it "compares it, as the snapshot path adds January's events" do
+      expect(result.snapshot_items_count).to eq(1)
+      # Level 5 from January over 1 to 5 Feb, then 8 after the February event, over 28 days
+      weighted_units = ((5 * 4) + (8 * 24)).fdiv(28).round(10)
+      expect(result.rows.sole).to have_attributes(snapshot_read: true)
+      expect([result.rows.sole.snapshot.units.round(10), result.rows.sole.full_scan.units.round(10)]).to eq([weighted_units, weighted_units])
+      expect(result.differences).to be_empty
     end
   end
 
