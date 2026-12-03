@@ -15,10 +15,12 @@ RSpec.describe BillingEntities::CreateService do
     }
   end
 
-  it "produces an activity log" do
-    billing_entity = result.billing_entity
+  context "with multi entities", :premium do
+    let(:organization) { create(:organization, premium_integrations: ["multi_entities_pro"]) }
 
-    expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(billing_entity)
+    it "produces an activity log" do
+      expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(result.billing_entity)
+    end
   end
 
   context "when lago freemium" do
