@@ -82,6 +82,65 @@ describe CatalogWallets::Ledger::DebitService do
     expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet:).once
   end
 
+  context "when the wallet has an alert", :premium do
+    before { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet, previous_value: 15_000, last_processed_at: 1.hour.ago) }
+
+    it "dispatches its evaluation once the transaction commits" do
+      expect { result }.to have_enqueued_job_after_commit(UsageMonitoring::ProcessCatalogWalletAlertsJob).with(wallet)
+    end
+  end
+
+  context "when the wallet has an alert waiting for a credit" do
+    let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet) }
+
+    before { alert }
+
+    it "leaves it waiting" do
+      result
+
+      expect(alert.reload).to have_attributes(previous_value: nil, last_processed_at: nil)
+    end
+  end
+
+  context "when a credit starts the wallet's alert before the debit", :premium do
+    let(:wallet) { create(:catalog_wallet, organization:, customer:) }
+    let(:credit) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 12_000) }
+    let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet) }
+
+    before do
+      [{code: "low", value: 10_000}, {code: "critical", value: 2_000}, {code: "empty", value: 0}].each do
+        create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, **it)
+      end
+    end
+
+    def credit_then_debit
+      CatalogWallets::Ledger::SettleService.call!(wallet_transaction: credit)
+      described_class.call!(wallet:, reason: "void", consumptions: [{inbound_transaction: credit, credit_amount_cents: 10_500}])
+    end
+
+    def expect_one_alert_for_the_drop_from_120_to_15
+      triggered = alert.all_triggered_alerts.sole
+      expect(triggered).to have_attributes(kind: "triggered", previous_value: 12_000, current_value: 12_000 - 10_500)
+      expect(triggered.crossed_thresholds.pluck("code")).to match_array(%w[low critical])
+      expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", triggered)
+    end
+
+    it "evaluates the debit from the credit when both commit together" do
+      perform_enqueued_jobs(only: UsageMonitoring::ProcessCatalogWalletAlertsJob) do
+        ApplicationRecord.transaction { credit_then_debit }
+      end
+
+      expect_one_alert_for_the_drop_from_120_to_15
+    end
+
+    it "evaluates the debit from the credit when both commit before the evaluation runs" do
+      credit_then_debit
+      perform_enqueued_jobs(only: UsageMonitoring::ProcessCatalogWalletAlertsJob)
+
+      expect_one_alert_for_the_drop_from_120_to_15
+    end
+  end
+
   context "with a void" do
     let(:reason) { "void" }
     let(:invoice) { nil }
