@@ -288,8 +288,7 @@ module BillableMetrics
       def latest_value_from_events
         return @latest_value_from_events if defined?(@latest_value_from_events)
 
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
@@ -381,11 +380,19 @@ module BillableMetrics
         period_start_boundary - precision
       end
 
+      # Without a previous subscription, events of the external id dated before this one started belong to an
+      # earlier subscription that reused it
+      def history_store
+        history_from = billing_context.started_at unless billing_context.previous_subscription_id?
+        store = event_store.for_window(from_datetime: history_from, to_datetime: previous_period_end)
+        store.use_from_boundary = history_from.present?
+        store
+      end
+
       def grouped_latest_values_from_events
         return @grouped_latest_values_from_events if defined?(@grouped_latest_values_from_events)
 
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 

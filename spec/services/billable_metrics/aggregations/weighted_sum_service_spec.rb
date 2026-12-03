@@ -240,6 +240,18 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
           [{groups: {"region" => "eu"}, value: 7.to_d}, {groups: {"region" => "us"}, value: 5.to_d}]
         )
       end
+
+      context "with events of an earlier subscription on the same external id" do
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription:, customer:,
+            timestamp: subscription.started_at - 1.day, properties: {value: 100, region: "eu"})
+        end
+
+        it "reads the history from the subscription start" do
+          # 7 + 5, the 100 dated before the subscription started is not its own
+          expect(aggregator.aggregate.total_aggregated_units).to eq(12)
+        end
+      end
     end
 
     context "with a snapshot of the previous period" do

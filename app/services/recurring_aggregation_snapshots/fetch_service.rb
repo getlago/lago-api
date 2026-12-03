@@ -67,6 +67,7 @@ module RecurringAggregationSnapshots
         return result
       end
 
+      result.stale = false
       result.period = Period.new(to_datetime: marker.to_datetime, watermark: marker.watermark, inherited: own.nil?)
       snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }
       result.snapshots = ungrouped_read? ? ungrouped(snapshots) : snapshots
@@ -88,9 +89,7 @@ module RecurringAggregationSnapshots
     end
 
     def reusable?(marker, records)
-      return false unless marker
-
-      ungrouped_read? || records.all? { same_grouped_by_keys?(it) }
+      marker.present? && (ungrouped_read? || records.all? { same_grouped_by_keys?(it) })
     end
 
     def ungrouped_read?
