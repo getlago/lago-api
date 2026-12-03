@@ -458,8 +458,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         april_invoice: [{amount_cents: 1867, units: BigDecimal("18.6666666667"), events_count: 1}],
         # (21 × 9 + 25 × 22) / 31 days
         may_invoice: [{amount_cents: 2384, units: BigDecimal("23.8387096774"), events_count: 1}],
-        # The April level: the +4 of May, not billed yet, is missed with every flag (known gap)
-        june_usage: [{amount_cents: 2100, units: 21, events_count: 0}]
+        # The April level, plus the +4 of May, not billed yet: 21 + 4
+        june_usage: [{amount_cents: 2500, units: 25, events_count: 0}]
       }
     end
     # The level closing each period; a weighted sum stores no event count
@@ -475,7 +475,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     end
 
     it "counts the late and unbilled events" do
-      pending "the late March event and the unbilled May event are missed"
+      pending "the late March event is missed"
 
       expect(bill.slice(:april_invoice, :may_invoice, :june_usage).transform_values { |fees| fees.pluck(:units) }).to eq(
         # 16 + 7, then + 5 on 15 April: (23 × 14 + 28 × 16) / 30 days

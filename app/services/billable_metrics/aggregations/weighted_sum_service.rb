@@ -213,7 +213,7 @@ module BillableMetrics
       end
 
       def last_billed_charges_to_datetime
-        billing_context.last_billed_charges_to_datetime(before: from_datetime)
+        billing_context.last_billed_charges_to_datetime(before: from_datetime, contract_rate_card: metered_item.contract_rate_card)
       end
 
       def unbilled_value

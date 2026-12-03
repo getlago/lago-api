@@ -88,7 +88,9 @@ module RecurringAggregationSnapshots
           )
         ).period
 
-        period.present? && starts_from_period?(bucket.billable_metric, period, billing_segment.started_at)
+        period.present? && starts_from_period?(
+          bucket.billable_metric, period, billing_segment.started_at, contract_rate_card: bucket.contract_rate_card
+        )
       end
     end
 

@@ -85,9 +85,11 @@ module RecurringAggregationSnapshots
     end
 
     # Sum reads any period (SumService#delta_period), weighted sum WeightedSumService#latest_snapshots' rule
-    def starts_from_period?(billable_metric, period, from_datetime)
+    def starts_from_period?(billable_metric, period, from_datetime, contract_rate_card: nil)
       !billable_metric.weighted_sum_agg? ||
-        period.weighted_sum_start?(from_datetime) { billing_context.last_billed_charges_to_datetime(before: from_datetime) }
+        period.weighted_sum_start?(from_datetime) do
+          billing_context.last_billed_charges_to_datetime(before: from_datetime, contract_rate_card:)
+        end
     end
   end
 end
