@@ -43,6 +43,7 @@ class CatalogWalletTransaction < ApplicationRecord
 
   scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
   scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
+  scope :counted_grants, -> { where(reason: "credit_allocation").where.not(status: "failed") }
 
   validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
   validates :credit_amount_cents, numericality: {only_integer: true, greater_than: 0}

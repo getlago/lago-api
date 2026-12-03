@@ -28,6 +28,32 @@ describe CatalogWalletCreditAllocation do
     end
   end
 
+  describe "Scopes" do
+    describe ".with_granted_billing_cycles" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:never_granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+      let(:rules) { described_class.with_granted_billing_cycles.where(catalog_wallet:) }
+
+      before do
+        attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: granted}
+        create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, **attributes, source_cycle_started_at: cycle_start + 1.month)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, **attributes, source_cycle_started_at: cycle_start + 2.months)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, catalog_wallet:, organization: catalog_wallet.organization,
+          credit_allocation: never_granted)
+      end
+
+      it "counts the grants of each rule that did not fail, in the rules' own query" do
+        statements = capture_sql { rules.to_a }
+
+        expect(rules.to_h { [it.id, it.granted_billing_cycles] }).to eq(granted.id => 2, never_granted.id => 0)
+        expect(statements.size).to eq(1)
+      end
+    end
+  end
+
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)
@@ -147,6 +173,52 @@ describe CatalogWalletCreditAllocation do
       second = build(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet: existing.catalog_wallet)
 
       expect { second.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+  end
+
+  describe "#product_code" do
+    subject(:allocation) { build(:catalog_wallet_credit_allocation, product:) }
+
+    let(:product) { build(:product, code: "gpu") }
+
+    it "returns the code of the rule's product" do
+      expect(allocation.product_code).to eq("gpu")
+    end
+
+    context "with a product filter rule" do
+      subject(:allocation) do
+        build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, product:))
+      end
+
+      it "returns the code of the filter's product" do
+        expect(allocation.product_code).to eq("gpu")
+      end
+    end
+
+    context "with an ongoing balance rule" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation, :ongoing_balance) }
+
+      it "returns nil" do
+        expect(allocation.product_code).to be_nil
+      end
+    end
+  end
+
+  describe "#product_filter_code" do
+    subject(:allocation) do
+      build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, code: "eu_west"))
+    end
+
+    it "returns the code of the rule's product filter" do
+      expect(allocation.product_filter_code).to eq("eu_west")
+    end
+
+    context "with a product rule" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation) }
+
+      it "returns nil" do
+        expect(allocation.product_filter_code).to be_nil
+      end
     end
   end
 end

@@ -66,6 +66,38 @@ describe CatalogWalletTransaction do
       end
     end
 
+    describe ".counted_grants" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:rule) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+      let(:settled_grant) do
+        create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, credit_allocation: rule, source_cycle_started_at: cycle_start)
+      end
+      let(:pending_grant) do
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, catalog_wallet:, credit_allocation: rule,
+          source_cycle_started_at: cycle_start + 1.month)
+      end
+      let(:voided_grant) do
+        create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, credit_allocation: rule,
+          source_cycle_started_at: cycle_start + 2.months, remaining_credit_amount_cents: 0)
+      end
+
+      before do
+        settled_grant
+        pending_grant
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, catalog_wallet:, credit_allocation: rule,
+          source_cycle_started_at: cycle_start + 3.months)
+        void = create(:catalog_wallet_transaction, catalog_wallet:, direction: "outbound", reason: "void",
+          purchase_amount_cents: nil, remaining_credit_amount_cents: nil)
+        create(:catalog_wallet_consumption, inbound_transaction: voided_grant, outbound_transaction: void, fee: nil, credit_amount_cents: 10_000)
+        create(:catalog_wallet_transaction, catalog_wallet:)
+      end
+
+      it "returns the credit allocation entries that did not fail, voided ones included" do
+        expect(catalog_wallet.transactions.counted_grants).to match_array([settled_grant, pending_grant, voided_grant])
+      end
+    end
+
     describe ".in_spending_order" do
       let(:catalog_wallet) { create(:catalog_wallet) }
       let(:bought) { create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 8_000, created_at: 3.days.ago) }

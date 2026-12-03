@@ -7,6 +7,14 @@ class CatalogWalletCreditAllocation < ApplicationRecord
 
   has_many :transactions, class_name: "CatalogWalletTransaction", foreign_key: :credit_allocation_id, inverse_of: :credit_allocation
 
+  scope :with_granted_billing_cycles, -> {
+    grants = CatalogWalletTransaction.counted_grants
+      .where(CatalogWalletTransaction.arel_table[:credit_allocation_id].eq(arel_table[:id]))
+      .select(Arel.star.count)
+
+    select(arel_table[Arel.star], Arel::Nodes::Grouping.new(grants.arel).as("granted_billing_cycles"))
+  }
+
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
 end
 
