@@ -173,7 +173,7 @@ module Types
       end
 
       def external_integration_id
-        integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+        integration_customer = object.accounting_integration_customer
 
         return nil unless integration_customer
 

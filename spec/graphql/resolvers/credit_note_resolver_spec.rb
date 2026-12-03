@@ -71,4 +71,45 @@ RSpec.describe Resolvers::CreditNoteResolver do
 
     expect(credit_note_response["id"]).to eq(credit_note.id)
   end
+
+  context "with accounting integrations" do
+    let(:query) do
+      <<~GQL
+        query($creditNoteId: ID!) {
+          creditNote(id: $creditNoteId) {
+            externalIntegrationId
+          }
+        }
+      GQL
+    end
+    let(:netsuite_customer) { create(:netsuite_customer, customer:, is_default: true) }
+    let(:xero_customer) { create(:xero_customer, customer:) }
+
+    before do
+      create(:integration_resource, integration: netsuite_customer.integration, syncable: credit_note, resource_type: :credit_note, external_id: "netsuite-id")
+      create(:integration_resource, integration: xero_customer.integration, syncable: credit_note, resource_type: :credit_note, external_id: "xero-id")
+    end
+
+    def execute_credit_note_query
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: customer.organization,
+        permissions: required_permission,
+        query:,
+        variables: {creditNoteId: credit_note.id}
+      )
+    end
+
+    it "returns the external id of the customer's default connection" do
+      expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "netsuite-id")
+    end
+
+    context "when the invoice snapshotted the xero connection" do
+      before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer) }
+
+      it "returns the external id of the credit note in the snapshotted connection" do
+        expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "xero-id")
+      end
+    end
+  end
 end

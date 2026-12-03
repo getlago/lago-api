@@ -81,7 +81,7 @@ module Integrations
 
         def integration_provider_key
           invoice = arguments.first[:invoice]
-          invoice&.customer&.integration_customers&.accounting_kind&.first&.integration&.provider_key
+          invoice&.accounting_integration_customer&.integration&.provider_key
         end
       end
     end

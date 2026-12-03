@@ -738,6 +738,20 @@ RSpec.describe Payment do
           expect(method_call).to eq(false)
         end
       end
+
+      context "when the invoice skipped the accounting connection" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          integration = create(:netsuite_integration, organization:, sync_payments: true)
+          create(:netsuite_customer, integration:, customer:)
+          create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+        end
+
+        it "ignores the customer's live accounting connection" do
+          expect(method_call).to eq(false)
+        end
+      end
     end
   end
 
