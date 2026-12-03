@@ -13,6 +13,8 @@ module Cops
 
     RESTRICT_ON_SEND = %i[perform_later perform_all_later deliver_later].freeze
     TRANSACTION_METHODS = %i[transaction with_lock].freeze
+    # Blocks whose value their method ignores, so a job enqueued at their end is not read.
+    VALUE_IGNORED_BLOCKS = (TRANSACTION_METHODS + %i[each each_with_index find_each tap]).freeze
 
     def self.badge
       @badge ||= ::RuboCop::Cop::Badge.for("Lago/PerformLaterInTransaction") # rubocop:disable ThreadSafety/ClassInstanceVariable
@@ -45,8 +47,22 @@ module Cops
       node.method?(:perform_later) && node.receiver&.const_type? && !job_read?(node)
     end
 
+    # The job is read when its value reaches a variable, an argument, a condition, a `||`,
+    # or the end of a block whose value its method uses (`map`).
     def job_read?(node)
-      node.parent&.type?(:lvasgn, :ivasgn, :op_asgn, :or_asgn, :and_asgn, :masgn, :send, :csend, :pair, :array, :return)
+      parent = node.parent
+      return false if parent.nil?
+
+      case parent.type
+      when :begin, :kwbegin
+        parent.children.last.equal?(node) && job_read?(parent)
+      when :if
+        parent.condition.equal?(node) || job_read?(parent)
+      when :block, :numblock, :itblock
+        !VALUE_IGNORED_BLOCKS.include?(parent.method_name)
+      else
+        node.value_used?
+      end
     end
   end
 end

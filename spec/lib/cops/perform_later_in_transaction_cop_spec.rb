@@ -72,6 +72,22 @@ RSpec.describe Cops::PerformLaterInTransactionCop, :config do
     expect_no_corrections
   end
 
+  it "registers an offense without correction when the job is read through a block, a condition or a fallback" do
+    expect_offense(<<~RUBY, message: format(message, "perform_later"))
+      ActiveRecord::Base.transaction do
+        jobs = invoices.map { |invoice| FooJob.perform_later(invoice) }
+                                               ^^^^^^^^^^^^^ %{message}
+        log(jobs)
+        log("enqueued") if FooJob.perform_later(invoice)
+                                  ^^^^^^^^^^^^^ %{message}
+        FooJob.perform_later(invoice) || fallback
+               ^^^^^^^^^^^^^ %{message}
+      end
+    RUBY
+
+    expect_no_corrections
+  end
+
   it "registers an offense for perform_all_later and deliver_later" do
     expect_offense(<<~RUBY, message_all: format(message, "perform_all_later"), message_mail: format(message, "deliver_later"))
       ActiveRecord::Base.transaction do
