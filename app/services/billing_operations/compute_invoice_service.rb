@@ -18,12 +18,11 @@ module BillingOperations
       fixed_segments = grouped[Product::PRODUCT_TYPES[:fixed]] || []
       filtered_aggregations = event_filters(metered_segments)
 
-      preload_segment_taxes
+      preload_segment_taxes unless customer_provider_taxation?
       attach_fixed_fees(fixed_segments)
       attach_metered_fees(metered_segments, filtered_aggregations)
 
       invoice.fees.reload
-      preload_fee_taxes
       totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
         apply_credit_notes if context == :finalize && totals_result.success?
@@ -123,6 +122,12 @@ module BillingOperations
     def compute_taxes_and_totals
       invoice.fees_amount_cents = invoice.fees.sum(:amount_cents)
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
+
+      # Provider-linked invoices can still fall back to local taxes based on the current fees.
+      unless customer_provider_taxation? && invoice.should_apply_provider_tax?
+        preload_segment_taxes if customer_provider_taxation?
+        preload_fee_taxes
+      end
 
       totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice:, finalizing: context == :finalize)
       if totals_result.failure? && !totals_result.error.is_a?(BaseService::UnknownTaxFailure)

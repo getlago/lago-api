@@ -11,7 +11,7 @@ module Integrations
         :tax_amount_cents,
         :tax_breakdown
       ) do
-        def self.index_by(fees, key:)
+        def self.index_first_by(fees, key:)
           fees.each_with_object({}) do |item, index|
             lookup_key = item.public_send(key)
             # A JSON number may come back as a float but still needs to match an integer fee key.

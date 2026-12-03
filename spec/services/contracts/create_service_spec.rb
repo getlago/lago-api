@@ -96,12 +96,12 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         rate_override = create(:rate_override, organization:, billing_interval_count: 1, billing_interval_unit: cadence)
         create(:rate_phase, organization:, plan_rate_card:, rate_override:)
       end
+
+      allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
+      allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_call_original
     end
 
     it "builds and initializes each schedule once, persisting only the due operation" do
-      allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
-      allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_call_original
-
       expect { result }.to change(BillingOperation, :count).by(1)
       expect(result.contract).to be_active
 

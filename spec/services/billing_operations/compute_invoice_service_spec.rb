@@ -20,9 +20,10 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
   end
   let(:invoice) { create(:invoice, :draft, customer:, billing_entity:, invoice_type: :contract, currency: "USD") }
   let(:context) { :draft }
+  let(:unit_amount) { "10" }
   let(:operation) do
     segment_count.times do |index|
-      create(:rate_card_rate, organization:, rate_card:, effective_from: started_at + index.days, rate_properties: {"amount" => "10"})
+      create(:rate_card_rate, organization:, rate_card:, effective_from: started_at + index.days, rate_properties: {"amount" => unit_amount})
     end
     schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
     planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(schedule.obligation_at(started_at))
@@ -59,6 +60,10 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     expect(reads.size).to eq(1)
   end
 
+  def tax_source_reads(queries)
+    queries.grep(/SELECT .* FROM "(?:taxes|rate_cards_taxes|plans_taxes|customers_taxes|billing_entities_taxes)"/)
+  end
+
   it "invoices fees with no taxes when no source applies" do
     queries = ActiveRecord::Base.uncached { capture_sql { result } }
 
@@ -76,9 +81,9 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       it "uses the fee's billing entity taxes without repeating tax-source queries per fee" do
         queries = ActiveRecord::Base.uncached { capture_sql { result } }
 
-        # Count source reads separately from fee writes and applied-tax reads.
-        source_reads = queries.grep(/SELECT .* FROM "(?:taxes|rate_cards_taxes|plans_taxes|customers_taxes|billing_entities_taxes)"/)
-        expect(source_reads.size).to be <= 9
+        # 9 = 2 rate-card + 1 plan + 1 customer + 2 billing-entity link reads,
+        # plus 2 tax-record reads by the preloaders and 1 invoice tax lookup.
+        expect(tax_source_reads(queries).size).to be <= 9
         expect_batched_applied_tax_read(queries)
         expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
       end
@@ -142,15 +147,66 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     end
   end
 
-  context "when a provider must resolve taxes before finalization" do
+  context "when the customer has a tax provider" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC", finalize_zero_amount_invoice:) }
+    let(:finalize_zero_amount_invoice) { "skip" }
     let(:context) { :finalize }
+    let(:expected_status) { "pending" }
 
-    before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+    before do
+      create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:)
+      create(:rate_card_applied_tax, organization:, rate_card:, tax: rate_card_tax)
+      create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+      create(:customer_applied_tax, customer:, tax: customer_entity_tax)
+      create(:billing_entity_applied_tax, organization:, billing_entity:, tax: invoice_entity_tax)
+    end
 
-    it "leaves the invoice pending and enqueues the existing provider job" do
-      expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
-      expect(result.invoice).to have_attributes(status: "pending", tax_status: "pending")
-      expect(result.invoice.fees.sole).to have_attributes(taxes_amount_cents: 0)
+    shared_examples "deferred provider taxes" do
+      it "enqueues the provider job after commit without reading local taxes" do
+        queries = ActiveRecord::Base.uncached do
+          capture_sql do
+            expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
+          end
+        end
+
+        expect(tax_source_reads(queries)).to be_empty
+        expect(queries.grep(/SELECT .* FROM "fees_taxes"/)).to be_empty
+        expect(result.invoice).to have_attributes(status: expected_status, tax_status: "pending", taxes_amount_cents: 0)
+        expect(result.invoice.fees.sole).to have_attributes(taxes_amount_cents: 0)
+      end
+    end
+
+    it_behaves_like "deferred provider taxes"
+
+    context "when computing a draft" do
+      let(:context) { :draft }
+      let(:expected_status) { "draft" }
+
+      it_behaves_like "deferred provider taxes"
+    end
+
+    context "with a zero amount invoice" do
+      let(:unit_amount) { "0" }
+
+      it "uses local taxes when skipping zero amount finalization" do
+        queries = ActiveRecord::Base.uncached do
+          capture_sql do
+            expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+          end
+        end
+
+        expect(tax_source_reads(queries)).not_to be_empty
+        expect(result.invoice).to have_attributes(fees_amount_cents: 0, taxes_amount_cents: 0, total_amount_cents: 0)
+        fee = result.invoice.fees.sole
+        expect(fee).to have_attributes(amount_cents: 0, taxes_amount_cents: 0)
+        expect(fee.applied_taxes.sole).to have_attributes(tax_code: rate_card_tax.code, tax_rate: rate_card_tax.rate, amount_cents: 0)
+      end
+
+      context "when finalizing zero amount invoices" do
+        let(:finalize_zero_amount_invoice) { "finalize" }
+
+        it_behaves_like "deferred provider taxes"
+      end
     end
   end
 end

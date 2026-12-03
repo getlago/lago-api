@@ -547,10 +547,12 @@ RSpec.describe Billing::RateCards::Schedule do
       let(:starts_at) { Time.utc(2022, 1, 1) }
       let(:rates) { Array.new(300) { |index| card_rate(starts_at + index.hours) } }
 
-      it "constructs only the requested slices and obligations" do
+      before do
         allow(Billing::Obligation).to receive(:new).and_call_original
         allow(Billing::Segments::Slice).to receive(:new).and_call_original
+      end
 
+      it "constructs only the requested slices and obligations" do
         selected = rates.each_index.map do |index|
           obligation = schedule.next_obligation(from: starts_at + index.hours)
           [obligation.coverage_started_at, obligation.coverage_ended_at, obligation.segments.sole.rate, obligation.billing_at]

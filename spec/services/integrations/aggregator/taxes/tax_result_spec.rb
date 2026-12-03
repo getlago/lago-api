@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Integrations::Aggregator::Taxes::TaxResult do
-  describe ".index_by" do
-    subject(:index) { described_class.index_by(fees, key:) }
+  describe ".index_first_by" do
+    subject(:index) { described_class.index_first_by(fees, key:) }
 
     let(:key) { :item_key }
     let(:item_id) { "d58d56d4-520b-441a-a978-4d656c8bd59a" }

@@ -37,13 +37,14 @@ module Billing
       rates = order_rates(rates) unless ordered
       index = next_rate_index(rates, timestamp)
       rate = rate_before_index(rates, index)
-      return unless rate
 
-      Slice.new(
-        started_at: [window.started_at, rate.effective_from].max,
-        ended_at: [window.ended_at, rates[index]&.effective_from].compact.min,
-        rate:
-      )
+      if rate
+        Slice.new(
+          started_at: [window.started_at, rate.effective_from].max,
+          ended_at: [window.ended_at, rates[index]&.effective_from].compact.min,
+          rate:
+        )
+      end
     end
 
     def self.order_rates(rates)
@@ -59,9 +60,12 @@ module Billing
 
       rate = rates[index - 1]
       effective_from = rate.effective_from
-      return rate if index == 1 || rates[index - 2].effective_from != effective_from
 
-      rates.bsearch { |candidate| candidate.effective_from >= effective_from }
+      if index == 1 || rates[index - 2].effective_from != effective_from
+        rate
+      else
+        rates.bsearch { |candidate| candidate.effective_from >= effective_from }
+      end
     end
 
     private_class_method :order_rates, :next_rate_index, :rate_before_index

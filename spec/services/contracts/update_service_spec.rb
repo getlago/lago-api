@@ -377,6 +377,25 @@ RSpec.describe Contracts::UpdateService do
       expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.created", any_args)
     end
 
+    context "when the existing start has already arrived" do
+      let(:started_at) { Time.utc(2026, 9, 1, 14, 30) }
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at:) }
+
+      around { |example| travel_to(Time.utc(2026, 9, 30, 12)) { example.run } }
+
+      before { create(:rate_card_rate, organization:, rate_card: new_rate_card, effective_from: Time.utc(2026, 8, 1)) }
+
+      it "keeps the contract pending but projects the replacement card's first close" do
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", catalog_plan: other_plan, started_at:)
+        expect(old_card.reload).to be_discarded
+        expect(contract.applied_rate_cards.sole).to have_attributes(
+          rate_card: new_rate_card, next_billing_at: Time.utc(2026, 10, 1)
+        )
+      end
+    end
+
     context "when the new start has also arrived" do
       let(:started_at) { Time.utc(2026, 9, 1, 14, 30) }
       let(:params) { super().merge(started_at: started_at.iso8601) }

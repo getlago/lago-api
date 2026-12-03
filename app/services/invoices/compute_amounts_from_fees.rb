@@ -12,8 +12,6 @@ module Invoices
     end
 
     def call
-      @fee_taxes_by_id = nil
-
       if should_apply_fee_taxes?
         invoice.fees.each do |fee|
           if should_apply_provider_taxes?
@@ -63,7 +61,7 @@ module Invoices
     end
 
     def fee_taxes(fee)
-      @fee_taxes_by_id ||= Integrations::Aggregator::Taxes::TaxResult.index_by(provider_taxes, key: :item_id)
+      @fee_taxes_by_id ||= Integrations::Aggregator::Taxes::TaxResult.index_first_by(provider_taxes, key: :item_id)
 
       @fee_taxes_by_id[fee.id]
     end
