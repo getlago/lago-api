@@ -33,6 +33,24 @@ RSpec.describe ContractRateCard do
       end
     end
 
+    describe ".metered_in_advance" do
+      let(:organization) { create(:organization) }
+      let(:metered_in_advance) do
+        create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, billing_timing: "advance"))
+      end
+
+      before do
+        metered_in_advance
+        create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, billing_timing: "arrears"))
+        create(:contract_rate_card, organization:,
+          rate_card: create(:rate_card, organization:, billing_timing: "advance", product: create(:product, :fixed, organization:)))
+      end
+
+      it "takes the cards that bill a metered product in advance" do
+        expect(described_class.metered_in_advance).to contain_exactly(metered_in_advance)
+      end
+    end
+
     describe ".starting_before_contract_end" do
       let(:organization) { create(:organization) }
       let(:contract) { create(:contract, organization:, started_at: Time.utc(2026, 1, 1), ended_at:, terminated_at:) }

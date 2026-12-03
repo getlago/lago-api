@@ -70,7 +70,7 @@ module Contracts
             Contracts::ActivateService.call!(contract:, timestamp: published_at)
             # Usage priced in advance skipped the draft: bill what arrived since its start. Delayed
             # past the ClickHouse merge, so the events sent right before the publication are read.
-            if contract.active?
+            if contract.active? && contract.applied_rate_cards.metered_in_advance.exists?
               AfterCommitEverywhere.after_commit do
                 Contracts::ReplayDraftUsageJob.set(wait: Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY)
                   .perform_later(contract, published_at)

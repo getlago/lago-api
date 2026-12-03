@@ -30,6 +30,11 @@ class ContractRateCard < ApplicationRecord
   # Only a priced card owes anything: a period with no price is not one to be paid for.
   scope :priced, -> { where(rate_card_id: RateCardRate.select(:rate_card_id)) }
 
+  # The cards that bill each event as it arrives.
+  scope :metered_in_advance, -> {
+    where(rate_card_id: RateCard.where(billing_timing: :advance, product_id: Product.metered.select(:id)).select(:id))
+  }
+
   # Only a card that starts before its contract ends has a period to owe anything in. Bringing
   # the end forward, planned or by a termination, can leave one starting after it.
   scope :starting_before_contract_end, -> {

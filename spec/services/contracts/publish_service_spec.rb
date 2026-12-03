@@ -84,9 +84,22 @@ RSpec.describe Contracts::PublishService do
       )
     end
 
-    it "replays the usage received in advance while it was a draft, up to the publication" do
-      freeze_time do
-        expect { result }.to have_enqueued_job_after_commit(Contracts::ReplayDraftUsageJob).with(contract, Time.current)
+    it "replays nothing, as no card bills metered usage in advance" do
+      expect(result).to be_success
+      expect(Contracts::ReplayDraftUsageJob).not_to have_been_enqueued
+    end
+
+    context "when a card bills metered usage in advance" do
+      before do
+        create(:contract_rate_card, organization:, contract:,
+          rate_card: create(:rate_card, organization:, billing_timing: "advance"),
+          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+      end
+
+      it "replays the usage received in advance while it was a draft, up to the publication" do
+        freeze_time do
+          expect { result }.to have_enqueued_job_after_commit(Contracts::ReplayDraftUsageJob).with(contract, Time.current)
+        end
       end
     end
 

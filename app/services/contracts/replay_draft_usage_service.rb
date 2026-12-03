@@ -9,11 +9,11 @@ module Contracts
   class ReplayDraftUsageService < BaseService
     Result = BaseResult
 
-    # Events are read and billed in (timestamp, transaction_id) order, which stateful aggregations
-    # (sum with negative values, unique count, custom) price from: a window of time at once, so
-    # that ClickHouse deduplicates one window per query, and in batches within it.
+    # Events are read and billed in the order stateful aggregations (sum with negative values,
+    # unique count, custom) price them, a day at a time. The ClickHouse primary key stops at the
+    # day, so each batch reads its whole day again: large batches keep that cost down.
     WINDOW = 1.day
-    BATCH_SIZE = 1_000
+    BATCH_SIZE = 10_000
 
     def initialize(contract:, published_at:)
       @contract = contract
@@ -24,9 +24,9 @@ module Contracts
     def call
       return result unless contract.active? && contract.started_at < published_at
 
-      billable_metric_codes.each do |code|
+      card_ids_by_code.keys.sort.each do |code|
         each_batch(code) do |events|
-          billed = billed_by_terminated_contract(events)
+          billed = billed_transaction_ids(code, events)
 
           events.each do |event|
             next if billed.include?(event.transaction_id)
@@ -48,12 +48,12 @@ module Contracts
 
     delegate :organization, to: :contract
 
-    def billable_metric_codes
-      BillableMetric.where(
-        id: Product.metered.where(
-          id: RateCard.where(id: contract.applied_rate_cards.select(:rate_card_id), billing_timing: :advance).select(:product_id)
-        ).select(:billable_metric_id)
-      ).order(:code).pluck(:code)
+    def card_ids_by_code
+      @card_ids_by_code ||= contract.applied_rate_cards.metered_in_advance
+        .joins(rate_card: {product: :billable_metric})
+        .pluck("billable_metrics.code", "contract_rate_cards.id")
+        .group_by(&:first)
+        .transform_values { it.map(&:last) }
     end
 
     # Transient errors propagate, so that the job retries. A failure of one event does not stop
@@ -64,27 +64,31 @@ module Contracts
       @failure ||= e
     end
 
-    # The last window has no upper bound: an event ingested while the publication committed, or
-    # sent during the draft with a later timestamp, was not billed by the live path either.
-    # Windows share their bounds, and the dedup absorbs an event read twice.
+    # Windows share their bounds, and the dedup absorbs an event read twice. The last window has no
+    # upper timestamp, which keeps the events sent during the draft with a later timestamp. It ends
+    # on ingestion instead, when it is read: an event ingested later reaches an active contract,
+    # which the live path bills.
     def each_batch(code, &)
-      from = contract.started_at
+      from = replay_from(code)
 
       loop do
         to = from + WINDOW
-        last_window = to > Time.current
-        each_batch_in_window(code, from:, to: (to unless last_window), &)
-        break if last_window
 
+        if to > Time.current
+          each_batch_in_window(code, from:, to: nil, ingested_until: Time.current, &)
+          break
+        end
+
+        each_batch_in_window(code, from:, to:, ingested_until: nil, &)
         from = to
       end
     end
 
-    def each_batch_in_window(code, from:, to:)
+    def each_batch_in_window(code, from:, to:, ingested_until:)
       cursor = nil
 
       loop do
-        batch = events_batch(code, from: cursor&.timestamp || from, to:, cursor:)
+        batch = events_batch(code, from: cursor&.timestamp || from, to:, cursor:, ingested_until:)
         yield batch if batch.any?
         break if batch.size < BATCH_SIZE
 
@@ -95,26 +99,43 @@ module Contracts
     # The store reads from the cursor's timestamp, and the condition keeps the events sharing it
     # that come after the cursor. Ties follow the order each store prices them in: ingestion
     # (created_at, id) in PostgreSQL, transaction_id in ClickHouse.
-    def events_batch(code, from:, to:, cursor:)
+    def events_batch(code, from:, to:, cursor:, ingested_until:)
       store = events_store(code, from:, to:)
-      scope = store.events(force_from: true)
 
       if store.is_a?(Events::Stores::ClickhouseStore)
-        if cursor
-          # A microsecond literal: the ClickHouse adapter quotes a Time to the whole second.
-          timestamp = cursor.timestamp.utc.strftime("%Y-%m-%d %H:%M:%S.%6N")
-          scope = scope.where("timestamp > ? OR (timestamp = ? AND transaction_id > ?)", timestamp, timestamp, cursor.transaction_id)
-        end
-
-        scope = scope.reorder(Arel.sql("timestamp ASC, transaction_id ASC")).limit(BATCH_SIZE)
-        Events::Stores::Utils::ClickhouseConnection.with_retry { scope.to_a }
+        clickhouse_batch(store, cursor, ingested_until)
       else
-        if cursor
-          scope = scope.where("(events.timestamp, events.created_at, events.id) > (?, ?, ?::uuid)", cursor.timestamp, cursor.created_at, cursor.id)
-        end
-
-        scope.reorder(timestamp: :asc, created_at: :asc, id: :asc).limit(BATCH_SIZE).to_a
+        postgres_batch(store, cursor, ingested_until)
       end
+    end
+
+    def clickhouse_batch(store, cursor, ingested_until)
+      scope = store.events(force_from: true, extra_columns: %w[enriched_at])
+      scope = scope.where("enriched_at <= ?", clickhouse_time(ingested_until)) if ingested_until
+
+      if cursor
+        timestamp = clickhouse_time(cursor.timestamp)
+        scope = scope.where("timestamp > ? OR (timestamp = ? AND transaction_id > ?)", timestamp, timestamp, cursor.transaction_id)
+      end
+
+      scope = scope.reorder(Arel.sql("timestamp ASC, transaction_id ASC")).limit(BATCH_SIZE)
+      Events::Stores::Utils::ClickhouseConnection.with_retry { scope.to_a }
+    end
+
+    def postgres_batch(store, cursor, ingested_until)
+      scope = store.events(force_from: true)
+      scope = scope.where("events.created_at <= ?", ingested_until) if ingested_until
+
+      if cursor
+        scope = scope.where("(events.timestamp, events.created_at, events.id) > (?, ?, ?::uuid)", cursor.timestamp, cursor.created_at, cursor.id)
+      end
+
+      scope.reorder(timestamp: :asc, created_at: :asc, id: :asc).limit(BATCH_SIZE).to_a
+    end
+
+    # A microsecond literal: the ClickHouse adapter quotes a Time to the whole second.
+    def clickhouse_time(time)
+      time.utc.strftime("%Y-%m-%d %H:%M:%S.%6N")
     end
 
     def events_store(code, from:, to:)
@@ -126,19 +147,52 @@ module Contracts
       )
     end
 
-    # A terminated contract with the same external id billed its events on its own cards, which
-    # the dedup of Events::PayInAdvanceService does not see.
-    def billed_by_terminated_contract(events)
-      return Set.new if terminated_card_ids.empty?
+    # One query per batch. An event is skipped when a terminated contract with the same external
+    # id billed it, which the dedup of Events::PayInAdvanceService does not see, or when every card
+    # of this contract on its metric did. Events::PayInAdvanceService checks the others card by card.
+    def billed_transaction_ids(code, events)
+      card_ids = card_ids_by_code.fetch(code)
+      terminated_card_ids = terminated_cards.filter_map { |id, _contract_id, card_code| id if card_code == code }
 
-      Fee.where(organization:, pay_in_advance_event_transaction_id: events.map(&:transaction_id), contract_rate_card_id: terminated_card_ids)
-        .pluck(:pay_in_advance_event_transaction_id).to_set
+      Fee.where(
+        organization:,
+        pay_in_advance_event_transaction_id: events.map(&:transaction_id),
+        contract_rate_card_id: card_ids + terminated_card_ids
+      )
+        .pluck(:pay_in_advance_event_transaction_id, :contract_rate_card_id)
+        .group_by(&:first)
+        .filter_map do |transaction_id, fees|
+          billed_card_ids = fees.map(&:last)
+          transaction_id if billed_card_ids.intersect?(terminated_card_ids) || (card_ids - billed_card_ids).empty?
+        end
+        .to_set
     end
 
-    def terminated_card_ids
-      @terminated_card_ids ||= ContractRateCard.with_discarded.where(
-        contract_id: organization.contracts.terminated.where(external_id: contract.external_id).where.not(id: contract.id).select(:id)
-      ).pluck(:id)
+    # A terminated contract with the same external id billed the events of its metrics up to its
+    # end, in arrears or in advance, so the replay of those metrics starts after it.
+    def replay_from(code)
+      contract_ids = terminated_cards.filter_map { |_id, contract_id, card_code| contract_id if card_code == code }
+      ends = terminated_contracts.select { contract_ids.include?(it.id) }.map(&:billing_ends_at)
+
+      [contract.started_at, *ends].compact.max
+    end
+
+    def terminated_contracts
+      @terminated_contracts ||= organization.contracts.terminated
+        .where(external_id: contract.external_id)
+        .where.not(id: contract.id)
+        .to_a
+    end
+
+    # [card id, contract id, metric code] for their cards, discarded or not. Joined by hand, as an
+    # association join would leave out a discarded rate card, product or metric.
+    def terminated_cards
+      @terminated_cards ||= ContractRateCard.with_discarded
+        .where(contract_id: terminated_contracts.map(&:id))
+        .joins("INNER JOIN rate_cards ON rate_cards.id = contract_rate_cards.rate_card_id")
+        .joins("INNER JOIN products ON products.id = rate_cards.product_id")
+        .joins("INNER JOIN billable_metrics ON billable_metrics.id = products.billable_metric_id")
+        .pluck("contract_rate_cards.id", "contract_rate_cards.contract_id", "billable_metrics.code")
     end
   end
 end
