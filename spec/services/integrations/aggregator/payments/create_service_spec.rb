@@ -391,6 +391,9 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
             create(:integration_resource, syncable: paid_invoice, integration:, external_id: "qb-#{paid_invoice.total_amount_cents}")
           end
           allow(lago_client).to receive(:post_with_response).and_return(response)
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: Integrations::Aggregator::BaseService::QUICKBOOKS_QUERY_ACTION), anything)
+            .and_return(query_response)
         end
 
         it "sends one payment with a line per invoice and stores its QuickBooks id" do
