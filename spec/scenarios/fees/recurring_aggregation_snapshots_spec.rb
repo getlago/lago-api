@@ -468,6 +468,96 @@ describe "Recurring aggregation snapshots", transaction: false do
     include_examples "bills the same with every snapshot flag"
   end
 
+  describe "with a weighted sum charge filter added after a snapshot" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "amount") }
+    let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1"}).tap { region } }
+    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+
+    def send_event(amount, **)
+      super(amount, region: "us", **)
+    end
+
+    def change_catalog
+      create_plan_charge_filter(plan, charge.code, {invoice_display_name: "US", properties: {amount: "3"}, values: {region: ["us"]}})
+    end
+
+    # Without snapshots, the default bucket keeps reading the level cached in March: only a stale snapshot tells
+    it "starts the new filter from the history, not from the cached level of the default bucket" do
+      expect(bill.slice(:april_usage, :april_invoice, :june_usage, :may_invoice)).to eq(
+        # us from 16 + 7 (dated in March, ingested late), then + 5 on 15 April: (23 × 14 + 28 × 16) / 30 days, at $3
+        april_usage: {amount_cents: 7700, units: BigDecimal("25.6666666667"), events_count: 1},
+        april_invoice: [{filter: {"region" => ["us"]}, amount_cents: 7700, units: BigDecimal("25.6666666667"), events_count: 1}],
+        # April's level plus the unbilled May event: 28 + 4, at $3
+        june_usage: {amount_cents: 9600, units: 32, events_count: 0},
+        # (28 × 9 + 32 × 22) / 31 days, at $3
+        may_invoice: [{filter: {"region" => ["us"]}, amount_cents: 9252, units: BigDecimal("30.8387096774"), events_count: 1}]
+      )
+    end
+  end
+
+  shared_context "with pricing group keys removed after a snapshot" do
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1", pricing_group_keys: ["workspace"]}) }
+
+    def send_event(amount, **)
+      super(amount, workspace: amount.even? ? "a" : "b", **)
+    end
+
+    def change_catalog
+      update_plan_charge(plan, charge.code, {properties: {amount: "1"}})
+    end
+  end
+
+  describe "with a recurring sum whose pricing group keys are removed after a snapshot" do
+    include_context "with pricing group keys removed after a snapshot"
+
+    let(:billed) do
+      {
+        # a: 10 + 2, b: 3 + 1
+        march_invoice: [
+          {grouped_by: {"workspace" => "a"}, amount_cents: 1200, units: 12, events_count: 2},
+          {grouped_by: {"workspace" => "b"}, amount_cents: 400, units: 4, events_count: 2}
+        ],
+        # Ungrouped from the sum of the March groups: 16 + 7 + 5
+        april_usage: {amount_cents: 2800, units: 28, events_count: 6},
+        april_invoice: [{amount_cents: 2800, units: 28, events_count: 6}],
+        june_usage: {amount_cents: 3200, units: 32, events_count: 7},
+        may_invoice: [{amount_cents: 3200, units: 32, events_count: 7}]
+      }
+    end
+    let(:snapshots) do
+      [
+        # The b event ingested after the watermark is left to the delta
+        {to: Date.new(2026, 3, 31), grouped_by: {"workspace" => "a"}, units: 12, events_count: 2},
+        {to: Date.new(2026, 3, 31), grouped_by: {"workspace" => "b"}, units: 3, events_count: 1},
+        {to: Date.new(2026, 4, 30), units: 28, events_count: 6},
+        {to: Date.new(2026, 5, 31), units: 32, events_count: 7}
+      ]
+    end
+
+    include_examples "bills the same with every snapshot flag"
+  end
+
+  describe "with a recurring weighted sum whose pricing group keys are removed after a snapshot" do
+    include_context "with pricing group keys removed after a snapshot"
+
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "amount") }
+    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+
+    # Without snapshots, the cached rows are grouped and an ungrouped read finds none
+    it "starts April from the sum of the March group levels" do
+      expect(bill.slice(:april_invoice, :june_usage, :may_invoice)).to eq(
+        # a 12 + b 4 = 16, then + 5 on 15 April: (16 × 14 + 21 × 16) / 30 days
+        april_invoice: [{amount_cents: 1867, units: BigDecimal("18.6666666667"), events_count: 1}],
+        # April's level plus the unbilled May event: 21 + 4
+        june_usage: {amount_cents: 2500, units: 25, events_count: 0},
+        # (21 × 9 + 25 × 22) / 31 days
+        may_invoice: [{amount_cents: 2384, units: BigDecimal("23.8387096774"), events_count: 1}]
+      )
+      expect(read_periods).to eq(invoice: [nil, march_snapshot, april_snapshot], usage: [march_snapshot, april_snapshot])
+    end
+  end
+
   describe "with a metric filter edited after a snapshot" do
     let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
     let(:charge) do

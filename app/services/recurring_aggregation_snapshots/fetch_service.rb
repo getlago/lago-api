@@ -30,7 +30,7 @@ module RecurringAggregationSnapshots
       end
     end
 
-    Result = BaseResult[:snapshots, :period]
+    Result = BaseResult[:snapshots, :period, :stale]
 
     # key: a SubscriptionKey or ContractKey; filter: the bucket read, a charge filter or a product filter
     # charge_period: a ChargePeriod shared by the buckets of the key, loaded once for all of them
@@ -57,13 +57,20 @@ module RecurringAggregationSnapshots
 
     # Returns the snapshots of the latest period closed before from_datetime, one per group with
     # units or events, and that period. Both are nil when the aggregation must fall back to a full scan.
+    # stale: a period was closed but its snapshots no longer apply, so levels cached before it are stale too.
     def call
       own = own_period
-      marker, records = own || previous_period
-      return result unless marker && records.all? { same_grouped_by_keys?(it) }
+      period = own || previous_period
+      marker, records = period
+      unless reusable?(marker, records)
+        result.stale = !period.nil?
+        return result
+      end
 
+      result.stale = false
       result.period = Period.new(to_datetime: marker.to_datetime, watermark: marker.watermark, inherited: own.nil?)
-      result.snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }
+      snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }
+      result.snapshots = ungrouped_read? ? ungrouped(snapshots) : snapshots
       result
     end
 
@@ -79,6 +86,35 @@ module RecurringAggregationSnapshots
 
     def previous_period
       key.previous_period(filter:, all_buckets: charge_period.all_buckets?, grouped_by_values:, grouped_by_keys: Array(grouped_by_keys))
+    end
+
+    def reusable?(marker, records)
+      marker.present? && (ungrouped_read? || records.all? { same_grouped_by_keys?(it) })
+    end
+
+    def ungrouped_read?
+      Array(grouped_by_keys).empty?
+    end
+
+    # Groups collapse exactly: a read without group keys (usage with skip_grouping, a charge no longer
+    # grouped) starts from the sum of the groups.
+    def ungrouped(snapshots)
+      return snapshots if snapshots.all? { it.grouped_by.empty? }
+
+      breakdowns = snapshots.flat_map(&:presentation_breakdowns).group_by { it[:groups] }.map do |groups, items|
+        {groups:, value: items.sum(BigDecimal(0)) { BigDecimal(it[:value].to_s) }.to_s("F")}.freeze
+      end
+
+      [
+        Snapshot.new(
+          grouped_by: {}.freeze,
+          units: snapshots.sum(BigDecimal(0), &:units),
+          events_count: snapshots.sum(&:events_count),
+          presentation_breakdowns: breakdowns.freeze,
+          to_datetime: snapshots.first.to_datetime,
+          watermark: snapshots.first.watermark
+        )
+      ]
     end
 
     # Snapshots grouped on other keys cannot be regrouped, only a full scan can. Checked on the
