@@ -1,0 +1,344 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe CatalogWalletCreditAllocations::CreateService do
+  subject(:result) { described_class.call(catalog_wallet:, params:) }
+
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "USD") }
+  let_it_be(:product) { create(:product, organization:, code: "api_calls") }
+
+  let(:contract) { create(:contract, organization:, customer:) }
+  let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD") }
+  let(:rate_card) { create(:rate_card, organization:, product:) }
+
+  let(:billing_cycle_params) do
+    {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, billing_cycles: nil}
+  end
+  let(:ongoing_balance_params) do
+    {
+      code: "top_up",
+      trigger: "ongoing_balance",
+      product_code: nil,
+      product_filter_code: nil,
+      billing_cycles: nil,
+      credit_amount: "50",
+      threshold_credits: "0",
+      purchase_amount_cents: 0,
+      invoice_requires_successful_payment: false,
+      priority: 1
+    }
+  end
+  let(:params) { billing_cycle_params }
+
+  before do
+    create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current)
+    allow(Utils::ActivityLog).to receive(:produce).and_call_original
+  end
+
+  it "creates the billing_cycle rule" do
+    expect(result).to be_success
+    expect(result.credit_allocation).to be_persisted
+    expect(result.credit_allocation.reload).to have_attributes(
+      organization:,
+      catalog_wallet:,
+      code: "monthly_credits",
+      trigger: "billing_cycle",
+      product:,
+      product_filter: nil,
+      credit_amount_cents: 10_000,
+      priority: 10,
+      billing_cycles: nil,
+      threshold_amount_cents: nil,
+      purchase_amount_cents: nil,
+      invoice_requires_successful_payment: nil
+    )
+  end
+
+  it "enqueues no job" do
+    expect { result }.not_to have_enqueued_job
+  end
+
+  it "logs the creation" do
+    result
+
+    expect(Utils::ActivityLog).to have_received(:produce)
+      .with(result.credit_allocation, "contract_wallet_credit_allocation.created", after_commit: true)
+  end
+
+  it "locks the contract and the wallet" do
+    statements = capture_sql { result }
+
+    expect(statements).to include(
+      a_string_matching(/FROM "contracts".*FOR SHARE/),
+      a_string_matching(/FROM "catalog_wallets".*FOR NO KEY UPDATE/)
+    )
+  end
+
+  context "with a product filter rule" do
+    let(:product_filter) { create(:product_filter, organization:, product:, code: "premium_model") }
+    let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+    let(:params) { billing_cycle_params.merge(product_filter_code: "premium_model") }
+
+    it "creates it on the filter only" do
+      expect(result).to be_success
+      expect(catalog_wallet.credit_allocations.sole).to have_attributes(
+        product_id: nil,
+        product_filter_id: product_filter.id,
+        product_code: "api_calls",
+        product_filter_code: "premium_model"
+      )
+    end
+  end
+
+  context "with an ongoing_balance rule" do
+    let(:params) { ongoing_balance_params }
+
+    it "creates it" do
+      expect(result).to be_success
+      expect(result.credit_allocation.reload).to have_attributes(
+        trigger: "ongoing_balance",
+        product: nil,
+        billing_cycles: nil,
+        credit_amount_cents: 5_000,
+        threshold_amount_cents: 0,
+        purchase_amount_cents: 0,
+        invoice_requires_successful_payment: false,
+        priority: 1
+      )
+    end
+
+    it "enqueues no job" do
+      expect { result }.not_to have_enqueued_job
+    end
+  end
+
+  context "with an invalid request" do
+    let(:params) { billing_cycle_params.except(:credit_amount) }
+
+    it "fails on the request field and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq({credit_amount: ["value_is_mandatory"]})
+      expect(Utils::ActivityLog).not_to have_received(:produce)
+    end
+  end
+
+  context "with a priority above the lowest" do
+    let(:params) { billing_cycle_params.merge(priority: 51) }
+
+    it "fails on priority and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.messages.keys).to eq([:priority])
+    end
+  end
+
+  context "with zero billing cycles" do
+    let(:params) { billing_cycle_params.merge(billing_cycles: 0) }
+
+    it "fails on billing_cycles and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.messages.keys).to eq([:billing_cycles])
+    end
+  end
+
+  context "when the model refuses a column the request names otherwise" do
+    let(:validation) do
+      CatalogWalletCreditAllocations::ValidateParamsService::Result.new.tap do |validation|
+        validation.attributes = {
+          code: "top_up",
+          trigger: "ongoing_balance",
+          priority: 1,
+          credit_amount_cents: 0,
+          threshold_amount_cents: -1,
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false,
+          product_id: product.id
+        }
+      end
+    end
+
+    before { allow(CatalogWalletCreditAllocations::ValidateParamsService).to receive(:call).and_return(validation) }
+
+    it "fails on the request field names" do
+      expect(result).not_to be_success
+      expect(result.error.messages.keys).to contain_exactly(:credit_amount, :threshold_credits, :product_code)
+    end
+  end
+
+  context "when the model refuses a billing_cycle rule without a source" do
+    let(:validation) do
+      CatalogWalletCreditAllocations::ValidateParamsService::Result.new.tap do |validation|
+        validation.attributes = {
+          code: "monthly_credits",
+          trigger: "billing_cycle",
+          priority: 1,
+          credit_amount_cents: 100,
+          product_id: product.id,
+          product_filter_id: create(:product_filter, organization:, product:).id
+        }
+      end
+    end
+
+    before { allow(CatalogWalletCreditAllocations::ValidateParamsService).to receive(:call).and_return(validation) }
+
+    it "keeps the error on base" do
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq({base: ["exactly_one_source_required"]})
+    end
+  end
+
+  context "when the model refuses a product filter on an ongoing_balance rule" do
+    let(:validation) do
+      CatalogWalletCreditAllocations::ValidateParamsService::Result.new.tap do |validation|
+        validation.attributes = {
+          code: "top_up",
+          trigger: "ongoing_balance",
+          priority: 1,
+          credit_amount_cents: 100,
+          threshold_amount_cents: 0,
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false,
+          product_filter_id: create(:product_filter, organization:, product:).id
+        }
+      end
+    end
+
+    before { allow(CatalogWalletCreditAllocations::ValidateParamsService).to receive(:call).and_return(validation) }
+
+    it "fails on product_filter_code" do
+      expect(result).not_to be_success
+      expect(result.error.messages.keys).to eq([:product_filter_code])
+    end
+  end
+
+  context "when the wallet has a kept rule with that code" do
+    before { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:, code: "monthly_credits") }
+
+    it "fails on the code and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq({code: ["value_already_exist"]})
+    end
+
+    context "when a concurrent request wrote it after the uniqueness check" do
+      let(:uniqueness_check) { CatalogWalletCreditAllocation.validators_on(:code).grep(ActiveRecord::Validations::UniquenessValidator).sole }
+
+      before { allow(uniqueness_check).to receive(:validate_each) }
+
+      it "fails on the code and writes nothing" do
+        expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({code: ["value_already_exist"]})
+      end
+    end
+  end
+
+  context "when the wallet has a deleted rule with that code" do
+    before { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, code: "monthly_credits", deleted_at: Time.current) }
+
+    it "creates the rule" do
+      expect(result).to be_success
+      expect(result.credit_allocation.code).to eq("monthly_credits")
+    end
+  end
+
+  context "when another wallet has a rule with that code" do
+    before { create(:catalog_wallet_credit_allocation, organization:, product:, code: "monthly_credits") }
+
+    it "creates the rule" do
+      expect(result).to be_success
+    end
+  end
+
+  context "when the wallet has a kept ongoing_balance rule" do
+    let(:params) { ongoing_balance_params }
+
+    before { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:, code: "first_top_up") }
+
+    it "fails on the trigger and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq({trigger: ["value_already_exist"]})
+    end
+  end
+
+  context "when the wallet has a deleted ongoing_balance rule" do
+    let(:params) { ongoing_balance_params }
+
+    before { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:, code: "first_top_up", deleted_at: Time.current) }
+
+    it "creates the rule" do
+      expect(result).to be_success
+    end
+  end
+
+  context "when the contract is pending" do
+    let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+    it "creates the rule" do
+      expect(result).to be_success
+    end
+  end
+
+  %i[terminated canceled].each do |status|
+    context "when the contract is #{status}" do
+      let(:contract) { create(:contract, status, organization:, customer:) }
+
+      it "refuses the write and creates nothing" do
+        expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("contract_not_live")
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+  end
+
+  context "when the wallet has ended" do
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", terminated_at: Time.current) }
+
+    it "refuses the write and creates nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("wallet_terminated")
+    end
+  end
+
+  context "when the wallet is deleted" do
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", deleted_at: Time.current) }
+
+    it "fails and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.error_code).to eq("contract_wallet_not_found")
+    end
+  end
+
+  context "without a wallet" do
+    let(:catalog_wallet) { nil }
+
+    before { allow(CatalogWalletCreditAllocations::ValidateParamsService).to receive(:call) }
+
+    it "fails without validating the request" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("contract_wallet_not_found")
+      expect(CatalogWalletCreditAllocations::ValidateParamsService).not_to have_received(:call)
+    end
+  end
+end
