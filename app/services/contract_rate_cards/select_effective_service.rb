@@ -25,10 +25,19 @@ module ContractRateCards
     attr_reader :contract_rate_cards, :at
 
     def effective_version(versions)
-      versions.filter_map do |card|
+      selected = nil
+      selected_key = nil
+      versions.each do |card|
         started_at = card.effective_date_in_billing_timezone
-        [card, started_at] if started_at <= at
-      end.max_by { |card, started_at| [started_at, card.created_at, card.id] }&.first
+        next if started_at > at
+
+        key = [started_at, card.created_at, card.id]
+        next if selected_key && (key <=> selected_key) <= 0
+
+        selected = card
+        selected_key = key
+      end
+      selected
     end
   end
 end

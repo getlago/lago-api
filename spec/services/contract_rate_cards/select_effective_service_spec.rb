@@ -148,6 +148,40 @@ RSpec.describe ContractRateCards::SelectEffectiveService do
     end
   end
 
+  context "with a shuffled year of daily versions" do
+    let(:comparisons) { Hash.new(0) }
+    let(:ordered_versions) do
+      tracked_instant = Struct.new(:value, :comparisons) do
+        include Comparable
+
+        def <=>(other)
+          comparisons[:instants] += 1
+          value <=> other.value
+        end
+      end
+      version = Struct.new(:contract_id, :rate_card, :effective_date_in_billing_timezone, :created_at, :id)
+      first_start = Time.utc(2027, 1, 1)
+      Array.new(365) do |index|
+        version.new(contract.id, api_calls_rate_card, tracked_instant.new(first_start + index.days, comparisons), first_start, index)
+      end
+    end
+    let(:at) { ordered_versions[299].effective_date_in_billing_timezone }
+    let(:contract_rate_cards) { ordered_versions.shuffle(random: Random.new(441)) }
+
+    it "selects the exact boundary using at most two instant comparisons per version" do
+      expect(selected_cards).to eq([ordered_versions[299]])
+      expect(comparisons[:instants]).to be <= 2 * ordered_versions.size
+    end
+  end
+
+  context "when the selected versions are not in input group order" do
+    let(:contract_rate_cards) { [api_calls_february, seats_january, api_calls_january] }
+
+    it "keeps the order in which the groups appear" do
+      expect(selected_cards).to eq([api_calls_january, seats_january])
+    end
+  end
+
   context "without cards" do
     let(:contract_rate_cards) { [] }
 

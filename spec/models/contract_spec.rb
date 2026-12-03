@@ -355,6 +355,63 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#activation_due?" do
+    subject(:activation_due) { contract.activation_due?(at: timestamp) }
+
+    let(:contract) { build(:contract, status:, started_at:, customer:) }
+    let(:status) { :pending }
+    let(:started_at) { Time.utc(2026, 9, 30) }
+    let(:timestamp) { started_at }
+    let(:customer) { build(:customer) }
+
+    it "is true at the start instant" do
+      expect(activation_due).to be(true)
+    end
+
+    context "when the start is in the future" do
+      let(:timestamp) { started_at - 1.second }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    context "when the start has passed" do
+      let(:timestamp) { started_at + 1.second }
+
+      it "is true" do
+        expect(activation_due).to be(true)
+      end
+    end
+
+    context "without a start" do
+      let(:started_at) { nil }
+      let(:timestamp) { Time.utc(2026, 9, 30) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    %i[draft active terminated canceled].each do |contract_status|
+      context "when the contract is #{contract_status}" do
+        let(:status) { contract_status }
+
+        it "is false" do
+          expect(activation_due).to be(false)
+        end
+      end
+    end
+
+    context "when the customer is discarded" do
+      let(:customer) { build(:customer, deleted_at: timestamp) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+  end
+
   describe "#billing_finished?" do
     subject(:contract) { create(:contract, :terminated) }
 

@@ -52,6 +52,21 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
       ])
       expect(later_unit.reload.effective_date).to eq(Date.new(2026, 12, 1))
     end
+
+    context "when the terms are already loaded" do
+      before { contract_rate_card.terms.load }
+
+      it "moves only the initial term in memory and in the database" do
+        expect(result).to be_success
+
+        expect(contract_rate_card.terms.map { [it.effective_date, it.units] }).to eq([
+          [Date.new(2026, 11, 15), 12],
+          [Date.new(2026, 12, 1), 25]
+        ])
+        expect(unit.reload.effective_date).to eq(Date.new(2026, 11, 15))
+        expect(later_unit.reload.effective_date).to eq(Date.new(2026, 12, 1))
+      end
+    end
   end
 
   context "when a later unit already has the new card date" do
@@ -177,6 +192,21 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
       result
 
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.zone.parse("2026-09-15"))
+    end
+
+    context "when leaving clock calculation to activation" do
+      subject(:result) { described_class.call(contract_rate_card:, billing_anchor_date:, reset_billing_clock: false) }
+
+      it "seeds the clock with the moved start instead of projecting the first close" do
+        expect(contract_rate_card.next_billing_at).not_to eq(contract.started_at)
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result).to be_success
+        expect(result.contract_rate_card.reload).to have_attributes(
+          effective_date: Date.new(2026, 8, 15),
+          billing_anchor_date: Date.new(2026, 8, 15),
+          next_billing_at: contract.started_at
+        )
+      end
     end
   end
 end

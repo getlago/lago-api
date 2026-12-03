@@ -8,9 +8,10 @@ module ContractRateCards
   class SeedLifecycleService < BaseService
     Result = BaseResult[:contract_rate_card]
 
-    def initialize(contract_rate_card:, billing_anchor_date: nil)
+    def initialize(contract_rate_card:, billing_anchor_date: nil, reset_billing_clock: true)
       @contract_rate_card = contract_rate_card
       @billing_anchor_date = billing_anchor_date
+      @reset_billing_clock = reset_billing_clock
       super
     end
 
@@ -24,7 +25,7 @@ module ContractRateCards
           )
         )
         sync_initial_term_date(previous_effective_date) if previous_effective_date != contract_rate_card.effective_date
-        ResetBillingClockService.call!(contract_rate_card:)
+        ResetBillingClockService.call!(contract_rate_card:) if reset_billing_clock
       end
 
       result.contract_rate_card = contract_rate_card
@@ -37,10 +38,15 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract_rate_card, :billing_anchor_date
+    attr_reader :contract_rate_card, :billing_anchor_date, :reset_billing_clock
 
     def sync_initial_term_date(previous_effective_date)
-      term = contract_rate_card.terms.find_by(effective_date: previous_effective_date)
+      terms = contract_rate_card.terms
+      term = if terms.loaded?
+        terms.detect { it.effective_date == previous_effective_date }
+      else
+        terms.find_by(effective_date: previous_effective_date)
+      end
       term&.update!(effective_date: contract_rate_card.effective_date)
     end
   end

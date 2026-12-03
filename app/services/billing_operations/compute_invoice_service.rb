@@ -18,6 +18,7 @@ module BillingOperations
       fixed_segments = grouped[Product::PRODUCT_TYPES[:fixed]] || []
       filtered_aggregations = event_filters(metered_segments)
 
+      preload_segment_taxes unless customer_provider_taxation?
       attach_fixed_fees(fixed_segments)
       attach_metered_fees(metered_segments, filtered_aggregations)
 
@@ -37,12 +38,39 @@ module BillingOperations
 
     attr_reader :invoice, :billing_segments, :context, :outputs
 
+    def preload_segment_taxes
+      return if billing_segments.empty?
+
+      rates = billing_segments.filter_map(&:rate_card_rate)
+      contracts = billing_segments.map(&:contract)
+      ActiveRecord::Associations::Preloader.new(records: rates, associations: :rate_card).call
+      ActiveRecord::Associations::Preloader.new(records: contracts, associations: :catalog_plan).call
+
+      sources = (rates.map(&:rate_card) + contracts.map(&:catalog_plan) + [invoice.customer, invoice.billing_entity]).compact
+      sources = sources.uniq(&:object_id)
+      # Draft refresh can reuse the invoice after its tax rates or links have changed.
+      sources.each do |source|
+        source.association(:taxes).reset
+        source.association(:applied_taxes).reset
+      end
+      ActiveRecord::Associations::Preloader.new(records: sources, associations: :taxes).call
+    end
+
+    def preload_fee_taxes
+      ActiveRecord::Associations::Preloader.new(
+        records: invoice.fees.to_a,
+        associations: [:applied_taxes, :contract_rate_card, {rate_card_rate: {rate_card: :taxes}, billing_entity: :taxes}]
+      ).call
+    end
+
     def attach_fixed_fees(segments)
       segments.each do |segment|
         fees = compute_fixed_fees(segment)
         fees.each do |fee|
           fee.invoice = invoice
           fee.billing_entity = invoice.billing_entity
+          # Load while the fee is new so the tax guard need not query after the insert.
+          fee.applied_taxes.load
           fee.save!
           apply_taxes(fee, segment)
         end
@@ -94,6 +122,12 @@ module BillingOperations
     def compute_taxes_and_totals
       invoice.fees_amount_cents = invoice.fees.sum(:amount_cents)
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
+
+      # Provider-linked invoices can still fall back to local taxes based on the current fees.
+      unless customer_provider_taxation? && invoice.should_apply_provider_tax?
+        preload_segment_taxes if customer_provider_taxation?
+        preload_fee_taxes
+      end
 
       totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice:, finalizing: context == :finalize)
       if totals_result.failure? && !totals_result.error.is_a?(BaseService::UnknownTaxFailure)

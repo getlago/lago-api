@@ -765,6 +765,7 @@ RSpec.describe Contracts::CurrentUsageService do
     let(:apply_taxes) { true }
     let(:integration) { create(:anrok_integration, organization:) }
     let(:endpoint) { "https://api.nango.dev/action/trigger" }
+    let(:provider_fee_rows) { ->(rows) { rows } }
 
     before do
       create(:anrok_customer, integration:, customer:)
@@ -775,7 +776,7 @@ RSpec.describe Contracts::CurrentUsageService do
       stub_request(:post, endpoint).to_return do |request|
         response = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")))
         provider_fee = response["succeededInvoices"].first["fees"].last
-        response["succeededInvoices"].first["fees"] = JSON.parse(request.body)["input"].first["fees"].map do |fee|
+        rows = JSON.parse(request.body)["input"].first["fees"].map do |fee|
           provider_fee.deep_dup.tap do |item|
             item["item_key"] = fee["item_key"]
             item["amount_cents"] = fee["amount_cents"]
@@ -783,6 +784,7 @@ RSpec.describe Contracts::CurrentUsageService do
             item["tax_breakdown"].first["tax_amount"] = 17
           end
         end
+        response["succeededInvoices"].first["fees"] = provider_fee_rows.call(rows)
 
         {body: response.to_json}
       end
@@ -807,6 +809,40 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages.sole.fees.map(&:taxes_amount_cents)).to eq([17, 17])
         expect(result).to have_attributes(amount_cents: 700, taxes_amount_cents: 34, total_amount_cents: 734)
         expect(WebMock).to have_requested(:post, endpoint).once
+      end
+
+      context "when the provider reorders the fees and returns a duplicate key" do
+        let(:provider_fee_rows) do
+          lambda do |(first, second)|
+            second_tax = second.deep_dup
+            second_tax["item_key"] = second.fetch("item_key").to_f
+            second_tax["tax_amount_cents"] = 23
+            second_tax["tax_breakdown"].first["tax_amount"] = 23
+            unrelated = Array.new(30) { |index| first.merge("item_key" => "unrelated-#{index}") }
+            [*unrelated, second.merge("item_key" => second.fetch("item_key").to_s), second_tax, second, first]
+          end
+        end
+
+        it "matches the first equal key without rereading the fee key for every response row" do
+          key_reads = 0
+          trace = TracePoint.new(:call) { |event| key_reads += 1 if event.defined_class == Fee && event.method_id == :item_key }
+          usage = trace.enable { result }
+
+          expect(usage.rate_card_usages.sole.fees.map(&:taxes_amount_cents)).to eq([17, 23])
+          expect(usage).to have_attributes(amount_cents: 700, taxes_amount_cents: 40, total_amount_cents: 740)
+          expect(key_reads).to be <= 4 # Once for the request and once for the lookup, per fee.
+          expect(WebMock).to have_requested(:post, endpoint).once
+        end
+      end
+
+      context "when a taxable fee is missing from the successful response" do
+        let(:provider_fee_rows) { ->(rows) { rows.drop(1) } }
+
+        it "raises rather than presenting the unreported fee as untaxed" do
+          expect { result }.to raise_error(BaseService::FailedResult) do |error|
+            expect(error.result.error.code).to eq("fee_missing_from_tax_response")
+          end
+        end
       end
 
       context "with another card billed by segment" do
