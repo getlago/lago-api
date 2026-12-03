@@ -48,7 +48,7 @@ module CreditNotes
           payment:,
           payment_provider: payment.payment_provider,
           payment_provider_customer: payment_provider_customer(payment),
-          amount_cents: stripe_result.amount,
+          amount_cents: ::PaymentProviders::StripeProvider.from_stripe_amount(stripe_result.amount, stripe_result.currency),
           amount_currency: stripe_result.currency&.upcase,
           status: stripe_result.status,
           provider_refund_id: stripe_result.id
@@ -69,9 +69,9 @@ module CreditNotes
         result.service_failure!(code: "stripe_error", message: e.message)
       end
 
-      def update_status(provider_refund_id:, status:, metadata: {})
-        refund = Refund.find_by(provider_refund_id:)
-        return handle_missing_refund(metadata) unless refund
+      def update_status(organization_id:, provider_refund_id:, status:, metadata: {})
+        refund = Refund.find_by(provider_refund_id:, organization_id:)
+        return handle_missing_refund(organization_id, metadata) unless refund
 
         result.refund = refund
         @credit_note = result.credit_note = refund.credit_note
@@ -83,7 +83,7 @@ module CreditNotes
 
         if status.to_sym == :failed
           deliver_error_webhook(message: "Payment refund failed", code: nil)
-          Utils::ActivityLog.produce(credit_note, "credit_note.provider_refund_failure")
+          Utils::ActivityLog.produce(credit_note, "credit_note.refund_failure")
           result.service_failure!(code: "refund_failed", message: "Refund failed to perform")
         end
 
@@ -137,8 +137,10 @@ module CreditNotes
         charge = stripe_charge
         # NOTE: bracket access, stripe objects raise NoMethodError on fields absent from the
         #       pinned API version.
-        captured = charge && (charge[:amount_captured] || charge[:amount])
-        refunded = charge && charge[:amount_refunded]
+        captured = charge && ::PaymentProviders::StripeProvider.from_stripe_amount(
+          charge[:amount_captured] || charge[:amount], charge[:currency]
+        )
+        refunded = charge && ::PaymentProviders::StripeProvider.from_stripe_amount(charge[:amount_refunded], charge[:currency])
 
         @stripe_refundable_amount_cents = if captured.nil? || refunded.nil?
           nil
@@ -194,7 +196,7 @@ module CreditNotes
       def handle_refund_failure(message:, code:)
         deliver_error_webhook(message:, code:)
         update_credit_note_status(:failed)
-        Utils::ActivityLog.produce(credit_note, "credit_note.provider_refund_failure")
+        Utils::ActivityLog.produce(credit_note, "credit_note.refund_failure")
       end
 
       def stripe_api_key
@@ -214,7 +216,7 @@ module CreditNotes
       def stripe_refund_payload
         {
           payment_intent: payment.provider_payment_id,
-          amount: credit_note.refund_amount_cents,
+          amount: ::PaymentProviders::StripeProvider.to_stripe_amount(credit_note.refund_amount_cents, credit_note.currency),
           reason: stripe_reason,
           metadata: {
             lago_customer_id: customer.id,
@@ -253,12 +255,12 @@ module CreditNotes
         credit_note.save!
       end
 
-      def handle_missing_refund(metadata)
+      def handle_missing_refund(organization_id, metadata)
         # NOTE: Refund was not initiated by lago
         return result unless metadata&.key?(:lago_invoice_id)
 
-        # NOTE: Invoice does not belongs to this lago instance
-        return result unless Invoice.find_by(id: metadata[:lago_invoice_id])
+        # NOTE: Invoice does not belong to this lago organization
+        return result unless Invoice.find_by(id: metadata[:lago_invoice_id], organization_id:)
 
         result.not_found_failure!(resource: "stripe_refund")
       end

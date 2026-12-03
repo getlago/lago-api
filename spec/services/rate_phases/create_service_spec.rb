@@ -70,11 +70,9 @@ RSpec.describe RatePhases::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "creates the phase without persisting an event-pricing segment" do
-      expect { result }.not_to change(BillingSegment, :count)
+    it "creates the phase for the metered advance card" do
       expect(result).to be_success
       expect(result.rate_phase).to be_persisted
-      expect(contract_rate_card.billing_segments).to be_empty
     end
   end
 
@@ -181,6 +179,17 @@ RSpec.describe RatePhases::CreateService do
     end
   end
 
+  context "when the plan's only contract was canceled" do
+    before do
+      organization = plan_rate_card.organization
+      create(:contract, :canceled, catalog_plan: plan_rate_card.catalog_plan, organization:, customer: create(:customer, organization:))
+    end
+
+    it "creates the phase" do
+      expect(result).to be_success
+    end
+  end
+
   context "when no parent is provided" do
     subject(:result) { described_class.call(params:) }
 
@@ -220,13 +229,13 @@ RSpec.describe RatePhases::CreateService do
       allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
     end
 
-    it "emits one owner update with the ordered phase and count changes" do
+    it "emits one owner update with the ordered phase changes" do
       expect(result).to be_success
       payload = activity_payload(plan_rate_card, "plan_rate_card.updated")
       before_phases, after_phases = payload.fetch("activity_object_changes").fetch("rate_phases")
       expect([before_phases.map { |phase| phase.fetch("code") }, after_phases.map { |phase| phase.fetch("code") }])
         .to eq([%w[intro forever], %w[trial intro forever]])
-      expect(payload.fetch("activity_object_changes").fetch("rate_phases_count")).to eq([2, 3])
+      expect(payload.fetch("activity_object_changes")).not_to have_key("rate_phases_count")
       expect(intro.reload.position).to eq(2)
     end
   end

@@ -10,7 +10,9 @@ module Types
         field :id, ID, null: false
 
         field :billing_configuration, Types::Organizations::BillingConfiguration, null: true
+        field :customer_portal_locked_fields, [Types::Organizations::CustomerPortalFieldEnum], null: false
         field :default_currency, Types::CurrencyEnum, null: false
+        field :environment, Types::Organizations::EnvironmentEnum, null: false, method: :effective_environment
         field :logo_url, String
         field :name, String, null: false
         field :premium_integrations, [Types::Integrations::PremiumIntegrationTypeEnum], null: false

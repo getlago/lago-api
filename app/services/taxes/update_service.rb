@@ -28,13 +28,15 @@ module Taxes
 
       customer_ids = (customer_ids + tax.reload.applicable_customers.select(:id)).uniq
       draft_invoice_ids |= tax.organization.invoices.where(customer_id: customer_ids).draft.pluck(:id)
-      tax.organization.invoices.where(id: draft_invoice_ids)
+      tax.organization.invoices.where(id: draft_invoice_ids) # rubocop:disable Lago/UpdateAllUpdatedAt -- refresh flag, the job that clears it writes the change
         .update_all(ready_to_be_refreshed: true) # rubocop:disable Rails/SkipsModelValidations
 
       result.tax = tax
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "idx_unique_tax_code_per_organization" => :code)
     end
 
     private

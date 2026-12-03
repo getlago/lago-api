@@ -7,7 +7,7 @@ module Types
 
       field :code, String, null: false
       field :description, String, null: true
-      field :name, String, null: false
+      field :name, String, null: true
       field :privileges, [PlanEntitlementPrivilegeObject], null: false
 
       def code
@@ -23,7 +23,12 @@ module Types
       end
 
       def privileges
-        object.values.order(:created_at)
+        if object.catalog_plan_id
+          object.ordered_kept_values
+        else
+          # Legacy plan GraphQL keeps its order, by value creation.
+          object.values.order(:created_at)
+        end
       end
     end
   end

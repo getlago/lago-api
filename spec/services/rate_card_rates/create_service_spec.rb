@@ -39,6 +39,12 @@ RSpec.describe RateCardRates::CreateService do
     expect(rate.code).to eq("standard_price")
   end
 
+  it "enqueues rate-change planning after commit" do
+    expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with do |id|
+      expect(id).to eq(result.rate_card_rate.id)
+    end
+  end
+
   context "with graduated tiers" do
     let(:params) do
       super().merge(
@@ -81,6 +87,10 @@ RSpec.describe RateCardRates::CreateService do
     it "does not enqueue a webhook" do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
     end
+
+    it "does not enqueue rate-change planning" do
+      expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+    end
   end
 
   it "publishes rate_card_rate.created to both channels" do
@@ -100,6 +110,12 @@ RSpec.describe RateCardRates::CreateService do
   end
 
   context "when emit_events is false" do
+    it "still schedules rate-change planning" do
+      expect do
+        described_class.call(rate_card:, params:, emit_events: false)
+      end.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob)
+    end
+
     it "suppresses both activity and webhook events" do
       expect do
         described_class.call(rate_card:, params:, emit_events: false)
@@ -203,11 +219,9 @@ RSpec.describe RateCardRates::CreateService do
       create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 1)
     end
 
-    it "adds the rate without persisting an event-pricing segment" do
-      expect { result }.not_to change(BillingSegment, :count)
+    it "adds the rate to the metered advance card" do
       expect(result).to be_success
       expect(result.rate_card_rate).to be_persisted
-      expect(contract_rate_card.billing_segments).to be_empty
     end
   end
 
@@ -373,6 +387,30 @@ RSpec.describe RateCardRates::CreateService do
     it "returns a validation failure instead of raising" do
       expect(result).not_to be_success
       expect(result.error.messages[:rate_properties]).to be_present
+    end
+  end
+
+  context "when a concurrent request creates the same code" do
+    before do
+      create(:rate_card_rate, organization:, rate_card:, code: "standard_price", effective_from: 1.month.from_now)
+      # The uniqueness validation ran before the concurrent request committed.
+      allow_any_instance_of(ActiveRecord::Validations::UniquenessValidator).to receive(:validate_each) # rubocop:disable RSpec/AnyInstance
+    end
+
+    it "returns the validation error of a taken value" do
+      expect(result.error.messages).to eq(code: ["value_already_exist"])
+    end
+  end
+
+  context "when a concurrent request creates a rate on the same date" do
+    before do
+      create(:rate_card_rate, organization:, rate_card:, code: "other_price", effective_from: params[:effective_from])
+      # The uniqueness validation ran before the concurrent request committed.
+      allow_any_instance_of(RateCardRate).to receive(:validate_effective_from_is_appended) # rubocop:disable RSpec/AnyInstance
+    end
+
+    it "returns the validation error of a taken value" do
+      expect(result.error.messages).to eq(effective_from: ["value_already_exist"])
     end
   end
 end

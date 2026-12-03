@@ -92,10 +92,18 @@ RSpec.configure do |config|
   config.include LicenseHelper
   config.include PdfHelper
   config.include StripeHelper
+  config.include GocardlessHelper
+  config.include AdyenHelper
+  config.include AnrokHelper
+  config.include ViesHelper
   config.include QueuesHelper
   config.include XMLHelper
   config.include AdvisoryLockHelper
+  config.include EmailLockHelper
+  config.include EntitlementHelper
+  config.include RecaptchaHelper
   config.include SqlCaptureHelper
+  config.include LockWaitHelper
   config.include ActiveSupport::Testing::TimeHelpers
   config.include ActiveStorageValidations::Matchers
   config.include Karafka::Testing::RSpec::Helpers
@@ -119,6 +127,10 @@ RSpec.configure do |config|
   end
   config.define_derived_metadata(file_path: Regexp.new("/spec/scenarios/")) do |metadata|
     metadata[:type] = :request
+  end
+  # Native v2 renders datetimes to the microsecond: see the `:v2_timestamps` hook below.
+  config.define_derived_metadata(file_path: Regexp.new("/spec/requests/api/v2/")) do |metadata|
+    metadata[:v2_timestamps] = true unless metadata.key?(:v2_timestamps)
   end
 
   config.expect_with :rspec do |expectations|
@@ -262,5 +274,19 @@ RSpec.configure do |config|
     end
 
     example.run
+  end
+
+  # WebMock.reset! keeps after_request callbacks, so a callback of an earlier example would still run,
+  # with records that no longer exist.
+  config.after { WebMock.reset_callbacks }
+
+  # The last JSON response of the example: datetimes to the microsecond, dates as days. A spec of
+  # an endpoint that renders a v1 payload opts out with `v2_timestamps: false`.
+  config.after(:each, :v2_timestamps) do
+    # The session itself, as a spec may name its subject `request` or `response`.
+    session = @integration_session
+    next unless session&.response&.media_type == "application/json" && session.response.body.present?
+
+    expect(session.response.parsed_body).to have_normalized_timestamps
   end
 end

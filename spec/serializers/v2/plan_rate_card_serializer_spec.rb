@@ -5,7 +5,11 @@ require "rails_helper"
 RSpec.describe V2::PlanRateCardSerializer do
   subject(:payload) { described_class.new(plan_rate_card).serialize }
 
-  let(:plan_rate_card) { create(:plan_rate_card, units:, deleted_at:) }
+  let(:organization) { create(:organization) }
+  let(:product) { create(:product, organization:, code: "api") }
+  let(:product_filter) { nil }
+  let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+  let(:plan_rate_card) { create(:plan_rate_card, organization:, rate_card:, units:, deleted_at:) }
   let(:units) { nil }
   let(:deleted_at) { nil }
   let(:flat_payload) do
@@ -13,8 +17,9 @@ RSpec.describe V2::PlanRateCardSerializer do
       lago_id: plan_rate_card.id,
       plan_code: plan_rate_card.catalog_plan.code,
       rate_card_code: plan_rate_card.rate_card.code,
+      product_code: "api",
+      product_filter_code: nil,
       units: nil,
-      rate_phases_count: 0,
       created_at: plan_rate_card.created_at.iso8601,
       updated_at: plan_rate_card.updated_at.iso8601,
       deleted_at: nil
@@ -23,6 +28,14 @@ RSpec.describe V2::PlanRateCardSerializer do
 
   it "serializes the applied rate card, with a null deletion timestamp" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when the card prices a product filter" do
+    let(:product_filter) { create(:product_filter, organization:, product:, code: "eu") }
+
+    it "renders the filter's code" do
+      expect(payload).to eq(flat_payload.merge(product_filter_code: "eu"))
+    end
   end
 
   context "with units and rate phases" do
@@ -35,8 +48,8 @@ RSpec.describe V2::PlanRateCardSerializer do
       create(:rate_phase, organization: plan_rate_card.organization, plan_rate_card:, position: 3, deleted_at: Time.current)
     end
 
-    it "renders the units and counts the kept rate phases only" do
-      expect(payload).to eq(flat_payload.merge(units: BigDecimal("12.3456789012345678901"), rate_phases_count: 2))
+    it "renders the units, and no count of the rate phases" do
+      expect(payload).to eq(flat_payload.merge(units: BigDecimal("12.3456789012345678901")))
     end
   end
 

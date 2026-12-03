@@ -249,6 +249,8 @@ RSpec.describe CreditNotes::EstimateService, :premium do
   end
 
   context "when estimating a contract product fee" do
+    before { Organization.find(invoice.organization_id).enable_feature_flag!(:product_catalog) }
+
     let(:invoice) do
       create(:invoice, organization:, customer:, currency: "EUR", fees_amount_cents: 100, status: :finalized,
         total_amount_cents: 100, total_paid_amount_cents: 100, taxes_amount_cents: 0,
@@ -263,6 +265,18 @@ RSpec.describe CreditNotes::EstimateService, :premium do
         taxes_precise_amount_cents: 0)
     end
     let(:items) { [{fee_id: fee.id, amount_cents: 40}] }
+
+    context "when the product catalog flag is disabled" do
+      before { Organization.find(invoice.organization_id).disable_feature_flag!(:product_catalog) }
+
+      it "rejects estimates for product fees" do
+        result = estimate_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("feature_unavailable")
+      end
+    end
 
     it "estimates a partial credit without assuming a subscription" do
       result = estimate_service.call
@@ -292,6 +306,33 @@ RSpec.describe CreditNotes::EstimateService, :premium do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::NotFoundFailure)
       end
+    end
+  end
+
+  context "when invoice is a credit purchase" do
+    let(:invoice) do
+      create(
+        :invoice,
+        :credit_purchase,
+        organization:,
+        customer:,
+        currency: "EUR",
+        fees_amount_cents: 200,
+        total_amount_cents: 200,
+        total_paid_amount_cents: 200,
+        payment_status: :succeeded,
+        version_number: 3
+      )
+    end
+    let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 200, precise_amount_cents: 200) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 100}] }
+
+    it "returns a failure" do
+      result = estimate_service.call
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+      expect(result.error.code).to eq("invalid_type_or_status")
     end
   end
 

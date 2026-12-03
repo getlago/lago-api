@@ -4,7 +4,11 @@ module V2
   # A fee billed from the product catalog: it names the contract, product and
   # rate card it was priced from, not the v1 subscription and charge.
   class FeeSerializer < ModelSerializer
-    expandable :applied_taxes, serializer: ::V2::Fees::AppliedTaxSerializer
+    timestamps :from_datetime, :to_datetime, :succeeded_at, :failed_at, :refunded_at, :created_at,
+      :updated_at, :deleted_at
+
+    expandable :applied_taxes, serializer: ::V2::Fees::AppliedTaxSerializer, webhooks: true
+    expandable :invoice, serializer: ::V2::InvoiceSerializer
     expandable :product, serializer: ::V2::ProductSerializer
     expandable :product_filter, serializer: ::V2::ProductFilterSerializer
     expandable :rate_card, serializer: ::V2::RateCardSerializer
@@ -20,7 +24,7 @@ module V2
       {invoice: :customer},
       {contract: :customer},
       {contract_rate_card: :rate_card},
-      {invoiceable: :product_category}
+      {billed_product: :product_category}
     ].freeze
 
     def serialize
@@ -30,8 +34,11 @@ module V2
         fee_type: model.fee_type,
         lago_customer_id: customer&.id,
         external_customer_id: customer&.external_id,
-        lago_contract_id: model.contract_id,
-        external_contract_id: model.contract&.external_id,
+        lago_contract_id: billed_contract_id,
+        external_contract_id: billed_contract&.external_id,
+        lago_wallet_id: credit_purchase_entry&.catalog_wallet_id,
+        wallet_code: credit_purchase_entry&.catalog_wallet&.code,
+        lago_wallet_transaction_id: credit_purchase_entry&.id,
         lago_product_id: product&.id,
         product_code: product&.code,
         lago_product_category_id: product_category&.id,
@@ -53,32 +60,21 @@ module V2
         filters:,
         billing_timing: model.pay_in_advance? ? "advance" : "arrears",
         grouped_by: model.grouped_by,
-        from_datetime: datetime_property("from_datetime"),
-        to_datetime: datetime_property("to_datetime"),
         currency: model.amount_currency,
         units: model.units,
         total_aggregated_units: model.total_aggregated_units,
         events_count: model.events_count,
         unit_amount_cents: model.unit_amount_cents,
+        # The one precise amount kept: a blended unit price, such as a volume price with a flat
+        # fee, is fractional, and unit_amount_cents rounds it.
         precise_unit_amount_cents: model.precise_unit_amount * model.amount.currency.subunit_to_unit,
         amount_cents: model.amount_cents,
-        precise_amount_cents: model.precise_amount_cents,
-        precise_coupons_amount_cents: model.precise_coupons_amount_cents,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
-        sub_total_excluding_taxes_precise_amount_cents: model.sub_total_excluding_taxes_precise_amount_cents,
         taxes_amount_cents: model.taxes_amount_cents,
-        taxes_precise_amount_cents: model.taxes_precise_amount_cents,
         total_amount_cents: model.total_amount_cents,
-        precise_total_amount_cents: model.precise_total_amount_cents,
         amount_details: ::RateProperties.present(model.amount_details),
         pricing_unit_details:,
-        payment_status: model.payment_status,
-        succeeded_at: model.succeeded_at&.iso8601,
-        failed_at: model.failed_at&.iso8601,
-        refunded_at: model.refunded_at&.iso8601,
-        created_at: model.created_at.iso8601,
-        updated_at: model.updated_at.iso8601,
-        deleted_at: model.deleted_at&.iso8601
+        payment_status: model.payment_status
       }
     end
 
@@ -89,10 +85,26 @@ module V2
       model.invoice&.customer || model.contract&.customer
     end
 
+    # A credit purchase fee has no contract of its own: it tops up a wallet of one.
+    def billed_contract_id
+      model.contract_id || credit_purchase_entry&.catalog_wallet&.contract_id
+    end
+
+    def billed_contract
+      model.contract || credit_purchase_entry&.catalog_wallet&.contract
+    end
+
+    # Reading invoiceable on any other fee type would load its product.
+    def credit_purchase_entry
+      return @credit_purchase_entry if defined?(@credit_purchase_entry)
+
+      @credit_purchase_entry = model.credit_purchase? ? model.invoiceable : nil
+    end
+
     def product
       return @product if defined?(@product)
 
-      @product = record_or_discarded(model.invoiceable, Product, model.invoiceable_id)
+      @product = model.product? ? record_or_discarded(model.billed_product, Product, model.invoiceable_id) : nil
     end
 
     def product_category
@@ -124,8 +136,12 @@ module V2
       end
     end
 
+    def from_datetime = datetime_property("from_datetime")
+
+    def to_datetime = datetime_property("to_datetime")
+
     def datetime_property(key)
-      model.properties[key]&.to_time&.utc&.iso8601
+      model.properties[key]&.to_time&.utc
     end
 
     def pricing_unit_details

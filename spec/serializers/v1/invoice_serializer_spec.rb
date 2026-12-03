@@ -32,6 +32,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       "issuing_date" => invoice.issuing_date.iso8601,
       "payment_due_date" => invoice.payment_due_date.iso8601,
       "net_payment_term" => invoice.net_payment_term,
+      "payment_term" => {"term_type" => "net", "days" => invoice.net_payment_term},
       "invoice_type" => invoice.invoice_type,
       "status" => invoice.status,
       "payment_status" => invoice.payment_status,
@@ -40,6 +41,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       "currency" => invoice.currency,
       "fees_amount_cents" => invoice.fees_amount_cents,
       "progressive_billing_credit_amount_cents" => invoice.progressive_billing_credit_amount_cents,
+      "progressive_billing_trigger" => invoice.progressive_billing_trigger,
       "coupons_amount_cents" => invoice.coupons_amount_cents,
       "credit_notes_amount_cents" => invoice.credit_notes_amount_cents,
       "prepaid_credit_amount_cents" => invoice.prepaid_credit_amount_cents,
@@ -51,7 +53,9 @@ RSpec.describe ::V1::InvoiceSerializer do
       "total_amount_cents" => invoice.total_amount_cents,
       "total_due_amount_cents" => invoice.total_due_amount_cents,
       "file_url" => invoice.file_url,
+      "file_url_expires_at" => nil,
       "xml_url" => invoice.xml_url,
+      "xml_url_expires_at" => nil,
       "web_url" => invoice.web_url,
       "error_details" => [
         {
@@ -83,6 +87,22 @@ RSpec.describe ::V1::InvoiceSerializer do
       result = JSON.parse(serializer.to_json)
 
       expect(result["invoice"]["applied_usage_thresholds"].count).to eq(1)
+    end
+
+    it "reports a usage threshold trigger when none was recorded" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["progressive_billing_trigger"]).to eq("usage_threshold")
+    end
+
+    context "when the invoice was triggered by a wallet expiration" do
+      let(:invoice) { create(:invoice, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      it "serializes the recorded trigger" do
+        result = JSON.parse(serializer.to_json)
+
+        expect(result["invoice"]["progressive_billing_trigger"]).to eq("wallet_expiration")
+      end
     end
   end
 
@@ -147,7 +167,8 @@ RSpec.describe ::V1::InvoiceSerializer do
       target = create(:invoice, organization:, customer:)
 
       3.times do
-        subscription = create(:subscription, customer:, organization:, plan:, external_id: SecureRandom.uuid)
+        billing_entity = create(:billing_entity, organization:)
+        subscription = create(:subscription, customer:, organization:, plan:, billing_entity:, external_id: SecureRandom.uuid)
         create(:invoice_subscription, :boundaries, invoice: target, subscription:)
       end
 
@@ -177,6 +198,7 @@ RSpec.describe ::V1::InvoiceSerializer do
       queries = capture_sql { serialize(target) }
 
       expect(queries.count { |sql| sql.include?("billing_object_connections") }).to eq(1)
+      expect(queries.count { |sql| sql.include?('FROM "billing_entities"') }).to eq(2)
       expect(queries.count { |sql| sql.include?("payment_provider_customers") }).to eq(1)
       expect(queries.count { |sql| sql.include?("integration_customers") }).to eq(1)
     end
@@ -200,7 +222,9 @@ RSpec.describe ::V1::InvoiceSerializer do
         "presentation_group_keys" => [{"value" => "department", "options" => {"display_in_invoice" => true}}]
       })
     end
-    let(:fee1) { create(:charge_fee, charge:, invoice:, presentation_breakdowns: [build(:presentation_breakdown)]) }
+    let(:fee1) do
+      create(:charge_fee, charge:, invoice:, presentation_breakdowns: [build(:presentation_breakdown)], precise_coupons_amount_cents: 2000, progressive_billing_credit_amount_cents: 1500)
+    end
     let(:fee2) { create(:fee, invoice:) }
 
     let(:includes) { %i[fees] }
@@ -216,6 +240,36 @@ RSpec.describe ::V1::InvoiceSerializer do
       expect(result["invoice"]["fees"].count).to eq(2)
       expect(result["invoice"]["fees"].first["presentation_breakdowns"]).to eq([{"presentation_by" => {"department" => "engineering"}, "units" => "60.0"}])
       expect(result["invoice"]["fees"].second["presentation_breakdowns"]).to eq([])
+      expect(result["invoice"]["fees"].to_h { [it["lago_id"], it["progressive_billing_credit_amount_cents"]] })
+        .to eq(fee1.id => 1500, fee2.id => 0)
+    end
+  end
+
+  context "when includes fees of a credit purchase invoice" do
+    subject(:serializer) { described_class.new(purchase_invoice, root_name: "invoice", includes: %i[fees]) }
+
+    let(:purchase_invoice) { create(:invoice, :credit_purchase) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+    let(:fee) { create(:credit_purchase_fee, invoice: purchase_invoice, wallet_transaction:, invoice_display_name: nil) }
+
+    before { fee }
+
+    it "returns the credit purchase fee" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["fees"]).to eq([JSON.parse(::V1::FeeSerializer.new(fee).serialize.to_json)])
+      expect(result["invoice"]["fees"].sole["item"]).to eq(
+        "type" => "credit_purchase",
+        "code" => "credit_purchase",
+        "name" => "credit_purchase",
+        "description" => "credit_purchase",
+        "invoice_display_name" => "credit_purchase",
+        "filters" => nil,
+        "filter_invoice_display_name" => nil,
+        "lago_item_id" => wallet_transaction.id,
+        "item_type" => "CatalogWalletTransaction",
+        "grouped_by" => {}
+      )
     end
   end
 
@@ -269,6 +323,22 @@ RSpec.describe ::V1::InvoiceSerializer do
           end
         end
       end
+    end
+  end
+
+  context "with attached documents" do
+    before do
+      invoice.file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.pdf")), filename: "invoice.pdf")
+      invoice.xml_file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.xml")), filename: "invoice.xml")
+    end
+
+    it "serializes expiring urls with their expiry" do
+      result = JSON.parse(serializer.to_json)["invoice"]
+      expires_at = invoice.document_url_expires_at.iso8601
+
+      expect(result["file_url"]).to include("/documents/")
+      expect(result["xml_url"]).to include("/documents/")
+      expect(result).to include("file_url_expires_at" => expires_at, "xml_url_expires_at" => expires_at)
     end
   end
 end

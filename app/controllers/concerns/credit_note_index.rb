@@ -11,6 +11,7 @@ module CreditNoteIndex
       :applied_taxes,
       :error_details,
       :metadata,
+      :organization,
       invoice: :billing_entity,
       file_attachment: :blob,
       xml_file_attachment: :blob,
@@ -26,7 +27,7 @@ module CreditNoteIndex
           :customer
         ]
       },
-      customer: [:billing_entity, :metadata, :stripe_customer, :gocardless_customer, :cashfree_customer, :adyen_customer, :moneyhash_customer, :integration_customers]
+      customer: [*::V1::CustomerSerializer::PRELOADS, {integration_customers: :integration}]
     ]
 
     result = CreditNotesQuery.call(

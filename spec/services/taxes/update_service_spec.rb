@@ -48,6 +48,7 @@ RSpec.describe Taxes::UpdateService do
         draft_invoice = create(:invoice, :draft, organization:, customer:)
 
         expect { update_service.call }.to change { draft_invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change(draft_invoice, :updated_at)
       end
 
       it "removes the applied tax from billing_entity" do
@@ -77,6 +78,7 @@ RSpec.describe Taxes::UpdateService do
         draft_invoice = create(:invoice, :draft, organization:, customer:)
 
         expect { update_service.call }.to change { draft_invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change(draft_invoice, :updated_at)
       end
 
       it "creates applied tax for the default billing entity" do
@@ -111,6 +113,7 @@ RSpec.describe Taxes::UpdateService do
       draft_invoice = create(:invoice, :draft, organization:, customer:)
 
       expect { update_service.call }.to change { draft_invoice.reload.ready_to_be_refreshed }.to(true)
+        .and not_change(draft_invoice, :updated_at)
     end
 
     context "when the tax is applied only to a Rate Card" do
@@ -127,6 +130,7 @@ RSpec.describe Taxes::UpdateService do
 
       it "marks the draft invoice as ready to be refreshed" do
         expect { update_service.call }.to change { draft_invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change(draft_invoice, :updated_at)
       end
     end
 
@@ -158,6 +162,18 @@ RSpec.describe Taxes::UpdateService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::ValidationFailure)
         expect(result.error.messages[:name]).to eq(["value_is_mandatory"])
+      end
+    end
+
+    context "when a concurrent request takes the new code" do
+      before do
+        create(:tax, organization:, code: "updated code")
+        # The uniqueness validation ran before the concurrent request committed.
+        allow_any_instance_of(ActiveRecord::Validations::UniquenessValidator).to receive(:validate_each) # rubocop:disable RSpec/AnyInstance
+      end
+
+      it "returns the validation error of a taken value" do
+        expect(update_service.call.error.messages).to eq(code: ["value_already_exist"])
       end
     end
   end

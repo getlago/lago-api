@@ -2,6 +2,9 @@
 
 module Mutations
   class RegisterUser < BaseMutation
+    graphql_name "RegisterUser"
+
+    include RequiresLegacySignup
     include ThrottlesAuthAttempts
 
     description "Registers a new user and creates related organization"

@@ -2,21 +2,20 @@
 
 module V2
   class ContractAppliedRateCardSerializer < ModelSerializer
+    timestamps :next_billing_at, :created_at, :updated_at, :deleted_at
+
     def serialize
       {
         lago_id: model.id,
         external_contract_id: model.contract.external_id,
         rate_card_code: model.rate_card.code,
-        units: model.units,
-        effective_date: model.effective_date.iso8601,
-        billing_anchor_date: model.billing_anchor_date.iso8601,
-        next_billing_at: model.next_billing_at&.iso8601,
-        # size counts the loaded collection when the caller preloaded it.
-        rate_phases_count: model.rate_phases.size,
-        **(include?(:rate_phases) ? {rate_phases: rate_phases} : {}),
-        created_at: model.created_at.iso8601,
-        updated_at: model.updated_at.iso8601,
-        deleted_at: model.deleted_at&.iso8601
+        product_code: model.rate_card.product.code,
+        product_filter_code: model.rate_card.product_filter&.code,
+        units: model.terms.first&.units,
+        effective_date: format_date(model.effective_date),
+        billing_anchor_date: format_date(model.billing_anchor_date),
+        billing_scope: model.billing_scope,
+        **(include?(:rate_phases) ? {rate_phases: rate_phases} : {})
       }
     end
 

@@ -75,6 +75,9 @@ RSpec.describe V2::FeeSerializer do
       "external_customer_id" => customer.external_id,
       "lago_contract_id" => contract.id,
       "external_contract_id" => contract.external_id,
+      "lago_wallet_id" => nil,
+      "wallet_code" => nil,
+      "lago_wallet_transaction_id" => nil,
       "lago_product_id" => product.id,
       "product_code" => product.code,
       "lago_product_category_id" => product_category.id,
@@ -105,14 +108,9 @@ RSpec.describe V2::FeeSerializer do
       "unit_amount_cents" => 10,
       "precise_unit_amount_cents" => "1050.0",
       "amount_cents" => 126,
-      "precise_amount_cents" => "126.0",
-      "precise_coupons_amount_cents" => "6.0",
       "sub_total_excluding_taxes_amount_cents" => 120,
-      "sub_total_excluding_taxes_precise_amount_cents" => "120.0",
       "taxes_amount_cents" => 24,
-      "taxes_precise_amount_cents" => "24.0",
       "total_amount_cents" => 150,
-      "precise_total_amount_cents" => "150.0",
       "amount_details" => {},
       "pricing_unit_details" => nil,
       "payment_status" => "pending",
@@ -123,6 +121,110 @@ RSpec.describe V2::FeeSerializer do
       "updated_at" => fee.updated_at.iso8601,
       "deleted_at" => nil
     )
+  end
+
+  context "when fee is a credit purchase" do
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "api_credits") }
+    let(:entry) do
+      create(
+        :catalog_wallet_transaction,
+        :pending,
+        organization:,
+        catalog_wallet: wallet,
+        purchase_amount_cents: 8_000,
+        credit_amount_cents: 10_000
+      )
+    end
+    let(:fee) do
+      create(
+        :credit_purchase_fee,
+        invoice:,
+        wallet_transaction: entry,
+        amount_cents: 8_000,
+        precise_amount_cents: BigDecimal("8000"),
+        amount_currency: "EUR",
+        units: 100,
+        unit_amount_cents: 80,
+        precise_unit_amount: BigDecimal("0.8"),
+        taxes_amount_cents: 1_600,
+        taxes_precise_amount_cents: BigDecimal("1600")
+      )
+    end
+
+    it "names the entry, its wallet and the wallet's contract" do
+      expect(result).to eq(
+        "lago_id" => fee.id,
+        "lago_invoice_id" => invoice.id,
+        "fee_type" => "credit_purchase",
+        "lago_customer_id" => customer.id,
+        "external_customer_id" => customer.external_id,
+        "lago_contract_id" => contract.id,
+        "external_contract_id" => contract.external_id,
+        "lago_wallet_id" => wallet.id,
+        "wallet_code" => "api_credits",
+        "lago_wallet_transaction_id" => entry.id,
+        "lago_product_id" => nil,
+        "product_code" => nil,
+        "lago_product_category_id" => nil,
+        "product_category_code" => nil,
+        "lago_product_filter_id" => nil,
+        "product_filter_code" => nil,
+        "lago_rate_card_id" => nil,
+        "rate_card_code" => nil,
+        "lago_rate_id" => nil,
+        "rate_code" => nil,
+        "lago_rate_override_id" => nil,
+        "lago_true_up_parent_fee_id" => nil,
+        "lago_true_up_fee_id" => nil,
+        "event_transaction_id" => nil,
+        "display_on_invoice" => nil,
+        "product_invoice_display_name" => nil,
+        "product_category_invoice_display_name" => nil,
+        "product_filter_invoice_display_name" => nil,
+        "filters" => nil,
+        "billing_timing" => "arrears",
+        "grouped_by" => {},
+        "from_datetime" => nil,
+        "to_datetime" => nil,
+        "currency" => "EUR",
+        "units" => "100.0",
+        "total_aggregated_units" => nil,
+        "events_count" => nil,
+        "unit_amount_cents" => 80,
+        "precise_unit_amount_cents" => "80.0", # 0.8 per credit * 100 cents
+        "amount_cents" => 8_000,
+        "sub_total_excluding_taxes_amount_cents" => 8_000,
+        "taxes_amount_cents" => 1_600,
+        "total_amount_cents" => 9_600, # 8000 + 1600 of tax
+        "amount_details" => {},
+        "pricing_unit_details" => nil,
+        "payment_status" => "pending",
+        "succeeded_at" => nil,
+        "failed_at" => nil,
+        "refunded_at" => nil,
+        "created_at" => fee.created_at.iso8601,
+        "updated_at" => fee.updated_at.iso8601,
+        "deleted_at" => nil
+      )
+    end
+
+    it "does not look up a product" do
+      expect(capture_sql { serializer.serialize }.grep(/FROM "products"/)).to be_empty
+    end
+
+    context "when the wallet is discarded" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "api_credits", deleted_at: Time.current) }
+
+      it "still names the wallet and its contract" do
+        expect(result).to include(
+          "lago_contract_id" => contract.id,
+          "external_contract_id" => contract.external_id,
+          "lago_wallet_id" => wallet.id,
+          "wallet_code" => "api_credits",
+          "lago_wallet_transaction_id" => entry.id
+        )
+      end
+    end
   end
 
   context "when the fee predates stored filter values" do
@@ -280,7 +382,7 @@ RSpec.describe V2::FeeSerializer do
     let(:as_json) { ->(serializer) { JSON.parse(serializer.serialize.to_json) } }
 
     it "renders each related record flat after the fee" do
-      expect(result.keys.last(7)).to eq(%w[applied_taxes product product_filter rate_card rate contract customer])
+      expect(result.keys.last(8)).to eq(%w[applied_taxes invoice product product_filter rate_card rate contract customer])
       expect(result).to include(
         "applied_taxes" => [
           {
@@ -296,6 +398,7 @@ RSpec.describe V2::FeeSerializer do
             "updated_at" => applied_tax.updated_at.iso8601
           }
         ],
+        "invoice" => as_json.call(V2::InvoiceSerializer.new(invoice)),
         "product" => as_json.call(V2::ProductSerializer.new(product)),
         "product_filter" => as_json.call(V2::ProductFilterSerializer.new(product_filter)),
         "rate_card" => as_json.call(V2::RateCardSerializer.new(rate_card)),
@@ -327,6 +430,14 @@ RSpec.describe V2::FeeSerializer do
       it "still expands them" do
         expect(result["product"]).to include("lago_id" => product.id, "code" => product.code)
         expect(result["rate_card"]).to include("lago_id" => rate_card.id, "code" => rate_card.code)
+      end
+    end
+
+    context "when the fee is billed on an event and has no invoice yet" do
+      let(:fee) { create(:fee, fee_attributes.merge(invoice: nil, organization:, billing_entity: customer.billing_entity)) }
+
+      it "renders the invoice as null" do
+        expect(result).to include("invoice" => nil)
       end
     end
 

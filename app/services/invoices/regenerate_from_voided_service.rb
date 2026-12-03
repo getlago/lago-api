@@ -22,11 +22,13 @@ module Invoices
       return result.not_allowed_failure!(code: "product_catalog_invoice_not_regenerable") if voided_invoice.product_catalog?
 
       ActiveRecord::Base.transaction do
+        lock_progressive_billing_subscriptions
         create_regenerated_invoice
         create_invoice_subscriptions
         process_fees
         adjust_fees
         assign_applied_usage_thresholds
+        assign_applied_wallet_expiration
         Invoices::ApplyInvoiceCustomSectionsService.call!(invoice: regenerated_invoice)
         regenerated_invoice.fees_amount_cents = regenerated_invoice.fees.sum(:amount_cents)
         regenerated_invoice.sub_total_excluding_taxes_amount_cents = regenerated_invoice.fees.sum(:amount_cents)
@@ -61,6 +63,8 @@ module Invoices
       call_invoice_finalization_jobs(regenerated_invoice)
 
       result
+    rescue BaseLockService::FailedToAcquireLock
+      result.lock_acquisition_failure!(message: "subscription lock not acquired")
     end
 
     private
@@ -75,7 +79,7 @@ module Invoices
     end
 
     def payment_due_date
-      @payment_due_date ||= issuing_date + customer.applicable_net_payment_term.days
+      @payment_due_date ||= regenerated_invoice.snapshotted_payment_term.due_date_for(issuing_date)
     end
 
     def should_create_credit_note_credit?
@@ -84,13 +88,17 @@ module Invoices
       true
     end
 
+    # A regenerated advance_charges invoice applies no coupon and no wallet.
     def should_create_coupon_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
       return false unless regenerated_invoice.fees_amount_cents&.positive?
 
       true
     end
 
     def should_create_applied_prepaid_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
+
       regenerated_invoice.total_amount_cents&.positive? && wallets.any?
     end
 
@@ -104,7 +112,7 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice: regenerated_invoice).call!
+      credit_result = Credits::CreditNoteService.call!(invoice: regenerated_invoice)
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits
     end
@@ -166,7 +174,7 @@ module Invoices
             )
           )
         else
-          fee.invoice_display_name = adjusted_fee.invoice_display_name if adjusted_fee.invoice_display_name.present?
+          fee.invoice_display_name = adjusted_fee.invoice_display_name
           fee.charge_id = adjusted_fee.charge_id if adjusted_fee.charge_id.present?
           fee.subscription_id = adjusted_fee.subscription_id if adjusted_fee.subscription_id.present?
           fee.units = adjusted_fee.units if adjusted_fee.units.present?
@@ -193,6 +201,16 @@ module Invoices
       end
     end
 
+    # Held until this transaction ends, so the regenerated invoice and a new progressive billing
+    # invoice of the subscription cannot both credit the same previous progressive billing invoice.
+    def lock_progressive_billing_subscriptions
+      return unless voided_invoice.progressive_billing?
+
+      voided_invoice.subscriptions.order(:id).each do |subscription|
+        Subscriptions::LockService.call(subscription:) { nil }
+      end
+    end
+
     def assign_applied_usage_thresholds
       return unless voided_invoice.progressive_billing?
 
@@ -202,6 +220,10 @@ module Invoices
           duplicate.save!
         end
       end
+    end
+
+    def assign_applied_wallet_expiration
+      voided_invoice.applied_wallet_expiration&.dup&.update!(invoice: regenerated_invoice)
     end
 
     def voided_invoice_fees
@@ -216,7 +238,7 @@ module Invoices
         end
 
         adjusted_fee_params = {
-          invoice_display_name: fee_params[:invoice_display_name],
+          invoice_display_name: fee_params.key?(:invoice_display_name) ? fee_params[:invoice_display_name] : dup_fee&.invoice_display_name,
           units: fee_params[:units],
           charge_id: fee_params[:charge_id],
           charge_filter_id: fee_params[:charge_filter_id],
@@ -240,6 +262,7 @@ module Invoices
       dup_fee.taxes_amount_cents = 0
       dup_fee.taxes_precise_amount_cents = 0
       dup_fee.precise_coupons_amount_cents = 0
+      dup_fee.progressive_billing_credit_amount_cents = 0
       dup_fee.taxes_base_rate = 0
       dup_fee.taxes_rate = 0
       dup_fee.original_fee = voided_fee.original_fee || voided_fee
@@ -282,7 +305,10 @@ module Invoices
         invoice_type: voided_invoice.invoice_type,
         currency: voided_invoice.currency,
         datetime: voided_invoice.created_at,
-        billing_entity: voided_invoice.billing_entity
+        billing_entity: voided_invoice.billing_entity,
+        payment_term: voided_invoice.snapshotted_payment_term,
+        payment_term_source: voided_invoice.payment_term_source,
+        progressive_billing_trigger: voided_invoice.progressive_billing_trigger
       ).invoice.tap do |invoice|
         invoice.update!(
           voided_invoice_id: voided_invoice.id,
@@ -304,7 +330,6 @@ module Invoices
     def call_invoice_finalization_jobs(invoice)
       return if invoice.closed?
 
-      Utils::SegmentTrack.invoice_created(invoice)
       SendWebhookJob.perform_later("invoice.created", invoice)
       Utils::ActivityLog.produce(invoice, "invoice.created")
       GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)

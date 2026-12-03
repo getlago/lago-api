@@ -3,6 +3,9 @@
 class UsageAttributionValue < ApplicationRecord
   include Discard::Model
 
+  MAX_PER_CUSTOMER_AND_TYPE = 100_000
+  LIMIT_REACHED_CACHE_TTL = 1.hour
+
   self.discard_column = :deleted_at
 
   belongs_to :organization
@@ -11,9 +14,27 @@ class UsageAttributionValue < ApplicationRecord
   belongs_to :parent, -> { with_discarded }, class_name: "UsageAttributionValue", optional: true
   has_many :children, class_name: "UsageAttributionValue", foreign_key: :parent_id, inverse_of: :parent
 
+  default_scope -> { kept }
+
   validates :value, presence: true, length: {maximum: 255}, uniqueness: {scope: %i[customer_id usage_attribution_type_id]}
 
-  default_scope -> { kept }
+  def self.remaining_capacity(customer_id:, usage_attribution_type_id:)
+    cache_key = "usage_attribution_values/limit_reached/#{customer_id}/#{usage_attribution_type_id}"
+    return 0 if Rails.cache.read(cache_key)
+
+    remaining = MAX_PER_CUSTOMER_AND_TYPE - where(customer_id:, usage_attribution_type_id:).limit(MAX_PER_CUSTOMER_AND_TYPE).count
+
+    if remaining.zero?
+      Rails.cache.write(cache_key, true, expires_in: LIMIT_REACHED_CACHE_TTL)
+      Rails.logger.warn("Usage attribution values limit reached: customer #{customer_id}, usage attribution type #{usage_attribution_type_id}")
+    end
+
+    remaining
+  end
+
+  def self.limit_reached?(customer_id:, usage_attribution_type_id:)
+    remaining_capacity(customer_id:, usage_attribution_type_id:).zero?
+  end
 end
 
 # == Schema Information

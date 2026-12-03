@@ -3,8 +3,13 @@
 module Api
   module V2
     class RateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
+
       cursor_paginated_index(RateCard)
+      date_range_filtered_index(:created_at)
       serializable_with ::V2::RateCardSerializer
+
+      rejects_rate_pricing_group_keys :rate_card, :rates, only: :create
 
       def create
         if create_params[:product_filter_code].present? && product && product_filter.nil?
@@ -65,12 +70,13 @@ module Api
             product_filter_ids: Array(params[:product_filter_id]).presence,
             code: params[:code],
             product_code: params[:product_code],
-            product_filter_code: params[:product_filter_code]
+            product_filter_code: params[:product_filter_code],
+            **date_range_filters
           }
         )
 
         if result.success?
-          render_rate_cards(result.rate_cards.includes(:product, :product_filter, :rates))
+          render_rate_cards(result.rate_cards.includes(:product, :product_filter))
         else
           render_error_response(result)
         end

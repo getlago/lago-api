@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class CreateSubscriptionInput < BaseInputObject
+      graphql_name "CreateSubscriptionInput"
+
       description "Create Subscription input arguments"
 
       argument :ending_at, GraphQL::Types::ISO8601DateTime, required: false
@@ -22,6 +24,7 @@ module Types
       argument :connections, Types::Connections::Input, required: false
       argument :consolidate_invoice, Boolean, required: false
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
+      argument :payment_term, Types::PaymentTerms::Input, required: false
       argument :progressive_billing_disabled, Boolean, required: false
       argument :purchase_order_number, String, required: false
       argument :subscription_at, GraphQL::Types::ISO8601DateTime, required: false

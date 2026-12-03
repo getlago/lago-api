@@ -5,18 +5,22 @@ module IntegrationCustomers
     include PaperTrailTraceable
     include SettingsStorable
 
-    self.table_name = "integration_customers"
-
-    belongs_to :customer
-    belongs_to :integration, class_name: "Integrations::BaseIntegration"
-    belongs_to :organization
-
-    has_many :billing_object_connections, foreign_key: :integration_customer_id, dependent: :destroy
-
     TAX_INTEGRATION_TYPES = %w[
       IntegrationCustomers::AnrokCustomer
       IntegrationCustomers::AvalaraCustomer
     ].freeze
+
+    # Accepted `integration_type` values of the customer APIs.
+    CUSTOMER_TYPES = {
+      "netsuite" => "IntegrationCustomers::NetsuiteCustomer",
+      "okta" => "IntegrationCustomers::OktaCustomer",
+      "anrok" => "IntegrationCustomers::AnrokCustomer",
+      "avalara" => "IntegrationCustomers::AvalaraCustomer",
+      "xero" => "IntegrationCustomers::XeroCustomer",
+      "quickbooks" => "IntegrationCustomers::QuickbooksCustomer",
+      "hubspot" => "IntegrationCustomers::HubspotCustomer",
+      "salesforce" => "IntegrationCustomers::SalesforceCustomer"
+    }.freeze
 
     CATEGORIES = {
       payment: "payment",
@@ -30,21 +34,25 @@ module IntegrationCustomers
       "IntegrationCustomers::AvalaraCustomer" => CATEGORIES[:tax],
       "IntegrationCustomers::NetsuiteCustomer" => CATEGORIES[:accounting],
       "IntegrationCustomers::XeroCustomer" => CATEGORIES[:accounting],
+      "IntegrationCustomers::QuickbooksCustomer" => CATEGORIES[:accounting],
       "IntegrationCustomers::HubspotCustomer" => CATEGORIES[:crm],
       "IntegrationCustomers::SalesforceCustomer" => CATEGORIES[:crm]
     }.freeze
 
+    self.table_name = "integration_customers"
+
     enum :category, CATEGORIES, validate: {allow_nil: true}
 
-    before_validation :set_category
-    before_validation :set_code
+    settings_accessors :sync_with_provider
 
-    validates :customer_id, uniqueness: {scope: :type}
-    validates :code, uniqueness: {scope: %i[customer_id category]}, allow_nil: true
-    validate :only_one_tax_integration_per_customer, if: :tax_kind?
+    belongs_to :customer
+    belongs_to :integration, class_name: "Integrations::BaseIntegration"
+    belongs_to :organization
+
+    has_many :billing_object_connections, foreign_key: :integration_customer_id, dependent: :destroy
 
     scope :accounting_kind, -> do
-      where(type: %w[IntegrationCustomers::NetsuiteCustomer IntegrationCustomers::XeroCustomer])
+      where(type: CATEGORY_BY_TYPE.select { |_, category| category == CATEGORIES[:accounting] }.keys)
     end
 
     scope :tax_kind, -> do
@@ -59,27 +67,15 @@ module IntegrationCustomers
       where(type: %w[IntegrationCustomers::SalesforceCustomer])
     end
 
-    settings_accessors :sync_with_provider
+    validates :customer_id, uniqueness: {scope: :type}
+    validates :code, uniqueness: {scope: %i[customer_id category]}, allow_nil: true
+    validate :validate_only_one_tax_integration_per_customer, if: :tax_kind?
+
+    before_validation :set_category
+    before_validation :set_code
 
     def self.customer_type(type)
-      case type
-      when "netsuite"
-        "IntegrationCustomers::NetsuiteCustomer"
-      when "okta"
-        "IntegrationCustomers::OktaCustomer"
-      when "anrok"
-        "IntegrationCustomers::AnrokCustomer"
-      when "avalara"
-        "IntegrationCustomers::AvalaraCustomer"
-      when "xero"
-        "IntegrationCustomers::XeroCustomer"
-      when "hubspot"
-        "IntegrationCustomers::HubspotCustomer"
-      when "salesforce"
-        "IntegrationCustomers::SalesforceCustomer"
-      else
-        raise(NotImplementedError)
-      end
+      CUSTOMER_TYPES.fetch(type) { raise(NotImplementedError) }
     end
 
     def self.category_for(customer_type)
@@ -100,7 +96,7 @@ module IntegrationCustomers
       self.code ||= integration&.code
     end
 
-    def only_one_tax_integration_per_customer
+    def validate_only_one_tax_integration_per_customer
       conflict = IntegrationCustomers::BaseCustomer.tax_kind.where(customer_id:)
       conflict = conflict.where.not(id:) if persisted?
 

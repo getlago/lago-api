@@ -90,7 +90,7 @@ module RealtimeUsage
           {
             charge_id:,
             charge_filter_id:,
-            groups: parse_groups(grouped_by),
+            groups: expected_groups(charge_id, charge_filter_id, parse_groups(grouped_by)),
             aggregation_type:,
             units: units.to_d,
             last_event_at: last_event_at.to_time,
@@ -104,6 +104,26 @@ module RealtimeUsage
       @charge_ids ||= charges.map(&:id)
     end
 
+    # Regrouped on the charge's current keys, as the events store groups: buckets written before a
+    # key was added never recorded its value, so they count under nil rather than being dropped.
+    def expected_groups(charge_id, charge_filter_id, groups)
+      expected_group_keys(charge_id, charge_filter_id).index_with { groups[it] }
+    end
+
+    def expected_group_keys(charge_id, charge_filter_id)
+      @expected_group_keys ||= {}
+      @expected_group_keys[[charge_id, charge_filter_id]] ||= begin
+        charge = charges_by_id.fetch(charge_id)
+        charge_filter = charge.filters.find { it.id == charge_filter_id }
+
+        Fees::ChargeService::Sources::Charge.new(charge:, boundaries: nil, charge_filter:).pricing_group_keys
+      end
+    end
+
+    def charges_by_id
+      @charges_by_id ||= charges.index_by(&:id)
+    end
+
     # The stream writes an absent group value as "", where the events store returns nil.
     def parse_groups(grouped_by)
       JSON.parse(grouped_by.presence || "{}").transform_values(&:presence)
@@ -112,17 +132,11 @@ module RealtimeUsage
     # The pipeline attributes an event to a subscription only within its lifetime, so widening
     # the window to whole buckets cannot pull in usage from a neighbouring subscription.
     def window
-      @window ||= floor_to_bucket(boundaries.charges_from_datetime)...ceil_to_bucket(boundaries.charges_to_datetime)
-    end
-
-    def floor_to_bucket(time)
-      Time.zone.at(time.to_i - (time.to_i % BUCKET_DURATION.to_i))
-    end
-
-    def ceil_to_bucket(time)
-      floor = floor_to_bucket(time)
-
-      (floor == time) ? floor : floor + BUCKET_DURATION
+      @window ||= Range.new(
+        RealtimeUsage.floor_to_bucket(boundaries.charges_from_datetime),
+        RealtimeUsage.ceil_to_bucket(boundaries.charges_to_datetime),
+        true
+      )
     end
   end
 end

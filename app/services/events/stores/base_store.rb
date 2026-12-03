@@ -3,6 +3,13 @@
 module Events
   module Stores
     class BaseStore
+      # Unicode White_Space, as Ruby's `blank?`: `[[:space:]]` is ASCII-only in RE2 and locale-dependent in PostgreSQL
+      BLANK_VALUE_CHARS = [*0x09..0x0D, 0x20, 0x85, 0xA0, 0x1680, *0x2000..0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+        .map { it.chr(Encoding::UTF_8) }.freeze
+
+      # Matches the values Ruby's `blank?` reads as missing, so SQL groups them like `build_groups`
+      BLANK_VALUE_PATTERN = "^[#{BLANK_VALUE_CHARS.join}]*$"
+
       AggregationResult = Data.define(
         :value,
         :events_count
@@ -189,18 +196,37 @@ module Events
         raise NotImplementedError
       end
 
-      # NOTE: sum of a recurring metric over its full history. `watermark` bounds the snapshot_value
-      #       of the snapshot to persist for this period.
-      def recurring_sum(watermark:)
+      # NOTE: sum of a recurring metric. Without a period, it covers the full history. With the period
+      #       of the latest snapshots, it only covers what they did not count: the events dated after
+      #       it, and the late events dated before it but ingested after its watermark.
+      #       `watermark` bounds the snapshot_value of the snapshot to persist for this period.
+      def recurring_sum(watermark:, period: nil)
         raise NotImplementedError
       end
 
-      def grouped_recurring_sum(watermark:)
+      def grouped_recurring_sum(watermark:, period: nil)
+        raise NotImplementedError
+      end
+
+      # NOTE: whether an event dated up to the end of `period` was ingested after its watermark. The
+      #       snapshots of the period missed it, so only the events can add it to the next periods.
+      def late_ingestion?(period)
+        raise NotImplementedError
+      end
+
+      # NOTE: whether an event dated up to the end of `period` and ingested after its watermark re-sends one
+      #       ingested by it. The snapshots of the period hold the first copy, so the delta would count it twice.
+      def resent_after_watermark?(period)
         raise NotImplementedError
       end
 
       def prorated_sum(period_duration:, persisted_duration: nil)
         raise NotImplementedError
+      end
+
+      # A store keeping its rows between computations answers a sum cheaper than a snapshot delta.
+      def incremental_sum?
+        false
       end
 
       def grouped_prorated_sum(period_duration:, persisted_duration: nil)
@@ -223,7 +249,12 @@ module Events
       end
 
       def from_datetime
-        boundaries[:from_datetime]&.to_time&.floor(3)
+        period_start_boundary(boundaries[:from_datetime])
+      end
+
+      # The first instant a window starting at `datetime` counts: events are dated to the millisecond
+      def period_start_boundary(datetime)
+        datetime&.to_time&.floor(3)
       end
 
       def to_datetime

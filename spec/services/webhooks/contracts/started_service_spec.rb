@@ -11,7 +11,6 @@ RSpec.describe Webhooks::Contracts::StartedService do
       external_id: "contract_external_id",
       name: "Annual agreement",
       status: :active,
-      billing_time: :calendar,
       billing_anchor_date: Date.new(2026, 1, 1),
       started_at: Time.zone.parse("2026-01-01T00:00:00Z"),
       consolidate_invoice: false,
@@ -19,7 +18,10 @@ RSpec.describe Webhooks::Contracts::StartedService do
       skip_invoice_custom_sections: true
     )
   end
-  let(:rate_card) { create(:rate_card, organization: contract.organization, code: "standard") }
+  let(:rate_card) do
+    create(:rate_card, organization: contract.organization, code: "standard",
+      product: create(:product, organization: contract.organization, code: "platform"))
+  end
   let(:applied_rate_card) do
     create(
       :contract_rate_card,
@@ -27,9 +29,9 @@ RSpec.describe Webhooks::Contracts::StartedService do
       contract:,
       rate_card:,
       units: 2,
+      next_billing_at: Time.zone.parse("2026-02-01T00:00:00Z"),
       effective_date: Date.new(2026, 1, 1),
-      billing_anchor_date: Date.new(2026, 1, 1),
-      next_billing_at: Time.zone.parse("2026-02-01T00:00:00Z")
+      billing_anchor_date: Date.new(2026, 1, 1)
     )
   end
 
@@ -50,12 +52,12 @@ RSpec.describe Webhooks::Contracts::StartedService do
         "contract" => {
           "lago_id" => contract.id,
           "external_id" => "contract_external_id",
+          "code" => contract.code,
           "lago_customer_id" => contract.customer_id,
           "external_customer_id" => contract.customer.external_id,
           "name" => "Annual agreement",
           "plan_code" => nil,
           "status" => "active",
-          "billing_time" => "calendar",
           "consolidate_invoice" => false,
           "purchase_order_number" => "PO-123",
           "billing_anchor_date" => "2026-01-01",
@@ -67,16 +69,17 @@ RSpec.describe Webhooks::Contracts::StartedService do
           "skip_invoice_custom_sections" => true,
           "created_at" => contract.created_at.iso8601,
           "updated_at" => contract.updated_at.iso8601,
-          "applied_rate_cards_count" => 1,
           "applied_rate_cards" => [{
             "lago_id" => applied_rate_card.id,
             "external_contract_id" => "contract_external_id",
             "rate_card_code" => "standard",
+            "product_code" => "platform",
+            "product_filter_code" => nil,
             "units" => "2.0",
             "effective_date" => "2026-01-01",
             "billing_anchor_date" => "2026-01-01",
+            "billing_scope" => "cycle",
             "next_billing_at" => "2026-02-01T00:00:00Z",
-            "rate_phases_count" => 0,
             "created_at" => applied_rate_card.created_at.iso8601,
             "updated_at" => applied_rate_card.updated_at.iso8601,
             "deleted_at" => nil

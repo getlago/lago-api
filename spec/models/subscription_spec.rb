@@ -590,6 +590,27 @@ RSpec.describe Subscription do
     end
   end
 
+  describe "#previous_recurring_aggregation_snapshots" do
+    let(:subscription) { build_stubbed(:subscription) }
+
+    it "returns the same lookup on every call" do
+      lookup = subscription.previous_recurring_aggregation_snapshots
+
+      expect(lookup).to be_a(RecurringAggregationSnapshots::PreviousSubscriptionSnapshots)
+      expect(subscription.previous_recurring_aggregation_snapshots).to be(lookup)
+    end
+  end
+
+  describe "#reload" do
+    let(:subscription) { create(:subscription) }
+
+    it "drops the previous recurring aggregation snapshots lookup" do
+      lookup = subscription.previous_recurring_aggregation_snapshots
+
+      expect(subscription.reload.previous_recurring_aggregation_snapshots).not_to be(lookup)
+    end
+  end
+
   describe "#trial_end_date" do
     let(:plan) { create(:plan, trial_period: 3) }
 
@@ -1173,6 +1194,33 @@ RSpec.describe Subscription do
 
     it "returns most recently non-canceled next subscription" do
       expect(subject).to eq next_subscriptions.second
+    end
+  end
+
+  describe "#ended_without_next_subscription?" do
+    subject { subscription.ended_without_next_subscription? }
+
+    let(:subscription) { build(:subscription, :terminated, next_subscriptions:, organization: plan.organization) }
+    let(:next_subscriptions) { [] }
+
+    it { is_expected.to be(true) }
+
+    context "with a canceled next subscription" do
+      let(:next_subscriptions) { [build(:subscription, :canceled, organization: plan.organization)] }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "with a pending next subscription" do
+      let(:next_subscriptions) { [build(:subscription, :pending, organization: plan.organization)] }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the subscription is active" do
+      let(:subscription) { build(:subscription, next_subscriptions:, organization: plan.organization) }
+
+      it { is_expected.to be(false) }
     end
   end
 

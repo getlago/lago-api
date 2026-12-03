@@ -2,31 +2,28 @@
 
 module V2
   class CatalogPlanSerializer < ModelSerializer
+    timestamps :created_at, :deleted_at
+
+    expandable :taxes, serializer: ::V2::TaxSerializer, webhooks: true
+
     def serialize
-      payload = {
+      {
         lago_id: model.id,
         name: model.name,
         invoice_display_name: model.invoice_display_name,
         code: model.code,
         description: model.description,
         currency: model.currency,
-        applied_rate_cards_count: model.applied_rate_cards.size,
-        created_at: model.created_at.iso8601,
-        deleted_at: model.deleted_at&.iso8601
+        **counts
       }
-
-      payload.merge!(taxes) if include?(:taxes)
-      payload
     end
 
     private
 
-    def taxes
-      ::CollectionSerializer.new(
-        model.taxes,
-        ::V1::TaxSerializer,
-        collection_name: "taxes"
-      ).serialize
-    end
+    # Only for the plan webhooks, which keep the count they have always sent.
+    def counts = include?(:counts) ? {applied_rate_cards_count: model.applied_rate_cards.size} : {}
+
+    # The kept taxes, latest linked first.
+    def taxes = model.taxes.merge(::Plan::AppliedTax.order(::CursorPagination::DEFAULT_SORT))
   end
 end

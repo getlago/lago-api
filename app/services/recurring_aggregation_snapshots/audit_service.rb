@@ -7,8 +7,11 @@ module RecurringAggregationSnapshots
   # aggregated values, so its rows are reported apart and never as a difference. A sum snapshot
   # stops at its watermark while its fee counts the events ingested up to the invoice run: a leaf
   # that these events explain is reported apart too. A period without the default bucket marker
-  # reads as a full scan, so it is reported even when its rows match.
+  # reads as a full scan, so it is reported even when its rows match. A subscription moved to a plan
+  # override after its invoice was billed on the parent charge, so its fees are matched there too.
   class AuditService < BaseService
+    include AuditComparison
+
     Result = BaseResult[:rows, :differences, :adjusted_rows, :watermark_gap_rows, :periods_without_invoice, :periods_without_marker]
 
     Row = Data.define(
@@ -68,8 +71,9 @@ module RecurringAggregationSnapshots
       # A weighted sum snapshot has no events count: its read never counts the events of a closed period
       with_events_count = !billable_metric.weighted_sum_agg?
 
+      override_filter_ids = override_filter_ids(snapshots, fees)
       stored = snapshots.index_by { key(it) }
-      billed = fees.index_by { key(it) }
+      billed = fees.index_by { key(it, override_filter_ids) }
       ingested_late = {}
 
       (stored.keys | billed.keys).each do |charge_filter_id, grouped_by|
@@ -79,7 +83,8 @@ module RecurringAggregationSnapshots
         snapshot_events_count = snapshot&.events_count || 0
 
         row = Row.new(
-          charge_id: period.charge_id,
+          # A fee-only row on a parent filter the override has no copy of stays on the parent charge
+          charge_id: (snapshot.nil? && fee.charge_filter_id && fee.charge_filter_id == charge_filter_id) ? fee.charge_id : period.charge_id,
           charge_filter_id:,
           grouped_by:,
           to_datetime: period.to_datetime,
@@ -93,7 +98,7 @@ module RecurringAggregationSnapshots
 
         # Without any fee, no event ingested late can explain the snapshot
         if row.different? && billable_metric.sum_agg? && fees.any?
-          ingested_late[charge_filter_id] ||= ingested_after_watermark(snapshots.first, charge_filter_id, fees)
+          ingested_late[charge_filter_id] ||= ingested_after_snapshot(snapshots.first, charge_filter_id, fees)
           late_units, late_events_count = ingested_late[charge_filter_id].fetch(grouped_by, [0, 0])
 
           row = row.with(
@@ -108,32 +113,11 @@ module RecurringAggregationSnapshots
 
     # Per group, the units and events count of the period ingested after the snapshot's watermark,
     # up to the creation of its fees
-    def ingested_after_watermark(snapshot, charge_filter_id, fees)
+    def ingested_after_snapshot(snapshot, charge_filter_id, fees)
       store = event_store(snapshot, charge_filter_id)
       return {} unless store
 
-      until_fees = recurring_sums(store, fees.map(&:created_at).max)
-      until_watermark = recurring_sums(store, snapshot.watermark)
-
-      until_fees.to_h do |grouped_by, (units, events_count)|
-        units_before, events_count_before = until_watermark.fetch(grouped_by, [0, 0])
-        [grouped_by, [units - units_before, events_count - events_count_before]]
-      end
-    end
-
-    def recurring_sums(store, watermark)
-      results = if store.grouped_by.present?
-        store.grouped_recurring_sum(watermark:)
-      else
-        [store.recurring_sum(watermark:)]
-      end
-
-      # Blank group values share the null group of the snapshot
-      results.each_with_object({}) do |aggregation, sums|
-        grouped_by = aggregation.respond_to?(:groups) ? aggregation.groups.compact.transform_values(&:to_s) : {}
-        units, events_count = sums.fetch(grouped_by, [0, 0])
-        sums[grouped_by] = [units + aggregation.snapshot_value, events_count + aggregation.snapshot_events_count]
-      end
+      ingested_after_watermark(store, watermark: snapshot.watermark, until_time: fees.map(&:created_at).max)
     end
 
     # Reads the events of the bucket as Fees::ChargeService does, with the filters the charge has now
@@ -185,7 +169,7 @@ module RecurringAggregationSnapshots
         .where(
           organization_id: subscription.organization_id,
           subscription_id: subscription.id,
-          charge_id: charge.id,
+          charge_id: [charge.id, charge.parent_id].compact,
           pay_in_advance_event_id: nil,
           true_up_parent_fee_id: nil
         )
@@ -200,23 +184,34 @@ module RecurringAggregationSnapshots
       end
     end
 
-    # A sum fee bills its units rounded and clamped at zero (see Fees::ChargeService#init_fee),
-    # a weighted sum fee keeps them raw in total_aggregated_units
-    def billed_units(billable_metric, units)
-      if billable_metric.weighted_sum_agg?
-        units
-      else
-        [BillableMetrics::Aggregations::ApplyRoundingService.call!(billable_metric:, units:).units, 0].max
-      end
-    end
-
     def adjusted?(fee)
       fee&.adjusted_fee.present? && !fee.adjusted_fee.adjusted_display_name?
     end
 
-    # Group values come back from JSON on both sides, the zero-unit marker with nil values
-    def key(record)
-      [record.charge_filter_id, record.grouped_by.compact.transform_values(&:to_s)]
+    # Maps the parent charge's filters billed by the fees to the live filters of the snapshots' charge
+    # with the same values, which the override copied. Many filters have no code to match on. Values
+    # shared by several filters on either side are left unmapped, so no fee hides another. A removed
+    # filter lost its values with it: it stays unmapped and reported.
+    def override_filter_ids(snapshots, fees)
+      parent_filter_ids = fees.filter_map { it.charge_filter_id if it.charge_id == snapshots.first.charge.parent_id }
+      return {} if parent_filter_ids.empty?
+
+      own_ids = ids_by_values(snapshots.first.charge.filters.ids)
+      ids_by_values(parent_filter_ids).each_with_object({}) do |(values, parent_id), ids|
+        ids[parent_id] = own_ids[values] if own_ids.key?(values)
+      end
+    end
+
+    def ids_by_values(charge_filter_ids)
+      ChargeFilter.where(id: charge_filter_ids.uniq).includes(values: :billable_metric_filter)
+        .group_by { it.to_h.transform_values(&:sort) }
+        .filter_map { |values, filters| [values, filters.sole.id] if values.present? && filters.one? }
+        .to_h
+    end
+
+    def key(record, override_filter_ids = {})
+      charge_filter_id = override_filter_ids.fetch(record.charge_filter_id, record.charge_filter_id)
+      [charge_filter_id, group_key(record.grouped_by)]
     end
   end
 end

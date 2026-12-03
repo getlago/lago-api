@@ -2,6 +2,8 @@
 
 module V2
   class ProductFilterSerializer < ModelSerializer
+    timestamps :created_at, :updated_at, :deleted_at
+
     def serialize
       {
         lago_id: model.id,
@@ -11,10 +13,7 @@ module V2
         code: model.code,
         description: model.description,
         invoice_display_name: model.invoice_display_name,
-        values: values,
-        created_at: model.created_at.iso8601,
-        updated_at: model.updated_at.iso8601,
-        deleted_at: model.deleted_at&.iso8601
+        values: values
       }
     end
 

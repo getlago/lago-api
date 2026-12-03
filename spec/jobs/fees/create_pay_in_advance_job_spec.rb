@@ -72,6 +72,29 @@ RSpec.describe Fees::CreatePayInAdvanceJob do
       expect(Rails.logger).to have_received(:error)
         .with(/no billing context for event.*charge_id=#{charge.id}/)
     end
+
+    context "with an in-memory billing segment" do
+      let(:cycle_started_at) { Time.utc(2026, 1, 1) }
+      let(:billing_segment) { BillingSegment.new(cycle_started_at:) }
+      let(:metered_item) do
+        instance_double(Fees::ChargeService::MeteredItem, event:, billing_segment:)
+      end
+      let(:job) { described_class.new }
+
+      before do
+        allow(job).to receive(:pay_in_advance_arguments).and_return(
+          instance_double(PayInAdvanceArguments, metered_item:, billing_context: nil)
+        )
+      end
+
+      it "logs the target cycle instead of a persisted segment id" do
+        expect { job.perform(event:) }.not_to raise_error
+
+        expect(Fees::CreatePayInAdvanceService).not_to have_received(:call)
+        expect(Rails.logger).to have_received(:error)
+          .with(/no billing context for event.*target_cycle_started_at=#{cycle_started_at.iso8601}/)
+      end
+    end
   end
 
   describe ".retry_wait" do
@@ -91,16 +114,22 @@ RSpec.describe Fees::CreatePayInAdvanceJob do
   end
 
   describe "retry_on" do
-    before do
-      allow(Fees::CreatePayInAdvanceService).to receive(:call)
-        .and_raise(Events::Stores::Clickhouse::MemoryLimitError)
-    end
+    [
+      Events::Stores::Clickhouse::MemoryLimitError.new,
+      BaseLockService::FailedToAcquireLock.new("contract-1-product-1-advance-state")
+    ].each do |error|
+      context "when a #{error.class} is raised" do
+        before do
+          allow(Fees::CreatePayInAdvanceService).to receive(:call).and_raise(error)
+        end
 
-    it "retries on a Clickhouse memory limit error" do
-      assert_performed_jobs(25, only: [described_class]) do
-        expect do
-          described_class.perform_later(charge:, event:)
-        end.to raise_error(Events::Stores::Clickhouse::MemoryLimitError)
+        it "retries" do
+          assert_performed_jobs(25, only: [described_class]) do
+            expect do
+              described_class.perform_later(charge:, event:)
+            end.to raise_error(error.class)
+          end
+        end
       end
     end
   end

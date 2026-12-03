@@ -136,6 +136,26 @@ RSpec.describe Mutations::Customers::Update do
     expect(result_data["billingEntity"]["code"]).to eq(billing_entity.code)
   end
 
+  context "when replacing the payment provider" do
+    let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
+    let(:old_provider_customer) { customer.stripe_customer }
+    let(:payment_method) { create(:payment_method, payment_provider_customer: old_provider_customer) }
+    let(:provider) { create(:gocardless_provider, organization:) }
+    let(:input) { {id: customer.id, externalId: customer.external_id, paymentProvider: "gocardless", paymentProviderCode: provider.code} }
+
+    before { payment_method }
+
+    it "keeps the existing payment methods" do
+      result = execute_query(query: mutation, input:)
+
+      expect(result["errors"]).to be_nil
+      expect(result.dig("data", "updateCustomer", "paymentProvider")).to eq("gocardless")
+      expect(payment_method.reload).not_to be_discarded
+      expect(payment_method).to be_is_default
+      expect(old_provider_customer.reload).not_to be_discarded
+    end
+  end
+
   context "when stripe customer does not exist" do
     before do
       stripe_provider
@@ -154,6 +174,47 @@ RSpec.describe Mutations::Customers::Update do
 
       expect(result["errors"].first["extensions"]["status"]).to eq(422)
       expect(result["errors"].first["extensions"]["code"]).to eq("third_party_error")
+    end
+  end
+
+  context "with an applied dunning campaign", :premium do
+    let(:dunning_campaign_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            appliedDunningCampaign { id }
+          }
+        }
+      GQL
+    end
+    let(:organization) { create(:organization, premium_integrations: ["auto_dunning"]) }
+    let(:dunning_campaign) { create(:dunning_campaign, organization:) }
+
+    it "applies a dunning campaign of the organization" do
+      result = execute_query(
+        query: dunning_campaign_mutation,
+        input: {id: customer.id, externalId: customer.external_id, appliedDunningCampaignId: dunning_campaign.id}
+      )
+
+      expect(result["data"]["updateCustomer"]["appliedDunningCampaign"]["id"]).to eq(dunning_campaign.id)
+    end
+
+    context "when the dunning campaign belongs to another organization" do
+      let(:dunning_campaign) { create(:dunning_campaign, organization: create(:organization)) }
+
+      it "returns an error and does not apply the campaign" do
+        result = nil
+
+        expect {
+          result = execute_query(
+            query: dunning_campaign_mutation,
+            input: {id: customer.id, externalId: customer.external_id, appliedDunningCampaignId: dunning_campaign.id}
+          )
+        }.not_to change { customer.reload.applied_dunning_campaign_id }
+
+        expect_graphql_error(result:, message: "Resource not found")
+      end
     end
   end
 
@@ -206,6 +267,31 @@ RSpec.describe Mutations::Customers::Update do
     end
   end
 
+  # The GraphQL enum lists every premium integration, not only those a customer can connect to.
+  [nil, "progressive_billing"].each do |integration_type|
+    context "with #{integration_type.inspect} as integration type" do
+      let(:integration_customer) { create(:netsuite_customer, customer:) }
+      let(:input) do
+        {
+          id: customer.id,
+          externalId: customer.external_id,
+          name: "Must not change",
+          integrationCustomers: [{integrationType: integration_type, integrationCode: integration_customer.integration.code}.compact]
+        }
+      end
+
+      before { integration_customer }
+
+      it "returns a validation error without modifying the customer or its integrations" do
+        result = execute_query(query: mutation, input:)
+
+        expect_unprocessable_entity(result, details: {integrationType: ["value_is_invalid"]})
+        expect(customer.reload.name).not_to eq("Must not change")
+        expect(customer.integration_customers).to eq([integration_customer])
+      end
+    end
+  end
+
   context "with the payment_provider_customers array" do
     let(:array_mutation) do
       <<~GQL
@@ -237,6 +323,94 @@ RSpec.describe Mutations::Customers::Update do
 
       expect(result_data["paymentProviderCustomers"].map { |c| c["code"] }).to eq(["lago_manual"])
       expect(existing_connection.reload).to be_discarded
+    end
+  end
+
+  context "with payment_term" do
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    def update_payment_term(payment_term, **extra_input)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: payment_term_mutation,
+        variables: {input: {id: customer.id, externalId: customer.external_id, paymentTerm: payment_term, **extra_input}}
+      )
+    end
+
+    it "sets the payment term" do
+      result = update_payment_term({termType: "day_of_month", dayOfMonth: 15})
+
+      payment_term = result["data"]["updateCustomer"]["paymentTerm"]
+      expect(payment_term["termType"]).to eq("day_of_month")
+      expect(payment_term["dayOfMonth"]).to eq(15)
+      expect(payment_term["monthOffset"]).to eq(1)
+      expect(customer.reload.payment_term).to eq("term_type" => "day_of_month", "day_of_month" => 15, "month_offset" => 1)
+    end
+
+    it "clears the payment term when null is sent" do
+      customer.update!(payment_term: {term_type: "net", days: 30})
+
+      result = update_payment_term(nil)
+
+      expect(result["data"]["updateCustomer"]["paymentTerm"]).to be_nil
+      expect(customer.reload.payment_term).to be_nil
+    end
+
+    it "clears both fields when null is sent alongside a legacy alias" do
+      customer.update!(payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+
+      response = update_payment_term(nil, netPaymentTerm: 20)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm")).to be_nil
+      expect(customer.reload).to have_attributes(payment_term: nil, net_payment_term: nil)
+    end
+
+    it "rejects an invalid payment term" do
+      result = update_payment_term({termType: "net", days: -1})
+
+      expect_unprocessable_entity(result)
+      expect(customer.reload.payment_term).to be_nil
+    end
+
+    it "lets payment_term win over a conflicting alias" do
+      customer.update!(payment_term: {term_type: "net", days: 10}, net_payment_term: 10)
+
+      response = update_payment_term({termType: "net", days: 30}, netPaymentTerm: 60)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm", "days")).to eq(30)
+      expect(customer.reload).to have_attributes(payment_term: {"term_type" => "net", "days" => 30}, net_payment_term: 30)
+    end
+
+    it "accepts a null alias echoed back with a structured term" do
+      response = update_payment_term({termType: "end_of_month"}, netPaymentTerm: nil)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm", "termType")).to eq("end_of_month")
+      expect(customer.reload.net_payment_term).to be_nil
+    end
+
+    it "keeps existing draft invoice terms and due dates unchanged" do
+      draft = create(:invoice, :draft, customer:, organization:, payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+      original_due_date = draft.payment_due_date
+
+      response = update_payment_term({termType: "end_of_month"})
+
+      expect(response["errors"]).to be_nil
+      expect(draft.reload.payment_due_date).to eq(original_due_date)
+      expect(draft.payment_term).to eq("term_type" => "net", "days" => 30)
     end
   end
 end

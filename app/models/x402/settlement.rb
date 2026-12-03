@@ -6,6 +6,13 @@ module X402
     STATUSES = {pending: "pending", settled: "settled", failed: "failed"}.freeze
     SETTLED_BY = {lago: "lago", merchant: "merchant"}.freeze
     GRANT_RETRY_DELAY = 2.minutes
+    PAYMENT_RETRY_DELAY = 2.minutes
+
+    enum :kind, KINDS, validate: true
+    enum :status, STATUSES, validate: true
+    enum :settled_by, SETTLED_BY, prefix: true, validate: true
+
+    attr_readonly :payer_address, :payee_address, :payment_digest, :purchase_settings, :invoice_id, :request_key_digest
 
     belongs_to :organization
     belongs_to :x402_connection, -> { with_discarded }, class_name: "X402::Connection", inverse_of: :settlements
@@ -15,13 +22,13 @@ module X402
     belongs_to :payment, optional: true, inverse_of: :x402_settlement
     belongs_to :invoice, optional: true
 
-    enum :kind, KINDS, validate: true
-    enum :status, STATUSES, validate: true
-    enum :settled_by, SETTLED_BY, prefix: true, validate: true
-
-    attr_readonly :payer_address, :payee_address, :payment_digest, :purchase_settings, :invoice_id
-
-    before_validation :normalize_addresses, on: :create
+    scope :pending_reconciliation, -> { pending.where(reconcile_after: ..Time.current) }
+    scope :grant_retry_due, -> { credit_purchase.settled.where(wallet_transaction_id: nil, updated_at: ..GRANT_RETRY_DELAY.ago) }
+    scope :payment_retry_due, lambda {
+      invoice_payment.settled
+        .where(payment_id: nil, updated_at: ..PAYMENT_RETRY_DELAY.ago)
+        .where(arel_table[:error_reason].is_distinct_from("payment_not_recorded"))
+    }
 
     validates :network, inclusion: {in: X402::Network::NETWORKS.keys}
     validates :asset, :payment_digest, presence: true
@@ -29,12 +36,21 @@ module X402
     validates :settled_amount_cents, numericality: {only_integer: true}
     validates :invoice, presence: true, if: :invoice_payment?
     validates :purchase_settings, presence: true, if: :credit_purchase?
+    validates :request_key_digest, format: {with: /\A[0-9a-f]{64}\z/}, allow_nil: true
+    validates :request_key_digest, absence: true, if: :invoice_payment?
     validate :validate_addresses
     validate :validate_connection, on: :create
     validate :validate_invoice, on: :create
 
-    scope :pending_reconciliation, -> { pending.where(reconcile_after: ..Time.current) }
-    scope :grant_retry_due, -> { credit_purchase.settled.where(wallet_transaction_id: nil, updated_at: ..GRANT_RETRY_DELAY.ago) }
+    before_validation :normalize_addresses, on: :create
+
+    def self.request_key_digest(key)
+      OpenSSL::Digest::SHA256.hexdigest(key) if key
+    end
+
+    def same_request?(digest)
+      request_key_digest.present? && digest.present? && ActiveSupport::SecurityUtils.secure_compare(request_key_digest, digest)
+    end
 
     private
 
@@ -108,6 +124,7 @@ end
 #  payment_digest        :string           not null
 #  purchase_settings     :jsonb
 #  reconcile_after       :datetime
+#  request_key_digest    :string
 #  settled_amount_atomic :decimal(38, )    not null
 #  settled_amount_cents  :bigint           not null
 #  settled_by            :enum             default("lago"), not null
@@ -127,14 +144,16 @@ end
 #
 #  index_x402_settlements_on_customer_id                    (customer_id)
 #  index_x402_settlements_on_invoice_id                     (invoice_id)
-#  index_x402_settlements_on_network_and_transaction_hash   (network,transaction_hash) UNIQUE WHERE (transaction_hash IS NOT NULL)
+#  index_x402_settlements_on_lago_network_and_hash          (network,transaction_hash) UNIQUE WHERE ((transaction_hash IS NOT NULL) AND (settled_by = 'lago'::x402_settlement_settled_by))
 #  index_x402_settlements_on_organization_id                (organization_id)
+#  index_x402_settlements_on_organization_network_and_hash  (organization_id,network,transaction_hash) UNIQUE WHERE (transaction_hash IS NOT NULL)
 #  index_x402_settlements_on_payment_digest                 (payment_digest) UNIQUE WHERE (status = ANY (ARRAY['pending'::x402_settlement_status, 'settled'::x402_settlement_status]))
 #  index_x402_settlements_on_payment_id                     (payment_id) UNIQUE WHERE (payment_id IS NOT NULL)
 #  index_x402_settlements_on_pending_credit_purchase_payer  (organization_id,payer_address) UNIQUE WHERE ((kind = 'credit_purchase'::x402_settlement_kind) AND (status = 'pending'::x402_settlement_status))
 #  index_x402_settlements_on_pending_invoice_id             (invoice_id) UNIQUE WHERE (status = 'pending'::x402_settlement_status)
 #  index_x402_settlements_on_pending_reconcile_after        (reconcile_after) WHERE (status = 'pending'::x402_settlement_status)
 #  index_x402_settlements_on_ungranted_id                   (id) WHERE ((kind = 'credit_purchase'::x402_settlement_kind) AND (status = 'settled'::x402_settlement_status) AND (wallet_transaction_id IS NULL))
+#  index_x402_settlements_on_unpaid_id                      (id) WHERE ((kind = 'invoice_payment'::x402_settlement_kind) AND (status = 'settled'::x402_settlement_status) AND (payment_id IS NULL) AND ((error_reason)::text IS DISTINCT FROM 'payment_not_recorded'::text))
 #  index_x402_settlements_on_x402_connection_id             (x402_connection_id)
 #
 # Foreign Keys

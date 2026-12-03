@@ -296,6 +296,51 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
     end
 
+    context "when two events of the same contract product are priced at once", transaction: false do
+      let(:billable_metric) { create(:unique_count_billable_metric, organization:, field_name: "user_id") }
+      let(:contract) { create(:contract, organization:, customer:, billing_entity:) }
+      let(:product) { create(:product, :metered, organization:, billable_metric:) }
+      let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+      let(:billing_segment) do
+        create(:billing_segment, organization:, customer:, contract:, contract_rate_card:, currency: "EUR",
+          rate_properties: {"amount" => "10"})
+      end
+      let(:billing_context) { Billing::Context.from(contract:) }
+      let(:metered_items) do
+        %w[user_1 user_2].map do |user_id|
+          source = create(:event, organization_id: organization.id, external_subscription_id: contract.external_id,
+            external_customer_id: customer.external_id, code: billable_metric.code,
+            timestamp: billing_segment.started_at, properties: {"user_id" => user_id})
+          Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:, event: Events::CommonFactory.new_instance(source:))
+        end
+      end
+      let(:both_priced) { Concurrent::CountDownLatch.new(2) }
+
+      before do
+        metered_items
+        allow(Charges::PayInAdvanceAggregationService).to receive(:call).and_call_original
+        allow(Charges::ApplyPayInAdvanceChargeModelService).to receive(:call).and_call_original
+
+        # Holds each fee between pricing and saving, so both read the state before either writes it.
+        allow(Fees::CreatePayInAdvanceService).to receive(:call!).and_wrap_original do |method, **kwargs|
+          method.call(**kwargs).tap do
+            both_priced.count_down
+            both_priced.wait(1)
+          end
+        end
+      end
+
+      it "counts both events in the persisted state" do
+        metered_items.map { |metered_item|
+          Thread.new { described_class.call(metered_item:, billing_context:, timestamp: metered_item.event.timestamp.to_i) }
+        }.each(&:join)
+
+        expect(Fee.where(contract:).count).to eq(2)
+        expect(CachedAggregation.where(contract:, product:).maximum(:current_aggregation)).to eq(2)
+      end
+    end
+
     context "with billing entity resolution" do
       it "stamps the customer's billing_entity when subscription has none" do
         invoice = invoice_service.call.invoice
@@ -328,18 +373,36 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
     end
 
-    it "calls SegmentTrackJob" do
-      invoice = invoice_service.call.invoice
+    context "when the subscription has its own payment term" do
+      let(:customer) { create(:customer, organization:, payment_term: {"term_type" => "net", "days" => 30}) }
+      let(:subscription) do
+        create(:subscription, customer:, plan:, payment_term: {"term_type" => "net", "days" => 45})
+      end
 
-      expect(SegmentTrackJob).to have_been_enqueued.with(
-        membership_id: CurrentContext.membership,
-        event: "invoice_created",
-        properties: {
-          organization_id: invoice.organization.id,
-          invoice_id: invoice.id,
-          invoice_type: invoice.invoice_type
-        }
-      )
+      it "snapshots the subscription term instead of the customer's" do
+        invoice = invoice_service.call.invoice
+
+        expect(invoice.payment_term).to eq("term_type" => "net", "days" => 45)
+        expect(invoice.payment_term_source).to eq("subscription")
+      end
+    end
+
+    context "when only the billing entities have a payment term" do
+      let(:other_billing_entity) do
+        create(:billing_entity, organization:, payment_term: {"term_type" => "end_of_month"})
+      end
+
+      before do
+        customer.billing_entity.update!(payment_term: {"term_type" => "net", "days" => 30})
+        subscription.update!(billing_entity: other_billing_entity)
+      end
+
+      it "snapshots the term of the billing entity issuing the invoice" do
+        invoice = invoice_service.call.invoice
+
+        expect(invoice.payment_term).to eq("term_type" => "end_of_month")
+        expect(invoice.payment_term_source).to eq("billing_entity")
+      end
     end
 
     it "creates a payment" do
@@ -437,7 +500,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:response) { instance_double(Net::HTTPOK) }
       let(:lago_client) { instance_double(LagoHttpClient::Client) }
-      let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
       let(:body) do
         p = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")
         File.read(p)

@@ -19,6 +19,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
   let(:rate_card_rate) do
     build(:rate_card_rate, organization:, rate_card:, rate_model: "standard", rate_properties:)
   end
+  let(:pricing_unit) { nil }
   let(:billing_segment) do
     build(
       :billing_segment,
@@ -27,13 +28,14 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
       customer: contract_rate_card.contract.customer,
       contract_rate_card:,
       rate_card_rate:,
+      pricing_unit:,
       currency: "USD",
       rate_properties: segment_rate_properties,
       proration_ratio: 0.5,
       billing_at: Time.zone.parse("2026-10-01"),
       cycle_started_at: Time.zone.parse("2026-09-01"),
       started_at: Time.zone.parse("2026-09-01"),
-      ended_at: Time.zone.parse("2026-09-30").end_of_day
+      ended_at: BillingSegment.inclusive_end(Time.zone.parse("2026-10-01"))
     )
   end
 
@@ -299,6 +301,29 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
     end
   end
 
+  describe "#applied_pricing_unit" do
+    it "returns nil when the segment has no pricing unit" do
+      expect(source.applied_pricing_unit).to be_nil
+    end
+
+    context "with a pricing unit" do
+      let(:pricing_unit) { build(:pricing_unit, organization:) }
+      let(:rate_card) do
+        build(:rate_card, organization:, product:, currency: "USD", applied_pricing_unit_code: pricing_unit.code)
+      end
+      let(:rate_card_rate) do
+        build(:rate_card_rate, organization:, rate_card:, rate_properties:, applied_pricing_unit_conversion_rate: BigDecimal("0.5"))
+      end
+
+      it "returns the in-memory amount adapter with the unit and conversion rate" do
+        expect(source.applied_pricing_unit).to have_attributes(
+          pricing_unit:,
+          conversion_rate: BigDecimal("0.5")
+        )
+      end
+    end
+  end
+
   describe "invoice policy" do
     let(:rate_card) do
       build(
@@ -325,7 +350,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
     let(:product) { create(:product, organization:, billable_metric:) }
     let(:product_filter) { create(:product_filter, organization:, product:) }
     let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
-    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:, effective_date: Date.new(2026, 9, 1)) }
     let(:region_filter) do
       create(:billable_metric_filter, organization:, billable_metric:, key: "region", values: %w[eu us])
     end
@@ -354,6 +379,14 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
       it "returns the rate card product filter" do
         expect(pricing_buckets.sole).to have_attributes(product_filter:)
       end
+
+      context "when the explicit product filter is empty" do
+        before { product_filter.values.destroy_all }
+
+        it "does not create an empty-filter fee bucket" do
+          expect(pricing_buckets).to be_empty
+        end
+      end
     end
 
     context "when the event matches the rate card product filter" do
@@ -374,6 +407,41 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
 
       it "returns no pricing buckets" do
         expect(pricing_buckets).to be_empty
+      end
+    end
+
+    context "when a more specific product filter wins for the event" do
+      let(:event) do
+        build(:common_event, organization_id: organization.id, code: billable_metric.code,
+          properties: {"region" => "eu", "kind" => "paid"})
+      end
+
+      let(:precise_filter) { create(:product_filter, organization:, product:, created_at: 1.day.from_now) }
+      let(:precise_filter_priced) { true }
+
+      before do
+        kind_filter = create(:billable_metric_filter, organization:, billable_metric:, key: "kind", values: ["paid"])
+        create(:product_filter_value, organization:, product_filter: precise_filter,
+          billable_metric_filter: region_filter, value: "eu")
+        create(:product_filter_value, organization:, product_filter: precise_filter,
+          billable_metric_filter: kind_filter, value: "paid")
+        if precise_filter_priced
+          precise_rate_card = create(:rate_card, organization:, product:, product_filter: precise_filter)
+          create(:contract_rate_card, organization:, contract: contract_rate_card.contract, rate_card: precise_rate_card,
+            effective_date: Date.new(2026, 9, 1))
+        end
+      end
+
+      it "does not assign current usage to the less-specific rate-card filter bucket" do
+        expect(pricing_buckets).to be_empty
+      end
+
+      context "when the contract does not price the more specific filter" do
+        let(:precise_filter_priced) { false }
+
+        it "assigns the usage to the rate-card filter bucket" do
+          expect(pricing_buckets.sole).to have_attributes(product_filter:)
+        end
       end
     end
 
@@ -399,7 +467,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
 
     let(:source) { described_class.new(billing_segment:, product_filter:) }
     let(:product_filter) { nil }
-    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:, effective_date: Date.new(2026, 9, 1)) }
 
     it "memoizes the result per source without sharing it with a new filter source" do
       allow(Events::BillingPeriodFilters::MatchingAndIgnoredService).to receive(:call).and_return(BaseResult.new)
@@ -455,12 +523,18 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
       context "with an explicit filter value" do
         let(:product_filter) { us_filter }
 
+        context "when the contract prices only the selected filter" do
+          let(:rate_card) { build(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD") }
+
+          it "does not exclude the unpriced more specific filter" do
+            expect(service_result.matching_filters).to eq("region" => ["us"])
+            expect(service_result.ignored_filters).to eq([])
+          end
+        end
+
         it "excludes the more specific filter and the remaining configured region" do
           expect(service_result.matching_filters).to eq("region" => ["us"])
-          expect(service_result.ignored_filters).to match_array([
-            {"region" => ["us"], "size" => ["512"]},
-            {"region" => ["eu"]}
-          ])
+          expect(service_result.ignored_filters).to eq([{"region" => ["us"], "size" => ["512"]}])
         end
 
         it "uses default-bucket exclusions when the selected filter is cleared" do

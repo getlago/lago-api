@@ -46,6 +46,24 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
       expect(Utils::ActivityLog).to have_produced("payment_receipt.generated").with(receipt)
     end
 
+    context "when the PDF generator returns a PDF" do
+      before { stub_pdf_generation(pdf: File.binread(blank_pdf_path)) }
+
+      it "attaches the PDF named after the payment receipt number" do
+        result = payment_receipt_generate_service.call
+
+        expect(result.payment_receipt.file.filename.to_s).to eq("#{payment_receipt.number}.pdf")
+        expect(result.payment_receipt.file.content_type).to eq("application/pdf")
+      end
+    end
+
+    context "when the worker stops during the storage upload" do
+      it_behaves_like "an attachment uploaded before it is attached", :file, webhook: "payment_receipt.generated" do
+        let(:record) { payment_receipt }
+        let(:generate_document) { -> { described_class.call(payment_receipt:, context:) } }
+      end
+    end
+
     context "with not found payment receipt" do
       let(:payment_receipt) { nil }
 
@@ -66,6 +84,87 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
         result = payment_receipt_generate_service.call
 
         expect(result.payment_receipt.file).to be_present
+      end
+    end
+
+    context "when related to a catalog invoice of fees paid in advance" do
+      let(:invoice) { create(:invoice, customer:, status: :finalized, organization:, invoice_type: :advance_charges) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+
+      before do
+        create(
+          :fee,
+          invoice:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: contract_rate_card.rate_card.product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
+      end
+
+      it "renders the receipt from the catalog receipt template" do
+        result = payment_receipt_generate_service.call
+
+        expect(result.payment_receipt.file.download).to include("invoice-resume-table", I18n.t("invoice.already_paid"))
+      end
+    end
+
+    context "when related to a credit purchase invoice" do
+      subject(:receipt_text) do
+        document = Nokogiri::HTML(payment_receipt_generate_service.call.payment_receipt.file.download)
+        document.css("style").remove
+        document.xpath("//body//text()").map(&:text).join(" ").squish
+      end
+
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, name: "Main credits", invoice_display_name: "API credits") }
+      let(:entry) do
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, credit_amount_cents: 10_000)
+      end
+      let(:invoice) do
+        create(
+          :invoice,
+          :credit_purchase,
+          organization:,
+          customer:,
+          status: :finalized,
+          currency: "EUR",
+          fees_amount_cents: 8_000,
+          sub_total_excluding_taxes_amount_cents: 8_000,
+          taxes_amount_cents: 1_600,
+          sub_total_including_taxes_amount_cents: 9_600,
+          total_amount_cents: 9_600
+        )
+      end
+
+      let(:fee) do
+        create(
+          :credit_purchase_fee,
+          organization:,
+          invoice:,
+          wallet_transaction: entry,
+          invoice_display_name: nil,
+          amount_cents: 8_000,
+          precise_amount_cents: 8_000,
+          amount_currency: "EUR",
+          units: 100,
+          precise_unit_amount: 0.8,
+          unit_amount_cents: 80
+        )
+      end
+
+      before do
+        # 8000 * 20 / 100 = 1600
+        create(:fee_applied_tax, fee:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600)
+        create(:invoice_applied_tax, invoice:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600, fees_amount_cents: 8_000, taxable_base_amount_cents: 8_000)
+      end
+
+      it "prints the purchase line, then the totals" do
+        expect(receipt_text).to include("Item Units Unit price Tax rate Amount Prepaid credits - API credits 100 €0.80 20.0% €80.00")
+        expect(receipt_text).to include("Subtotal (excl. tax) €80.00 VAT (20.0% on €80.00) €16.00")
+        expect(receipt_text).to include("Total €96.00")
       end
     end
 
@@ -158,6 +257,17 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
           )
           expect(EInvoices::Payments::Cii::CreateService).to have_received(:call)
           expect(result.payment_receipt.file).to be_present
+        end
+
+        context "when the PDF generator returns a PDF" do
+          before { stub_pdf_generation(pdf: File.binread(blank_pdf_path)) }
+
+          it "attaches the PDF named after the payment receipt number" do
+            result = described_class.call(payment_receipt:, context:)
+
+            expect(result.payment_receipt.file.filename.to_s).to eq("#{payment_receipt.number}.pdf")
+            expect(result.payment_receipt.file.content_type).to eq("application/pdf")
+          end
         end
 
         context "when attaching the CII XML fails" do

@@ -31,6 +31,33 @@ RSpec.describe ProductFilters::UpdateService do
     expect { result }.not_to change { product_filter.reload.values.count }
   end
 
+  context "when the model refuses one of the new values" do
+    let(:params) do
+      {name: "After", values: [{billable_metric_filter_id: region_filter.id, value: "eu"}, {billable_metric_filter_id: region_filter.id, value: "mars"}]}
+    end
+
+    it "fails under the path of that value and rolls the whole update back" do
+      expect(result).not_to be_success
+      expect(result.error.messages.keys).to eq([:"values[1].value"])
+      expect(product_filter.reload.to_h).to eq("region" => %w[us])
+      expect(product_filter.name).to eq("Before")
+    end
+  end
+
+  context "when the billable metric was just deleted and a value names its filter by key" do
+    let(:params) { {values: [{key: region_filter.key, value: "eu"}]} }
+
+    before do
+      product_filter
+      billable_metric.discard!
+    end
+
+    it "fails on the key the request sent and keeps the values it had" do
+      expect(result.error.messages).to eq("values[0].key": ["billable_metric_deleted"])
+      expect(product_filter.reload.to_h).to eq("region" => %w[us])
+    end
+  end
+
   describe "code editability" do
     let(:params) { {code: "after"} }
 
@@ -99,6 +126,20 @@ RSpec.describe ProductFilters::UpdateService do
         expect(result.error.messages[:values]).to eq(["value_already_exist"])
         expect(product_filter.reload.to_h).to eq("region" => %w[us])
       end
+    end
+  end
+
+  context "when the only contract with a card scoped to the filter was canceled" do
+    before do
+      rate_card = create(:rate_card, organization:, product:, product_filter:)
+      contract = create(:contract, :canceled, organization:, customer: create(:customer, organization:))
+      create(:contract_rate_card, organization:, contract:, rate_card:)
+    end
+
+    let(:params) { {values: [{billable_metric_filter_id: region_filter.id, value: "eu"}]} }
+
+    it "accepts the values change" do
+      expect(result).to be_success
     end
   end
 

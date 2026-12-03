@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class CashfreeInput < BaseInputObject
+      graphql_name "CashfreeInput"
+
       description "Cashfree input arguments"
 
       argument :client_id, String, required: true

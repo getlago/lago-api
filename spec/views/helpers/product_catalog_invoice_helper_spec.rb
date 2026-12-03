@@ -23,6 +23,31 @@ RSpec.describe ProductCatalogInvoiceHelper do
     }
   end
 
+  let(:wallet) do
+    create(:catalog_wallet, organization:, customer:, contract:, name: wallet_name, invoice_display_name: wallet_display_name)
+  end
+  let(:wallet_name) { "Main credits" }
+  let(:wallet_display_name) { "API credits" }
+  let(:entry) do
+    create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, credit_amount_cents: 10_000)
+  end
+  let(:purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:, currency: "EUR") }
+  let(:purchase_fee) do
+    create(
+      :credit_purchase_fee,
+      organization:,
+      invoice: purchase_invoice,
+      wallet_transaction: entry,
+      invoice_display_name: nil,
+      amount_cents: 8_000,
+      precise_amount_cents: 8_000,
+      amount_currency: "EUR",
+      units: 100,
+      precise_unit_amount: 0.8,
+      unit_amount_cents: 80
+    )
+  end
+
   before do
     product_fee(compute, amount_cents: 1_000)
     product_fee(compute, amount_cents: 500, product_filter: eu)
@@ -74,6 +99,16 @@ RSpec.describe ProductCatalogInvoiceHelper do
 
     it "lists categories first, then standalone products" do
       expect(lines.map { [it.name, it.amount_cents] }).to eq([["Infrastructure", 1_800], ["Data transfer", 700]])
+    end
+  end
+
+  describe ".contract_name" do
+    let(:catalog_plan) { create(:catalog_plan, organization:, name: "Growth", invoice_display_name: "Growth plan") }
+
+    it "prefers the contract name, then the plan's invoice display name, then the plan name" do
+      expect(described_class.contract_name(contract)).to eq("Platform")
+      expect(described_class.contract_name(build(:contract, organization:, customer:, name: nil, catalog_plan:))).to eq("Growth plan")
+      expect(described_class.contract_name(build(:contract, organization:, customer:, name: nil, catalog_plan: build(:catalog_plan, organization:, name: "Growth", invoice_display_name: nil)))).to eq("Growth")
     end
   end
 
@@ -387,6 +422,7 @@ RSpec.describe ProductCatalogInvoiceHelper do
     it "does not grow with true-ups and contracts" do
       product_fee(compute, amount_cents: 50, true_up_parent_fee: invoice.fees.find_by(amount_cents: 1_000))
       unnamed_contract_fee(200)
+      contract_blocks_query_count # Warm model schema metadata before comparing query counts.
       baseline = contract_blocks_query_count
 
       product_fee(analytics, amount_cents: 30, true_up_parent_fee: invoice.fees.find_by(amount_cents: 300))
@@ -418,6 +454,102 @@ RSpec.describe ProductCatalogInvoiceHelper do
 
       it "returns an empty label" do
         expect(label).to eq("")
+      end
+    end
+  end
+
+  describe ".credit_purchase_label" do
+    subject(:label) { described_class.credit_purchase_label(purchase_fee) }
+
+    it "names the wallet by its invoice display name" do
+      expect(label).to eq("Prepaid credits - API credits")
+    end
+
+    context "when the wallet has no invoice display name" do
+      let(:wallet_display_name) { nil }
+
+      it "names the wallet by its name" do
+        expect(label).to eq("Prepaid credits - Main credits")
+      end
+
+      context "when the wallet has no name" do
+        let(:wallet_name) { nil }
+
+        it "falls back to the prepaid credits label" do
+          expect(label).to eq("Prepaid credits")
+        end
+      end
+    end
+  end
+
+  describe ".credit_purchase_fees" do
+    subject(:credit_purchase_fees) { described_class.credit_purchase_fees(purchase_invoice) }
+
+    let(:first_purchase_fee) { credit_purchase_fee(purchase_invoice, created_at: 2.days.ago) }
+    let(:second_purchase_fee) { credit_purchase_fee(purchase_invoice, created_at: 1.day.ago) }
+
+    def credit_purchase_fee(fee_invoice, created_at:)
+      fee_entry = create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet)
+      create(:credit_purchase_fee, organization:, invoice: fee_invoice, wallet_transaction: fee_entry, created_at:)
+    end
+
+    before do
+      second_purchase_fee
+      first_purchase_fee
+    end
+
+    it "lists the purchase fees of the invoice by creation date" do
+      expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+    end
+
+    it "preloads the wallet each purchase fee is labelled with" do
+      fees = credit_purchase_fees
+
+      queries = capture_sql { fees.each { described_class.credit_purchase_label(it) } }
+
+      expect(queries).to be_empty
+    end
+
+    context "when the invoice also holds a product fee" do
+      before { product_fee(compute, amount_cents: 400, fee_invoice: purchase_invoice) }
+
+      it "leaves the product fee out" do
+        expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+      end
+    end
+
+    context "when another invoice holds a purchase fee" do
+      before { credit_purchase_fee(create(:invoice, :credit_purchase, organization:, customer:), created_at: Time.current) }
+
+      it "leaves the other invoice's fee out" do
+        expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+      end
+    end
+  end
+
+  describe ".credit_purchase_rows" do
+    subject(:rows) { described_class.credit_purchase_rows(purchase_invoice) }
+
+    before { purchase_fee }
+
+    it "lists one segment row per purchase fee" do
+      expect(rows).to eq([
+        described_class::Row.new(
+          kind: :segment,
+          indent: 0,
+          label: "Prepaid credits - API credits",
+          units: "100",
+          unit_price: "€0.80",
+          amount: "€80.00"
+        )
+      ])
+    end
+
+    context "when the invoice also holds a product fee" do
+      before { product_fee(compute, amount_cents: 400, fee_invoice: purchase_invoice) }
+
+      it "lists the purchase fee only" do
+        expect(rows.map(&:label)).to eq(["Prepaid credits - API credits"])
       end
     end
   end

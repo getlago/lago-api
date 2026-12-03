@@ -3,6 +3,8 @@
 module Types
   module Charges
     class Properties < Types::BaseObject
+      graphql_name "Properties"
+
       # NOTE: Standard and Package charge model
       field :amount, String, null: true
       field :pricing_group_keys, [String], null: true

@@ -2,6 +2,8 @@
 
 module V2
   class RateCardUsageSerializer < ModelSerializer
+    timestamps :from_datetime, :to_datetime
+
     def serialize
       {
         rate_card_code: rate_card.code,
@@ -16,20 +18,21 @@ module V2
         product_type: product.product_type,
         billable_metric_code: product.billable_metric&.code,
         billing_timing: rate_card.billing_timing,
-        from_datetime: model.billing_segment.started_at.iso8601,
-        to_datetime: model.billing_segment.ended_at.iso8601,
         rate_phase_code: model.rate_phase&.code,
         rate_phase_name: model.rate_phase&.name,
         rate_source: model.rate_source,
-        rate_model: model.billing_segment.rate.rate_model,
-        rate_properties: model.billing_segment.rate_properties,
         units: model.units.to_s,
         events_count: model.events_count,
-        amount_cents: model.amount_cents
+        amount_cents: model.amount_cents,
+        segments: model.segments.map { |segment| ::V2::RateCardUsageSegmentSerializer.new(segment, nested_options).serialize }
       }
     end
 
     private
+
+    def from_datetime = model.started_at
+
+    def to_datetime = model.ended_at
 
     def rate_card
       model.contract_rate_card.rate_card

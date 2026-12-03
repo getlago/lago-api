@@ -10,9 +10,12 @@ RSpec.describe Customer do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class).to be_soft_deletable }
+
   it { is_expected.to belong_to(:applied_dunning_campaign).optional }
   it { is_expected.to belong_to(:billing_entity).optional }
   it { is_expected.to have_many(:daily_usages) }
+  it { is_expected.to have_many(:billing_operations) }
 
   it { is_expected.to have_many(:integration_customers).dependent(:destroy) }
   it { is_expected.to have_many(:payment_methods) }
@@ -20,11 +23,13 @@ RSpec.describe Customer do
   it { is_expected.to have_many(:error_details).dependent(:destroy) }
   it { is_expected.to have_many(:order_forms) }
   it { is_expected.to have_many(:orders) }
+  it { is_expected.to have_many(:catalog_wallets) }
   it { is_expected.to have_many(:usage_attribution_values) }
 
   it { is_expected.to have_one(:netsuite_customer) }
   it { is_expected.to have_one(:anrok_customer) }
   it { is_expected.to have_one(:xero_customer) }
+  it { is_expected.to have_one(:quickbooks_customer) }
   it { is_expected.to have_one(:hubspot_customer) }
   it { is_expected.to have_one(:salesforce_customer) }
 
@@ -38,6 +43,8 @@ RSpec.describe Customer do
 
   describe "enums" do
     it { is_expected.to define_enum_for(:account_type).with_values(described_class::ACCOUNT_TYPES).backed_by_column_of_type(:enum).with_suffix(:account).validating }
+    it { is_expected.to define_enum_for(:finalize_zero_amount_invoice).with_values(inherit: 0, skip: 1, finalize: 2).with_prefix }
+    it { is_expected.to define_enum_for(:customer_type).with_values(company: "company", individual: "individual").backed_by_column_of_type(:enum).with_prefix.validating(allowing_nil: true) }
   end
 
   describe "Clickhouse associations", clickhouse: true do
@@ -117,6 +124,12 @@ RSpec.describe Customer do
       expect(normalized_customer.firstname).to eq("")
       expect(normalized_customer.lastname).to eq("")
     end
+
+    it "sanitizes the email" do
+      normalized_customer = build(:customer, email: " john\u200B\u2013doe@example.com ")
+
+      expect(normalized_customer.email).to eq("john-doe@example.com")
+    end
   end
 
   describe "validations" do
@@ -125,6 +138,18 @@ RSpec.describe Customer do
     end
 
     let(:external_id) { SecureRandom.uuid }
+
+    it "caps a changed net_payment_term at 365" do
+      expect(customer).to allow_value(365).for(:net_payment_term)
+      expect(customer).not_to allow_value(366).for(:net_payment_term)
+    end
+
+    it "keeps a net_payment_term stored above 365 valid while it is unchanged" do
+      customer.net_payment_term = 400
+      customer.clear_changes_information
+
+      expect(customer).to be_valid
+    end
 
     it "validates the language code" do
       customer.document_locale = nil
@@ -166,6 +191,40 @@ RSpec.describe Customer do
       customer.update_column(:name, "a" * 256) # rubocop:disable Rails/SkipsModelValidations
       customer.timezone = "Europe/Paris"
       expect(customer).to be_valid
+    end
+
+    {
+      name: 255, firstname: 255, lastname: 255, legal_name: 255, tax_identification_number: 255,
+      address_line1: 500, address_line2: 500, zipcode: 255, city: 255, state: 255,
+      shipping_address_line1: 500, shipping_address_line2: 500, shipping_zipcode: 255, shipping_city: 255,
+      shipping_state: 255
+    }.each do |field, max_length|
+      describe "#{field} length validation" do
+        it "accepts #{max_length} characters" do
+          customer[field] = "a" * max_length
+          expect(customer).to be_valid
+        end
+
+        it "rejects #{max_length + 1} characters with value_is_too_long" do
+          customer[field] = "a" * (max_length + 1)
+
+          expect(customer).not_to be_valid
+          expect(customer.errors.where(field, :too_long)).to be_present
+          expect(customer.errors.messages[field]).to eq(["value_is_too_long"])
+        end
+
+        context "when the stored value is already over #{max_length} characters" do
+          before do
+            customer.save!
+            customer.update_column(field, "a" * (max_length + 1)) # rubocop:disable Rails/SkipsModelValidations
+          end
+
+          it "stays valid when another attribute changes" do
+            customer.timezone = "Europe/Paris"
+            expect(customer).to be_valid
+          end
+        end
+      end
     end
 
     describe "of email" do
@@ -360,6 +419,7 @@ RSpec.describe Customer do
     end
 
     it { is_expected.to validate_inclusion_of(:customer_type).in_array(described_class::CUSTOMER_TYPES.keys) }
+    it { is_expected.to validate_inclusion_of(:payment_provider).in_array(%w[stripe gocardless cashfree adyen flutterwave moneyhash]).allow_nil }
 
     describe "x402_agent_address validation" do
       subject(:customer) { build(:customer, x402_agent_address:) }
@@ -1158,6 +1218,18 @@ RSpec.describe Customer do
         expect(customer).to be_valid
         expect(customer.sequential_id).to eq(6)
         expect(customer.slug).to eq("ORG-55-006")
+      end
+    end
+
+    context "with a discarded customer" do
+      before { create(:customer, organization:, sequential_id: 5, deleted_at: Time.current) }
+
+      it "counts the discarded customer in the sequence" do
+        customer.save
+        organization_id_substring = organization.id.last(4).upcase
+
+        expect(customer.sequential_id).to eq(6)
+        expect(customer.slug).to eq("LAG-#{organization_id_substring}-006")
       end
     end
   end

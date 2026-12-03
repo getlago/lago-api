@@ -5,9 +5,23 @@ class Fee < ApplicationRecord
   include Discard::Model
   include PreloadableAggregations
 
+  # TODO: Deprecate add_on type in the near future
+  FEE_TYPES = %i[charge add_on subscription credit commitment fixed_charge product credit_purchase].freeze
+  PAYMENT_STATUS = %i[pending succeeded failed refunded].freeze
+
   self.discard_column = :deleted_at
   self.ignored_columns += %w[duplicated_in_advance]
-  default_scope -> { kept }
+
+  enum :fee_type, FEE_TYPES
+  enum :payment_status, PAYMENT_STATUS, prefix: :payment
+
+  monetize :amount_cents
+  monetize :taxes_amount_cents, with_model_currency: :currency
+  monetize :total_amount_cents
+  monetize :precise_amount_cents, with_model_currency: :currency
+  monetize :taxes_precise_amount_cents, with_model_currency: :currency
+  monetize :precise_total_amount_cents
+  monetize :unit_amount_cents, disable_validation: true, allow_nil: true, with_model_currency: :currency
 
   belongs_to :invoice, optional: true
   belongs_to :charge, -> { with_discarded }, optional: true
@@ -20,6 +34,9 @@ class Fee < ApplicationRecord
   belongs_to :product_filter, -> { with_discarded }, optional: true
   belongs_to :group, -> { with_discarded }, optional: true
   belongs_to :invoiceable, polymorphic: true, optional: true
+  # The product a product fee billed, deleted or not: preloading `invoiceable` applies the
+  # product's default scope, which leaves a deleted one out.
+  belongs_to :billed_product, -> { with_discarded }, class_name: "Product", foreign_key: :invoiceable_id, optional: true
   belongs_to :true_up_parent_fee, class_name: "Fee", optional: true
   belongs_to :original_fee, class_name: "Fee", optional: true # Points to the root fee in a void/regenerate chain
   belongs_to :organization
@@ -44,28 +61,7 @@ class Fee < ApplicationRecord
   has_many :taxes, through: :applied_taxes
   has_many :presentation_breakdowns, dependent: :destroy
 
-  monetize :amount_cents
-  monetize :taxes_amount_cents, with_model_currency: :currency
-  monetize :total_amount_cents
-  monetize :precise_amount_cents, with_model_currency: :currency
-  monetize :taxes_precise_amount_cents, with_model_currency: :currency
-  monetize :precise_total_amount_cents
-  monetize :unit_amount_cents, disable_validation: true, allow_nil: true, with_model_currency: :currency
-
-  # TODO: Deprecate add_on type in the near future
-  FEE_TYPES = %i[charge add_on subscription credit commitment fixed_charge product].freeze
-  PAYMENT_STATUS = %i[pending succeeded failed refunded].freeze
-
-  enum :fee_type, FEE_TYPES
-  enum :payment_status, PAYMENT_STATUS, prefix: :payment
-
-  validates :amount_currency, inclusion: {in: currency_list}
-  validates :units, numericality: {greater_than_or_equal_to: 0}
-  validates :events_count, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
-  validates :true_up_fee_id, presence: false, unless: :charge?
-  validates :total_aggregated_units, presence: true, if: :charge?
-  validate :validate_contract_provenance
-  validates :rate_card_rate, presence: true, if: :product?
+  default_scope -> { kept }
 
   scope :positive_units, -> { where("fees.units > ?", 0) }
 
@@ -108,6 +104,14 @@ class Fee < ApplicationRecord
     CreditNoteItem.where(fee_id: ids).group(:fee_id).sum(:amount_cents)
   end
 
+  validates :amount_currency, inclusion: {in: currency_list}
+  validates :units, numericality: {greater_than_or_equal_to: 0}
+  validates :events_count, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
+  validates :true_up_fee_id, presence: false, unless: :charge?
+  validates :total_aggregated_units, presence: true, if: :charge?
+  validate :validate_contract_provenance
+  validates :rate_card_rate, presence: true, if: :product?
+
   def item_key
     id || object_id
   end
@@ -116,6 +120,7 @@ class Fee < ApplicationRecord
     return billable_metric.id if charge?
     return add_on.id if add_on?
     return invoiceable_id if credit?
+    return invoiceable_id if credit_purchase?
     return fixed_charge_add_on.id if fixed_charge?
     return invoiceable_id if product?
 
@@ -126,6 +131,7 @@ class Fee < ApplicationRecord
     return BillableMetric.name if charge?
     return AddOn.name if add_on?
     return WalletTransaction.name if credit?
+    return CatalogWalletTransaction.name if credit_purchase?
     return AddOn.name if fixed_charge?
     return Product.name if product?
 
@@ -136,8 +142,9 @@ class Fee < ApplicationRecord
     return billable_metric.code if charge?
     return add_on.code if add_on?
     return fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.code if fixed_charge?
-    return invoiceable.code if product?
+    return billed_product.code if product?
 
     subscription.plan.code
   end
@@ -146,8 +153,9 @@ class Fee < ApplicationRecord
     return billable_metric.name if charge?
     return add_on.name if add_on?
     return invoiceable&.name.presence || fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.name if fixed_charge?
-    return invoiceable.name if product?
+    return billed_product.name if product?
 
     subscription.plan.name
   end
@@ -156,7 +164,7 @@ class Fee < ApplicationRecord
     return fixed_charge_add_on.code if fixed_charge?
     return add_on.code if add_on?
     return "consumed_credits" if credit?
-    return invoiceable.code if product?
+    return billed_product.code if product?
 
     subscription&.plan&.code.presence || billable_metric&.code
   end
@@ -165,8 +173,9 @@ class Fee < ApplicationRecord
     return billable_metric.description if charge?
     return add_on.description if add_on?
     return fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge_add_on.description if fixed_charge?
-    return invoiceable.description if product?
+    return billed_product.description if product?
 
     subscription.plan.description
   end
@@ -176,11 +185,12 @@ class Fee < ApplicationRecord
   end
 
   def invoice_name
-    return invoice_display_name.presence || invoiceable.invoice_name if product?
+    return invoice_display_name.presence || billed_product.invoice_name if product?
     return invoice_display_name if invoice_display_name.present?
     return charge.invoice_display_name.presence || billable_metric.name if charge?
     return add_on.invoice_name if add_on?
     return invoiceable&.name.presence || fee_type if credit?
+    return fee_type if credit_purchase?
     return fixed_charge.invoice_display_name.presence || fixed_charge_add_on.invoice_name if fixed_charge?
 
     subscription.invoice_name
@@ -297,6 +307,8 @@ class Fee < ApplicationRecord
   end
 
   def creditable_amount_cents
+    return 0 if credit_purchase?
+
     remaining_amount = amount_cents - credited_amount_cents
 
     if credit?
@@ -426,56 +438,59 @@ end
 # Table name: fees
 # Database name: primary
 #
-#  id                                  :uuid             not null, primary key
-#  amount_cents                        :bigint           not null
-#  amount_currency                     :string           not null
-#  amount_details                      :jsonb            not null
-#  deleted_at                          :datetime
-#  description                         :string
-#  events_count                        :integer
-#  failed_at                           :datetime
-#  fee_type                            :integer
-#  grouped_by                          :jsonb            not null
-#  invoice_display_name                :string
-#  invoiceable_type                    :string
-#  pay_in_advance                      :boolean          default(FALSE), not null
-#  payment_status                      :integer          default("pending"), not null
-#  precise_amount_cents                :decimal(40, 15)  default(0.0), not null
-#  precise_coupons_amount_cents        :decimal(30, 5)   default(0.0), not null
-#  precise_credit_notes_amount_cents   :decimal(30, 5)   default(0.0), not null
-#  precise_unit_amount                 :decimal(30, 15)  default(0.0), not null
-#  properties                          :jsonb            not null
-#  refunded_at                         :datetime
-#  succeeded_at                        :datetime
-#  taxes_amount_cents                  :bigint           not null
-#  taxes_base_rate                     :float            default(1.0), not null
-#  taxes_precise_amount_cents          :decimal(40, 15)  default(0.0), not null
-#  taxes_rate                          :float            default(0.0), not null
-#  total_aggregated_units              :decimal(, )
-#  unit_amount_cents                   :bigint           default(0), not null
-#  units                               :decimal(, )      default(0.0), not null
-#  created_at                          :datetime         not null
-#  updated_at                          :datetime         not null
-#  add_on_id                           :uuid
-#  applied_add_on_id                   :uuid
-#  billing_entity_id                   :uuid             not null
-#  charge_filter_id                    :uuid
-#  charge_id                           :uuid
-#  contract_id                         :uuid
-#  contract_rate_card_id               :uuid
-#  fixed_charge_id                     :uuid
-#  group_id                            :uuid
-#  invoice_id                          :uuid
-#  invoiceable_id                      :uuid
-#  organization_id                     :uuid             not null
-#  original_fee_id                     :uuid
-#  pay_in_advance_event_id             :uuid
-#  pay_in_advance_event_transaction_id :string
-#  product_filter_id                   :uuid
-#  rate_card_rate_id                   :uuid
-#  rate_override_id                    :uuid
-#  subscription_id                     :uuid
-#  true_up_parent_fee_id               :uuid
+#  id                                              :uuid             not null, primary key
+#  amount_cents                                    :bigint           not null
+#  amount_currency                                 :string           not null
+#  amount_details                                  :jsonb            not null
+#  deleted_at                                      :datetime
+#  description                                     :string
+#  events_count                                    :integer
+#  failed_at                                       :datetime
+#  fee_type                                        :integer
+#  grouped_by                                      :jsonb            not null
+#  invoice_display_name                            :string
+#  invoiceable_type                                :string
+#  pay_in_advance                                  :boolean          default(FALSE), not null
+#  payment_status                                  :integer          default("pending"), not null
+#  precise_amount_cents                            :decimal(40, 15)  default(0.0), not null
+#  precise_coupons_amount_cents                    :decimal(30, 5)   default(0.0), not null
+#  precise_credit_notes_amount_cents               :decimal(30, 5)   default(0.0), not null
+#  precise_unit_amount                             :decimal(30, 15)  default(0.0), not null
+#  precise_wallet_coverage_after_tax_amount_cents  :decimal(30, 5)   default(0.0), not null
+#  precise_wallet_coverage_before_tax_amount_cents :decimal(30, 5)   default(0.0), not null
+#  progressive_billing_credit_amount_cents         :bigint           default(0)
+#  properties                                      :jsonb            not null
+#  refunded_at                                     :datetime
+#  succeeded_at                                    :datetime
+#  taxes_amount_cents                              :bigint           not null
+#  taxes_base_rate                                 :float            default(1.0), not null
+#  taxes_precise_amount_cents                      :decimal(40, 15)  default(0.0), not null
+#  taxes_rate                                      :float            default(0.0), not null
+#  total_aggregated_units                          :decimal(, )
+#  unit_amount_cents                               :bigint           default(0), not null
+#  units                                           :decimal(, )      default(0.0), not null
+#  created_at                                      :datetime         not null
+#  updated_at                                      :datetime         not null
+#  add_on_id                                       :uuid
+#  applied_add_on_id                               :uuid
+#  billing_entity_id                               :uuid             not null
+#  charge_filter_id                                :uuid
+#  charge_id                                       :uuid
+#  contract_id                                     :uuid
+#  contract_rate_card_id                           :uuid
+#  fixed_charge_id                                 :uuid
+#  group_id                                        :uuid
+#  invoice_id                                      :uuid
+#  invoiceable_id                                  :uuid
+#  organization_id                                 :uuid             not null
+#  original_fee_id                                 :uuid
+#  pay_in_advance_event_id                         :uuid
+#  pay_in_advance_event_transaction_id             :string
+#  product_filter_id                               :uuid
+#  rate_card_rate_id                               :uuid
+#  rate_override_id                                :uuid
+#  subscription_id                                 :uuid
+#  true_up_parent_fee_id                           :uuid
 #
 # Indexes
 #

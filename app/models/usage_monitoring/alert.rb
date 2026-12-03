@@ -3,9 +3,7 @@
 module UsageMonitoring
   class Alert < ApplicationRecord
     include Discard::Model
-
-    self.discard_column = :deleted_at
-    self.inheritance_column = :alert_type
+    include ThresholdEvaluation
 
     STI_MAPPING = {
       "current_usage_amount" => "UsageMonitoring::CurrentUsageAmountAlert",
@@ -27,7 +25,10 @@ module UsageMonitoring
 
     DIRECTIONS = {increasing: "increasing", decreasing: "decreasing"}.freeze
 
-    default_scope -> { kept }
+    self.discard_column = :deleted_at
+    self.inheritance_column = :alert_type
+
+    enum :direction, DIRECTIONS, validate: true
 
     belongs_to :organization
     belongs_to :billable_metric, -> { with_discarded }, optional: true
@@ -36,7 +37,8 @@ module UsageMonitoring
     has_many :thresholds,
       foreign_key: :usage_monitoring_alert_id,
       class_name: "UsageMonitoring::AlertThreshold",
-      dependent: :delete_all
+      dependent: :delete_all,
+      inverse_of: :alert
 
     has_many :triggered_alerts,
       -> { triggered },
@@ -45,14 +47,10 @@ module UsageMonitoring
 
     has_many :all_triggered_alerts,
       foreign_key: :usage_monitoring_alert_id,
-      class_name: "UsageMonitoring::TriggeredAlert"
+      class_name: "UsageMonitoring::TriggeredAlert",
+      inverse_of: :alert
 
-    validates :alert_type, presence: true, inclusion: {in: STI_MAPPING.keys}
-    validates :code, presence: true
-    validates :billable_metric, presence: true, if: :need_billable_metric?
-    validates :billable_metric, absence: true, unless: :need_billable_metric?
-    validates :subscription_external_id, presence: true, if: :need_subscription?
-    validates :wallet, presence: true, if: :need_wallet?
+    default_scope -> { kept }
 
     scope :using_current_usage, -> { where(alert_type: CURRENT_USAGE_TYPES) }
     scope :using_lifetime_usage, -> { where(alert_type: "lifetime_usage_amount") }
@@ -60,7 +58,12 @@ module UsageMonitoring
     scope :using_subscription, -> { where(alert_type: SUBSCRIPTION_TYPES) }
     scope :using_wallet, -> { where(alert_type: WALLET_TYPES) }
 
-    enum :direction, DIRECTIONS, validate: true
+    validates :alert_type, presence: true, inclusion: {in: STI_MAPPING.keys}
+    validates :code, presence: true
+    validates :billable_metric, presence: true, if: :need_billable_metric?
+    validates :billable_metric, absence: true, unless: :need_billable_metric?
+    validates :subscription_external_id, presence: true, if: :need_subscription?
+    validates :wallet, presence: true, if: :need_wallet?
 
     def self.find_sti_class(type_name)
       STI_MAPPING.fetch(type_name).constantize
@@ -70,78 +73,12 @@ module UsageMonitoring
       STI_MAPPING.invert.fetch(name)
     end
 
-    def find_thresholds_crossed(current)
-      if increasing?
-        find_thresholds_crossed_increasing(current)
-      else
-        find_thresholds_crossed_decreasing(current)
-      end
-    end
-
-    def find_thresholds_crossed_increasing(current)
-      crossed = []
-      return crossed if current <= previous_value
-
-      if one_time_thresholds_values.present?
-        return crossed if current < one_time_thresholds_values.first
-
-        if previous_value < one_time_thresholds_values.last
-          crossed += one_time_thresholds_values.filter { it > previous_value && it <= current }
-        end
-      end
-
-      crossed += find_recurring_thresholds_crossed_increasing(
-        previous_value, current, recurring_threshold&.value, one_time_thresholds_values.last || 0
-      )
-
-      crossed.uniq.sort
-    end
-
-    def find_thresholds_crossed_decreasing(current)
-      crossed = []
-      return crossed if current >= previous_value
-
-      if one_time_thresholds_values.present?
-        return crossed if current > one_time_thresholds_values.last
-
-        if previous_value > one_time_thresholds_values.first
-          crossed += one_time_thresholds_values.filter { it < previous_value && it >= current }
-        end
-      end
-
-      crossed += find_recurring_thresholds_crossed_decreasing(
-        previous_value, current, recurring_threshold&.value, one_time_thresholds_values.first || 0
-      )
-
-      crossed.uniq.sort
-    end
-
-    def recurring_threshold
-      @recurring_threshold ||= thresholds.find { |th| th.recurring }
-    end
-
-    def one_time_thresholds_values
-      @one_time_thresholds_values ||= thresholds.all.filter_map { |th| th.value unless th.recurring }.uniq.sort
-    end
-
-    def formatted_crossed_thresholds(crossed_threshold_values)
-      regular_thresholds_values, recurring_thresholds_values = crossed_threshold_values.partition do |v|
-        one_time_thresholds_values.include?(v)
-      end
-
-      formatted_regular_thresholds = thresholds
-        .reject { it.recurring }
-        .filter { regular_thresholds_values.include?(it.value) }
-        .map { |t| {code: t.code, value: t.value, recurring: false} }
-
-      formatted_recurring_thresholds = recurring_thresholds_values
-        .map { |v| {code: recurring_threshold&.code, value: v, recurring: true} }
-
-      formatted_regular_thresholds + formatted_recurring_thresholds
-    end
-
     def find_value(current_metrics)
       raise NotImplementedError
+    end
+
+    def window_resets_each_period?(_alertable)
+      false
     end
 
     private
@@ -156,36 +93,6 @@ module UsageMonitoring
 
     def need_subscription?
       !need_wallet?
-    end
-
-    def find_recurring_thresholds_crossed_increasing(previous, current, step, initial)
-      return [] unless step
-
-      # The recurring threshold equal to `previous` was already crossed, so the first one to cross is strictly above it
-      first_step = [((previous - initial) / step).floor + 1, 1].max
-      first_threshold = initial + first_step * step
-
-      last_step = ((current - initial) / step).floor
-      last_threshold = initial + last_step * step
-
-      return [] if first_threshold > last_threshold
-
-      (first_threshold..last_threshold).step(step).to_a
-    end
-
-    def find_recurring_thresholds_crossed_decreasing(previous, current, step, initial)
-      return [] unless step
-
-      # The recurring threshold equal to `previous` was already crossed, so the first one to cross is strictly below it
-      first_step = [((initial - previous) / step).floor + 1, 1].max
-      first_threshold = initial - first_step * step
-
-      last_step = ((initial - current) / step).floor
-      last_threshold = initial - last_step * step
-
-      return [] if first_threshold < last_threshold
-
-      last_threshold.step(first_threshold, step).to_a
     end
   end
 end

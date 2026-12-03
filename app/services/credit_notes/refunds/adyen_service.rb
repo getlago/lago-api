@@ -27,7 +27,10 @@ module CreditNotes
           payment:,
           payment_provider: payment.payment_provider,
           payment_provider_customer: payment_provider_customer(payment),
-          amount_cents: adyen_result.response.dig("amount", "value"),
+          amount_cents: ::PaymentProviders::AdyenProvider.from_adyen_amount(
+            adyen_result.response.dig("amount", "value"),
+            adyen_result.response.dig("amount", "currency")
+          ),
           amount_currency: adyen_result.response.dig("amount", "currency"),
           status: "pending",
           provider_refund_id: adyen_result.response["pspReference"]
@@ -41,9 +44,9 @@ module CreditNotes
         result
       end
 
-      def update_status(provider_refund_id:, status:, metadata: {})
-        refund = Refund.find_by(provider_refund_id:)
-        return handle_missing_refund(metadata) unless refund
+      def update_status(organization_id:, provider_refund_id:, status:, metadata: {})
+        refund = Refund.find_by(provider_refund_id:, organization_id:)
+        return handle_missing_refund(organization_id, metadata) unless refund
 
         result.refund = refund
         @credit_note = result.credit_note = refund.credit_note
@@ -55,7 +58,7 @@ module CreditNotes
 
         if status.to_sym == :failed
           deliver_error_webhook(message: "Payment refund failed", code: nil)
-          Utils::ActivityLog.produce(credit_note, "credit_note.provider_refund_failure")
+          Utils::ActivityLog.produce(credit_note, "credit_note.refund_failure")
           result.service_failure!(code: "refund_failed", message: "Refund failed to perform")
         end
 
@@ -100,18 +103,20 @@ module CreditNotes
       rescue Adyen::AdyenError => e
         deliver_error_webhook(message: e.msg, code: e.code)
         update_credit_note_status(:failed)
-        Utils::ActivityLog.produce(credit_note, "credit_note.provider_refund_failure")
+        Utils::ActivityLog.produce(credit_note, "credit_note.refund_failure")
 
         raise
       end
 
       def adyen_refund_params
+        currency = credit_note.credit_amount_currency.upcase
+
         {
           paymentPspReference: payment.provider_payment_id,
           merchantAccount: payment.payment_provider.merchant_account,
           amount: {
-            value: credit_note.refund_amount_cents,
-            currency: credit_note.credit_amount_currency.upcase
+            value: ::PaymentProviders::AdyenProvider.to_adyen_amount(credit_note.refund_amount_cents, currency),
+            currency:
           }
         }
       end
@@ -134,12 +139,12 @@ module CreditNotes
         credit_note.save!
       end
 
-      def handle_missing_refund(metadata)
+      def handle_missing_refund(organization_id, metadata)
         # NOTE: Refund was not initiated by lago
         return result unless metadata&.key?(:lago_invoice_id)
 
-        # NOTE: Invoice does not belongs to this lago instance
-        return result unless Invoice.find_by(id: metadata[:lago_invoice_id])
+        # NOTE: Invoice does not belong to this lago organization
+        return result unless Invoice.find_by(id: metadata[:lago_invoice_id], organization_id:)
 
         result.not_found_failure!(resource: "adyen_refund")
       end

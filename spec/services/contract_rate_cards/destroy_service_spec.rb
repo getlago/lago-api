@@ -48,7 +48,7 @@ RSpec.describe ContractRateCards::DestroyService do
     expect(override.reload).to be_discarded
     expect(contract_rate_card.reload.rate_phases).to be_empty
     serialized_card = ::V2::ContractAppliedRateCardSerializer.new(contract_rate_card, root_name: "contract_rate_card").serialize
-    expect(serialized_card).to include(rate_phases_count: 0)
+    expect(serialized_card).not_to have_key(:rate_phases_count)
     expect(serialized_card).not_to have_key(:rate_phases)
   end
 
@@ -70,10 +70,7 @@ RSpec.describe ContractRateCards::DestroyService do
     it "fails with a contract_locked error" do
       expect(result).not_to be_success
       expect(result.error.messages[:contract]).to eq(["contract_locked"])
-      activity_call = activity_log_calls.sole
-      expect(activity_call.fetch(:args).first(2)).to eq([contract_rate_card, "contract_rate_card.deleted"])
-      expect(activity_call.fetch(:kwargs)).to eq(after_commit: true)
-      expect(activity_call.fetch(:block).call).not_to be_success
+      expect(activity_log_calls).to be_empty
     end
   end
 
@@ -119,6 +116,15 @@ RSpec.describe ContractRateCards::DestroyService do
 
     it "returns a not found failure" do
       expect(result).not_to be_success
+      expect(result.error.resource).to eq("applied_rate_card")
+    end
+  end
+
+  context "when a concurrent request removed the card first" do
+    before { ContractRateCard.find(contract_rate_card.id).discard! }
+
+    it "returns a not found failure" do
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
       expect(result.error.resource).to eq("applied_rate_card")
     end
   end

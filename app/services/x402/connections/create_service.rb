@@ -6,7 +6,8 @@ module X402
       Result = BaseResult[:connection]
 
       ATTRIBUTES = %i[
-        code name facilitator asset networks payout_addresses auto_create_customers cdp_api_key_id cdp_api_key_secret
+        code name facilitator asset networks payout_addresses auto_create_customers allowed_origins cdp_api_key_id
+        cdp_api_key_secret
       ].freeze
 
       def initialize(organization:, params:)
@@ -22,7 +23,7 @@ module X402
         verify_result = X402::Connections::VerifyService.call(connection:)
         return result.fail_with_error!(verify_result.error) if verify_result.failure?
 
-        connection.save!
+        save_under_lock(connection)
 
         register_security_log(connection)
 
@@ -35,6 +36,15 @@ module X402
       private
 
       attr_reader :organization, :params
+
+      # Locks the organization as Organizations::LinkSandboxService does, so the validation sees a link committed
+      # during the CDP checks and keeps the new sandbox on testnet.
+      def save_under_lock(connection)
+        ApplicationRecord.transaction do
+          Organizations::SandboxLockService.call!(organization: connection.organization, allow_sandbox: true)
+          connection.save!
+        end
+      end
 
       def register_security_log(connection)
         Utils::SecurityLog.produce(

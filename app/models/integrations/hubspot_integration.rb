@@ -2,14 +2,14 @@
 
 module Integrations
   class HubspotIntegration < BaseIntegration
-    validates :connection_id, :default_targeted_object, presence: true
+    TARGETED_OBJECTS = %w[companies contacts].freeze
 
     settings_accessors :default_targeted_object, :sync_subscriptions, :sync_invoices, :subscriptions_object_type_id,
       :invoices_object_type_id, :companies_properties_version, :contacts_properties_version,
       :subscriptions_properties_version, :invoices_properties_version, :portal_id
     secrets_accessors :connection_id
 
-    TARGETED_OBJECTS = %w[companies contacts].freeze
+    validates :connection_id, :default_targeted_object, presence: true
 
     def companies_object_type_id
       "0-2"
@@ -38,8 +38,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

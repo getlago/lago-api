@@ -1,10 +1,14 @@
 # frozen_string_literal: true
 
 module Api
+  # Abstract: its callbacks and rescues render errors with the renderers of each version, which it
+  # does not define. A controller inherits Api::V1::BaseController (Api::V1Errors) or
+  # Api::V2::BaseController (Api::V2Errors).
   class BaseController < ApplicationController
+    abstract!
+
     include Pagination
     include Common
-    include ApiErrors
 
     # Prepended, so that it runs before the authentication and authorization callbacks and
     # 401 and 403 responses carry the header too. Keyed on the path rather than set by the
@@ -13,13 +17,13 @@ module Api
     prepend_before_action :set_beta_header!, if: :api_v2_request?
 
     before_action :authenticate
+    before_action :refuse_inactive_organization
     before_action :set_context_source
     before_action :track_api_key_usage
     before_action :authorize
     include Trackable
     include ApiLoggable
 
-    rescue_from ActionController::ParameterMissing, with: :bad_request_error
     # A number too large for its column (bigint amounts, integer terms) fails when it is saved.
     rescue_from ActiveModel::RangeError, ActiveRecord::RangeError, with: :value_out_of_range_error
 
@@ -41,6 +45,12 @@ module Api
 
       @current_organization = organization
       true
+    end
+
+    # A self-serve production organization waiting for a payment method opens only once billing-accounts activates it.
+    # Whatever changes the activation status clears the API key cache, so the cached copy can be trusted.
+    def refuse_inactive_organization
+      forbidden_error(code: "organization_inactive") if current_organization.awaiting_payment_method?
     end
 
     def auth_token

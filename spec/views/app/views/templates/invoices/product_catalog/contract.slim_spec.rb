@@ -69,6 +69,12 @@ RSpec.describe "templates/invoices/product_catalog/contract.slim" do
     expect(rendered_text).to include("Due date #{I18n.l(Date.new(2026, 11, 15), format: :default)}")
   end
 
+  it "shows the snapshotted payment term" do
+    invoice.update!(payment_term: {"term_type" => "end_of_month"})
+
+    expect(rendered_text).to include("Payment term Due at end of month")
+  end
+
   context "when the invoice bills charges paid in advance" do
     let(:invoice_type) { :advance_charges }
 
@@ -76,6 +82,28 @@ RSpec.describe "templates/invoices/product_catalog/contract.slim" do
       expect(rendered_text).to match(/Already paid \S+/)
       expect(rendered_text).not_to include("Amount due")
       expect(rendered_text).not_to include("Due date")
+    end
+
+    context "when it is regenerated from a voided invoice" do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          billing_entity:,
+          customer:,
+          invoice_type:,
+          number: "INV-001",
+          voided_invoice_id: create(:invoice, organization:, customer:, invoice_type:, status: :voided).id,
+          payment_due_date: Date.new(2026, 11, 15)
+        )
+      end
+
+      it "renders like a regular invoice, with a due date and a total" do
+        expect(rendered_text).to include("Due date #{I18n.l(Date.new(2026, 11, 15), format: :default)}")
+        expect(rendered_text).to match(/Total \S+/)
+        expect(rendered_text).not_to include("Already paid")
+        expect(rendered_text).not_to include("Paid invoice")
+      end
     end
   end
 

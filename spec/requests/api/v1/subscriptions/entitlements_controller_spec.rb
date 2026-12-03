@@ -234,6 +234,23 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
         new_privilege
       end
 
+      context "when a concurrent request creates the same entitlement" do
+        before do
+          allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, **attributes|
+            original.call(**attributes)
+            original.call(**attributes)
+          end
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details]).to eq(feature: ["value_already_exist"])
+          expect(subscription.entitlements).to be_empty
+        end
+      end
+
       it "creates new entitlement with value" do
         expect {
           subject
@@ -300,6 +317,29 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
         expect(response).to have_http_status(:success)
         expect(json[:entitlements]).to be_present
         expect(json[:entitlements].first[:privileges].find { it[:code] == "max" }[:value]).to eq(10)
+      end
+    end
+
+    context "when the write leaves the subscription with more than 200 entitlements" do
+      let(:extra_feature) { create(:feature, organization:, code: "extra") }
+      let(:params) { {"entitlements" => {"extra" => {"limit" => 1}}} }
+
+      # rubocop:disable Rails/SkipsModelValidations
+      before do
+        create(:privilege, organization:, feature: extra_feature, code: "limit", value_type: "integer")
+        now = Time.current
+        rows = bulk_create_features(organization, 199).values.map do |feature_id|
+          {organization_id: organization.id, plan_id: plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+        end
+        Entitlement::Entitlement.insert_all!(rows)
+      end
+      # rubocop:enable Rails/SkipsModelValidations
+
+      it "accepts it, as subscriptions have no limit" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:entitlements].size).to eq(201) # 199 bulk features and seats on the plan, extra on the subscription
       end
     end
   end

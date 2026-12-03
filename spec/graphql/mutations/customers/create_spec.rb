@@ -179,6 +179,30 @@ RSpec.describe Mutations::Customers::Create do
       expect(connection.category).to eq("accounting")
       expect(connection.is_default).to be(true)
     end
+
+    # The GraphQL enum lists every premium integration, not only those a customer can connect to.
+    [nil, "progressive_billing"].each do |integration_type|
+      context "with #{integration_type.inspect} as integration type" do
+        it "returns a validation error without creating the customer" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permissions,
+            query: mutation,
+            variables: {
+              input: {
+                name: "Acme",
+                externalId: "acme_1",
+                integrationCustomers: [{integrationType: integration_type, integrationCode: integration.code}.compact]
+              }
+            }
+          )
+
+          expect_unprocessable_entity(result, details: {integrationType: ["value_is_invalid"]})
+          expect(organization.customers.find_by(external_id: "acme_1")).to be_nil
+        end
+      end
+    end
   end
 
   context "with premium feature", :premium do
@@ -272,6 +296,63 @@ RSpec.describe Mutations::Customers::Create do
       )
 
       expect(result["errors"]).to be_present
+    end
+  end
+
+  context "with payment_term" do
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: CreateCustomerInput!) {
+          createCustomer(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    it "creates a customer with a payment term" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permissions,
+        query: payment_term_mutation,
+        variables: {
+          input: {
+            name: "Payment term customer",
+            externalId: SecureRandom.uuid,
+            paymentTerm: {termType: "net_end_of_month", days: 15}
+          }
+        }
+      )
+
+      payment_term = result["data"]["createCustomer"]["paymentTerm"]
+      expect(payment_term["termType"]).to eq("net_end_of_month")
+      expect(payment_term["days"]).to eq(15)
+
+      customer = Customer.find(result["data"]["createCustomer"]["id"])
+      expect(customer.payment_term).to eq("term_type" => "net_end_of_month", "days" => 15)
+    end
+
+    it "ignores non-applicable fields sent as null" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permissions,
+        query: payment_term_mutation,
+        variables: {
+          input: {
+            name: "Payment term customer",
+            externalId: SecureRandom.uuid,
+            paymentTerm: {termType: "net", days: 30, dayOfMonth: nil, monthOffset: nil}
+          }
+        }
+      )
+
+      expect(result["errors"]).to be_nil
+
+      customer = Customer.find(result["data"]["createCustomer"]["id"])
+      expect(customer.payment_term).to eq("term_type" => "net", "days" => 30)
     end
   end
 end

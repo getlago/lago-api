@@ -18,7 +18,8 @@ module Invoices
         return result unless invoice.tax_pending?
 
         invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
-        taxes_result = if invoice.draft? || invoice.subscription_gated?
+        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
+        taxes_result = if invoice.draft? || invoice.subscription_gated? || invoice.regenerated_advance_charges?
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
           Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
@@ -40,6 +41,8 @@ module Invoices
           invoice.reload
           return result if invoice.finalized? || invoice.voided? || invoice.closed?
 
+          old_total_amount_cents = invoice.total_amount_cents
+
           unless invoice.draft?
             invoice.issuing_date = issuing_date
             invoice.payment_due_date = payment_due_date
@@ -58,6 +61,8 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
+          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
 
           result.invoice = invoice
@@ -72,7 +77,6 @@ module Invoices
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           Invoices::Payments::CreateService.call_async(invoice:)
-          Utils::SegmentTrack.invoice_created(invoice)
         elsif invoice.draft?
           notify_ready_to_finalize
         end
@@ -120,15 +124,17 @@ module Invoices
         !invoice.one_off?
       end
 
+      # A regenerated advance_charges invoice does not use the wallets of the customer.
       def should_create_applied_prepaid_credit?
         return false if invoice.draft?
         return false if invoice.one_off?
+        return false if invoice.regenerated_advance_charges?
 
         invoice.total_amount_cents&.positive?
       end
 
       def create_credit_note_credit
-        credit_result = Credits::CreditNoteService.new(invoice:).call
+        credit_result = Credits::CreditNoteService.call(invoice:)
         credit_result.raise_if_error!
 
         invoice.total_amount_cents -= credit_result.credits.sum(&:amount_cents) if credit_result.credits
@@ -154,7 +160,7 @@ module Invoices
       end
 
       def payment_due_date
-        @payment_due_date ||= issuing_date + customer.applicable_net_payment_term.days
+        @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
       end
 
       def customer

@@ -68,7 +68,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
@@ -229,6 +229,79 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           expect(invoice.reload.payment_status).to eq("succeeded")
         end
       end
+
+      context "when the customer has a payment provider and a wallet" do
+        let(:customer) { create(:customer, organization:, billing_entity:, payment_provider: "stripe") }
+        let(:wallet) do
+          create(:wallet, :with_inbound_transaction, organization:, customer:, balance_cents: 500, credits_balance: 5.0)
+        end
+
+        before { wallet }
+
+        context "when the invoice is a regenerated advance_charges invoice" do
+          let(:voided_invoice) do
+            create(:invoice, :voided, organization:, customer:, billing_entity:, invoice_type: :advance_charges)
+          end
+
+          before { invoice.update!(invoice_type: :advance_charges, voided_invoice_id: voided_invoice.id) }
+
+          it "charges the payment provider without applying the wallet" do
+            result = finalize_service.call
+
+            expect(result).to be_success
+            expect(result.invoice).to have_attributes(
+              status: "finalized",
+              prepaid_credit_amount_cents: 0,
+              total_amount_cents: 3_000, # 2000 + 1000 fees, no tax, no wallet deducted
+              payment_status: "pending"
+            )
+            expect(WalletTransaction.where(invoice:)).to be_empty
+            expect(wallet.reload.balance_cents).to eq(500)
+            expect(Invoices::Payments::CreateJob).to have_been_enqueued
+              .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+            expect(Payments::ManualCreateJob).not_to have_been_enqueued
+          end
+
+          context "when credit-note credit covers the whole total" do
+            let(:credit_note) do
+              create(:credit_note, organization:, customer:, invoice: voided_invoice,
+                credit_amount_cents: 4_000, balance_amount_cents: 4_000)
+            end
+
+            before { credit_note }
+
+            it "settles the invoice with the credit note" do
+              result = finalize_service.call
+
+              expect(result).to be_success
+              expect(result.invoice).to have_attributes(
+                status: "finalized",
+                credit_notes_amount_cents: 3_000, # the whole 2000 + 1000 fees, no tax
+                total_amount_cents: 0,
+                payment_status: "succeeded"
+              )
+              expect(credit_note.reload.balance_amount_cents).to eq(1_000) # 4000 - 3000
+              expect(Payments::ManualCreateJob).not_to have_been_enqueued
+            end
+          end
+        end
+
+        context "when the invoice is not a regenerated advance_charges invoice" do
+          it "applies the wallet and charges the payment provider" do
+            result = finalize_service.call
+
+            expect(result).to be_success
+            expect(result.invoice).to have_attributes(
+              prepaid_credit_amount_cents: 500,
+              total_amount_cents: 2_500, # 2000 + 1000 fees, no tax, - 500 wallet
+              payment_status: "pending"
+            )
+            expect(WalletTransaction.where(invoice:).count).to eq(1)
+            expect(Invoices::Payments::CreateJob).to have_been_enqueued
+              .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+          end
+        end
+      end
     end
 
     context "with issuing_date handling" do
@@ -268,14 +341,38 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
 
     context "with payment_due_date" do
       before do
-        customer.update!(net_payment_term: 30)
+        invoice.update!(payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
       end
 
-      it "sets payment_due_date based on issuing_date and net_payment_term" do
+      it "sets payment_due_date from the invoice's snapshotted payment term" do
         freeze_time do
           finalize_service.call
 
           expect(invoice.reload.payment_due_date).to eq(Time.current.to_date + 30.days)
+        end
+      end
+
+      it "ignores a customer term changed after the snapshot" do
+        customer.update!(payment_term: {term_type: "net", days: 5}, net_payment_term: 5)
+
+        freeze_time do
+          finalize_service.call
+
+          expect(invoice.reload.payment_due_date).to eq(Time.current.to_date + 30.days)
+        end
+      end
+
+      context "when the invoice is pre-feature (no jsonb snapshot)" do
+        before do
+          invoice.update!(payment_term: nil, net_payment_term: 30)
+        end
+
+        it "derives the due date from the invoice's integer alias" do
+          freeze_time do
+            finalize_service.call
+
+            expect(invoice.reload.payment_due_date).to eq(Time.current.to_date + 30.days)
+          end
         end
       end
     end

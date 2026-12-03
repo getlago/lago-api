@@ -3,12 +3,18 @@
 require "rails_helper"
 
 RSpec.describe "Contract usage billing behavior" do
+  # Bills as the hourly clock does: due operations are persisted first, then processed.
+  def bill_due_operations(timestamp)
+    BillingOperations::ScheduleService.call!(customer:, timestamp:)
+    BillingOperations::ProcessService.call!(customer:, timestamp:)
+  end
+
   let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
   let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
   let(:started_at) { Time.zone.parse("2026-10-06 00:00:00") }
   let(:boundary) { started_at + 1.month }
   let(:contract) do
-    create(:contract, organization:, customer:, started_at:, billing_time: :anniversary,
+    create(:contract, organization:, customer:, started_at:,
       billing_entity: customer.billing_entity)
   end
   let(:aggregation_type) { :sum_agg }
@@ -39,8 +45,7 @@ RSpec.describe "Contract usage billing behavior" do
   end
   let(:card) do
     create(:contract_rate_card, organization:, contract:, rate_card:,
-      effective_date: started_at.to_date, billing_anchor_date: started_at.to_date,
-      next_billing_at: (timing == :advance) ? started_at : boundary)
+      effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
   end
 
   around do |example|
@@ -50,6 +55,9 @@ RSpec.describe "Contract usage billing behavior" do
   before do
     rate
     card
+    contract.applied_rate_cards.find_each do |contract_rate_card|
+      ContractRateCards::ResetBillingClockService.call!(contract_rate_card:)
+    end
   end
 
   describe "advance event invoices" do
@@ -59,7 +67,7 @@ RSpec.describe "Contract usage billing behavior" do
         travel_to(input.fetch(:received_at, event_at))
         create_event({external_contract_id: contract.external_id, code: billable_metric.code,
           timestamp: event_at.to_i, properties: input.fetch(:properties, {}).merge(field_name => input.fetch(:value))}, perform_jobs: false)
-        perform_all_enqueued_jobs(except: [BillingSegments::ScheduleJob, BillingSegments::ProcessJob])
+        perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
       end
       Fee.where(contract:, fee_type: :product).order(:created_at).to_a
     end
@@ -116,7 +124,7 @@ RSpec.describe "Contract usage billing behavior" do
       end
       let!(:other_card) do
         create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
-          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: started_at)
+          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
       end
 
       before { other_rate }
@@ -125,6 +133,60 @@ RSpec.describe "Contract usage billing behavior" do
         fees_by_card = event_fees.group_by(&:contract_rate_card_id).transform_values { |fees| fees.map(&:amount_cents) }
 
         expect(fees_by_card).to eq(card.id => [300, 700, 0, 100], other_card.id => [300, 700, 0, 100])
+      end
+    end
+
+    context "when two events of the card are priced at the same time", transaction: false do
+      subject(:event_fees) do
+        %w[user_1 user_2].each do |user_id|
+          create_event({external_contract_id: contract.external_id, code: billable_metric.code,
+            timestamp: (started_at + 1.hour).to_i, properties: {field_name => user_id}}, perform_jobs: false)
+        end
+        perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob, pricing_job])
+
+        pricing_jobs = enqueued_jobs(only: [pricing_job])
+        queue_adapter.enqueued_jobs -= pricing_jobs
+        pricing_jobs.map { |job|
+          Thread.new { ApplicationRecord.connection_pool.with_connection { ActiveJob::Base.deserialize(job).perform_now } }
+        }.each(&:join)
+
+        Fee.where(contract:, fee_type: :product).order(:created_at).to_a
+      end
+
+      let(:aggregation_type) { :unique_count_agg }
+      let(:field_name) { "user_id" }
+      let(:pricing_job) { Invoices::CreatePayInAdvanceChargeJob }
+      let(:current_usage) do
+        api_call(perform_jobs: false) { get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage") }
+      end
+
+      before do
+        both_priced = Concurrent::CountDownLatch.new(2)
+
+        # Holds each event between pricing and saving, so both read the state before either writes it.
+        allow(Charges::ApplyPayInAdvanceChargeModelService).to receive(:call).and_wrap_original do |method, **kwargs|
+          method.call(**kwargs).tap do
+            both_priced.count_down
+            both_priced.wait(1)
+          end
+        end
+      end
+
+      it "counts both events in the persisted state and the current usage" do
+        expect(event_fees.map(&:amount_cents)).to eq([100, 100])
+        expect(CachedAggregation.where(contract:, product:).maximum(:current_aggregation)).to eq(2)
+        expect(current_usage[:current_usage][:rate_cards].sole).to include(units: "2.0", amount_cents: 200)
+      end
+
+      context "when the card is not displayed on invoices" do
+        let(:display) { false }
+        let(:pricing_job) { Fees::CreatePayInAdvanceJob }
+
+        it "counts both events in the persisted state and the current usage" do
+          expect(event_fees.map(&:amount_cents)).to eq([100, 100])
+          expect(CachedAggregation.where(contract:, product:).maximum(:current_aggregation)).to eq(2)
+          expect(current_usage[:current_usage][:rate_cards].sole).to include(units: "2.0", amount_cents: 200)
+        end
       end
     end
 
@@ -145,6 +207,52 @@ RSpec.describe "Contract usage billing behavior" do
         expect(event_fees.map(&:amount_cents)).to eq([300, 700, 0, 100])
         expect(CachedAggregation.where(contract:, product:).order(:created_at).pluck(:current_aggregation))
           .to eq([3, 10, 7, 11])
+      end
+    end
+
+    context "with overlapping product filters on a non-recurring metric" do
+      let(:recurring) { false }
+      let(:product_filter) { create(:product_filter, organization:, product:, created_at: started_at) }
+      let(:overlapping_filter) { create(:product_filter, organization:, product:, created_at: started_at + 1.second) }
+      let(:metric_filter) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[25 50 75]) }
+      let(:inputs) do
+        [[3, "25"], [7, "50"], [5, "75"], [11, "other"]].map do |value, region|
+          {value: value.to_s, properties: {"region" => region}}
+        end
+      end
+
+      before do
+        create(:product_filter_value, organization:, product_filter:, billable_metric_filter: metric_filter, value: "25")
+        create(:product_filter_value, organization:, product_filter:, billable_metric_filter: metric_filter, value: "50")
+        create(:product_filter_value, organization:, product_filter: overlapping_filter,
+          billable_metric_filter: metric_filter, value: "50")
+        create(:product_filter_value, organization:, product_filter: overlapping_filter,
+          billable_metric_filter: metric_filter, value: "75")
+      end
+
+      it "aggregates only the selected filter's events and excludes unmatched usage" do
+        expect(event_fees.map(&:amount_cents)).to eq([300, 700])
+        expect(CachedAggregation.where(contract:, product:).order(:created_at).pluck(:current_aggregation)).to eq([3, 10])
+
+        shared_event = Event.where(organization:, external_subscription_id: contract.external_id).order(:created_at).second
+        selection = Events::PayInAdvanceMeteredItemsResolver.call!(event: shared_event).selections.sole
+        usage = Fees::ChargeService.call!(
+          invoice: nil,
+          metered_item: selection.metered_item,
+          billing_context: selection.billing_context,
+          options: Fees::ChargeService::Options.new(context: :current_usage)
+        )
+
+        expect(usage.fees.sole.units).to eq(10)
+      end
+
+      context "when the contract does not price the older overlapping filter" do
+        let(:overlapping_filter) { create(:product_filter, organization:, product:, created_at: started_at - 1.second) }
+
+        it "bills the shared event on the priced filter" do
+          expect(event_fees.map(&:amount_cents)).to eq([300, 700])
+          expect(CachedAggregation.where(contract:, product:).order(:created_at).pluck(:current_aggregation)).to eq([3, 10])
+        end
       end
     end
 
@@ -214,7 +322,7 @@ RSpec.describe "Contract usage billing behavior" do
       let(:rate_properties) { {"amount" => "10"} }
       let(:card) do
         create(:contract_rate_card, organization:, contract:, rate_card:,
-          effective_date: started_at.to_date, billing_anchor_date: Date.new(2026, 10, 1), next_billing_at: started_at)
+          effective_date: started_at.to_date, billing_anchor_date: Date.new(2026, 10, 1))
       end
       let(:same_day_at) { Time.zone.parse("2026-10-07 08:38:41 UTC") }
       let(:inputs) do
@@ -269,7 +377,7 @@ RSpec.describe "Contract usage billing behavior" do
               }
               Clickhouse::EventsEnriched.create!(**attributes, value: input.fetch(:value), enriched_at: Time.current)
               Events::PayInAdvanceService.call!(event: Events::Common.new(**attributes))
-              perform_all_enqueued_jobs(except: [BillingSegments::ScheduleJob, BillingSegments::ProcessJob])
+              perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
             end
           end
           Fee.where(contract:, fee_type: :product).order(:created_at).to_a
@@ -288,8 +396,7 @@ RSpec.describe "Contract usage billing behavior" do
 
   describe "recurring weighted SUM" do
     subject(:billing_result) do
-      BillingSegments::ScheduleService.call!(customer:, timestamp: boundary)
-      BillingSegments::ProcessService.call!(customer:, timestamp: boundary)
+      bill_due_operations(boundary)
     end
 
     let(:started_at) { Time.zone.parse("2026-10-02 00:00:00") }
@@ -309,8 +416,7 @@ RSpec.describe "Contract usage billing behavior" do
 
     context "when manually billing the monthly contract" do
       subject(:manual_billing) do
-        BillingSegments::ScheduleService.call!(customer:, timestamp: end_on)
-        BillingSegments::ProcessService.call!(customer:, timestamp: end_on)
+        bill_due_operations(end_on)
       end
 
       let(:end_on) { Time.zone.parse("2026-11-02 00:00:00") }
@@ -325,8 +431,13 @@ RSpec.describe "Contract usage billing behavior" do
       context "when billing through the second period" do
         let(:end_on) { Time.zone.parse("2026-12-02 00:00:00") }
 
-        it "creates finalized invoices for both periods" do
-          invoices = manual_billing.invoices
+        it "creates finalized invoices for both periods in separate processing runs" do
+          first_run = manual_billing
+          expect(first_run.invoices.map(&:total_amount_cents)).to eq([1000])
+          expect(card.reload.next_billing_at).to be <= end_on
+
+          second_run = bill_due_operations(end_on)
+          invoices = first_run.invoices + second_run.invoices
 
           expect(invoices.map { |invoice| [invoice.status, invoice.total_amount_cents] })
             .to eq([["finalized", 1000]] * 2)
@@ -338,8 +449,7 @@ RSpec.describe "Contract usage billing behavior" do
 
     it "carries ten units into an eventless second period" do
       billing_result
-      BillingSegments::ScheduleService.call!(customer:, timestamp: boundary + 1.month)
-      second_period = BillingSegments::ProcessService.call!(customer:, timestamp: boundary + 1.month)
+      second_period = bill_due_operations(boundary + 1.month)
 
       expect(second_period.invoices.sole.fees.sole).to have_attributes(units: 10, amount_cents: 1000)
     end
@@ -398,14 +508,15 @@ RSpec.describe "Contract usage billing behavior" do
       end
     end
 
-    context "when several periods are billed together" do
-      subject(:billing_result) do
-        BillingSegments::ScheduleService.call!(customer:, timestamp: boundary + 2.months)
-        BillingSegments::ProcessService.call!(customer:, timestamp: boundary + 2.months)
+    context "when catching up through separate processing runs" do
+      subject(:invoices) do
+        Array.new(3) do
+          bill_due_operations(boundary + 2.months).invoices
+        end.flatten
       end
 
       it "carries the opening balance through each eventless period" do
-        expect(billing_result.invoices.flat_map(&:fees).map { |fee| [fee.units, fee.amount_cents] })
+        expect(invoices.flat_map(&:fees).map { |fee| [fee.units, fee.amount_cents] })
           .to eq([[10, 1000], [10, 1000], [10, 1000]])
       end
 
@@ -417,7 +528,7 @@ RSpec.describe "Contract usage billing behavior" do
         end
 
         it "uses only the latest closing balance for each group" do
-          expect(billing_result.invoices.flat_map(&:fees).map { |fee| [fee.units, fee.amount_cents, fee.grouped_by] })
+          expect(invoices.flat_map(&:fees).map { |fee| [fee.units, fee.amount_cents, fee.grouped_by] })
             .to eq([[10, 1000, {"region" => "eu"}]] * 3)
         end
       end
@@ -425,9 +536,8 @@ RSpec.describe "Contract usage billing behavior" do
 
     context "when billing runs naturally on a three-day cadence" do
       subject(:natural_invoice) do
-        Clock::CreateBillingSegmentsJob.perform_now
-        Clock::ProcessBillingSegmentsJob.perform_now
-        perform_all_enqueued_jobs(only: [BillingSegments::ScheduleJob, BillingSegments::ProcessJob])
+        Clock::ScheduleBillingOperationsJob.perform_now
+        perform_all_enqueued_jobs(only: [BillingOperations::ScheduleJob, BillingOperations::ProcessJob])
         Invoice.where(customer:).sole
       end
 
@@ -462,8 +572,7 @@ RSpec.describe "Contract usage billing behavior" do
     subject(:natural_invoices) do
       [boundary, observed_at].each do |timestamp|
         travel_to(timestamp)
-        Clock::CreateBillingSegmentsJob.perform_now
-        Clock::ProcessBillingSegmentsJob.perform_now
+        Clock::ScheduleBillingOperationsJob.perform_now
         perform_all_enqueued_jobs(only: billing_jobs)
       end
       Invoice.where(customer:).to_a
@@ -475,12 +584,11 @@ RSpec.describe "Contract usage billing behavior" do
     let(:billing_interval_unit) { :day }
     let(:boundary) { started_at + 1.day }
     let(:observed_at) { boundary + 8.hours + 11.minutes }
-    let(:billing_jobs) { [BillingSegments::ScheduleJob, BillingSegments::ProcessJob] }
+    let(:billing_jobs) { [BillingOperations::ScheduleJob, BillingOperations::ProcessJob] }
     let(:fees) { Fee.where(contract:, fee_type: :product).order(:created_at).to_a }
 
     before do
       travel_to(started_at)
-      Clock::CreateBillingSegmentsJob.perform_now
       perform_all_enqueued_jobs(only: billing_jobs)
 
       [3, 7, 1, 1, 1].each_with_index do |units, index|
@@ -524,9 +632,9 @@ RSpec.describe "Contract usage billing behavior" do
     context "without paid-fee regrouping" do
       let(:regroup) { nil }
 
-      it "advances the daily billing date without invoicing any fees" do
+      it "clears the billing date without invoicing any fees" do
         expect(natural_invoices).to eq([])
-        expect(card.reload.next_billing_at).to eq(boundary + 1.day)
+        expect(card.reload.next_billing_at).to be_nil
         expect(contract.reload).to be_active
         expect(fees.map { |fee| fee.reload.invoice_id }).to eq([nil] * 5)
         expect(fees.map(&:amount_cents)).to eq([300, 700, 100, 100, 100])
@@ -542,8 +650,7 @@ RSpec.describe "Contract usage billing behavior" do
 
     context "when manually billing a separate monthly fixture early" do
       subject(:manual_billing) do
-        BillingSegments::ScheduleService.call!(customer:, timestamp: boundary)
-        BillingSegments::ProcessService.call!(customer:, timestamp: boundary)
+        bill_due_operations(boundary)
       end
 
       let(:billing_interval_unit) { :month }
@@ -562,8 +669,7 @@ RSpec.describe "Contract usage billing behavior" do
         manual_billing
 
         expect do
-          BillingSegments::ScheduleService.call!(customer:, timestamp: boundary)
-          retry_result = BillingSegments::ProcessService.call!(customer:, timestamp: boundary)
+          retry_result = bill_due_operations(boundary)
           expect(retry_result.invoices).to eq([])
         end.not_to change(Invoice, :count)
       end

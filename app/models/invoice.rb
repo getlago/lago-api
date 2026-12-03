@@ -3,71 +3,73 @@
 class Invoice < ApplicationRecord
   include PreloadableAggregations
 
-  self.ignored_columns += [:negative_amount_cents] # TODO: remove when negative_amount_cents is removed from the database
-
   include AASM
   include PaperTrailTraceable
   include Sequenced
   include RansackUuidSearch
   include HasPurchaseOrderNumber
+  include ExpiringDocumentUrl
 
   CREDIT_NOTES_MIN_VERSION = 2
   COUPON_BEFORE_VAT_VERSION = 3
   TAX_INVOICE_LABEL_COUNTRIES = %w[AU AE NZ ID SG].freeze
 
-  before_save :ensure_billing_entity_sequential_id, if: -> { billing_entity&.per_billing_entity? && !self_billed? }
-  before_save :ensure_number
-  before_save :set_finalized_at, if: -> { status_changed_to_finalized? }
+  INVOICE_TYPES = %i[subscription add_on credit one_off advance_charges progressive_billing contract credit_purchase].freeze
+  PAYMENT_STATUS = %i[pending succeeded failed].freeze
+  TAX_STATUSES = {
+    pending: "pending",
+    succeeded: "succeeded",
+    failed: "failed"
+  }.freeze
+  PROGRESSIVE_BILLING_TRIGGERS = {
+    usage_threshold: "usage_threshold",
+    wallet_expiration: "wallet_expiration"
+  }.freeze
 
-  belongs_to :customer, -> { with_discarded }
-  belongs_to :organization
-  belongs_to :billing_entity, optional: true
-  belongs_to :payment_method, optional: true
-  belongs_to :x402_connection, class_name: "X402::Connection", optional: true
+  VISIBLE_STATUS = {draft: 0, finalized: 1, voided: 2, failed: 4, pending: 7}.freeze
+  INVISIBLE_STATUS = {generating: 3, open: 5, closed: 6, deleted: 8}.freeze
+  MANUALLY_PAYABLE_INVOICE_STATUS = %i[finalized open].freeze
+  STATUS = VISIBLE_STATUS.merge(INVISIBLE_STATUS).freeze
+  GENERATED_INVOICE_STATUSES = %w[finalized closed].freeze
 
-  has_many :fees
-  has_many :contract_fees, -> { where.not(contract_id: nil) }, class_name: "Fee"
-  has_many :credits
-  has_many :wallet_transactions
-  has_many :invoice_subscriptions
-  has_many :billing_segments
-  has_many :contracts, -> { distinct }, through: :billing_segments
-  has_many :subscriptions, through: :invoice_subscriptions
-  has_many :plans, through: :subscriptions
-  has_many :metadata, class_name: "Metadata::InvoiceMetadata", dependent: :destroy
-  has_many :credit_notes
-  has_many :invoice_connections, dependent: :destroy
-  has_one :payment_connection, -> { where(category: :payment) }, class_name: "InvoiceConnection"
-  has_one :tax_connection, -> { where(category: :tax) }, class_name: "InvoiceConnection"
-  has_one :accounting_connection, -> { where(category: :accounting) }, class_name: "InvoiceConnection"
-  has_one :crm_connection, -> { where(category: :crm) }, class_name: "InvoiceConnection"
-  has_many :progressive_billing_credits, class_name: "Credit", foreign_key: :progressive_billing_invoice_id
-  has_many :invoice_settlements, foreign_key: :target_invoice_id
-  has_many :x402_settlements, class_name: "X402::Settlement", inverse_of: :invoice
+  self.ignored_columns += [:negative_amount_cents] # TODO: remove when negative_amount_cents is removed from the database
 
-  has_many :applied_taxes, class_name: "Invoice::AppliedTax", dependent: :destroy
-  has_many :taxes, through: :applied_taxes
-  has_many :integration_resources, as: :syncable
-  has_many :error_details, as: :owner, dependent: :destroy
+  attribute :tax_status, :string
+  attribute :progressive_billing_trigger, :string
 
-  has_many :applied_payment_requests, class_name: "PaymentRequest::AppliedInvoice"
-  has_many :payment_requests, through: :applied_payment_requests
-  has_many :payments, as: :payable
-  has_many :payment_receipts, through: :payments
-  has_many :customer_payments, -> { where.not(customer_id: nil).order(updated_at: :desc) }, class_name: "Payment", as: :payable
+  enum :invoice_type, INVOICE_TYPES
+  enum :payment_status, PAYMENT_STATUS, prefix: :payment
+  enum :status, STATUS
 
-  has_many :applied_usage_thresholds
-  has_many :usage_thresholds, through: :applied_usage_thresholds
-  has_many :applied_invoice_custom_sections
-  has_one :regenerated_invoice, class_name: "Invoice", foreign_key: :voided_invoice_id
+  enum :tax_status, TAX_STATUSES, prefix: :tax
 
-  has_many :activity_logs,
-    -> { order(logged_at: :desc) },
-    class_name: "Clickhouse::ActivityLog",
-    as: :resource
+  enum :progressive_billing_trigger, PROGRESSIVE_BILLING_TRIGGERS, prefix: :triggered_by, validate: {allow_nil: true}
 
-  has_one_attached :file
-  has_one_attached :xml_file
+  aasm column: "status", timestamps: true do
+    state :generating
+    state :draft
+    state :open
+    state :finalized
+    state :voided
+    state :failed
+    state :closed
+    state :pending
+    state :deleted
+
+    event :finalize do
+      transitions from: :draft, to: :finalized
+    end
+
+    event :mark_as_deleted do
+      transitions from: :draft, to: :deleted
+    end
+
+    event :void do
+      transitions from: :finalized, to: :voided, after: :handle_void_transition!
+    end
+  end
+
+  expiring_document_urls :file, :xml_file
 
   monetize :coupons_amount_cents,
     :credit_notes_amount_cents,
@@ -96,53 +98,60 @@ class Invoice < ApplicationRecord
     allow_nil: true,
     with_model_currency: :currency
 
-  INVOICE_TYPES = %i[subscription add_on credit one_off advance_charges progressive_billing contract].freeze
-  PAYMENT_STATUS = %i[pending succeeded failed].freeze
-  TAX_STATUSES = {
-    pending: "pending",
-    succeeded: "succeeded",
-    failed: "failed"
-  }.freeze
-
-  VISIBLE_STATUS = {draft: 0, finalized: 1, voided: 2, failed: 4, pending: 7}.freeze
-  INVISIBLE_STATUS = {generating: 3, open: 5, closed: 6, deleted: 8}.freeze
-  MANUALLY_PAYABLE_INVOICE_STATUS = %i[finalized open].freeze
-  STATUS = VISIBLE_STATUS.merge(INVISIBLE_STATUS).freeze
-  GENERATED_INVOICE_STATUSES = %w[finalized closed].freeze
-
-  enum :invoice_type, INVOICE_TYPES
-  enum :payment_status, PAYMENT_STATUS, prefix: :payment
-  enum :status, STATUS
-
-  attribute :tax_status, :string
-  enum :tax_status, TAX_STATUSES, prefix: :tax
-
-  aasm column: "status", timestamps: true do
-    state :generating
-    state :draft
-    state :open
-    state :finalized
-    state :voided
-    state :failed
-    state :closed
-    state :pending
-    state :deleted
-
-    event :finalize do
-      transitions from: :draft, to: :finalized
-    end
-
-    event :mark_as_deleted do
-      transitions from: :draft, to: :deleted
-    end
-
-    event :void do
-      transitions from: :finalized, to: :voided, after: :handle_void_transition!
-    end
-  end
-
   sequenced scope: ->(invoice) { invoice.customer.invoices.where(billing_entity_id: invoice.billing_entity_id) },
     lock_key: ->(invoice) { "#{invoice.customer_id}-#{invoice.billing_entity_id}" }
+
+  belongs_to :customer, -> { with_discarded }
+  belongs_to :organization
+  belongs_to :billing_entity, optional: true
+  belongs_to :payment_method, optional: true
+  belongs_to :x402_connection, class_name: "X402::Connection", optional: true
+
+  has_many :fees
+  has_many :contract_fees, -> { where.not(contract_id: nil) }, class_name: "Fee"
+  has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
+  has_many :credits
+  has_many :wallet_transactions
+  has_many :invoice_subscriptions
+  has_many :billing_operations
+  has_many :contracts, -> { distinct }, through: :contract_fees
+  has_many :subscriptions, through: :invoice_subscriptions
+  has_many :plans, through: :subscriptions
+  has_many :metadata, class_name: "Metadata::InvoiceMetadata", dependent: :destroy
+  has_many :credit_notes
+  has_many :invoice_connections, dependent: :destroy
+  has_one :payment_connection, -> { where(category: :payment) }, class_name: "InvoiceConnection"
+  has_one :tax_connection, -> { where(category: :tax) }, class_name: "InvoiceConnection"
+  has_one :accounting_connection, -> { where(category: :accounting) }, class_name: "InvoiceConnection"
+  has_one :crm_connection, -> { where(category: :crm) }, class_name: "InvoiceConnection"
+  has_many :progressive_billing_credits, class_name: "Credit", foreign_key: :progressive_billing_invoice_id
+  has_many :invoice_settlements, foreign_key: :target_invoice_id
+  has_many :x402_settlements, class_name: "X402::Settlement", inverse_of: :invoice
+
+  has_many :applied_taxes, class_name: "Invoice::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
+  has_many :integration_resources, as: :syncable
+  has_many :error_details, as: :owner, dependent: :destroy
+
+  has_many :applied_payment_requests, class_name: "PaymentRequest::AppliedInvoice"
+  has_many :payment_requests, through: :applied_payment_requests
+  has_many :payments, as: :payable
+  has_many :payment_receipts, through: :payments
+  has_many :customer_payments, -> { where.not(customer_id: nil).order(updated_at: :desc) }, class_name: "Payment", as: :payable
+
+  has_many :applied_usage_thresholds
+  has_one :applied_wallet_expiration
+  has_many :usage_thresholds, through: :applied_usage_thresholds
+  has_many :applied_invoice_custom_sections
+  has_one :regenerated_invoice, class_name: "Invoice", foreign_key: :voided_invoice_id
+
+  has_many :activity_logs,
+    -> { order(logged_at: :desc) },
+    class_name: "Clickhouse::ActivityLog",
+    as: :resource
+
+  has_one_attached :file
+  has_one_attached :xml_file
 
   scope :visible, -> { where(status: VISIBLE_STATUS.keys) }
   scope :invisible, -> { where(status: INVISIBLE_STATUS.keys) }
@@ -170,19 +179,15 @@ class Invoice < ApplicationRecord
       .distinct
   }
 
+  # A correlated EXISTS, so that a list only probes the fees of the invoices it walks: an
+  # `IN` under the `OR` would read the catalog fees of every organization.
   scope :product_catalog, -> {
-    where(invoice_type: :contract)
-      .or(where(id: Fee.where.not(contract_id: nil).select(:invoice_id)))
+    where(invoice_type: %i[contract credit_purchase])
+      .or(where(Fee.where(Fee.arel_table[:invoice_id].eq(arel_table[:id])).where.not(contract_id: nil).arel.exists))
   }
 
   scope :self_billed, -> { where(self_billed: true) }
   scope :non_self_billed, -> { where(self_billed: false) }
-
-  validates :issuing_date, :currency, presence: true
-  validates :timezone, timezone: true, allow_nil: true
-  validates :total_amount_cents, numericality: {greater_than_or_equal_to: 0}
-  validates :payment_dispute_lost_at, absence: true, unless: :payment_dispute_losable?
-  validate :validate_x402_connection_organization, if: :x402_connection_id_changed?
 
   preloadable_aggregation :offset_amount_cents do |ids|
     CreditNote.where(invoice_id: ids).finalized.group(:invoice_id).sum(:offset_amount_cents)
@@ -209,6 +214,16 @@ class Invoice < ApplicationRecord
 
   preloadable_associated_aggregation :fees, :credited_amount_cents
 
+  validates :issuing_date, :currency, presence: true
+  validates :timezone, timezone: true, allow_nil: true
+  validates :total_amount_cents, numericality: {greater_than_or_equal_to: 0}
+  validates :payment_dispute_lost_at, absence: true, unless: :payment_dispute_losable?
+  validate :validate_x402_connection_organization, if: :x402_connection_id_changed?
+
+  before_save :ensure_billing_entity_sequential_id, if: -> { billing_entity&.per_billing_entity? && !self_billed? }
+  before_save :ensure_number
+  before_save :set_finalized_at, if: -> { status_changed_to_finalized? }
+
   def self.ransackable_attributes(_ = nil)
     %w[id number]
   end
@@ -221,34 +236,26 @@ class Invoice < ApplicationRecord
     Invoice.where(id: id)
   end
 
+  # NOTE: Pre-feature invoices have no jsonb snapshot,
+  # so a net term is derived from their own integer alias
+  def snapshotted_payment_term
+    if payment_term.present?
+      PaymentTerm.from_h(payment_term)
+    else
+      PaymentTerm.from_net_payment_term(net_payment_term)
+    end
+  end
+
+  def payment_term_label
+    snapshotted_payment_term.label(issuing_date:)
+  end
+
   def visible?
     !invisible?
   end
 
   def invisible?
     INVISIBLE_STATUS.key?(status.to_sym)
-  end
-
-  def file_url
-    return if file.blank?
-
-    blob_path = Rails.application.routes.url_helpers.rails_blob_path(
-      file,
-      host: "void"
-    )
-
-    File.join(ENV["LAGO_API_URL"], blob_path)
-  end
-
-  def xml_url
-    return if xml_file.blank?
-
-    blob_path = Rails.application.routes.url_helpers.rails_blob_path(
-      xml_file,
-      host: "void"
-    )
-
-    File.join(ENV["LAGO_API_URL"], blob_path)
   end
 
   def web_url
@@ -431,9 +438,11 @@ class Invoice < ApplicationRecord
 
   # amount cents onto which we can issue a credit note
   def available_to_credit_amount_cents
-    return 0 if version_number < CREDIT_NOTES_MIN_VERSION || draft?
-
-    [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
+      0
+    else
+      [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    end
   end
 
   # amount cents onto which we can issue a credit note as credit
@@ -497,11 +506,21 @@ class Invoice < ApplicationRecord
   end
 
   def product_catalog?
-    return true if contract?
+    return true if contract? || credit_purchase?
     return contract_fees.any? if contract_fees.loaded?
     return fees.any? { it.contract_id.present? } if fees.loaded?
 
     contract_fees.exists?
+  end
+
+  # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.
+  def regenerated_advance_charges?
+    advance_charges? && voided_invoice_id.present?
+  end
+
+  # An original advance_charges invoice, paid when issued.
+  def paid_advance_charges?
+    advance_charges? && !regenerated_advance_charges?
   end
 
   def subscription_gated?
@@ -587,14 +606,18 @@ class Invoice < ApplicationRecord
 
   def document_invoice_name
     return I18n.t("invoice.self_billed.document_name") if self_billed?
-    return I18n.t("invoice.prepaid_credit_invoice") if credit?
 
-    if TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
-      return I18n.t("invoice.paid_tax_invoice") if advance_charges?
+    tax_invoice_country = TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
+    if credit? || (credit_purchase? && !(tax_invoice_country && taxes_amount_cents.positive?))
+      return I18n.t("invoice.prepaid_credit_invoice")
+    end
+
+    if tax_invoice_country
+      return I18n.t("invoice.paid_tax_invoice") if paid_advance_charges?
       return I18n.t("invoice.document_tax_name")
     end
 
-    return I18n.t("invoice.paid_invoice") if advance_charges?
+    return I18n.t("invoice.paid_invoice") if paid_advance_charges?
 
     I18n.t("invoice.document_name")
   end
@@ -626,7 +649,7 @@ class Invoice < ApplicationRecord
   end
 
   def x402_payment_url
-    File.join(ENV["LAGO_API_URL"], "x402/invoice_payments", x402_payment_token) if x402_payment_token.present?
+    File.join(ENV["LAGO_API_URL"], "api/v1/x402/invoice_payments", x402_payment_token) if x402_payment_token.present?
   end
 
   # A safeguard while we're populating the expected finalization date.
@@ -636,6 +659,10 @@ class Invoice < ApplicationRecord
   end
 
   private
+
+  def document_url_anchor_date
+    payment_due_date || issuing_date
+  end
 
   def fees_available_to_credit_amount_cents
     booked_tax = booked_tax_by_fee
@@ -895,7 +922,7 @@ end
 #  finalized_at                            :datetime
 #  invoice_type                            :integer          default("subscription"), not null
 #  issuing_date                            :date
-#  net_payment_term                        :integer          default(0), not null
+#  net_payment_term                        :integer          default(0)
 #  number                                  :string           default(""), not null
 #  payment_attempts                        :integer          default(0), not null
 #  payment_dispute_lost_at                 :datetime
@@ -904,10 +931,13 @@ end
 #  payment_status                          :integer          default("pending"), not null
 #  payment_term                            :jsonb
 #  payment_term_source                     :string
+#  prepaid_credit_after_tax_amount_cents   :bigint           default(0), not null
 #  prepaid_credit_amount_cents             :bigint           default(0), not null
+#  prepaid_credit_before_tax_amount_cents  :bigint           default(0), not null
 #  prepaid_granted_credit_amount_cents     :bigint
 #  prepaid_purchased_credit_amount_cents   :bigint
 #  progressive_billing_credit_amount_cents :bigint           default(0), not null
+#  progressive_billing_trigger             :enum
 #  purchase_order_number                   :string
 #  ready_for_payment_processing            :boolean          default(TRUE), not null
 #  ready_to_be_refreshed                   :boolean          default(FALSE), not null
@@ -948,9 +978,12 @@ end
 #  index_invoices_by_cursor                                        (organization_id,issuing_date DESC,created_at DESC,id)
 #  index_invoices_on_customer_billing_entity_sequential            (customer_id,billing_entity_id,sequential_id) UNIQUE
 #  index_invoices_on_number                                        (number)
+#  index_invoices_on_organization_id_and_created_at                (organization_id,created_at)
 #  index_invoices_on_organization_id_and_customer_id               (customer_id,organization_id)
+#  index_invoices_on_organization_id_invoice_type_cursor           (organization_id,invoice_type,issuing_date DESC,created_at DESC,id)
 #  index_invoices_on_organization_id_lower_purchase_order_number   (organization_id, lower((purchase_order_number)::text))
 #  index_invoices_on_organization_id_number_gin_trgm_ops           (organization_id,number) USING gin
+#  index_invoices_on_organization_id_overdue_cursor                (organization_id,issuing_date DESC,created_at DESC,id) WHERE (payment_overdue = true)
 #  index_invoices_on_organization_id_search_terms_gin_trgm_ops     (organization_id,search_terms) USING gin
 #  index_invoices_on_payment_due_date                              (payment_due_date) WHERE ((status = 1) AND (payment_status <> 1) AND (payment_overdue = false) AND (payment_dispute_lost_at IS NULL))
 #  index_invoices_on_payment_method_id                             (payment_method_id)

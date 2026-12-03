@@ -12,6 +12,10 @@ RSpec.describe Wallet do
     let(:resolvable) { create(:wallet) }
   end
 
+  describe "enums" do
+    it { is_expected.to define_enum_for(:status).with_values(%i[active terminated]) }
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:organization)
@@ -50,6 +54,38 @@ RSpec.describe Wallet do
       it "falls back to the customer billing_entity" do
         expect(wallet.billing_entity).to eq(customer.billing_entity)
       end
+    end
+  end
+
+  describe ".expired" do
+    subject { described_class.expired }
+
+    let(:expired_wallet) { create(:wallet, expiration_at: 1.day.ago) }
+
+    before do
+      freeze_time
+      expired_wallet
+      create(:wallet, expiration_at: 1.day.from_now)
+      create(:wallet, expiration_at: nil)
+    end
+
+    it "returns the wallets whose expiration date is past" do
+      expect(subject).to eq([expired_wallet])
+    end
+  end
+
+  describe ".ready_to_be_refreshed" do
+    subject { described_class.ready_to_be_refreshed }
+
+    let(:ready_wallet) { create(:wallet, ready_to_be_refreshed: true) }
+
+    before do
+      ready_wallet
+      create(:wallet, ready_to_be_refreshed: false)
+    end
+
+    it "returns the wallets flagged for a refresh" do
+      expect(subject).to eq([ready_wallet])
     end
   end
 
@@ -94,6 +130,7 @@ RSpec.describe Wallet do
     it { is_expected.to validate_numericality_of(:rate_amount).is_greater_than(0) }
     it { is_expected.to validate_inclusion_of(:currency).in_array(described_class.currency_list) }
     it { is_expected.to validate_exclusion_of(:invoice_requires_successful_payment).in_array([nil]) }
+    it { is_expected.to validate_exclusion_of(:invoice_usage_on_expiration).in_array([nil]) }
     it { is_expected.to validate_numericality_of(:paid_top_up_min_amount_cents).is_greater_than(0).allow_nil }
     it { is_expected.to validate_numericality_of(:paid_top_up_max_amount_cents).is_greater_than(0).allow_nil }
     it { is_expected.to validate_inclusion_of(:priority).in_range(1..50) }
@@ -202,6 +239,28 @@ RSpec.describe Wallet do
     end
   end
 
+  describe "money attributes" do
+    subject(:wallet) do
+      build(
+        :wallet,
+        currency: "USD",
+        balance_cents: 1_000,
+        consumed_amount_cents: 200,
+        ongoing_balance_cents: 800,
+        ongoing_usage_balance_cents: 300
+      )
+    end
+
+    it "returns the amounts in the wallet currency" do
+      expect(wallet).to have_attributes(
+        balance: Money.new(1_000, "USD"),
+        consumed_amount: Money.new(200, "USD"),
+        ongoing_balance: Money.new(800, "USD"),
+        ongoing_usage_balance: Money.new(300, "USD")
+      )
+    end
+  end
+
   describe "currency" do
     it "returns the wallet currency" do
       expect(wallet.currency).to eq(wallet.balance_currency)
@@ -242,6 +301,66 @@ RSpec.describe Wallet do
     end
   end
 
+  describe "#reserved_for_expiration_invoice?" do
+    subject(:wallet) { create(:wallet, expiration_at:) }
+
+    let(:expiration_at) { 1.hour.ago }
+    let(:invoice_status) { :failed }
+
+    before do
+      invoice = create(:invoice, organization: wallet.organization, customer: wallet.customer, status: invoice_status)
+      create(:applied_wallet_expiration, wallet:, invoice:)
+    end
+
+    it "is true once the expiration of the expired wallet is invoiced" do
+      expect(wallet).to be_reserved_for_expiration_invoice
+    end
+
+    context "when its expiration invoice is settled" do
+      let(:invoice_status) { :finalized }
+
+      it { expect(wallet).to be_reserved_for_expiration_invoice }
+    end
+
+    context "when the wallet is not expired" do
+      let(:expiration_at) { 1.hour.from_now }
+
+      it { expect(wallet).not_to be_reserved_for_expiration_invoice }
+    end
+
+    context "when the expiration of the wallet is not invoiced" do
+      before { AppliedWalletExpiration.where(wallet:).delete_all }
+
+      it { expect(wallet).not_to be_reserved_for_expiration_invoice }
+    end
+  end
+
+  describe "#expiration_invoicing_enabled?", :premium do
+    subject(:wallet) { build(:wallet, organization:, invoice_usage_on_expiration:) }
+
+    let(:organization) { build(:organization, feature_flags:) }
+    let(:feature_flags) { ["invoice_usage_on_wallet_expiration"] }
+    let(:invoice_usage_on_expiration) { true }
+
+    it { expect(wallet.expiration_invoicing_enabled?).to be(true) }
+
+    context "when the wallet does not invoice its usage on expiration" do
+      let(:invoice_usage_on_expiration) { false }
+
+      it { expect(wallet.expiration_invoicing_enabled?).to be(false) }
+    end
+
+    context "when the feature flag is disabled" do
+      let(:feature_flags) { [] }
+
+      it { expect(wallet.expiration_invoicing_enabled?).to be(false) }
+    end
+
+    context "without a premium license", premium: false do
+      it { expect(wallet.expiration_invoicing_enabled?).to be(false) }
+    end
+  end
+
   describe "#paid_top_up_min_credits" do
     it "converts min amount cents to credits using the wallet rate" do
       wallet.rate_amount = 25
@@ -263,6 +382,13 @@ RSpec.describe Wallet do
     end
   end
 
+  describe "LIMITATION_FEE_TYPES" do
+    it "lists every fee type but credit purchases, as strings" do
+      expect(described_class::LIMITATION_FEE_TYPES).to eq((Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s))
+      expect(described_class::LIMITATION_FEE_TYPES).not_to include("credit_purchase")
+    end
+  end
+
   describe "REFRESH_RELEVANT_ATTRIBUTES" do
     # If this list changes, you MUST decide whether the new/removed column
     # should trigger Customers::RefreshWalletsService and update
@@ -280,6 +406,7 @@ RSpec.describe Wallet do
       depleted_ongoing_balance
       expiration_at
       invoice_requires_successful_payment
+      invoice_usage_on_expiration
       last_balance_sync_at
       last_consumed_credit_at
       last_ongoing_balance_sync_at
@@ -291,6 +418,7 @@ RSpec.describe Wallet do
       paid_top_up_max_amount_cents
       paid_top_up_min_amount_cents
       payment_method_type
+      payment_term
       rate_amount
       ready_to_be_refreshed
       skip_invoice_custom_sections

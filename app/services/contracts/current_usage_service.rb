@@ -4,41 +4,50 @@ module Contracts
   # Prices, for each card effective at the timestamp, the billing window open at that instant,
   # through the code that invoices it.
   class CurrentUsageService < BaseService
-    Filters = BaseFilters[:rate_card_code, :product_code, :product_filter_code, :product_type]
+    Filters = BaseFilters[:rate_card_code, :product_code, :product_filter_code, :product_type,
+      :product_ids, :product_category_ids, :without_product_category, :product_filter_ids, :without_product_filter]
 
-    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents]
+    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable]
 
-    def initialize(contract:, timestamp: Time.current, apply_taxes: true, filters: {})
+    def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
+      @untaxed_on_provider_failure = untaxed_on_provider_failure
       @filters = Filters.new(**(filters || {}))
+      @search_term = search_term
       super
     end
 
     def call
       if filters[:product_type].present? && !Product::PRODUCT_TYPES.value?(filters[:product_type])
-        return result.single_validation_failure!(field: :product_type, error_code: "value_is_invalid")
+        return result.single_validation_failure!(
+          field: :product_type,
+          error_code: "value_is_invalid",
+          meta: {allowed_values: Product::PRODUCT_TYPES.values}
+        )
       end
 
       result.contract = contract
 
-      # A pending contract has not started billing, so it has no usage yet.
-      result.rate_card_usages = if contract.pending?
-        []
-      else
-        selected_cards
-          .filter_map { |card| rate_card_usage(card) }
+      # Only a contract that took effect has usage: a draft, a pending or a canceled one never billed,
+      # even once its planned start date has passed.
+      result.rate_card_usages = if (contract.active? || contract.terminated?) && !past_contract_end?
+        cards = selected_cards
+        preload_schedule_inputs(cards)
+        obligations = cards.filter_map { |card| obligation_for(card) }
+        preload_pricing_inputs(obligations)
+
+        obligations
+          .map { |card, obligation| rate_card_usage(card, obligation) }
           .sort_by { |usage| usage_order(usage) }
+      else
+        []
       end
 
-      fees = result.rate_card_usages.flat_map(&:fees)
-      if apply_taxes && customer_provider_taxation?
-        taxes_result = apply_provider_taxes(fees.select(&:taxable?))
-        return result.validation_failure!(errors: {tax_error: [taxes_result.error.message]}) unless taxes_result.success?
-      elsif apply_taxes
-        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:) }
-      end
+      result.taxes_unavailable = false
+      apply_taxes_to(result.rate_card_usages.flat_map(&:fees)) if apply_taxes
+      return result if result.failure?
 
       result.amount_cents = result.rate_card_usages.sum(&:amount_cents)
       result.taxes_amount_cents = result.rate_card_usages.sum(&:taxes_amount_cents)
@@ -48,25 +57,52 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :filters
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term
 
     delegate :customer, to: :contract
+
+    def past_contract_end?
+      ends_at = [contract.ended_at, contract.terminated_at].compact.min
+      ends_at.present? && timestamp > ends_at
+    end
+
+    def preload_schedule_inputs(cards)
+      return if cards.empty?
+
+      ActiveRecord::Associations::Preloader.new(records: cards, associations: [{rate_card: :rates}, {rate_phases: :rate_override}]).call
+      recurring_candidates = cards.select do |card|
+        rate_card = card.rate_card
+        rate_card.rates.any? && rate_card.advance? && rate_card.display_on_invoice? && rate_card.product.metered?
+      end
+      if recurring_candidates.any?
+        ActiveRecord::Associations::Preloader.new(records: recurring_candidates, associations: {rate_card: {product: :billable_metric}}).call
+      end
+    end
+
+    def preload_pricing_inputs(obligations)
+      cards = obligations.map(&:first)
+      if cards.any?
+        ActiveRecord::Associations::Preloader.new(records: cards, associations: [:organization, {product: [:billable_metric, :product_category]}]).call
+        metered_cards, fixed_cards = cards.partition { |card| card.product.metered? }
+        if metered_cards.any?
+          ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {product: {filters: {values: :billable_metric_filter}}}).call
+        end
+        ActiveRecord::Associations::Preloader.new(records: fixed_cards, associations: :terms).call if fixed_cards.any?
+      end
+      codes = cards.filter_map { |card| card.rate_card.applied_pricing_unit_code.presence }.uniq
+      @pricing_units_by_code = codes.any? ? contract.organization.pricing_units.where(code: codes).index_by(&:code) : {}
+    end
 
     # Filtered after the version selection, so that a superseded version never stands in for
     # the card that replaced it.
     def selected_cards
-      effective_cards.select { |card| matches_filters?(card) }
+      effective_cards.select { |card| matches_filters?(card) && matches_search?(card) }
     end
 
     def effective_cards
       cards = contract.applied_rate_cards
         .starting_before_contract_end
-        .includes(
-          {rate_card: [:rates, :product_filter, {product: [:billable_metric, :product_category]}]},
-          {rate_phases: :rate_override},
-          :organization,
-          :product
-        )
+        .includes(rate_card: [{product_filter: {values: :billable_metric_filter}}, :product])
         .order(:effective_date, :created_at, :id)
         .to_a
       date = timestamp.in_time_zone(customer.applicable_timezone).to_date
@@ -76,6 +112,10 @@ module Contracts
 
     def matches_filters?(card)
       rate_card = card.rate_card
+      return false if filters[:product_ids].present? && filters[:product_ids].exclude?(rate_card.product.id)
+      return false unless matches_category?(rate_card.product)
+      return false unless matches_product_filter?(rate_card)
+
       values = {
         rate_card_code: rate_card.code,
         product_code: rate_card.product.code,
@@ -86,42 +126,106 @@ module Contracts
       values.all? { |name, value| filters[name].blank? || filters[name] == value }
     end
 
-    def rate_card_usage(card)
+    # OR within the dimension (a category match or the standalone flag both admit), no constraint
+    # across the whole dimension when neither key is set - mirrors rate_card_list_filtering.rb.
+    def matches_category?(product)
+      return true if filters[:product_category_ids].blank? && filters[:without_product_category].blank?
+
+      (filters[:without_product_category].present? && product.product_category_id.nil?) ||
+        Array(filters[:product_category_ids]).include?(product.product_category_id)
+    end
+
+    def matches_product_filter?(rate_card)
+      return true if filters[:product_filter_ids].blank? && filters[:without_product_filter].blank?
+
+      (filters[:without_product_filter].present? && rate_card.product_filter_id.nil?) ||
+        Array(filters[:product_filter_ids]).include?(rate_card.product_filter_id)
+    end
+
+    def matches_search?(card)
+      return true if search_term.blank?
+
+      rate_card = card.rate_card
+      haystacks = [rate_card.name, rate_card.code, rate_card.product.name, (rate_card.product_filter || rate_card.product).invoice_name]
+
+      haystacks.any? { |value| value&.downcase&.include?(search_term.downcase) }
+    end
+
+    def obligation_for(card)
       return if card.rate_card.rates.empty?
 
       schedule = Billing::RateCards::BuildScheduleService.call!(
-        contract_rate_card: card, resume_from_billing_segments: false
+        contract_rate_card: card
       ).schedule
-      billable_segment = schedule.segment_covering(timestamp)
-      return unless billable_segment
+      obligation = schedule.obligation_at(timestamp)
+      return unless obligation
 
-      billing_segment = BillingSegments::BuildEventSegmentService.call!(
-        contract_rate_card: card, billable_segment:
-      ).billing_segment
+      [card, obligation]
+    end
 
+    def rate_card_usage(card, obligation)
+      segments = obligation.segments.map do |segment|
+        billing_segment = BillingSegments::BuildService.call!(
+          contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
+        ).billing_segment
+        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment))
+      end
       RateCardUsage.new(
         contract_rate_card: card,
-        billing_segment:,
-        rate_phase: card.rate_phases.find { |phase| phase.code == billable_segment.rate_phase_code },
-        fees: compute_fees(billing_segment)
+        obligation:,
+        rate_phase: card.rate_phases.find { |phase| phase.code == obligation.cycle.phase.code },
+        segments:
       )
     end
 
     # Oldest window first; on the same start, the one closing first.
     def usage_order(usage)
-      [usage.billing_segment.started_at, usage.billing_segment.ended_at, usage.contract_rate_card.rate_card.code]
+      [usage.started_at, usage.ended_at, usage.contract_rate_card.rate_card.code]
     end
 
     def compute_fees(billing_segment)
       if billing_segment.contract_rate_card.rate_card.product.metered?
+        return [] if billing_segment.started_at > timestamp
+
         Fees::ChargeService.call!(
           invoice: nil,
-          metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:),
+          metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
+            billing_segment:, max_timestamp: [timestamp, billing_segment.ended_at].min
+          ),
           billing_context:,
           options: Fees::ChargeService::Options.new(context: :current_usage)
         ).fees
       else
-        [BillingSegments::Fees::ComputeService.call!(billing_segment:).fee]
+        [BillingOperations::Fees::ComputeService.call!(billing_segment:).fee]
+      end
+    end
+
+    def apply_taxes_to(fees)
+      if customer_provider_taxation?
+        taxes_result = apply_provider_taxes(fees.select(&:taxable?))
+        return if taxes_result.success?
+
+        # The taxes failed upstream (a provider refusal, or an error of the integration relaying it), which the
+        # request cannot fix. Its code may be the provider's, the integration's or a Lago fallback, so it is not sent.
+        tax_provider_failure { result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: taxes_result.error.message) }
+      else
+        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:) }
+      end
+    rescue BaseService::ThrottlingError => error
+      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:) }
+    rescue Integrations::Aggregator::RequestLimitError => error
+      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: tax_provider, error:) }
+    # The tax jobs retry on these transient errors, which a request cannot wait for.
+    rescue *Integrations::Aggregator::BaseService.retryable_errors => error
+      tax_provider_failure { result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message) }
+    end
+
+    # The provider fails before any fee is taxed, so the fees are left untaxed as they are.
+    def tax_provider_failure
+      if untaxed_on_provider_failure
+        result.taxes_unavailable = true
+      else
+        yield
       end
     end
 
@@ -142,6 +246,10 @@ module Contracts
       end
 
       taxes_result
+    end
+
+    def tax_provider
+      customer.tax_customer.integration.provider_key
     end
 
     # Never saved: it only carries what the provider prices a draft with.

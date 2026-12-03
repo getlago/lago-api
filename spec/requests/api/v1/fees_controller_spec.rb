@@ -28,13 +28,31 @@ RSpec.describe Api::V1::FeesController do
         units: fee.units.to_s,
         events_count: fee.events_count,
         applied_taxes: [],
-        self_billed: false
+        self_billed: false,
+        progressive_billing_credit_amount_cents: 0
       )
       expect(json[:fee][:item]).to include(
         type: fee.fee_type,
         code: fee.item_code,
         name: fee.item_name
       )
+    end
+
+    context "when a progressive billing credit was applied to the fee" do
+      let(:fee) do
+        create(:charge_fee, subscription:, invoice: nil, precise_coupons_amount_cents: 2000, progressive_billing_credit_amount_cents: 1500)
+      end
+
+      it "returns the progressive billing credit amount" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:fee]).to include(
+          lago_id: fee.id,
+          precise_coupons_amount_cents: "2000.0",
+          progressive_billing_credit_amount_cents: 1500
+        )
+      end
     end
 
     context "when fee is an add-on fee" do
@@ -60,6 +78,37 @@ RSpec.describe Api::V1::FeesController do
           type: fee.fee_type,
           code: fee.item_code,
           name: fee.item_name
+        )
+      end
+    end
+
+    context "when fee is a credit purchase fee" do
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:) }
+      let(:fee) { create(:credit_purchase_fee, invoice:, wallet_transaction:, invoice_display_name: nil) }
+
+      it "returns the fee with the catalog wallet transaction as item" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:fee]).to include(
+          lago_id: fee.id,
+          lago_invoice_id: invoice.id,
+          lago_subscription_id: nil,
+          lago_customer_id: nil,
+          applied_taxes: []
+        )
+        expect(json[:fee][:item]).to eq(
+          type: "credit_purchase",
+          code: "credit_purchase",
+          name: "credit_purchase",
+          description: "credit_purchase",
+          invoice_display_name: "credit_purchase",
+          filters: nil,
+          filter_invoice_display_name: nil,
+          lago_item_id: wallet_transaction.id,
+          item_type: "CatalogWalletTransaction",
+          grouped_by: {}
         )
       end
     end
@@ -132,6 +181,18 @@ RSpec.describe Api::V1::FeesController do
         expect(response).to have_http_status(:not_found)
       end
     end
+
+    context "when payment_status is not a string" do
+      let(:update_params) { {payment_status: 1} }
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(json[:error_details]).to eq({payment_status: %w[value_is_invalid]})
+        expect(fee.reload).to be_payment_pending
+      end
+    end
   end
 
   describe "DELETE /api/v1/fees/:id" do
@@ -196,6 +257,32 @@ RSpec.describe Api::V1::FeesController do
 
         expect(json[:fees].count).to eq(1)
         expect(json[:fees].first[:lago_id]).to eq(fee.id)
+      end
+    end
+
+    context "with a credit purchase fee" do
+      let(:params) { {} }
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization:) }
+      let!(:fee) { create(:credit_purchase_fee, invoice:, wallet_transaction:, invoice_display_name: nil) }
+
+      it "returns the fee with the catalog wallet transaction as item" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:fees].map { it[:lago_id] }).to eq([fee.id])
+        expect(json[:fees].sole[:item]).to eq(
+          type: "credit_purchase",
+          code: "credit_purchase",
+          name: "credit_purchase",
+          description: "credit_purchase",
+          invoice_display_name: "credit_purchase",
+          filters: nil,
+          filter_invoice_display_name: nil,
+          lago_item_id: wallet_transaction.id,
+          item_type: "CatalogWalletTransaction",
+          grouped_by: {}
+        )
       end
     end
 

@@ -11,6 +11,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
     let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
     let(:external_id) { contract.external_id }
     let(:params) { {} }
+    let(:billing_scope) { "cycle" }
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
     let(:product_category) { create(:product_category, organization:) }
     let(:metered_product) { create(:product, organization:, billable_metric:, product_category:) }
@@ -25,7 +26,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
     before do
       [[metered_rate_card, nil, "2"], [fixed_rate_card, 3, "10"]].each do |rate_card, units, amount|
         create(:contract_rate_card, organization:, contract:, rate_card:, units:,
-          effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+          effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1), billing_scope:)
         create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"),
           rate_properties: {"amount" => amount})
       end
@@ -60,16 +61,18 @@ RSpec.describe Api::V2::Contracts::UsageController do
         product_type: "metered",
         billable_metric_code: billable_metric.code,
         billing_timing: "arrears",
-        from_datetime: "2027-02-01T00:00:00Z",
-        to_datetime: "2027-02-28T23:59:59Z",
+        from_datetime: "2027-02-01T00:00:00.000000Z",
+        to_datetime: "2027-02-28T23:59:59.999999Z",
         rate_phase_code: nil,
         rate_phase_name: nil,
         rate_source: "rate",
-        rate_model: "standard",
-        rate_properties: {amount: "2"},
         units: "1.0",
         events_count: 1,
-        amount_cents: 200
+        amount_cents: 200,
+        segments: [
+          {from_datetime: "2027-02-01T00:00:00.000000Z", to_datetime: "2027-02-28T23:59:59.999999Z", rate_model: "standard",
+           rate_properties: {amount: "2"}, units: "1.0", events_count: 1, amount_cents: 200}
+        ]
       )
       expect(rate_card_entries[fixed_rate_card.code]).to eq(
         rate_card_code: fixed_rate_card.code,
@@ -84,17 +87,94 @@ RSpec.describe Api::V2::Contracts::UsageController do
         product_type: "fixed",
         billable_metric_code: nil,
         billing_timing: "arrears",
-        from_datetime: "2027-02-01T00:00:00Z",
-        to_datetime: "2027-02-28T23:59:59Z",
+        from_datetime: "2027-02-01T00:00:00.000000Z",
+        to_datetime: "2027-02-28T23:59:59.999999Z",
         rate_phase_code: nil,
         rate_phase_name: nil,
         rate_source: "rate",
-        rate_model: "standard",
-        rate_properties: {amount: "10"},
         units: "3.0",
         events_count: 0,
-        amount_cents: 3000
+        amount_cents: 3000,
+        segments: [
+          {from_datetime: "2027-02-01T00:00:00.000000Z", to_datetime: "2027-02-28T23:59:59.999999Z", rate_model: "standard",
+           rate_properties: {amount: "10"}, units: "3.0", events_count: 0, amount_cents: 3000}
+        ]
       )
+    end
+
+    context "with a midcycle rate change" do
+      let(:params) { {apply_taxes: false} }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card: metered_rate_card, effective_from: Time.zone.parse("2027-02-07"),
+          rate_properties: {"amount" => "5"})
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: billable_metric.code, timestamp: Time.zone.parse("2027-02-08"))
+      end
+
+      shared_examples "returns the selected obligation" do
+        it "returns its complete window and summed usage, and each segment with its own rate" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(rate_card_entries[metered_rate_card.code]).to eq(
+            rate_card_code: metered_rate_card.code,
+            rate_card_name: metered_rate_card.name,
+            product_code: metered_product.code,
+            product_name: metered_product.name,
+            product_category_code: product_category.code,
+            product_category_name: product_category.name,
+            product_filter_code: nil,
+            product_filter_name: nil,
+            invoice_display_name: metered_product.name,
+            product_type: "metered",
+            billable_metric_code: billable_metric.code,
+            billing_timing: "arrears",
+            from_datetime: expected_start,
+            to_datetime: "2027-02-28T23:59:59.999999Z",
+            rate_phase_code: nil,
+            rate_phase_name: nil,
+            rate_source: "rate",
+            units: expected_units,
+            events_count: expected_events,
+            amount_cents: expected_amount,
+            segments: expected_segments
+          )
+        end
+      end
+
+      context "with cycle scope" do
+        let(:expected_start) { "2027-02-01T00:00:00.000000Z" }
+        let(:expected_units) { "2.0" }
+        let(:expected_events) { 2 }
+        let(:expected_amount) { 700 } # One event at 2 EUR and one at 5 EUR.
+        let(:expected_segments) do
+          [
+            {from_datetime: "2027-02-01T00:00:00.000000Z", to_datetime: "2027-02-06T23:59:59.999999Z", rate_model: "standard",
+             rate_properties: {amount: "2"}, units: "1.0", events_count: 1, amount_cents: 200},
+            {from_datetime: "2027-02-07T00:00:00.000000Z", to_datetime: "2027-02-28T23:59:59.999999Z", rate_model: "standard",
+             rate_properties: {amount: "5"}, units: "1.0", events_count: 1, amount_cents: 500}
+          ]
+        end
+
+        include_examples "returns the selected obligation"
+      end
+
+      context "with segment scope" do
+        let(:billing_scope) { "segment" }
+        let(:expected_start) { "2027-02-07T00:00:00.000000Z" }
+        let(:expected_units) { "1.0" }
+        let(:expected_events) { 1 }
+        let(:expected_amount) { 500 }
+        let(:expected_segments) do
+          [
+            {from_datetime: "2027-02-07T00:00:00.000000Z", to_datetime: "2027-02-28T23:59:59.999999Z", rate_model: "standard",
+             rate_properties: {amount: "5"}, units: "1.0", events_count: 1, amount_cents: 500}
+          ]
+        end
+
+        include_examples "returns the selected obligation"
+      end
     end
 
     context "with an intro phase overriding the rate" do
@@ -110,7 +190,9 @@ RSpec.describe Api::V2::Contracts::UsageController do
         subject
 
         expect(rate_card_entries[metered_rate_card.code]).to include(
-          rate_phase_code: "intro", rate_phase_name: "Intro", rate_source: "phase_override",
+          rate_phase_code: "intro", rate_phase_name: "Intro", rate_source: "phase_override", amount_cents: 100
+        )
+        expect(rate_card_entries[metered_rate_card.code][:segments].sole).to include(
           rate_model: "package", rate_properties: {amount: "1", package_size: 1, free_units: 0}, amount_cents: 100
         )
       end
@@ -165,7 +247,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
         subject
 
         expect(response).to have_http_status(:unprocessable_content)
-        expect(json[:error_details]).to eq(product_type: ["value_is_invalid"])
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "product_type", meta: {allowed_values: %w[metered fixed]}}])
       end
     end
 
@@ -197,24 +279,83 @@ RSpec.describe Api::V2::Contracts::UsageController do
 
       before do
         create(:anrok_customer, integration:, customer:)
-        stub_request(:post, "https://api.nango.dev/v1/anrok/draft_invoices")
+        stub_request(:post, "https://api.nango.dev/action/trigger")
           .to_return(body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
       end
 
-      it "answers with the tax error" do
+      it "answers with a provider error naming the provider, without its message" do
         subject
 
         expect(response).to have_http_status(:unprocessable_content)
-        expect(json).to include(code: "validation_errors", error_details: {tax_error: ["taxDateTooFarInFuture: Service failure"]})
+        expect(json).to eq(code: "provider_error", details: [{code: "provider_error", field: "base", meta: {provider_name: "anrok"}}])
+      end
+    end
+
+    # As above, the error renders no entry, so the eager loading the entries need goes unused.
+    context "when the customer's tax provider throttles the request", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+      end
+
+      it "answers with a too many provider requests error naming the provider, without its message" do
+        subject
+
+        expect(response).to have_http_status(:too_many_requests)
+        expect(json).to eq(
+          code: "too_many_provider_requests",
+          details: [{code: "too_many_provider_requests", field: "base", meta: {provider_name: "anrok"}}]
+        )
+      end
+    end
+
+    # As above, the error renders no entry, so the eager loading the entries need goes unused.
+    context "when the customer's tax provider fails with a transient error", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        stub_request(:post, "https://api.nango.dev/action/trigger").to_return(status: 502, body: "")
+      end
+
+      it "answers with a provider error naming the provider" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "provider_error", details: [{code: "provider_error", field: "base", meta: {provider_name: "anrok"}}])
+      end
+    end
+
+    context "when the request limit of the customer's tax provider is reached", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        stub_request(:post, "https://api.nango.dev/action/trigger")
+          .to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+      end
+
+      it "answers with a too many provider requests error naming the provider" do
+        subject
+
+        expect(response).to have_http_status(:too_many_requests)
+        expect(json).to eq(
+          code: "too_many_provider_requests",
+          details: [{code: "too_many_provider_requests", field: "base", meta: {provider_name: "anrok"}}]
+        )
       end
     end
 
     context "with a pending replacement" do
+      let(:params) { {contract_code: contract.code} }
+
       before do
         create(:contract, :pending, organization:, customer:, external_id: contract.external_id)
       end
 
-      it "returns the usage of the active contract" do
+      it "returns the usage of the contract identified by its code" do
         subject
 
         expect(json[:current_usage][:rate_cards].size).to eq(2)
@@ -238,10 +379,28 @@ RSpec.describe Api::V2::Contracts::UsageController do
           ended_at: Time.zone.parse("2027-02-01"))
       end
 
-      it "returns a not found error" do
+      it "returns no usage" do
         subject
 
-        expect(response).to be_not_found_error("contract")
+        expect(response).to have_http_status(:success)
+        expect(json[:current_usage]).to include(rate_cards: [], amount_cents: 0, total_amount_cents: 0)
+      end
+    end
+
+    context "when the selected contract was canceled after its start date" do
+      let(:contract) do
+        create(:contract, :canceled, organization:, customer:, started_at: Time.zone.parse("2027-01-01"),
+          canceled_at: Time.zone.parse("2027-02-01"))
+      end
+      let(:params) { {contract_code: contract.code} }
+
+      before { create(:contract, organization:, customer:, external_id: contract.external_id) }
+
+      it "returns no usage from the shared external id" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:current_usage]).to include(rate_cards: [], amount_cents: 0, taxes_amount_cents: 0, total_amount_cents: 0)
       end
     end
 
@@ -251,7 +410,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
       it "returns a not found error" do
         subject
 
-        expect(response).to be_not_found_error("contract")
+        expect(response).to be_v2_not_found_error("contract")
       end
     end
 
@@ -264,7 +423,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
       it "returns a not found error" do
         subject
 
-        expect(response).to be_not_found_error("contract")
+        expect(response).to be_v2_not_found_error("contract")
       end
     end
 

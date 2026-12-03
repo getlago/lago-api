@@ -23,13 +23,26 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
       expect(json[:rate_phases].map { |phase| phase[:code] }).to eq([rate_phase.code])
     end
 
+    context "with pagination parameters" do
+      subject do
+        get_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/applied_rate_cards/#{rate_card.code}/rate_phases", {page: 2, limit: 1})
+      end
+
+      it "returns a bad request error for each parameter" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "not_paginated", field: "page", meta: {}}, {code: "not_paginated", field: "limit", meta: {}}])
+      end
+    end
+
     context "when the plan rate card does not exist" do
       subject { get_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/applied_rate_cards/unknown/rate_phases") }
 
       it "returns a not found error" do
         subject
 
-        expect(response).to be_not_found_error("applied_rate_card")
+        expect(response).to be_v2_not_found_error("applied_rate_card")
       end
     end
   end
@@ -43,6 +56,17 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
     let(:phase_params) { {code: "launch", name: "Launch", billing_interval_cycle_count: 3} }
 
     include_examples "requires API permission", "plan_rate_card", "write"
+
+    context "when the rate specifies pricing_group_keys" do
+      let(:phase_params) { super().merge(rate_override: {rate_properties: {pricing_group_keys: nil}}) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateOverride, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_override.rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
 
     it "inserts the phase before the indefinite tail" do
       subject
@@ -80,7 +104,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
-        expect(json.dig(:error_details, :billing_interval_cycle_count)).to eq(["indefinite_phase_must_be_last"])
+        expect(json[:details]).to eq([{code: "indefinite_phase_must_be_last", field: "billing_interval_cycle_count", meta: {}}])
       end
     end
   end
@@ -90,10 +114,11 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
       put_with_token(
         organization,
         "/api/v2/plans/#{catalog_plan.code}/applied_rate_cards/#{rate_card.code}/rate_phases/#{rate_phase.code}",
-        {rate_phase: {name: "Renamed"}}
+        {rate_phase: phase_params}
       )
     end
 
+    let(:phase_params) { {name: "Renamed"} }
     let!(:rate_phase) { create(:rate_phase, organization:, plan_rate_card:, position: 1, code: "launch") }
 
     include_examples "requires API permission", "plan_rate_card", "write"
@@ -103,6 +128,22 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:rate_phase][:name]).to eq("Renamed")
+    end
+
+    context "when the override specifies pricing_group_keys" do
+      let(:phase_params) { {rate_override: {rate_model: "standard", rate_properties: {amount: "5", pricing_group_keys: ["region"]}}} }
+      let(:override) { create(:rate_override, organization:, rate_properties: {amount: "10"}) }
+
+      before { rate_phase.update!(rate_override: override) }
+
+      it "rejects the request and keeps the existing override" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_override.rate_properties.pricing_group_keys", meta: {}}])
+        expect(rate_phase.reload.rate_override).to eq(override)
+        expect(override.reload.rate_properties).to eq("amount" => "10")
+      end
     end
 
     context "when a position is provided" do
@@ -136,7 +177,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
           subject
 
           expect(response).to have_http_status(:unprocessable_entity)
-          expect(json.dig(:error_details, :position)).to eq(["positions_must_be_contiguous"])
+          expect(json[:details]).to eq([{code: "positions_must_be_contiguous", field: "position", meta: {}}])
           expect(plan_rate_card.rate_phases.order(:position).pluck(:code)).to eq(%w[launch ramp forever])
         end
       end
@@ -148,7 +189,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
           subject
 
           expect(response).to have_http_status(:unprocessable_entity)
-          expect(json.dig(:error_details, :position)).to eq(["positions_must_be_contiguous"])
+          expect(json[:details]).to eq([{code: "positions_must_be_contiguous", field: "position", meta: {}}])
         end
       end
 
@@ -159,7 +200,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
           subject
 
           expect(response).to have_http_status(:unprocessable_entity)
-          expect(json.dig(:error_details, :position)).to eq(["last_phase_must_be_indefinite"])
+          expect(json[:details]).to eq([{code: "last_phase_must_be_indefinite", field: "position", meta: {}}])
           expect(plan_rate_card.rate_phases.order(:position).pluck(:code)).to eq(%w[launch ramp forever])
         end
       end
@@ -180,7 +221,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
-        expect(json.dig(:error_details, :billing_interval_cycle_count)).to eq(["last_phase_must_be_indefinite"])
+        expect(json[:details]).to eq([{code: "last_phase_must_be_indefinite", field: "billing_interval_cycle_count", meta: {}}])
       end
     end
 
@@ -242,10 +283,8 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
 
         expect(response).to have_http_status(:bad_request)
         expect(json).to eq(
-          status: 400,
-          error: "Bad Request",
           code: "missing_parameter",
-          error_details: {rate_phase: {reason: "missing"}}
+          details: [{code: "missing", field: "rate_phase", meta: {}}]
         )
       end
     end
@@ -263,7 +302,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
-        expect(json.dig(:error_details, :billing_timing)).to eq(["not_overridable"])
+        expect(json[:details]).to eq([{code: "not_overridable", field: "billing_timing", meta: {}}])
         expect(rate_phase.reload.rate_override).to be_nil
       end
     end
@@ -280,7 +319,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
       it "returns a not found error" do
         subject
 
-        expect(response).to be_not_found_error("rate_phase")
+        expect(response).to be_v2_not_found_error("rate_phase")
       end
     end
   end
@@ -303,7 +342,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
       expect(response).to have_http_status(:success)
       expect(launch.reload).to be_discarded
       expect(terminal.reload.position).to eq(1)
-      expect(json[:rate_phase][:deleted_at]).to eq(launch.deleted_at.iso8601)
+      expect(json[:rate_phase][:deleted_at]).to eq(launch.deleted_at.iso8601(6))
     end
 
     context "with a rate override" do
@@ -313,7 +352,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate_phase][:rate_override][:deleted_at]).to eq(launch_override.reload.deleted_at.iso8601)
+        expect(json[:rate_phase][:rate_override][:deleted_at]).to eq(launch_override.reload.deleted_at.iso8601(6))
       end
     end
 
@@ -324,7 +363,7 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
-        expect(json.dig(:error_details, :rate_phase)).to eq(["indefinite_phase_not_deletable"])
+        expect(json[:details]).to eq([{code: "indefinite_phase_not_deletable", field: "rate_phase", meta: {}}])
         expect(terminal.reload).not_to be_discarded
         expect(launch.reload.billing_interval_cycle_count).to eq(3)
       end

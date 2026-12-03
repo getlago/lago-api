@@ -38,6 +38,7 @@ module Invoices
         invoice.save!
 
         invoice.credit_notes.each(&:finalized!)
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
       end
 
       result.invoice = invoice.reload
@@ -50,7 +51,6 @@ module Invoices
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           Invoices::Payments::CreateService.call_async(invoice:)
-          Utils::SegmentTrack.invoice_created(invoice)
         end
 
         invoice.credit_notes.each do |credit_note|
@@ -83,11 +83,11 @@ module Invoices
     end
 
     def recurring_invoice?
-      invoice.invoice_subscriptions.first&.recurring? || invoice.billing_segments.exists?
+      invoice.invoice_subscriptions.first&.recurring? || invoice.billing_operations.exists?
     end
 
     def payment_due_date
-      @payment_due_date ||= issuing_date + invoice.customer.applicable_net_payment_term.days
+      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
     end
 
     def track_credit_note_created(credit_note)

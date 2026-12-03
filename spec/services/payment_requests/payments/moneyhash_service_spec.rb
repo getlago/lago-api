@@ -172,6 +172,63 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
           end
         end
       end
+
+      context "with an amount in a currency with 2 decimals" do
+        let(:payable) do
+          create(:payment_request, organization:, customer:, amount_cents: 12345, amount_currency: "USD", invoices: [invoice_1])
+        end
+
+        let(:invoice_1) do
+          create(:invoice, organization:, customer:, total_amount_cents: 12345, currency: "USD", ready_for_payment_processing: true)
+        end
+
+        it "sends the amount with its cents as a JSON number" do
+          described_class.call(:create, payable)
+
+          expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+            expect(params[:amount]).to eq(123.45) # 12345 cents of USD, 2 decimals
+            expect(params.to_json).to include('"amount":123.45')
+          end
+        end
+      end
+
+      context "with an amount in a currency with 3 decimals" do
+        let(:payable) do
+          create(:payment_request, organization:, customer:, amount_cents: 12345, amount_currency: "KWD", invoices: [invoice_1])
+        end
+
+        let(:invoice_1) do
+          create(:invoice, organization:, customer:, total_amount_cents: 12345, currency: "KWD", ready_for_payment_processing: true)
+        end
+
+        it "sends the amount with its 3 decimals as a JSON number" do
+          described_class.call(:create, payable)
+
+          expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+            expect(params[:amount]).to eq(12.345) # 12345 fils of KWD, 3 decimals
+            expect(params.to_json).to include('"amount":12.345')
+          end
+        end
+      end
+
+      context "with an amount in a currency without decimals" do
+        let(:payable) do
+          create(:payment_request, organization:, customer:, amount_cents: 12345, amount_currency: "JPY", invoices: [invoice_1])
+        end
+
+        let(:invoice_1) do
+          create(:invoice, organization:, customer:, total_amount_cents: 12345, currency: "JPY", ready_for_payment_processing: true)
+        end
+
+        it "sends the amount without dividing it as a JSON number" do
+          described_class.call(:create, payable)
+
+          expect(lago_client).to have_received(:post_with_response) do |params, _headers|
+            expect(params[:amount]).to eq(12345.0) # 12345 JPY, 0 decimals
+            expect(params.to_json).to include('"amount":12345.0')
+          end
+        end
+      end
     end
 
     context "when customer has a default payment method" do
@@ -214,6 +271,23 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
       payment
       payment_response_json["data"]["custom_fields"]["lago_payable_id"] = payable.id
       payment_response_json["data"]["custom_fields"]["lago_payable_type"] = payable.class.name
+    end
+
+    context "when payment and payable belong to another organization" do
+      it "does not update the payment nor the payable" do
+        expect do
+          described_class.call(
+            :update_payment_status,
+            organization_id: create(:organization).id,
+            provider_payment_id: payment_response_json.dig("data", "id"),
+            status: payment_response_json.dig("data", "status"),
+            metadata: payment_response_json.dig("data", "custom_fields")
+          )
+        end.not_to change(Payment, :count)
+
+        expect(payment.reload.status).not_to eq("succeeded")
+        expect(payable.reload).not_to be_payment_succeeded
+      end
     end
 
     context "when payment exists" do

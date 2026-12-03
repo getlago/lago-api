@@ -4,6 +4,8 @@ module Api
   module V2
     class TaxesController < Api::V2::BaseController
       cursor_paginated_index(Tax)
+      date_range_filtered_index(:created_at)
+      serializable_with ::V2::TaxSerializer
 
       def create
         result = ::Taxes::CreateService.call(organization: current_organization, params: input_params)
@@ -48,17 +50,10 @@ module Api
       end
 
       def index
-        result = ::TaxesQuery.call(organization: current_organization, pagination: cursor)
+        result = ::TaxesQuery.call(organization: current_organization, pagination: cursor, filters: date_range_filters)
 
         if result.success?
-          page = ::CursorPagination::Page.new(records: result.taxes, cursor:)
-
-          render(json: ::CollectionSerializer.new(
-            page.records,
-            ::V2::TaxSerializer,
-            collection_name: "taxes",
-            meta: page.meta
-          ))
+          render_taxes(result.taxes)
         else
           render_error_response(result)
         end
@@ -68,10 +63,6 @@ module Api
 
       def input_params
         params.require(:tax).permit(:code, :description, :name, :rate)
-      end
-
-      def render_tax(tax)
-        render(json: ::V2::TaxSerializer.new(tax, root_name: "tax"))
       end
 
       def resource_name

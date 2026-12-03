@@ -11,6 +11,18 @@ RSpec.describe Fee do
   let_it_be(:plan) { create_default(:plan) }
   let_it_be(:customer) { create_default(:customer) }
 
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:fee_type)
+        .with_values(charge: 0, add_on: 1, subscription: 2, credit: 3, commitment: 4, fixed_charge: 5, product: 6, credit_purchase: 7)
+      expect(subject).to define_enum_for(:payment_status)
+        .with_values(%i[pending succeeded failed refunded])
+        .with_prefix(:payment)
+      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product credit_purchase])
+      expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed refunded])
+    end
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:invoice).optional
@@ -24,6 +36,7 @@ RSpec.describe Fee do
       expect(subject).to belong_to(:product_filter).optional
       expect(subject).to belong_to(:group).optional
       expect(subject).to belong_to(:invoiceable).optional
+      expect(subject).to belong_to(:billed_product).class_name("Product").with_foreign_key(:invoiceable_id).optional
       expect(subject).to belong_to(:true_up_parent_fee).class_name("Fee").optional
       expect(subject).to belong_to(:original_fee).class_name("Fee").optional
       expect(subject).to belong_to(:organization)
@@ -111,12 +124,97 @@ RSpec.describe Fee do
   end
 
   describe "validations" do
+    it do
+      expect(subject).to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list)
+      expect(subject).to validate_numericality_of(:units).is_greater_than_or_equal_to(0)
+      expect(subject).to validate_numericality_of(:events_count).is_greater_than_or_equal_to(0).allow_nil
+    end
+
     it "requires a Rate Card Rate for Product fees" do
       fee = build(:fee, fee_type: :product, rate_card_rate: nil)
 
       fee.validate
 
       expect(fee.errors.of_kind?(:rate_card_rate, :blank)).to be(true)
+    end
+
+    describe "total_aggregated_units validation" do
+      subject(:fee) { build(:fee, fee_type:, total_aggregated_units: nil) }
+
+      context "when it is a charge fee" do
+        let(:fee_type) { :charge }
+
+        it "requires the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors.of_kind?(:total_aggregated_units, :blank)).to be(true)
+        end
+      end
+
+      context "when it is not a charge fee" do
+        let(:fee_type) { :subscription }
+
+        it "does not require the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors[:total_aggregated_units]).to be_empty
+        end
+      end
+    end
+  end
+
+  describe "default scope" do
+    let(:kept_fee) { create(:fee) }
+    let(:discarded_fee) { create(:fee) }
+
+    before do
+      kept_fee
+      discarded_fee.discard!
+    end
+
+    it "hides discarded fees" do
+      expect(described_class.all).to eq([kept_fee])
+      expect(described_class.with_discarded).to match_array([kept_fee, discarded_fee])
+    end
+  end
+
+  describe "money attributes" do
+    let(:fee) do
+      build(
+        :fee,
+        amount_currency: "USD",
+        amount_cents: 200,
+        precise_amount_cents: 200.6,
+        taxes_amount_cents: 20,
+        taxes_precise_amount_cents: 20.6,
+        unit_amount_cents: 150
+      )
+    end
+
+    it "builds money objects in the fee currency" do
+      expect(fee.amount).to eq(Money.new(200, "USD"))
+      expect(fee.taxes_amount).to eq(Money.new(20, "USD"))
+      expect(fee.total_amount).to eq(Money.new(220, "USD")) # 200 amount + 20 taxes
+      expect(fee.precise_amount).to eq(Money.new(201, "USD")) # 200.6 rounded, amount_cents is 200
+      expect(fee.taxes_precise_amount).to eq(Money.new(21, "USD")) # 20.6 rounded, taxes_amount_cents is 20
+      expect(fee.precise_total_amount).to eq(Money.new(221, "USD")) # 200.6 + 20.6 = 221.2 rounded, total_amount_cents is 220
+      expect(fee.unit_amount).to eq(Money.new(150, "USD"))
+    end
+
+    it "does not validate the unit amount" do
+      fee.amount = "not a number"
+      fee.unit_amount = "not a number"
+      fee.validate
+
+      expect(fee.errors[:amount]).to be_present
+      expect(fee.errors[:unit_amount]).to be_empty
+    end
+
+    it "allows a nil unit amount" do
+      fee.unit_amount = nil
+
+      expect(fee.unit_amount_cents).to be_nil
+      expect(fee.unit_amount).to be_nil
     end
   end
 
@@ -193,6 +291,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_code).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -215,6 +319,21 @@ RSpec.describe Fee do
 
       it "returns the product code" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_code).to eq("compute")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product code" do
+          expect(fee.item_code).to eq("compute")
+        end
       end
     end
   end
@@ -249,7 +368,7 @@ RSpec.describe Fee do
     end
 
     context "when it is a product fee" do
-      let(:product) { build(:product, invoice_display_name: "Product invoice name") }
+      let(:product) { create(:product, invoice_display_name: "Product invoice name") }
 
       context "when fee invoice display name is present" do
         let(:fee) { build(:fee, fee_type: :product, invoiceable: product, invoice_display_name: "Billed product name") }
@@ -262,6 +381,21 @@ RSpec.describe Fee do
       context "when fee invoice display name is blank" do
         let(:invoice_display_name) { [nil, ""].sample }
         let(:fee) { build(:fee, fee_type: :product, invoiceable: product, invoice_display_name:) }
+
+        it "returns product invoice name" do
+          expect(fee_invoice_name).to eq("Product invoice name")
+        end
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, invoice_display_name: nil, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
 
         it "returns product invoice name" do
           expect(fee_invoice_name).to eq("Product invoice name")
@@ -368,6 +502,14 @@ RSpec.describe Fee do
         end
       end
 
+      context "when it is a credit purchase fee" do
+        let(:fee) { build(:credit_purchase_fee, invoice_display_name:) }
+
+        it "returns the fee type" do
+          expect(fee_invoice_name).to eq("credit_purchase")
+        end
+      end
+
       context "when it is an pay_in_advance charge fee" do
         let(:fee) { build(:fee, charge:, fee_type: "charge", invoice_display_name:) }
         let(:charge) { create(:standard_charge, :pay_in_advance, invoice_display_name: charge_invoice_display_name) }
@@ -456,6 +598,14 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      let(:fee) { build(:credit_purchase_fee) }
+
+      it "returns the fee type" do
+        expect(fee.item_name).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -470,6 +620,21 @@ RSpec.describe Fee do
 
       it "returns the product name" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_name).to eq("Compute")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product name" do
+          expect(fee.item_name).to eq("Compute")
+        end
       end
     end
   end
@@ -516,6 +681,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_description).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -530,6 +701,21 @@ RSpec.describe Fee do
 
       it "returns the product description" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_description).to eq("Compute usage")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product description" do
+          expect(fee.item_description).to eq("Compute usage")
+        end
       end
     end
   end
@@ -573,6 +759,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns wallet transaction" do
         expect(described_class.new(fee_type: "credit").item_type).to eq("WalletTransaction")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns catalog wallet transaction" do
+        expect(described_class.new(fee_type: "credit_purchase").item_type).to eq("CatalogWalletTransaction")
       end
     end
 
@@ -634,6 +826,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns nil" do
+        expect(build(:credit_purchase_fee).item_source).to be_nil
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -648,6 +846,21 @@ RSpec.describe Fee do
 
       it "returns the product code" do
         expect(described_class.new(invoiceable: product, fee_type: "product").item_source).to eq("compute")
+      end
+
+      context "when the product has been deleted since billing" do
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: create(:rate_card, product:, organization: product.organization)) }
+        let(:fee) { create(:fee, fee_type: :product, invoiceable: product, rate_card_rate:) }
+
+        before do
+          fee
+          product.discard!
+          fee.reload
+        end
+
+        it "returns the product code" do
+          expect(fee.item_source).to eq("compute")
+        end
       end
     end
   end
@@ -693,6 +906,15 @@ RSpec.describe Fee do
 
       it "returns the wallet transaction id" do
         expect(described_class.new(fee_type: "credit", invoiceable: wallet_transaction).item_id)
+          .to eq(wallet_transaction.id)
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+
+      it "returns the catalog wallet transaction id" do
+        expect(described_class.new(fee_type: "credit_purchase", invoiceable: wallet_transaction).item_id)
           .to eq(wallet_transaction.id)
       end
     end
@@ -1024,6 +1246,14 @@ RSpec.describe Fee do
 
       it "returns the remaining amount" do
         expect(subject).to eq(1000)
+      end
+    end
+
+    context "when fee_type is credit_purchase" do
+      let(:fee) { create(:credit_purchase_fee, amount_cents:) }
+
+      it "returns 0" do
+        expect(subject).to eq(0)
       end
     end
 
