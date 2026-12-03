@@ -66,13 +66,6 @@ Lago/V2TimestampFormat:
 Lago/ModelSettingsAfterConstants:
   Include:
     - "app/models/**/*.rb"
-  Exclude:
-    # Models not reordered yet.
-    - "app/models/usage_attribution_type.rb"
-    - "app/models/usage_attribution_value.rb"
-    - "app/models/usage_monitoring/alert.rb"
-    - "app/models/usage_monitoring/contract_alert.rb"
-    - "app/models/x402/connection.rb"
 
 Lago/ValidateMethodPrefix:
   Include:
@@ -334,22 +327,6 @@ Layout/ClassStructure:
   Exclude:
     # Its constants call `new`, so they come after `initialize`.
     - "app/models/usage_filters.rb"
-    # Models not reordered yet.
-    - "app/models/usage_attribution_type.rb"
-    - "app/models/usage_attribution_value.rb"
-    - "app/models/usage_monitoring/alert.rb"
-    - "app/models/usage_monitoring/catalog_wallet_triggered_alert.rb"
-    - "app/models/usage_monitoring/contract_alert.rb"
-    - "app/models/usage_threshold.rb"
-    - "app/models/user.rb"
-    - "app/models/wallet.rb"
-    - "app/models/wallet_transaction.rb"
-    - "app/models/webhook.rb"
-    - "app/models/webhook_endpoint.rb"
-    - "app/models/webhook_endpoint_signing_key.rb"
-    - "app/models/x402/connection.rb"
-    - "app/models/x402/settlement.rb"
-    - "app/models/x402/sign_in_nonce.rb"
   Categories:
     module_inclusion:
       - include
