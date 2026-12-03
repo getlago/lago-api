@@ -192,6 +192,20 @@ RSpec.describe Subscriptions::DatesService do
           fixed_charges_duration: 365
         )
       end
+
+      context "when the plan bills charges monthly but fixed charges yearly" do
+        let(:plan) { create_default(:plan, interval:, pay_in_advance:, bill_charges_monthly: true) }
+
+        # 7 Mar 2022 is outside the first month of the yearly period, so this cycle bills no fixed charges
+        it "returns the yearly fixed charge period" do
+          expect(described_class.new_instance(subscription, Time.zone.at(timestamp), current_usage: true).fixed_charges_from_datetime).to be_nil
+          expect(result).to include(
+            fixed_charges_from_datetime: Time.parse("2022-02-02").utc.beginning_of_day,
+            fixed_charges_to_datetime: Time.parse("2023-02-01").utc.end_of_day,
+            fixed_charges_duration: 365
+          )
+        end
+      end
     end
 
     context "when interval is semiannual" do
@@ -203,6 +217,20 @@ RSpec.describe Subscriptions::DatesService do
           fixed_charges_to_datetime: Time.parse("2022-08-01").utc.end_of_day,
           fixed_charges_duration: 181
         )
+      end
+
+      context "when the plan bills charges monthly but fixed charges semiannually" do
+        let(:plan) { create_default(:plan, interval:, pay_in_advance:, bill_charges_monthly: true) }
+
+        # 7 Mar 2022 is outside the first month of the Feb-Aug period, so this cycle bills no fixed charges
+        it "returns the semiannual fixed charge period" do
+          expect(described_class.new_instance(subscription, Time.zone.at(timestamp), current_usage: true).fixed_charges_from_datetime).to be_nil
+          expect(result).to include(
+            fixed_charges_from_datetime: Time.parse("2022-02-02").utc.beginning_of_day,
+            fixed_charges_to_datetime: Time.parse("2022-08-01").utc.end_of_day,
+            fixed_charges_duration: 181
+          )
+        end
       end
     end
 

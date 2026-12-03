@@ -97,6 +97,59 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
     end
   end
 
+  context "when a yearly plan bills charges monthly and units increase outside the first month" do
+    let(:plan) { create(:plan, organization:, interval: "yearly", pay_in_advance: true, bill_charges_monthly: true) }
+    let(:subscription) do
+      create(
+        :subscription,
+        :calendar,
+        organization:,
+        customer:,
+        plan:,
+        status: :active,
+        subscription_at: Time.zone.parse("2024-01-01"),
+        started_at: Time.zone.parse("2024-01-01")
+      )
+    end
+    let(:timestamp) { Time.zone.parse("2024-05-15").to_i }
+
+    let(:existing_fee) do
+      create(
+        :fee,
+        organization:,
+        subscription:,
+        fixed_charge:,
+        fee_type: :fixed_charge,
+        units: 10,
+        amount_cents: 10_000,
+        properties: {
+          "fixed_charges_from_datetime" => Time.zone.parse("2024-01-01").beginning_of_day.iso8601(3),
+          "fixed_charges_to_datetime" => Time.zone.parse("2024-12-31").end_of_day.iso8601(3)
+        }
+      )
+    end
+
+    let(:fixed_charge_event) do
+      create(
+        :fixed_charge_event,
+        subscription:,
+        fixed_charge:,
+        units: 15,
+        timestamp: Time.zone.at(timestamp)
+      )
+    end
+
+    before do
+      existing_fee
+    end
+
+    it "bills the delta against the units already paid in the yearly period" do
+      expect(result).to be_success
+      expect(result.fee.units).to eq(5) # 15 - 10 paid in the 2024 period
+      expect(result.fee.amount_cents).to eq(5_000) # 5 units * $10
+    end
+  end
+
   context "when units decrease (delta is negative)" do
     let(:boundaries) do
       Subscriptions::DatesService.fixed_charge_pay_in_advance_interval(timestamp, subscription)
