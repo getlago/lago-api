@@ -6,10 +6,11 @@ module Integrations
       class CreateJob < ApplicationJob
         include ConcurrencyThrottlable
 
-        # NOTE: NetSuite waits longer to avoid racing in-flight Nango calls; others use polynomial backoff.
-        # 6 minutes covers Nango's 5-minute upstream NetSuite action timeout with a safety margin.
+        # NOTE: NetSuite and QuickBooks wait longer to avoid racing in-flight Nango calls; others use
+        # polynomial backoff. 6 minutes covers Nango's 5-minute upstream action timeout with a safety margin.
         DELAY_BY_PROVIDER_KEY = {
-          "netsuite" => 6.minutes
+          "netsuite" => 6.minutes,
+          "quickbooks" => 6.minutes
         }.freeze
 
         queue_as "integrations"
@@ -19,7 +20,11 @@ module Integrations
         retry_on LagoHttpClient::HttpError, wait: :polynomially_longer, attempts: 3
         retry_on RequestLimitError, wait: :polynomially_longer, attempts: 100
         retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25
-        discard_on BaseService::NonRetryableFailure
+        # NOTE: until_executed releases the lock in after_perform, which a discarded run skips. Release it
+        # here, so a manual sync after the cause is fixed is not dropped until the lock expires.
+        discard_on BaseService::NonRetryableFailure do |job, _error|
+          job.lock_strategy.unlock(resource: job.lock_key)
+        end
 
         # NOTE: `executions_for` and `determine_delay` are ActiveJob internals used by `retry_on`,
         # not part of its public API. We reuse them so the per-exception execution counter and jitter
