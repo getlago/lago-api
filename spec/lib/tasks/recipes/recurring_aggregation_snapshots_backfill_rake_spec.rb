@@ -58,7 +58,6 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
   it "enqueues a job per subscription of the organization and follows them until they ran" do
     expect { perform_enqueued_jobs { task.invoke } }.to output(
       a_string_including(
-        "Warning: recurring_aggregation_snapshots is off",
         "1 active subscription(s) with a recurring sum charge and an invoiced period.",
         "Enqueued 1 job(s). Stopping this task leaves them running.",
         "  1/1 job(s) ran, 0 pending",
@@ -88,24 +87,18 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
     end
   end
 
-  context "with the snapshot writes on" do
-    let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+  it "does not warn" do
+    expect { perform_enqueued_jobs { task.invoke } }.not_to output(/Warning/).to_stdout
+  end
 
-    it "does not warn" do
-      expect { perform_enqueued_jobs { task.invoke } }.not_to output(/Warning/).to_stdout
-    end
+  context "with the skip_recurring_aggregation_snapshots feature flag" do
+    let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
-    context "with the skip_recurring_aggregation_snapshots feature flag" do
-      let(:organization) do
-        create(:organization, feature_flags: %w[recurring_aggregation_snapshots skip_recurring_aggregation_snapshots])
-      end
+    it "warns that no invoice will write the snapshots, and still writes them" do
+      expect { perform_enqueued_jobs { task.invoke } }
+        .to output(/Warning: skip_recurring_aggregation_snapshots is on/).to_stdout
 
-      it "warns that no invoice will write the snapshots, and still writes them" do
-        expect { perform_enqueued_jobs { task.invoke } }
-          .to output(/Warning: recurring_aggregation_snapshots is off or skip_recurring_aggregation_snapshots is on/).to_stdout
-
-        expect(RecurringAggregationSnapshot.where(subscription:).sole).to have_attributes(charge_id: charge.id, units: 0)
-      end
+      expect(RecurringAggregationSnapshot.where(subscription:).sole).to have_attributes(charge_id: charge.id, units: 0)
     end
   end
 

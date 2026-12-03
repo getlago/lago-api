@@ -12,11 +12,6 @@ namespace :recipes do
 
       organization = TaskPrompt.ask_for_organization
       abort "The organization is already using ClickHouse events store." if organization.clickhouse_events_store?
-      # Its ClickHouse usage would start from snapshots built on Postgres and fail the comparison below
-      if RecurringAggregationSnapshots.read_enabled?(organization)
-        abort "Disable the persisted_recurring_values feature flag before switching, then enable it again."
-      end
-
       active_subscriptions_count = Subscription.active.where(organization_id: organization.id).count
       puts "Organization has #{active_subscriptions_count} active subscription(s)."
       sample_size_input = TaskPrompt.ask("Number of subscriptions to sample for usage comparison [default: 100]: ")
@@ -130,7 +125,12 @@ namespace :recipes do
   end
 end
 
+# Snapshots built on Postgres would start the ClickHouse usage from Postgres watermarks
 def compute_usage_totals(subscription)
+  RecurringAggregationSnapshots.with_forced_read(false) { compute_usage_totals_from_events(subscription) }
+end
+
+def compute_usage_totals_from_events(subscription)
   legacy_result = Invoices::CustomerUsageService.call(
     customer: subscription.customer,
     subscription:,
