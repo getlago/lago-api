@@ -26,8 +26,8 @@ module Integrations
         def call
           return result unless integration
           return result unless integration.sync_payments
-          return result unless invoice.finalized?
-          return result if invoice.product_catalog?
+          return result unless paid_invoices.all?(&:finalized?)
+          return result if paid_invoices.any?(&:product_catalog?)
           return result if payload.integration_payment
 
           throttle!(:netsuite, :xero, :quickbooks)
@@ -65,6 +65,11 @@ module Integrations
           return result unless [500, 424].include?(e.error_code.to_i)
 
           raise e
+        rescue Integrations::Aggregator::BasePayload::Failure => e
+          raise if provider != "quickbooks" || e.code == "invoice_missing"
+
+          deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
+          result
         end
 
         def call_async
@@ -84,6 +89,11 @@ module Integrations
 
         def invoice
           payment&.payable
+        end
+
+        # A payment request pays all its invoices with one payment.
+        def paid_invoices
+          invoice.is_a?(PaymentRequest) ? invoice.invoices : [invoice]
         end
 
         def payload

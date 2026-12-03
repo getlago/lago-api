@@ -726,6 +726,47 @@ RSpec.describe Payment do
     end
   end
 
+  describe "#should_sync_payment? for a payment request" do
+    subject(:method_call) { payment.should_sync_payment? }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, customer:, organization:, status: :finalized) }
+    let(:payment_request) { create(:payment_request, customer:, organization:) }
+    let(:payment) { create(:payment, payable: payment_request, payable_payment_status: :succeeded) }
+
+    before { create(:payment_request_applied_invoice, payment_request:, invoice:) }
+
+    context "when the customer's accounting integration is QuickBooks" do
+      before do
+        integration = create(:quickbooks_integration, organization:, sync_payments: true)
+        create(:quickbooks_customer, integration:, customer:)
+      end
+
+      it "returns true" do
+        expect(method_call).to eq(true)
+      end
+
+      context "when an invoice of the request is not finalized" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :draft) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
+
+    context "when the customer's accounting integration is Xero" do
+      before do
+        integration = create(:xero_integration, organization:, sync_payments: true)
+        create(:xero_customer, integration:, customer:)
+      end
+
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
+    end
+  end
+
   describe "#gated_subscription_activation?" do
     subject(:method_call) { payment.gated_subscription_activation? }
 

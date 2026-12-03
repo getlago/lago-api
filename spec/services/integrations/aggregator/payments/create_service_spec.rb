@@ -308,5 +308,22 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
       end
     end
+
+    context "when a payment request's shares don't add up to the payment amount" do
+      let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
+      let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000) }
+      let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 400) }
+
+      before do
+        create(:payment_request_applied_invoice, payment_request:, invoice:)
+        allow(lago_client).to receive(:post_with_response)
+      end
+
+      it "sends the error webhook and books nothing" do
+        expect { service_call }.to have_enqueued_job(SendWebhookJob)
+          .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_split_mismatch")))
+        expect(lago_client).not_to have_received(:post_with_response)
+      end
+    end
   end
 end
