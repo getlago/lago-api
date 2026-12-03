@@ -926,8 +926,8 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       end
     end
 
-    context "with full: true" do
-      subject(:result) { described_class.call(contract:, entitlements_params:, full: true) }
+    context "with partial: false" do
+      subject(:result) { described_class.call(contract:, entitlements_params:, partial: false) }
 
       let(:removals) { Entitlement::SubscriptionFeatureRemoval.where(contract:) }
 
@@ -1012,12 +1012,14 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
 
         it "grants it back with the values sent only and sends one created event" do
           values = [{privilege_code: "max", value: 60, plan_value: 50, source: "contract"}]
+          contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values:}
 
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
-            .with("contract_entitlement.created", contract, {contract_entitlement: hash_including(feature_code: "seats", values:)})
+            .with("contract_entitlement.created", contract, {contract_entitlement:})
           expect(SendWebhookJob).to have_been_enqueued.once
           expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.created", hash_including(changes: {"values" => [nil, values]})
+            contract, "contract_entitlement.created", after_commit: true,
+            activity_object: contract_entitlement, changes: {"values" => [nil, values]}
           ).once
           expect(Utils::ActivityLog).to have_received(:produce).once
           expect(removals.map { [it.entitlement_feature_id, it.entitlement_privilege_id] }).to eq([[nil, seats_sso.id]])
@@ -1049,7 +1051,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
 
         context "when the same input runs again" do
-          before { described_class.call(contract:, entitlements_params:, full: true) }
+          before { described_class.call(contract:, entitlements_params:, partial: false) }
 
           # As a merge, the empty contract row of a value equal to the plan value is created then discarded again.
           it "changes no value or removal and sends nothing" do

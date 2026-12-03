@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Entitlement
-  # Merges the overrides of one feature into a contract, or with `full: true` replaces them: a privilege left out of
+  # Merges the overrides of one feature into a contract, or with `partial: false` replaces them: a privilege left out of
   # the params no longer applies to the contract, with the rows that ContractFeaturePrivilegeRemoveService writes.
   class ContractEntitlementCoreUpdateService < BaseService
     include ::Entitlement::Concerns::CreateOrUpdateConcern
@@ -14,14 +14,14 @@ module Entitlement
 
     # With `path:`, the path of the entry in the request (entitlements.<feature>), the failures of a privilege are
     # on entitlements.<feature>.<privilege>.
-    def initialize(contract:, feature:, plan_entitlement:, sub_entitlement:, privilege_params:, path: nil, full: false)
+    def initialize(contract:, feature:, plan_entitlement:, sub_entitlement:, privilege_params:, path: nil, partial: true)
       @contract = contract
       @feature = feature
       @plan_entitlement = plan_entitlement
       @sub_entitlement = sub_entitlement
       @privilege_params = privilege_params.to_h.with_indifferent_access
       @path = path
-      @full = full
+      @partial = partial
       super
     end
 
@@ -41,9 +41,9 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :feature, :plan_entitlement, :sub_entitlement, :privilege_params, :path, :full
+    attr_reader :contract, :feature, :plan_entitlement, :sub_entitlement, :privilege_params, :path, :partial
     delegate :organization, to: :contract
-    alias_method :full?, :full
+    alias_method :partial?, :partial
 
     def owner_key
       :contract
@@ -58,13 +58,13 @@ module Entitlement
         delete_feature_entitlement_removals
         create_entitlement_and_values_for_owner
       # A full input replaces the overrides outside the params, so it restores the plan default even with some.
-      elsif plan_entitlement && privilege_params_same_as_plan?(plan_entitlement) && (full? || !contract_overrides_outside_params?)
+      elsif plan_entitlement && privilege_params_same_as_plan?(plan_entitlement) && (!partial? || !contract_overrides_outside_params?)
         restore_plan_default(sub_entitlement)
       else
         delete_feature_entitlement_removals
 
         sub_entitlement = self.sub_entitlement || create_entitlement_for_owner
-        remove_missing_contract_values(plan_entitlement, sub_entitlement) if full?
+        remove_missing_contract_values(plan_entitlement, sub_entitlement) unless partial?
         update_values_for_owner(plan_entitlement, sub_entitlement)
         discard_empty_contract_entitlement(sub_entitlement) if plan_entitlement
       end

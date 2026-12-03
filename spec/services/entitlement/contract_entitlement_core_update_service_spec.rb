@@ -34,12 +34,12 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
         sub_entitlement: contract_entitlement,
         privilege_params:,
         path:,
-        full:
+        partial:
       )
     end
 
     let(:path) { nil }
-    let(:full) { false }
+    let(:partial) { true }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, catalog_plan:) }
     let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
@@ -121,8 +121,8 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
       end
     end
 
-    context "with full: true" do
-      let(:full) { true }
+    context "with partial: false" do
+      let(:partial) { false }
 
       def removal_rows(contract = self.contract)
         contract.entitlement_removals.reload.map { [it.organization_id, it.entitlement_feature_id, it.entitlement_privilege_id] }
@@ -135,7 +135,7 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
           plan_entitlement: catalog_plan.entitlements.includes(values: :privilege).find_by(feature: seats),
           sub_entitlement: contract.entitlements.includes(values: :privilege).find_by(feature: seats),
           privilege_params:,
-          full: true
+          partial: false
         )
       end
 
@@ -289,7 +289,7 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
         end
 
         context "when merging" do
-          let(:full) { false }
+          let(:partial) { true }
 
           it "keeps the other override" do
             expect(result).to be_success

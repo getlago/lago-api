@@ -63,7 +63,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
   def full_write(contract_id, privilege_params)
     Thread.new do
       ActiveRecord::Base.connection_pool.with_connection do
-        described_class.call(contract: Contract.find(contract_id), entitlements_params: {feature.code => privilege_params}, full: true)
+        described_class.call(contract: Contract.find(contract_id), entitlements_params: {feature.code => privilege_params}, partial: false)
       end
     end
   end
@@ -160,7 +160,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
       end
     end
 
-    context "with full: true and a delete holding the feature lock" do
+    context "with partial: false and a delete holding the feature lock" do
       let(:other_privilege) { create(:privilege, organization:, feature:, code: "other", value_type: "integer") }
       let(:removals) { Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract_id: contract.id) }
 

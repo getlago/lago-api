@@ -25,7 +25,7 @@ module Mutations
         result = ::Entitlement::ContractEntitlementUpdateService.call(
           contract:,
           entitlements_params: {feature_code => privilege_params},
-          full: true
+          partial: false
         )
 
         result.success? ? result.entitlements.find { it.code == feature_code } : result_error(result)
