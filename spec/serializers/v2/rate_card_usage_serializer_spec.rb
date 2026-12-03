@@ -27,9 +27,9 @@ RSpec.describe V2::RateCardUsageSerializer do
   let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly", name: "API monthly") }
   let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:) }
   let(:rate_override) { nil }
-  let(:rate) { build_stubbed(:rate_card_rate, rate_card:, rate_properties: {"amount" => "2"}) }
+  let(:rate) { build_stubbed(:rate_card_rate, rate_card:, rate_properties: {"amount" => "2", "pricing_group_keys" => ["region"]}) }
   let(:segments) do
-    [Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
+    [Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
       ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate:)]
   end
   let(:rate_phase) { nil }
@@ -83,9 +83,9 @@ RSpec.describe V2::RateCardUsageSerializer do
   context "with multiple priced segments" do
     let(:segments) do
       [
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-01"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01"),
           ended_at: Time.zone.parse("2027-02-07"), rate:),
-        Billing::Segments::Segment.new(started_at: Time.zone.parse("2027-02-07"),
+        Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-07"),
           ended_at: Time.zone.parse("2027-03-01"),
           rate: build_stubbed(:rate_card_rate, rate_card:, rate_model: "package", rate_properties: {"amount" => "5"}))
       ]

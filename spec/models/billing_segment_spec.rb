@@ -6,21 +6,18 @@ RSpec.describe BillingSegment do
   describe "construction" do
     it "matches the legacy decimal column coercion for a schedule Float" do
       ratio = 20.fdiv(30)
-      legacy_ratio = LegacyBillingSegment.new(proration_ratio: ratio).proration_ratio
       segment = described_class.new(proration_ratio: ratio)
 
-      expect(legacy_ratio).to eq(BigDecimal("0.6666666667"))
-      expect(segment.proration_ratio).to eq(legacy_ratio)
+      expect(segment.proration_ratio).to eq(BigDecimal("0.6666666667"))
     end
 
     it "applies the legacy decimal column coercion to later assignments" do
       ratio = 20.fdiv(30)
-      legacy_ratio = LegacyBillingSegment.new(proration_ratio: ratio).proration_ratio
       segment = described_class.new
 
       segment.proration_ratio = ratio
 
-      expect(segment.proration_ratio).to eq(legacy_ratio)
+      expect(segment.proration_ratio).to eq(BigDecimal("0.6666666667"))
     end
 
     it "retains association objects, named values, and serializable association ids without persistence" do

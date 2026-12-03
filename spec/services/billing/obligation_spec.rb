@@ -26,8 +26,54 @@ RSpec.describe Billing::Obligation do
   let(:base_rate) { instance_double(RateCardRate, billing_interval_count: 1, billing_interval_unit: "month") }
   let(:started_at) { cycle_started_at }
   let(:ended_at) { cycle_ended_at }
-  let(:segment) { Billing::Segments::Segment.new(started_at:, ended_at:, rate: base_rate) }
+  let(:segment) { Billing::Segments::Slice.new(started_at:, ended_at:, rate: base_rate) }
   let(:obligation) { described_class.new(cycle:, segments: [segment], billing_at: cycle_ended_at, terms:) }
+
+  describe "coverage bounds" do
+    let(:started_at) { cycle_started_at + 1.day }
+    let(:ended_at) { cycle_ended_at - 2.days }
+    let(:last_segment) { segment.with(started_at: ended_at, ended_at: cycle_ended_at - 1.day) }
+    let(:obligation) { super().with(segments: [segment, last_segment]) }
+
+    it "uses the first and last priced segments rather than the cycle bounds" do
+      expect(obligation.coverage_started_at).to eq(started_at)
+      expect(obligation.coverage_ended_at).to eq(cycle_ended_at - 1.day)
+    end
+  end
+
+  describe "#starts_on_or_after?" do
+    let(:started_at) { cycle_started_at + 1.day }
+
+    it "compares the first priced segment's start, inclusively" do
+      expect(obligation.starts_on_or_after?(cycle_started_at)).to be(true)
+      expect(obligation.starts_on_or_after?(started_at)).to be(true)
+      expect(obligation.starts_on_or_after?(started_at + 1.second)).to be(false)
+    end
+  end
+
+  describe "#operation_billing_at" do
+    let(:termination_at) { Time.utc(2026, 3, 5) }
+    let(:terminated_obligation) { obligation.with(termination_billing_at: termination_at) }
+
+    it "keeps the natural date for an initial selection or an already reached date" do
+      expect(terminated_obligation.operation_billing_at).to eq(cycle_ended_at)
+      expect(terminated_obligation.operation_billing_at(after: cycle_ended_at)).to eq(cycle_ended_at)
+      expect(terminated_obligation.operation_billing_at(after: termination_at)).to eq(cycle_ended_at)
+    end
+
+    it "uses the termination date for a continuation without changing the obligation" do
+      expect(terminated_obligation.operation_billing_at(after: cycle_started_at)).to eq(termination_at)
+      expect(terminated_obligation.billing_at).to eq(cycle_ended_at)
+      expect(terminated_obligation.cycle).to be(cycle)
+      expect(terminated_obligation.segments).to eq([segment])
+      expect(terminated_obligation.terms).to be(terms)
+    end
+
+    it "supports the original constructor and keeps natural dates without termination metadata" do
+      expect(obligation.termination_billing_at).to be_nil
+      expect(obligation.operation_billing_at(after: cycle_started_at)).to eq(cycle_ended_at)
+    end
+  end
 
   describe "#proration_ratio_for" do
     it "gives a full calendar cycle a ratio of one" do

@@ -22,6 +22,33 @@ RSpec.describe InvoiceMailer do
   end
 
   describe "#created" do
+    it_behaves_like "a customer-facing mail" do
+      let(:mail) { invoice_mailer.with(invoice:).created }
+      let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+      let(:original_recipients) { [invoice.customer.email] }
+    end
+
+    context "when resent to custom recipients" do
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) do
+          invoice_mailer.with(invoice:, resend: true, to: ["to@example.com"], cc: ["cc@example.com"], bcc: ["bcc@example.com"]).created
+        end
+        let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+        let(:original_recipients) { %w[to@example.com cc@example.com] }
+        let(:original_copies) { %w[bcc@example.com] }
+      end
+    end
+
+    context "when the customer email holds several addresses" do
+      before { invoice.customer.update!(email: "first@example.com,second@example.com") }
+
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) { invoice_mailer.with(invoice:).created }
+        let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+        let(:original_recipients) { %w[first@example.com second@example.com] }
+      end
+    end
+
     specify do
       mailer = invoice_mailer.with(invoice:).created
 

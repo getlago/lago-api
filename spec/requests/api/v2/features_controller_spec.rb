@@ -642,6 +642,7 @@ RSpec.describe Api::V2::FeaturesController do
       "a list as value_type" => [{code: "b", value_type: ["integer"]}, "privileges[1].value_type", "value_is_invalid"],
       "an object as value_type" => [{code: "b", value_type: {x: 1}}, "privileges[1].value_type", "value_is_invalid"],
       "a list as code" => [{code: ["b"], value_type: "string"}, "privileges[1].code", "value_is_invalid"],
+      "a non-string code" => [{code: 1}, "privileges[1].code", "value_is_invalid"],
       "an object as name" => [{code: "b", name: {x: 1}, value_type: "string"}, "privileges[1].name", "value_is_invalid"],
       "a select without select_options" => [{code: "b", value_type: "select"}, "privileges[1].select_options", "invalid_format"],
       "a select with empty select_options" => [{code: "b", value_type: "select", select_options: []}, "privileges[1].select_options", "invalid_format"],
@@ -707,6 +708,39 @@ RSpec.describe Api::V2::FeaturesController do
 
           expect(response).to have_http_status(:unprocessable_content)
           expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "privileges[0].code", meta: {}}])
+        end
+      end
+    end
+
+    context "with two privileges with the same non-string code" do
+      let(:feature_params) { super().merge(privileges: [{code: 1}, {code: 1}]) }
+
+      it "returns value_is_invalid on the code of the first one and creates nothing" do
+        expect { request }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+          .and not_have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "privileges[0].code", meta: {}}])
+      end
+    end
+
+    {
+      "a non-string code between two equal codes" => [[{code: "a"}, {code: 1}, {code: "a"}], "privileges[1].code"],
+      "a non-string code and a non-string name" => [[{code: 1, name: 2}], "privileges[0].code"]
+    }.each do |label, (privileges, field)|
+      context "with privileges with #{label}" do
+        let(:feature_params) { super().merge(privileges:) }
+
+        it "returns value_is_invalid on #{field} only and creates nothing" do
+          expect { request }
+            .to not_change(Entitlement::Feature, :count)
+            .and not_change(Entitlement::Privilege, :count)
+            .and not_have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field:, meta: {}}])
         end
       end
     end

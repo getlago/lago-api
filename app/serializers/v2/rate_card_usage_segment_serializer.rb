@@ -7,7 +7,7 @@ module V2
     def serialize
       {
         rate_model: model.rate_model,
-        rate_properties: model.rate_properties,
+        rate_properties: model.rate_properties.except("pricing_group_keys"),
         units: model.units.to_s,
         events_count: model.events_count,
         amount_cents: model.amount_cents

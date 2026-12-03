@@ -6,10 +6,16 @@ module Billing
     class Schedule
       def initialize(
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
-        ends_at: nil
+        ends_at: nil, termination_billing_at: nil
       )
         @rates = rates
         @terms = terms
+        @ends_at = ends_at
+        # When to bill the final outstanding obligation, separately from when coverage ends.
+        # Example: contract coverage ends Nov 10; termination happens Nov 15.
+        # When continuing after earlier billing, the final operation bills on Nov 15,
+        # but covers nothing beyond Nov 10.
+        @termination_billing_at = termination_billing_at
         @walker = CycleWalker.new(rates:, phases:, starts_at:, anchor_date:, timezone:, ends_at:)
       end
 
@@ -23,34 +29,35 @@ module Billing
         end
       end
 
-      # Delayed operations can own several natural obligations, but never another cycle.
-      def obligation_for_operation(cycle_started_at:, billing_at:, after: nil)
-        cycle = walker.resume(cycle_started_at)
-        return unless cycle&.started_at == cycle_started_at
-
-        segments = obligations_for(cycle)
-          .select { it.billing_at <= billing_at && (after.nil? || it.billing_at > after) }
-          .flat_map(&:segments)
-        return if segments.empty?
-
-        Obligation.new(cycle:, segments:, billing_at:, terms:)
+      def next_obligation(from:)
+        obligations(from:).find { it.starts_on_or_after?(from) }
       end
 
-      # `from` names the target cycle when billing belongs to an earlier cycle than its instant.
-      # A block affects selection only; the returned obligation keeps its original billing_at.
-      def next_obligation(from:, after: nil)
-        obligations(from:).find do |obligation|
-          if after.nil?
-            obligation.segments.last.ended_at > from || obligation.billing_at == from
-          else
-            (block_given? ? yield(obligation) : obligation.billing_at) > after
+      def obligations_for_cycle(cycle_started_at)
+        cycle = walker.resume(cycle_started_at)
+        return [] unless cycle&.started_at == cycle_started_at
+
+        obligations_for(cycle)
+      end
+
+      def obligations_due_by(timestamp, from:, after: nil)
+        Enumerator.new do |yielder|
+          billing_at = after
+          obligations(from:).each do |obligation|
+            next if after && !obligation.starts_on_or_after?(from)
+            next unless obligation.segments.last.ended_at > from || obligation.billing_at == from
+
+            billing_at = obligation.operation_billing_at(after: billing_at)
+            break if billing_at > timestamp
+
+            yielder.yield(obligation, billing_at)
           end
         end
       end
 
       private
 
-      attr_reader :rates, :terms, :walker
+      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at
 
       # Open-ended cards have no last cycle; unpriced cycles yield nothing.
       def obligations(from:)
@@ -76,8 +83,17 @@ module Billing
 
         groups.map do |window, segments|
           billing_at = terms.obligation_billing_at_for(window:, segments:)
-          Obligation.new(cycle:, segments:, billing_at:, terms:)
+          Obligation.new(cycle:, segments:, billing_at:, terms:, termination_billing_at: termination_date_for(billing_at))
         end
+      end
+
+      # Only the final natural billing date carries termination metadata; earlier closes stay unchanged.
+      # Example: coverage ends Nov 10, but the contract is terminated Nov 15.
+      # The final obligation keeps its Nov 10 billing_at and coverage end. If still outstanding
+      # after a Nov 1 billing, Obligation#operation_billing_at projects its operation date to Nov 15.
+      # Coverage already billed through Nov 10 must not become due again at termination.
+      def termination_date_for(billing_at)
+        termination_billing_at if ends_at && billing_at == ends_at
       end
     end
   end

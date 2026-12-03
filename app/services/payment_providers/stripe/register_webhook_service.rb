@@ -11,6 +11,12 @@ module PaymentProviders
       end
 
       def call
+        # A job retried after the connection was deleted registers nothing, but finishes deleting a sandbox's live endpoint.
+        if payment_provider.discarded?
+          PaymentProviders::Stripe::DisconnectLiveModeService.call!(payment_provider) if organization.sandbox?
+          return result
+        end
+
         params = webhook_endpoint_shared_params
         params[:api_version] = version
 
@@ -23,18 +29,20 @@ module PaymentProviders
           webhook_id: stripe_webhook.id,
           webhook_secret: stripe_webhook.secret
         )
+        # The first call with the key: Stripe tells whether it is live, whatever the key looks like.
+        PaymentProviders::Stripe::DisconnectLiveModeService.call!(payment_provider) if stripe_webhook[:livemode] && organization.sandbox?
 
         result.payment_provider = payment_provider
         result
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError => e
-        deliver_error_webhook(action: "payment_provider.register_webhook", error: e)
+        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         result
       rescue ::Stripe::InvalidRequestError => e
         raise if e.message != "You have reached the maximum of 16 test webhook endpoints."
 
-        deliver_error_webhook(action: "payment_provider.register_webhook", error: e)
+        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         result
       end
 
