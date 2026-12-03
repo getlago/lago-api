@@ -371,12 +371,14 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               currency: "EUR"
             )
           end
+          let(:stored_metadata) { {"crm_id" => "123"} }
 
           before do
             create(:plan_rate_card, organization:, catalog_plan:)
 
             create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax: vat)
             create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax: create(:tax, organization:, deleted_at: Time.current))
+            create(:item_metadata, owner: catalog_plan, organization:, value: stored_metadata) if stored_metadata
           end
 
           it "serializes the plan with its kept taxes, without the count of its rate cards" do
@@ -391,8 +393,19 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               currency: "EUR",
               created_at: timestamp,
               deleted_at: nil,
-              taxes: [vat_v2_payload]
+              taxes: [vat_v2_payload],
+              metadata: {crm_id: "123"}
             )
+          end
+
+          context "without metadata" do
+            let(:stored_metadata) { nil }
+
+            it "serializes the metadata as null" do
+              produce
+
+              expect(produced_payload[:activity_object]).to include(metadata: nil)
+            end
           end
 
           # The plan.deleted webhook keeps the count of its rate cards, its log does not.
@@ -413,7 +426,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
                 currency: "EUR",
                 created_at: timestamp,
                 deleted_at: timestamp,
-                taxes: [vat_v2_payload]
+                taxes: [vat_v2_payload],
+                metadata: {crm_id: "123"}
               )
             end
           end
