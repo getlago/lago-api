@@ -51,4 +51,8 @@ module CreditAllocationRule
 
     default_scope -> { kept }
   end
+
+  def product_code = (product || product_filter&.product)&.code
+
+  def product_filter_code = product_filter&.code
 end
