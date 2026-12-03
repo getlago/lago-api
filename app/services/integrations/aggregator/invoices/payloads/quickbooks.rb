@@ -51,6 +51,29 @@ module Integrations
             "Lago Invoice: #{invoice.id}"
           end
 
+          # The credit note credits this invoice uses. Each one is applied to the QuickBooks invoice from its credit
+          # memo, instead of a "Credit notes" line, so QuickBooks reduces the books once.
+          def credit_note_credits
+            @credit_note_credits ||= invoice.credits.credit_note_kind.includes(:credit_note).order(:created_at).to_a
+          end
+
+          # The input of Nango's create-payment action applying one credit: a zero-amount payment linking the credit
+          # memo and the invoice, QuickBooks' own way to use a credit.
+          def credit_application_body(credit:, invoice_id:, credit_memo_id:)
+            amount = money(credit.amount_cents)
+
+            {
+              "CustomerRef" => {"value" => integration_customer.external_customer_id},
+              "TotalAmt" => 0,
+              "TxnDate" => txn_date,
+              "PrivateNote" => "Lago Credit Applied: #{credit.id}",
+              "Line" => [
+                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => invoice_id, "TxnType" => "Invoice"}]},
+                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => credit_memo_id, "TxnType" => "CreditMemo"}]}
+              ]
+            }
+          end
+
           private
 
           # Refuses the invoice before anything is sent, in this order: currency, number, mappings,
@@ -63,7 +86,9 @@ module Integrations
             tax_code_error = tax_mapping.tax_code_error
             raise failure(tax_code_error) if tax_code_error
 
-            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != invoice.total_amount_cents
+            # The credit note credits are applied after the invoice is created, so it is sent before them.
+            expected_cents = invoice.total_amount_cents + invoice.credit_notes_amount_cents
+            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != expected_cents
               raise failure("amount_mismatch")
             end
           end
@@ -134,14 +159,13 @@ module Integrations
             }
           end
 
-          # Usage already billed and coupons come off before tax, so they stay taxable. Prepaid credits and
-          # credit notes come off after tax and are not taxable sales.
+          # Usage already billed and coupons come off before tax, so they stay taxable. Prepaid credits come off
+          # after tax and are not taxable sales. Credit note credits are applied from their credit memos instead.
           def credit_lines
             [
               credit_line("progressive_billing_credit", "Usage already billed", invoice.progressive_billing_credit_amount_cents, TAXABLE_LINE_CODE) { credit_item },
               credit_line("coupon", "Coupons", invoice.coupons_amount_cents, TAXABLE_LINE_CODE) { coupon_item },
-              credit_line("prepaid_credit", "Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item },
-              credit_line("credit_note", "Credit notes", invoice.credit_notes_amount_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
+              credit_line("prepaid_credit", "Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item }
             ].compact
           end
 

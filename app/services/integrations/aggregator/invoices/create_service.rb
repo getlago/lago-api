@@ -110,10 +110,18 @@ module Integrations
           body = payload.body
           check_quickbooks_auto_apply_credit!
 
+          credit_memo_ids = quickbooks_credit_memo_ids
+          unless credit_memo_ids
+            return non_retryable_failure("credit_note_missing", "A credit note this invoice uses is not in QuickBooks")
+          end
+
           existing = find_quickbooks_invoice
           return result if result.failure?
 
           result.external_id = existing ? existing["Id"].to_s : create_quickbooks_invoice(body)
+          return result if result.failure?
+
+          apply_quickbooks_credits(credit_memo_ids)
           return result if result.failure?
 
           create_integration_resource
@@ -135,6 +143,43 @@ module Integrations
           return if records.empty?
 
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
+        end
+
+        # The QuickBooks credit memo of each credit note credit this invoice uses, by credit. Nil when one is not
+        # synced yet: the invoice is not sent, so its credits are never left out.
+        def quickbooks_credit_memo_ids
+          payload.credit_note_credits.each_with_object({}) do |credit, ids|
+            resource = IntegrationResource.find_by(integration:, syncable: credit.credit_note, resource_type: "credit_note")
+            return nil unless resource
+
+            ids[credit] = resource.external_id
+          end
+        end
+
+        # Each credit is applied once: the invoice link is recorded only after every credit is applied, so a retry
+        # finds the applications already made by their notes.
+        def apply_quickbooks_credits(credit_memo_ids)
+          return if credit_memo_ids.empty?
+
+          inputs = credit_memo_ids.map do |credit, credit_memo_id|
+            payload.credit_application_body(credit:, invoice_id: result.external_id, credit_memo_id:)
+          end
+
+          throttle!(:quickbooks)
+          records = quickbooks_query_records(
+            "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = #{quickbooks_quote(integration_customer.external_customer_id)} " \
+            "AND TxnDate = #{quickbooks_quote(inputs.first["TxnDate"])}"
+          )
+          return non_retryable_failure("credit_application_lookup_failed", "QuickBooks credit application lookup failed") unless records
+
+          applied_notes = records.grep(Hash).map { |record| record["PrivateNote"] }
+          inputs.reject { |input| applied_notes.include?(input["PrivateNote"]) }.each do |input|
+            throttle!(:quickbooks)
+            response = JSON.parse(trigger_action(input, action_name: "create-payment").body)
+            next if response.is_a?(Hash) && response["id"].present?
+
+            return non_retryable_failure("credit_application_id_missing", "QuickBooks returned no credit application id")
+          end
         end
 
         def quickbooks_invoice_query
