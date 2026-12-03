@@ -2,3 +2,10 @@
 it:
   document:
     page_numbering: Pagina %{current} di %{total}
+    sandbox_watermark:
+      not_valid:
+        credit_note: Nota di credito non valida
+        document: Documento non valido
+        invoice: Fattura non valida
+        payment_receipt: Ricevuta non valida
+      sandbox: Sandbox

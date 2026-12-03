@@ -34,6 +34,34 @@ RSpec.describe CachedAggregation do
     end
   end
 
+  describe "Scopes" do
+    let(:organization) { create(:organization) }
+    let(:charge) { create(:standard_charge, organization:) }
+    let(:before_boundary) { create(:cached_aggregation, organization:, charge:, timestamp: Time.zone.parse("2026-03-01 11:59:59")) }
+    let(:at_boundary) { create(:cached_aggregation, organization:, charge:, timestamp: Time.zone.parse("2026-03-01 12:00:00")) }
+    let(:after_boundary) { create(:cached_aggregation, organization:, charge:, timestamp: Time.zone.parse("2026-03-01 12:00:01")) }
+
+    before do
+      before_boundary
+      at_boundary
+      after_boundary
+    end
+
+    describe ".from_datetime" do
+      it "returns the aggregations from the datetime, ignoring its microseconds" do
+        expect(described_class.from_datetime(Time.zone.parse("2026-03-01 12:00:00.5")))
+          .to match_array([at_boundary, after_boundary])
+      end
+    end
+
+    describe ".to_datetime" do
+      it "returns the aggregations up to the datetime, ignoring its microseconds" do
+        expect(described_class.to_datetime(Time.zone.parse("2026-03-01 12:00:00.5")))
+          .to match_array([before_boundary, at_boundary])
+      end
+    end
+  end
+
   describe "validations" do
     it "requires a charge for legacy aggregation and a product/contract pair for contract aggregation" do
       expect(cached_aggregation).to be_valid

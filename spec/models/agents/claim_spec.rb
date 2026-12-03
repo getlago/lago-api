@@ -5,6 +5,10 @@ require "rails_helper"
 RSpec.describe Agents::Claim do
   subject(:claim) { build(:agent_claim) }
 
+  describe ".table_name" do
+    it { expect(described_class.table_name).to eq("agent_claims") }
+  end
+
   describe "enums" do
     it do
       expect(claim).to define_enum_for(:status)
@@ -37,6 +41,10 @@ RSpec.describe Agents::Claim do
     it do
       expect(claim).to validate_presence_of(:code_hash)
     end
+  end
+
+  describe "encryption" do
+    it { expect(claim).to encrypt(:email) }
   end
 
   describe ".normalize_code" do

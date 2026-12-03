@@ -1,35 +1,39 @@
 # frozen_string_literal: true
 
 class ContractRateCard < ApplicationRecord
+  include PaperTrailTraceable
+  include Discard::Model
+
+  BILLING_SCOPES = {cycle: "cycle", segment: "segment"}.freeze
+
   TERMINATION_BILLING_ACTIONS = BillingOperation::ACTION_TYPES.values_at(
     :close_fixed_arrears, :close_metered_arrears, :regroup_paid_fees
   ).freeze
-
-  include PaperTrailTraceable
-  include Discard::Model
 
   self.discard_column = :deleted_at
   # The contract end date is the only end of a card; drop once released.
   self.ignored_columns += %w[ended_date]
   self.ignored_columns += %w[units]
 
+  enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
+
   belongs_to :organization
   belongs_to :contract
   belongs_to :rate_card, -> { with_discarded }
 
   has_one :product, through: :rate_card
+  has_one :earliest_pending_periodic_operation, ->(card) {
+    periodic.pending.where(organization_id: card.organization_id).earliest_per_contract_rate_card
+  }, class_name: "BillingOperation"
+  has_one :latest_completed_periodic_operation, ->(card) {
+    latest_periodic_per_card(organization_id: card.organization_id, action_type: card.periodic_billing_action).completed
+  }, class_name: "BillingOperation"
 
   has_many :rate_phases, -> { order(:position) }
   has_many :terms, -> { order(:effective_date, :created_at, :id) }, class_name: "ContractRateCardTerm", inverse_of: :contract_rate_card
-  has_many :billing_operations
+  has_many :billing_operations, inverse_of: :contract_rate_card
   has_many :daily_usages
   has_many :fees
-
-  validates :billing_anchor_date, presence: true
-  # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
-  validates :next_billing_at, presence: true, on: :create
-  validates :effective_date, presence: true
-  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
 
   default_scope -> { kept }
 
@@ -50,12 +54,20 @@ class ContractRateCard < ApplicationRecord
   scope :due_for_billing, ->(timestamp) {
     priced
       .starting_before_contract_end
-      .joins(contract: {customer: :billing_entity})
       .where(next_billing_at: ..timestamp)
-      # Terminated contracts can still owe coverage until their final operation is processed.
-      .where(contracts: {status: %w[active terminated], started_at: ..timestamp})
+      .merge(Contract.eligible_for_billing(timestamp))
       .where(customers: {deleted_at: nil})
   }
+
+  validates :billing_anchor_date, presence: true
+  # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
+  validates :next_billing_at, presence: true, on: :create
+  validates :effective_date, presence: true
+  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
+
+  def effective_date_in_customer_timezone
+    effective_date.in_time_zone(contract.customer.applicable_timezone)
+  end
 
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
@@ -97,7 +109,7 @@ class ContractRateCard < ApplicationRecord
   def requires_termination_billing?(timestamp:)
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
-      effective_date.in_time_zone(contract.customer.applicable_timezone) < [contract.billing_ends_at, timestamp].compact.min
+      effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
   def edit_error_code

@@ -51,7 +51,7 @@ FactoryBot.define do
 
   factory :quickbooks_collection_mapping, class: "IntegrationCollectionMappings::QuickbooksCollectionMapping" do
     association :integration, factory: :quickbooks_integration
-    mapping_type { %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit account].sample }
+    mapping_type { %i[fallback_item coupon subscription_fee minimum_commitment prepaid_credit account].sample }
     organization { integration&.organization || association(:organization) }
     billing_entity { nil }
 

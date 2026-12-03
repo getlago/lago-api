@@ -39,6 +39,11 @@ RSpec.describe Agents::ClaimMailer, :premium do
     end
   end
 
+  it_behaves_like "a customer-facing mail" do
+    let(:subject_line) { "Your code to claim an agent on Acme API" }
+    let(:original_recipients) { ["Owner@Example.com"] }
+  end
+
   it "takes only the claim id as a param" do
     expect(mail.instance_variable_get(:@params)).to eq(claim_id: claim.id)
   end

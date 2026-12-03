@@ -49,6 +49,25 @@ RSpec.describe PaymentRequestMailer do
       expect(mailer.body.encoded).to include(CGI.escapeHTML(MoneyHelper.format(second_invoice.total_due_amount)))
     end
 
+    it_behaves_like "a customer-facing mail" do
+      let(:mail) { mailer }
+      let(:subject_line) { "Your overdue balance from #{billing_entity.name}" }
+      let(:original_recipients) { [payment_request.email] }
+    end
+
+    context "when a dunning campaign copies the email in BCC" do
+      let(:dunning_campaign) { create(:dunning_campaign, organization:, bcc_emails: %w[bcc@example.com]) }
+
+      before { payment_request.update!(dunning_campaign:) }
+
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) { mailer }
+        let(:subject_line) { "Your overdue balance from #{billing_entity.name}" }
+        let(:original_recipients) { [payment_request.email] }
+        let(:original_copies) { %w[bcc@example.com] }
+      end
+    end
+
     context "when the customer has a payment term" do
       let(:customer) { create(:customer, organization:, net_payment_term: 30) }
 

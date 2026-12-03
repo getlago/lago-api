@@ -7,6 +7,17 @@ RSpec.describe ContractRateCard do
 
   it_behaves_like "paper_trail traceable"
 
+  describe "enums" do
+    it do
+      expect(contract_rate_card).to define_enum_for(:billing_scope)
+        .backed_by_column_of_type(:enum)
+        .with_values(cycle: "cycle", segment: "segment")
+        .with_default(:cycle)
+        .with_prefix
+        .validating(allowing_nil: false)
+    end
+  end
+
   describe "associations" do
     it do
       expect(contract_rate_card).to belong_to(:organization)
@@ -14,7 +25,9 @@ RSpec.describe ContractRateCard do
       expect(contract_rate_card).to belong_to(:rate_card)
       expect(contract_rate_card).to have_many(:terms).order([:effective_date, :created_at, :id]).class_name("ContractRateCardTerm").inverse_of(:contract_rate_card)
       expect(contract_rate_card).to have_many(:rate_phases).order(:position)
-      expect(contract_rate_card).to have_many(:billing_operations)
+      expect(contract_rate_card).to have_one(:earliest_pending_periodic_operation).class_name("BillingOperation")
+      expect(contract_rate_card).to have_one(:latest_completed_periodic_operation).class_name("BillingOperation")
+      expect(contract_rate_card).to have_many(:billing_operations).inverse_of(:contract_rate_card)
       expect(contract_rate_card).to have_many(:daily_usages)
       expect(contract_rate_card).to have_many(:fees)
       expect(contract_rate_card).to have_one(:product).through(:rate_card)
@@ -116,7 +129,28 @@ RSpec.describe ContractRateCard do
 
   describe "validations" do
     it { is_expected.to validate_presence_of(:billing_anchor_date) }
+    it { is_expected.to validate_presence_of(:next_billing_at).on(:create) }
     it { is_expected.to validate_presence_of(:effective_date) }
+
+    describe "billing_scope validation" do
+      subject(:contract_rate_card) { build(:contract_rate_card, billing_scope:) }
+
+      let(:billing_scope) { "invalid" }
+
+      it "rejects an unknown scope without raising on assignment" do
+        expect(contract_rate_card).not_to be_valid
+        expect(contract_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+      end
+
+      context "when the scope is nil" do
+        let(:billing_scope) { nil }
+
+        it "requires a scope" do
+          expect(contract_rate_card).not_to be_valid
+          expect(contract_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+        end
+      end
+    end
 
     describe "active uniqueness per (contract, rate_card)" do
       it "rejects a second active row for the same contract and rate card" do
@@ -141,6 +175,77 @@ RSpec.describe ContractRateCard do
         )
         replacement.valid?
         expect(replacement.errors.where(:rate_card_id, :taken)).not_to be_present
+      end
+    end
+  end
+
+  describe "billing_scope persistence" do
+    let(:card) { create(:contract_rate_card, billing_scope: :segment) }
+
+    it "persists the segment scope" do
+      expect(card.reload.billing_scope).to eq("segment")
+    end
+
+    it "uses the database default when the scope is omitted from an insert" do
+      attributes = card.attributes.except("id", "billing_scope").merge("deleted_at" => Time.current)
+      inserted = described_class.unscoped.insert_all!([attributes], returning: %w[id]) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(described_class.with_discarded.find(inserted.first.fetch("id")).billing_scope).to eq("cycle")
+    end
+
+    context "when no scope is supplied" do
+      let(:card) { create(:contract_rate_card) }
+
+      it "persists the default cycle scope" do
+        expect(card.reload.billing_scope).to eq("cycle")
+      end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_card) { create(:contract_rate_card) }
+
+    before { discarded_card.discard! }
+
+    it "hides discarded cards behind the default scope" do
+      expect(discarded_card.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_card)
+      expect(described_class.with_discarded).to include(discarded_card)
+    end
+  end
+
+  describe "#effective_date_in_customer_timezone" do
+    subject(:effective_at) { card.effective_date_in_customer_timezone }
+
+    let(:billing_entity) { build_stubbed(:billing_entity, timezone: "America/Los_Angeles") }
+    let(:customer) { build_stubbed(:customer, timezone:, billing_entity:) }
+    let(:contract) { build_stubbed(:contract, customer:) }
+    let(:card) { build(:contract_rate_card, contract:, effective_date:) }
+    let(:timezone) { "America/Los_Angeles" }
+    let(:effective_date) { Date.new(2026, 11, 1) }
+
+    around do |example|
+      Time.use_zone("Asia/Tokyo") { example.run }
+    end
+
+    it "uses local midnight independently of the application timezone" do
+      expect(effective_at).to eq(Time.utc(2026, 11, 1, 7))
+      expect(effective_at.time_zone.name).to eq("America/Los_Angeles")
+    end
+
+    context "when daylight saving has ended" do
+      let(:effective_date) { Date.new(2026, 11, 2) }
+
+      it "uses the new UTC offset" do
+        expect(effective_at).to eq(Time.utc(2026, 11, 2, 8))
+      end
+    end
+
+    context "when the customer has no timezone" do
+      let(:timezone) { nil }
+
+      it "uses the billing entity's timezone" do
+        expect(effective_at).to eq(Time.utc(2026, 11, 1, 7))
       end
     end
   end

@@ -131,6 +131,42 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
         expect { described_class.call!(invoice:) }.not_to change { invoice.reload.issuing_date }
         expect(invoice.reload).to be_finalized
       end
+
+      context "when the contract is terminated and the operation processed" do
+        let(:contract) do
+          create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 1, 1, 5), terminated_at: Time.utc(2026, 2, 1, 5))
+        end
+        let(:other_contract) { create(:contract, :terminated, organization:, customer:) }
+        let(:metered_product) { create(:product, organization:) }
+
+        before do
+          contract_rate_card.update!(next_billing_at: nil)
+          invoice.billing_operations.sole.update!(processed_at: Time.utc(2026, 2, 1, 5))
+          create(:contract_recurring_aggregation_snapshot, organization:, contract:, product: metered_product)
+          create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product: metered_product)
+        end
+
+        it "deletes the recurring snapshots of the contract only" do
+          described_class.call!(invoice:)
+
+          expect(ContractRecurringAggregationSnapshot.pluck(:contract_id)).to eq([other_contract.id])
+        end
+
+        context "with another draft of the contract" do
+          before do
+            create(:billing_operation, organization:, customer:, contract_rate_card:,
+              invoice: create(:invoice, :draft, organization:, customer:, invoice_type: :contract),
+              action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 1, 15, 5),
+              target_cycle_started_at: Time.utc(2026, 1, 1, 5), processed_at: Time.utc(2026, 1, 15, 5))
+          end
+
+          it "keeps them for that draft" do
+            described_class.call!(invoice:)
+
+            expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+          end
+        end
+      end
     end
 
     context "with a snapshotted payment term" do

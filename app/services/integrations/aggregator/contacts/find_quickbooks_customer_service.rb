@@ -50,9 +50,8 @@ module Integrations
 
         attr_reader :display_name, :notes_marker
 
-        # QuickBooks query strings are quoted with single quotes, escaped with a backslash.
         def query
-          "select Id, Notes from Customer where DisplayName = '#{display_name.gsub(/['\\]/) { |char| "\\#{char}" }}'"
+          "select Id, Notes from Customer where DisplayName = #{quickbooks_quote(display_name)}"
         end
 
         def lookup_failed

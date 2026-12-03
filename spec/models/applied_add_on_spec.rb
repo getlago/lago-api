@@ -17,4 +17,12 @@ RSpec.describe AppliedAddOn do
       .to validate_inclusion_of(:amount_currency)
       .in_array(described_class.currency_list)
   end
+
+  describe "#amount" do
+    it "is the amount in cents as money in the applied add-on currency" do
+      applied_add_on = build(:applied_add_on, amount_cents: 1234, amount_currency: "EUR")
+
+      expect(applied_add_on.amount).to eq(Money.new(1234, "EUR"))
+    end
+  end
 end

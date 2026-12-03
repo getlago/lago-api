@@ -10,8 +10,6 @@ class Contract < ApplicationRecord
   include PaperTrailTraceable
   include Terminatable
 
-  self.ignored_columns += %w[billing_time]
-
   STATUSES = {
     draft: "draft",
     pending: "pending",
@@ -21,6 +19,19 @@ class Contract < ApplicationRecord
   }.freeze
 
   PAYMENT_METHOD_TYPES = {provider: "provider", manual: "manual"}.freeze
+
+  # A draft is live (it holds its external id, stays editable and can be
+  # canceled) but never billable.
+  LIVE_STATUSES = %w[draft pending active].freeze
+
+  # Live contracts accepting rate changes and usage billing. Terminated cards with owed
+  # coverage remain discoverable separately through their billing cursors.
+  BILLABLE_STATUSES = %w[active].freeze
+
+  self.ignored_columns += %w[billing_time]
+
+  enum :status, STATUSES, validate: true
+  enum :payment_method_type, PAYMENT_METHOD_TYPES, validate: true, prefix: true
 
   belongs_to :organization
   # with_discarded: a terminated contract must still resolve its customer and
@@ -51,21 +62,13 @@ class Contract < ApplicationRecord
     primary_key: :external_id
   has_one :contract_activity, class_name: "UsageMonitoring::ContractActivity"
 
-  enum :status, STATUSES, validate: true
-  enum :payment_method_type, PAYMENT_METHOD_TYPES, validate: true, prefix: true
-
-  # A draft is live (it holds its external id, stays editable and can be
-  # canceled) but never billable.
-  LIVE_STATUSES = %w[draft pending active].freeze
-
-  # Live contracts accepting rate changes and usage billing. Terminated cards with owed
-  # coverage remain discoverable separately through their billing cursors.
-  BILLABLE_STATUSES = %w[active].freeze
-
   # The live contracts for an external id: at most one per status (the partial
   # unique index is per status), so a pending replacement can coexist with the
   # active contract. Terminated and canceled siblings are history.
   scope :live, -> { where(status: LIVE_STATUSES) }
+
+  # Terminated contracts can still owe coverage until their final operation is processed.
+  scope :eligible_for_billing, ->(timestamp) { where(status: %w[active terminated], started_at: ..timestamp) }
 
   # A canceled contract never took effect and has no fees, so it no longer freezes the
   # plan, rate cards or product filters it was built from. A draft still does.
@@ -108,6 +111,19 @@ class Contract < ApplicationRecord
   # Billing stops at the planned end or the termination, whichever comes first.
   def billing_ends_at
     [ended_at, terminated_at].compact.min
+  end
+
+  # Terminated, with every obligation processed and no invoice left whose fees can be computed again
+  # (a generating one, or a draft that refreshes before it is finalized).
+  def billing_finished?
+    return false unless terminated?
+    # The card's clock holds its next obligation until BillingOperations::ScheduleService persists it
+    return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
+
+    operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
+    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
+    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+      operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
   # Rate cards are authored while draft or pending only: once the agreement is

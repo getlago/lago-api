@@ -38,7 +38,7 @@ module Api
 
         # Renders the entitlement as it applied before the removal.
         def destroy
-          result = ::Entitlement::SubscriptionFeatureRemoveService.call(owner: contract, feature_code: params[:code])
+          result = ::Entitlement::ContractFeatureRemoveService.call(contract:, feature_code: params[:code])
 
           if result.success?
             render_entitlement(result.entitlement)
@@ -49,8 +49,8 @@ module Api
 
         # Renders the entitlement after the removal of the value.
         def destroy_privilege
-          result = ::Entitlement::SubscriptionFeaturePrivilegeRemoveService.call(
-            owner: contract,
+          result = ::Entitlement::ContractFeaturePrivilegeRemoveService.call(
+            contract:,
             feature_code: params[:code],
             privilege_code: params[:privilege_code]
           )
