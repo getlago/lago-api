@@ -269,7 +269,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
 
     it "refuses it with too_many_values on the feature and writes nothing" do
       expect(privileges.size).to eq(51) # max + max_admins + 48 more + reset
-      expect_unprocessable_entity(execution, details: {"entitlements.seats": ["too_many_values"]})
+      expect_unprocessable_entity(execution, details: {privileges: ["too_many_values"]})
       expect(catalog_plan.entitlements.where(feature:)).to be_empty
     end
   end

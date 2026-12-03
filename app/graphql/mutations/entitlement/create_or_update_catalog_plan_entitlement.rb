@@ -32,7 +32,14 @@ module Mutations
           replace_values: true
         )
 
-        result.success? ? result.entitlements.find { it.feature.code == feature_code } : result_error(result)
+        return result.entitlements.find { it.feature.code == feature_code } if result.success?
+
+        # The service keys a values limit on the REST v2 map (`entitlements.<code>`); this input names it `privileges`.
+        if result.error.is_a?(BaseService::ValidationFailure)
+          result.fail_with_error!(result.error.remap(result) { (it.to_s == "entitlements.#{feature_code}") ? :privileges : it })
+        end
+
+        result_error(result)
       end
     end
   end
