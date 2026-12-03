@@ -23,6 +23,15 @@ RSpec.describe "API v2 routing parity" do
     expect(missing).to be_empty
   end
 
+  it "draws the v1 plan metadata routes under /api/v1 only" do
+    paths = Rails.application.routes.routes
+      .select { |route| route.defaults[:controller] == "api/v1/plans/metadata" }
+      .map { |route| route.path.spec.to_s }
+
+    expect(paths).not_to be_empty
+    expect(paths).to all(start_with("/api/v1/"))
+  end
+
   it "keeps event ingestion and lists on their version-specific controllers" do
     {get: %w[/events], post: %w[/events /events/batch]}.each do |method, paths|
       paths.each do |path|
