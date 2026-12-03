@@ -120,11 +120,13 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
-        # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
-        # wallet code by the index.
+        # Every route with a rule or alert code is drawn before every list route: the wallet code is greedy, so a
+        # rule coded `alerts` would otherwise be read as the alerts of wallet "{code}/credit_allocations".
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_wallets" do
           scope module: :contract_wallets do
+            resources :credit_allocations, param: :code, code: /.*/, only: %i[show update destroy]
             resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
+            resources :credit_allocations, only: %i[index create]
             resources :alerts, only: %i[index create]
             # Drawn before the wallet routes, so a path that ends with `transactions` is not read as a wallet code.
             resources :transactions, only: %i[index show]
