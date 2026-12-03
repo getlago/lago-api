@@ -7,6 +7,35 @@ RSpec.describe BillingEntity do
 
   it_behaves_like "paper_trail traceable"
 
+  describe "enums" do
+    it do
+      expect(billing_entity).to define_enum_for(:document_numbering)
+        .backed_by_column_of_type(:enum)
+        .with_values(per_customer: "per_customer", per_billing_entity: "per_billing_entity")
+      expect(billing_entity).to define_enum_for(:subscription_invoice_issuing_date_anchor)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(current_period_end: "current_period_end", next_period_start: "next_period_start")
+        .with_prefix
+      expect(billing_entity).to define_enum_for(:subscription_invoice_issuing_date_adjustment)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(keep_anchor: "keep_anchor", align_with_finalization_date: "align_with_finalization_date")
+        .with_prefix
+    end
+  end
+
+  describe ".discard_column" do
+    it { expect(described_class.discard_column).to eq(:deleted_at) }
+  end
+
+  describe "normalizations" do
+    it "sanitizes email on assignment" do
+      billing_entity = described_class.new(email: " billing@some\u200Bthing\u2013other.com ")
+      expect(billing_entity.email).to eq("billing@something-other.com")
+    end
+  end
+
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to belong_to(:applied_dunning_campaign).class_name("DunningCampaign").optional }
 
@@ -280,7 +309,27 @@ RSpec.describe BillingEntity do
         subject
 
         expect(billing_entity.document_number_prefix)
-          .to eq "#{billing_entity.name.first(3).upcase}-#{billing_entity.id.last(4).upcase}"
+          .to eq "#{billing_entity.name.first(3).delete(" ").upcase}-#{billing_entity.id.last(4).upcase}"
+      end
+
+      context "with a name that upcasing lengthens" do
+        let(:billing_entity) { build(:billing_entity, name: "\u00DF\u00DF\u00DF Corp") }
+
+        it "keeps the prefix within its limit" do
+          subject
+
+          expect(billing_entity.document_number_prefix).to eq("SSS-#{billing_entity.id.last(4).upcase}")
+        end
+      end
+
+      context "with a name of two characters before a space" do
+        let(:billing_entity) { build(:billing_entity, name: "ab Sandbox") }
+
+        it "leaves the space out of the prefix" do
+          subject
+
+          expect(billing_entity.document_number_prefix).to eq("AB-#{billing_entity.id.last(4).upcase}")
+        end
       end
 
       context "when document number prefix is already set" do
@@ -388,13 +437,15 @@ RSpec.describe BillingEntity do
     let(:campaign) { create(:dunning_campaign, organization: billing_entity.organization) }
 
     it "resets the last dunning campaign attempt for customers with fallback dunning_campaign" do
-      customer1 = create(:customer, billing_entity:, last_dunning_campaign_attempt: 1, last_dunning_campaign_attempt_at:, dunning_currency_attempts: {"EUR" => 1})
+      freeze_time
+      customer1 = create(:customer, billing_entity:, last_dunning_campaign_attempt: 1, last_dunning_campaign_attempt_at:, dunning_currency_attempts: {"EUR" => 1}, updated_at: 1.day.ago)
       customer2 = create(:customer, billing_entity:, last_dunning_campaign_attempt: 1, last_dunning_campaign_attempt_at:, dunning_currency_attempts: {"EUR" => 1}, applied_dunning_campaign: campaign)
 
       expect { billing_entity.reset_customers_last_dunning_campaign_attempt }
         .to change { customer1.reload.last_dunning_campaign_attempt }.from(1).to(0)
         .and change(customer1, :last_dunning_campaign_attempt_at).from(last_dunning_campaign_attempt_at).to(nil)
         .and change(customer1, :dunning_currency_attempts).from({"EUR" => 1}).to({})
+        .and change(customer1, :updated_at).to(Time.current)
       expect(customer2.reload.last_dunning_campaign_attempt).to eq(1)
       expect(customer2.dunning_currency_attempts).to eq({"EUR" => 1})
     end

@@ -2,3 +2,10 @@
 pt-BR:
   document:
     page_numbering: Página %{current} de %{total}
+    sandbox_watermark:
+      not_valid:
+        credit_note: Nota de crédito inválida
+        document: Documento inválido
+        invoice: Fatura inválida
+        payment_receipt: Recibo inválido
+      sandbox: Sandbox

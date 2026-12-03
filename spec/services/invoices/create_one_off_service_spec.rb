@@ -83,6 +83,44 @@ RSpec.describe Invoices::CreateOneOffService do
       end
     end
 
+    context "when a payment_term is passed" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_term: {term_type: "net", days: 30}) }
+      let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, payment_term: {term_type: "end_of_month"}} }
+
+      it "snapshots the given term with source invoice" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        expect(result.invoice.payment_term).to eq("term_type" => "end_of_month")
+        expect(result.invoice.payment_term_source).to eq("invoice")
+        expect(result.invoice.net_payment_term).to be_nil
+        expect(result.invoice.payment_due_date).to eq(result.invoice.issuing_date.end_of_month)
+      end
+
+      context "when the payment_term is invalid" do
+        let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, payment_term: {term_type: "net"}} }
+
+        it "returns a validation failure without creating an invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_term]).to eq(["invalid_days"])
+        end
+      end
+    end
+
+    context "when no payment_term is passed" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_term: {term_type: "net", days: 30}) }
+
+      it "falls back to the customer term" do
+        result = described_class.call(**args)
+
+        expect(result.invoice.payment_term).to eq("term_type" => "net", "days" => 30)
+        expect(result.invoice.payment_term_source).to eq("customer")
+      end
+    end
+
     context "with custom sections" do
       let(:section_1) { create(:invoice_custom_section, organization:, code: "section_code_1") }
       let(:args) do
@@ -159,6 +197,13 @@ RSpec.describe Invoices::CreateOneOffService do
       expect do
         described_class.call(**args)
       end.to have_enqueued_job_after_commit(SendWebhookJob)
+    end
+
+    it "produces the invoice.one_off_created activity log once the invoice is finalized" do
+      result = described_class.call(**args)
+
+      expect(result.invoice).to be_finalized
+      expect(Utils::ActivityLog).to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
     end
 
     it "enqueues GenerateDocumentsJob with email false after commit" do
@@ -253,7 +298,7 @@ RSpec.describe Invoices::CreateOneOffService do
       it "does not produce an activity log" do
         result = described_class.call(**args)
 
-        expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").with(result.invoice)
+        expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
       end
 
       context "with custom sections applied at the billing entity level" do
@@ -303,6 +348,17 @@ RSpec.describe Invoices::CreateOneOffService do
         expect(result.invoice.total_amount_cents).to eq(0)
 
         expect(result.invoice).to be_finalized
+      end
+
+      context "when the billing entity does not finalize zero amount invoices" do
+        let(:billing_entity) { create(:billing_entity, organization:, finalize_zero_amount_invoice: false) }
+
+        it "closes the invoice without an activity log" do
+          result = described_class.call(**args)
+
+          expect(result.invoice).to be_closed
+          expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
+        end
       end
     end
 

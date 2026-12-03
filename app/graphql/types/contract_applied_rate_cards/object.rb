@@ -16,6 +16,7 @@ module Types
       field :rate_card, Types::RateCards::Object, null: false
 
       field :billing_anchor_date, GraphQL::Types::ISO8601Date, null: false
+      field :billing_scope, BillingScopeEnum, null: false
       field :effective_date, GraphQL::Types::ISO8601Date, null: false
       field :next_billing_at, GraphQL::Types::ISO8601DateTime, null: true
 
@@ -24,6 +25,10 @@ module Types
 
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
       field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
+
+      def units
+        dataloader.with(Sources::ActiveRecordAssociation, :terms).load(object).first&.units
+      end
 
       def rate_phases_count
         dataloader.with(Sources::CountByForeignKey, RatePhase, :contract_rate_card_id).load(object.id)

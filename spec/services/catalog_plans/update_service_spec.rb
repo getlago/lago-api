@@ -53,6 +53,18 @@ RSpec.describe CatalogPlans::UpdateService do
     end
   end
 
+  context "when changing the currency of a plan holding wallet templates" do
+    let(:catalog_plan) { create(:catalog_plan, currency: "EUR") }
+    let(:params) { {currency: "USD"} }
+
+    before { create(:plan_wallet, organization: catalog_plan.organization, catalog_plan:) }
+
+    it "rejects the change" do
+      expect(result).not_to be_success
+      expect(result.error.messages[:currency]).to eq(["not_editable_with_wallets"])
+    end
+  end
+
   context "when changing the currency of a plan holding applied rate cards" do
     let(:catalog_plan) { create(:catalog_plan, currency: "EUR") }
     let(:params) { {currency: "USD"} }
@@ -85,6 +97,22 @@ RSpec.describe CatalogPlans::UpdateService do
       expect(catalog_plan.applied_rate_cards).to be_empty
       expect(result).not_to be_success
       expect(result.error.messages[:plan]).to eq(["plan_locked"])
+    end
+  end
+
+  context "when the plan's only contract was canceled" do
+    let(:catalog_plan) { create(:catalog_plan, name: "Growth", code: "growth") }
+
+    before do
+      customer = create(:customer, organization: catalog_plan.organization)
+      create(:contract, :canceled, organization: catalog_plan.organization, customer:, catalog_plan:)
+    end
+
+    it "accepts a code change" do
+      result = described_class.call(catalog_plan:, params: {code: "growth-v2"})
+
+      expect(result).to be_success
+      expect(catalog_plan.reload.code).to eq("growth-v2")
     end
   end
 

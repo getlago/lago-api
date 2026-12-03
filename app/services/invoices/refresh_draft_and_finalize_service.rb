@@ -38,6 +38,7 @@ module Invoices
         invoice.save!
 
         invoice.credit_notes.each(&:finalized!)
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
       end
 
       result.invoice = invoice.reload
@@ -82,7 +83,7 @@ module Invoices
     end
 
     def recurring_invoice?
-      invoice.invoice_subscriptions.first&.recurring? || invoice.billing_segments.exists?
+      invoice.invoice_subscriptions.first&.recurring? || invoice.billing_operations.exists?
     end
 
     def payment_due_date

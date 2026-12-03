@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
 module Entitlement
+  # Sets the overrides of one feature on a subscription.
   class SubscriptionEntitlementCoreUpdateService < BaseService
     include ::Entitlement::Concerns::CreateOrUpdateConcern
+    include ::Entitlement::Concerns::OverrideOwnerConcern
+    include ::Entitlement::Concerns::OverrideWritesConcern
 
     Result = BaseResult
 
-    def initialize(subscription:, plan:, feature:, plan_entitlement:, sub_entitlement:, privilege_params:, partial:)
-      @subscription = subscription
+    def initialize(owner:, plan:, feature:, plan_entitlement:, sub_entitlement:, privilege_params:, partial:)
+      @owner = owner
       @plan = plan
       @feature = feature
       @plan_entitlement = plan_entitlement
@@ -32,53 +35,40 @@ module Entitlement
 
     private
 
-    attr_reader :subscription, :plan, :feature, :plan_entitlement, :sub_entitlement, :privilege_params, :partial
-    delegate :organization, to: :subscription
+    attr_reader :owner, :plan, :feature, :plan_entitlement, :sub_entitlement, :privilege_params, :partial
+    delegate :organization, to: :owner
     alias_method :partial?, :partial
 
     def full?
       !partial?
     end
 
+    def owner_key
+      :subscription
+    end
+
+    def override_owner
+      owner
+    end
+
+    # The caller gets the ActiveRecord::RecordInvalid of an invalid value.
+    def save_value!(_privilege)
+      yield
+    end
+
     def process_single_entitlement
       if plan_entitlement.nil? && sub_entitlement.nil?
-        subscription.entitlement_removals.where(feature:).update_all(deleted_at: Time.zone.now) # rubocop:disable Rails/SkipsModelValidations
-        create_entitlement_and_values_for_subscription
+        delete_feature_entitlement_removals
+        create_entitlement_and_values_for_owner
       elsif plan_entitlement && privilege_params_same_as_plan?(plan_entitlement)
-        # Restore the plan default by removing all overrides
-        sub_entitlement&.values&.update_all(deleted_at: Time.zone.now) # rubocop:disable Rails/SkipsModelValidations
-        sub_entitlement&.discard!
-        SubscriptionFeatureRemoval.where(subscription: subscription).merge(
-          SubscriptionFeatureRemoval.where(feature:)
-            .or(SubscriptionFeatureRemoval.where(privilege: feature.privileges))
-        ).update_all(deleted_at: Time.zone.now) # rubocop:disable Rails/SkipsModelValidations
+        restore_plan_default(sub_entitlement)
       else
-        subscription.entitlement_removals.where(feature:).update_all(deleted_at: Time.zone.now) # rubocop:disable Rails/SkipsModelValidations
+        delete_feature_entitlement_removals
 
-        sub_entitlement = self.sub_entitlement || create_entitlement_for_subscription
+        sub_entitlement = self.sub_entitlement || create_entitlement_for_owner
         remove_missing_entitlement_values(plan_entitlement, sub_entitlement) if full?
-        update_values_for_subscription(plan_entitlement, sub_entitlement)
+        update_values_for_owner(plan_entitlement, sub_entitlement)
       end
-    end
-
-    def create_entitlement_for_subscription
-      Entitlement.create!(
-        organization: organization,
-        subscription: subscription,
-        feature: feature
-      )
-    end
-
-    def create_entitlement_and_values_for_subscription
-      entitlement = create_entitlement_for_subscription
-
-      privilege_params.each do |privilege_code, value|
-        privilege = find_privilege!(privilege_code)
-
-        create_entitlement_value(entitlement, privilege, value)
-      end
-
-      entitlement
     end
 
     def remove_missing_entitlement_values(plan_entitlement, sub_entitlement)
@@ -91,57 +81,9 @@ module Entitlement
         sub_val&.discard!
         plan_val = plan_entitlement&.values&.find { it.privilege.code == privilege_code }
 
-        if plan_val && !SubscriptionFeatureRemoval.where(organization:, privilege: plan_val.privilege, subscription:).exists?
-          SubscriptionFeatureRemoval.create!(organization:, privilege: plan_val.privilege, subscription: subscription)
+        if plan_val && !SubscriptionFeatureRemoval.where(organization:, privilege: plan_val.privilege, **owner_attributes).exists?
+          SubscriptionFeatureRemoval.create!(organization:, privilege: plan_val.privilege, **owner_attributes)
         end
-      end
-    end
-
-    def update_values_for_subscription(plan_entitlement, sub_entitlement)
-      privilege_params.each do |privilege_code, value|
-        privilege = find_privilege!(privilege_code)
-
-        plan_val = plan_entitlement&.values&.find { it.privilege.code == privilege_code }
-        sub_val = sub_entitlement&.values&.find { it.privilege.code == privilege_code }
-
-        if plan_val && value_is_the_same?(privilege.value_type, value, plan_val.value)
-          sub_val&.discard!
-          delete_all_privilege_entitlement_removals(privilege)
-        elsif sub_val.nil?
-          delete_all_privilege_entitlement_removals(privilege)
-
-          create_entitlement_value(sub_entitlement, privilege, value)
-        elsif sub_val && !value_is_the_same?(privilege.value_type, value, sub_val.value)
-          sub_val.update!(value: validate_value(value, privilege))
-        end
-      end
-    end
-
-    def value_is_the_same?(type, value1, value2)
-      Utils::Entitlement.same_value?(type, value1, value2)
-    end
-
-    def delete_all_privilege_entitlement_removals(privilege)
-      subscription.entitlement_removals.where(privilege:).update_all(deleted_at: Time.zone.now) # rubocop:disable Rails/SkipsModelValidations
-    end
-
-    def create_entitlement_value(entitlement, privilege, value)
-      entitlement.values.create!(
-        organization: organization,
-        privilege: privilege,
-        value: validate_value(value, privilege)
-      )
-    end
-
-    def find_privilege!(privilege_code)
-      feature.privileges.find { it.code == privilege_code } || raise(ActiveRecord::RecordNotFound.new("Entitlement::Privilege"))
-    end
-
-    def privilege_params_same_as_plan?(plan_entitlement)
-      return false if privilege_params.keys.sort != plan_entitlement.values.map(&:privilege).map(&:code).sort
-
-      plan_entitlement.values.all? do |v|
-        value_is_the_same?(v.privilege.value_type, v.value, privilege_params[v.privilege.code])
       end
     end
   end

@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class UpdateFixedChargeInput < Types::BaseInputObject
+      graphql_name "UpdateFixedChargeInput"
+
       argument :fixed_charge_code, String, required: true
       argument :subscription_id, ID, required: true
 

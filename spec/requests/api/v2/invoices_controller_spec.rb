@@ -81,6 +81,42 @@ RSpec.describe Api::V2::InvoicesController do
       end
     end
 
+    context "with a credit purchase invoice" do
+      let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+
+      before { credit_purchase_invoice }
+
+      it "lists it with the catalog invoices" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoices].map { it[:lago_id] }).to match_array([contract_invoice.id, credit_purchase_invoice.id])
+        expect(json[:invoices].find { it[:lago_id] == credit_purchase_invoice.id }).to include(invoice_type: "credit_purchase")
+      end
+
+      context "with the credit_purchase invoice type filter" do
+        let(:params) { {invoice_type: "credit_purchase"} }
+
+        it "lists the credit purchase invoices only" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:invoices].map { it[:lago_id] }).to eq([credit_purchase_invoice.id])
+        end
+      end
+
+      context "when it is hidden" do
+        let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+
+        it "leaves it out of the list" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:invoices].map { it[:lago_id] }).to eq([contract_invoice.id])
+        end
+      end
+    end
+
     %i[external_customer_id customer_external_id].each do |filter|
       context "with the #{filter} filter" do
         let(:params) { {filter => customer.external_id} }
@@ -104,7 +140,7 @@ RSpec.describe Api::V2::InvoicesController do
         expect(response).to have_http_status(:unprocessable_entity)
         expect(json).to eq(
           code: "validation_errors",
-          details: [{code: "value_is_invalid", field: "invoice_type", meta: {allowed_values: %w[contract advance_fees]}}]
+          details: [{code: "value_is_invalid", field: "invoice_type", meta: {allowed_values: %w[contract advance_fees credit_purchase]}}]
         )
       end
     end
@@ -154,6 +190,28 @@ RSpec.describe Api::V2::InvoicesController do
       expect(response).to have_http_status(:success)
       expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract")
       expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts)
+    end
+
+    context "when the invoice is a credit purchase invoice" do
+      let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:invoice_id) { credit_purchase_invoice.id }
+
+      it "returns the invoice" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice]).to include(lago_id: credit_purchase_invoice.id, invoice_type: "credit_purchase")
+      end
+
+      context "when it is hidden" do
+        let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("invoice")
+        end
+      end
     end
 
     context "when the invoice is a legacy one" do
@@ -242,6 +300,50 @@ RSpec.describe Api::V2::InvoicesController do
 
           expect(response).to have_http_status(:ok)
           expect(json[:invoice]).not_to have_key(:fees)
+        end
+      end
+    end
+
+    context "when the invoice is a credit purchase invoice" do
+      let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:invoice_id) { credit_purchase_invoice.id }
+      let(:names) { %w[fees contracts] }
+      let(:wallet_contract) { create(:contract, organization:, customer:) }
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract: wallet_contract, code: "api_credits") }
+      let(:entry) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000) }
+      let(:purchase_fee) do
+        create(:credit_purchase_fee, invoice: credit_purchase_invoice, wallet_transaction: entry, amount_cents: 8_000, units: 100)
+      end
+
+      before { purchase_fee }
+
+      it "expands its purchase fee, with no contract" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:invoice][:fees].sole).to include(
+          lago_id: purchase_fee.id,
+          fee_type: "credit_purchase",
+          lago_contract_id: wallet_contract.id,
+          external_contract_id: wallet_contract.external_id,
+          lago_wallet_id: wallet.id,
+          wallet_code: "api_credits",
+          lago_wallet_transaction_id: entry.id,
+          amount_cents: 8_000
+        )
+        expect(json[:invoice][:contracts]).to eq([])
+      end
+
+      context "with more fees than an expansion holds" do
+        let(:names) { %w[fees] }
+
+        before { stub_const("#{described_class}::MAX_EXPANDED_FEES", 0) }
+
+        it "counts its purchase fee" do
+          subject
+
+          expect(response).to have_http_status(:bad_request)
+          expect(json[:code]).to eq("expansion_too_large")
         end
       end
     end
@@ -442,7 +544,7 @@ RSpec.describe Api::V2::InvoicesController do
     it "generates the pdf asynchronously" do
       subject
 
-      expect(response).to have_http_status(:success)
+      expect(response).to have_http_status(:accepted)
       expect(response.body).to be_empty
       expect(Invoices::GeneratePdfJob).to have_been_enqueued.with(invoice)
     end
@@ -459,7 +561,7 @@ RSpec.describe Api::V2::InvoicesController do
       it "returns the invoice without regenerating it" do
         subject
 
-        expect(response).to have_http_status(:success)
+        expect(response).to have_http_status(:ok)
         expect(json[:invoice]).to include(lago_id: invoice.id, invoice_type: "contract")
         expect(json[:invoice][:pdf_url]).to be_present
         expect(json[:invoice]).not_to have_key(:fees)

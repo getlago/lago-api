@@ -25,6 +25,18 @@ RSpec.describe ChargeFilterValue do
     end
   end
 
+  describe "soft deletion" do
+    let(:charge_filter_value) { create(:charge_filter_value) }
+
+    before { charge_filter_value.discard! }
+
+    it "hides discarded values behind the default scope" do
+      expect(charge_filter_value.deleted_at).to be_present
+      expect(described_class.all).not_to include(charge_filter_value)
+      expect(described_class.with_discarded).to include(charge_filter_value)
+    end
+  end
+
   describe "#valdiate_values" do
     subject(:charge_filter_value) do
       build(:charge_filter_value, billable_metric_filter:, values:)
@@ -57,6 +69,12 @@ RSpec.describe ChargeFilterValue do
       let(:values) { [ChargeFilterValue::ALL_FILTER_VALUES] }
 
       it { expect(charge_filter_value).to be_valid }
+    end
+  end
+
+  describe "#key" do
+    it "is the key of the billable metric filter" do
+      expect(subject.key).to eq(subject.billable_metric_filter.key)
     end
   end
 end

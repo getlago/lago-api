@@ -15,10 +15,12 @@ RSpec.describe BillingEntities::CreateService do
     }
   end
 
-  it "produces an activity log" do
-    billing_entity = result.billing_entity
+  context "with multi entities", :premium do
+    let(:organization) { create(:organization, premium_integrations: ["multi_entities_pro"]) }
 
-    expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(billing_entity)
+    it "produces an activity log" do
+      expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(result.billing_entity)
+    end
   end
 
   context "when lago freemium" do
@@ -45,6 +47,10 @@ RSpec.describe BillingEntities::CreateService do
 
       it_behaves_like "produces a security log", "billing_entity.created" do
         before { result }
+      end
+
+      it "tracks the creation only after commit" do
+        expect { result }.to have_enqueued_job_after_commit(SegmentTrackJob)
       end
 
       it "mirrors the default alias into the structured payment term when net_payment_term is not provided" do

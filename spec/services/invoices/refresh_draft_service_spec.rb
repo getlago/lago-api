@@ -217,6 +217,67 @@ RSpec.describe Invoices::RefreshDraftService do
         .to change { invoice.reload.progressive_billing_credit_amount_cents }.from(1239000).to(0)
     end
 
+    context "when a progressive billing invoice was finalized in the period" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+      let(:charge) do
+        create(:standard_charge, plan: subscription.plan, organization:, billable_metric:, properties: {"amount" => "1"})
+      end
+      let(:invoice_subscription) do
+        create(:invoice_subscription, invoice:, subscription:, recurring: true, timestamp: started_at + 1.month)
+      end
+      let(:progressive_billing_invoice) do
+        create(
+          :invoice,
+          :progressive_billing_invoice,
+          organization:,
+          customer:,
+          status: :finalized,
+          fees_amount_cents: 200,
+          issuing_date: started_at + 10.days,
+          subscriptions: [subscription]
+        ).tap do |pb_invoice|
+          pb_invoice.invoice_subscriptions.sole.update!(
+            charges_from_datetime: started_at,
+            charges_to_datetime: started_at.end_of_month,
+            timestamp: started_at + 10.days
+          )
+        end
+      end
+
+      before do
+        create_list(
+          :event, 3,
+          organization:,
+          subscription:,
+          external_subscription_id: subscription.external_id,
+          code: billable_metric.code,
+          timestamp: started_at + 5.days
+        )
+        create(:charge_fee, invoice: progressive_billing_invoice, subscription:, charge:, amount_cents: 200)
+        create(
+          :charge_fee,
+          invoice:,
+          subscription:,
+          charge:,
+          amount_cents: 300,
+          precise_coupons_amount_cents: 200,
+          progressive_billing_credit_amount_cents: 200
+        )
+      end
+
+      it "recreates the charge fee with the recomputed progressive billing credit" do
+        refresh_service.call
+
+        charge_fee = invoice.reload.fees.charge.sole
+        # 3 events x 1.00 = 300 cents of usage, of which 200 were already billed by the progressive billing invoice
+        expect(charge_fee.amount_cents).to eq(300)
+        expect(charge_fee.progressive_billing_credit_amount_cents).to eq(200)
+        expect(charge_fee.precise_coupons_amount_cents).to eq(200)
+        expect(invoice.progressive_billing_credit_amount_cents).to eq(200)
+        expect(invoice.fees.sum(:progressive_billing_credit_amount_cents)).to eq(200)
+      end
+    end
+
     context "when the subscription purchase order number changed after draft creation" do
       let(:subscription) do
         create(
@@ -311,15 +372,18 @@ RSpec.describe Invoices::RefreshDraftService do
     context "with a product catalog invoice" do
       let(:invoice_subscription) { nil }
       let(:tax) { nil }
-      let(:customer) { create(:customer, currency: "USD") }
-      let(:contract) { create(:contract, organization:, customer:) }
+      let(:customer) { create(:customer, currency: "USD", timezone: "UTC") }
+      let(:timestamp) { Time.utc(2026, 2, 1) }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
       let(:product) { create(:product, :fixed, organization:) }
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD") }
       let(:contract_rate_card) do
-        create(:contract_rate_card, organization:, contract:, rate_card:, units: 5)
+        create(:contract_rate_card, organization:, contract:, rate_card:, units: 5,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
       end
       let(:rate_card_rate) do
-        create(:rate_card_rate, organization:, rate_card:, rate_properties: {"amount" => "15.00"})
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1),
+          billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "15.00"})
       end
       let(:invoice) do
         create(
@@ -334,22 +398,28 @@ RSpec.describe Invoices::RefreshDraftService do
         )
       end
       let(:billing_segment) do
-        create(
-          :billing_segment,
-          organization:,
-          customer:,
-          contract:,
-          contract_rate_card:,
-          rate_card_rate:,
-          invoice:,
-          status: :done,
-          currency: "USD"
-        )
+        BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments.sole
+      end
+      let(:operation) do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, invoice:,
+          action_type: (rate_card.billing_timing == "advance") ? "renew_fixed_advance" : "close_fixed_arrears",
+          reason: :periodic_continuation, billing_at: timestamp,
+          target_cycle_started_at: (rate_card.billing_timing == "advance") ? timestamp : timestamp - 1.month,
+          processed_at: timestamp)
+      end
+      let(:seed_fee) do
+        create(:fee, invoice:, organization:, billing_entity: invoice.billing_entity, subscription: nil,
+          contract:, contract_rate_card:, rate_card_rate:, invoiceable: product, fee_type: :product,
+          amount_currency: "USD", amount_cents: 7_500, properties: {"timestamp" => timestamp.iso8601})
       end
 
-      before { billing_segment }
+      before do
+        rate_card_rate
+        seed_fee
+        operation
+      end
 
-      it "rebuilds the product fees and totals from the billing segments" do
+      it "rebuilds the product fees and totals from the referenced card schedule" do
         result = refresh_service.call
 
         expect(result).to be_success
@@ -360,6 +430,43 @@ RSpec.describe Invoices::RefreshDraftService do
           total_amount_cents: 7_500
         )
         expect(invoice.fees.sole).to have_attributes(invoiceable: product, amount_cents: 7_500)
+      end
+
+      context "with multiple billing segments" do
+        let(:second_product) { create(:product, :fixed, organization:) }
+        let(:second_rate_card) { create(:rate_card, organization:, product: second_product, currency: "USD") }
+        let(:second_contract_rate_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card: second_rate_card, units: 2,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:second_rate_card_rate) do
+          create(:rate_card_rate, organization:, rate_card: second_rate_card, effective_from: Time.utc(2025, 1, 1),
+            billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "5.00"})
+        end
+        let(:second_seed_fee) do
+          create(:fee, invoice:, organization:, billing_entity: invoice.billing_entity, subscription: nil,
+            contract:, contract_rate_card: second_contract_rate_card, rate_card_rate: second_rate_card_rate,
+            invoiceable: second_product, fee_type: :product, amount_currency: "USD", amount_cents: 1000,
+            properties: {"timestamp" => timestamp.iso8601})
+        end
+
+        before do
+          second_seed_fee
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: second_contract_rate_card, invoice:,
+            action_type: "close_fixed_arrears", reason: :periodic_continuation, billing_at: timestamp,
+            target_cycle_started_at: timestamp - 1.month, processed_at: timestamp)
+        end
+
+        it "loads units for all segments in one query" do
+          billing_segment
+          refresh_service
+
+          refresh_result = nil
+          statements = capture_sql { refresh_result = refresh_service.call }
+
+          expect(refresh_result).to be_success
+          expect(statements.grep(/FROM "contract_rate_cards_terms"/i).size).to eq(1)
+        end
       end
 
       context "with recurring weighted usage" do
@@ -410,7 +517,26 @@ RSpec.describe Invoices::RefreshDraftService do
         end
       end
 
+      context "when an operation-owned draft originally has no fees" do
+        let(:seed_fee) { nil }
+        let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+        let(:product) { create(:product, organization:, billable_metric:) }
+
+        before do
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: Time.utc(2026, 1, 15))
+        end
+
+        it "creates a fee for late usage within the operation's coverage" do
+          expect(invoice.fees).to be_empty
+          expect(refresh_service.call).to be_success
+          expect(invoice.reload.fees.sole).to have_attributes(invoiceable: product, amount_cents: 1_500)
+        end
+      end
+
       context "with an early custom advance renewal" do
+        let(:timestamp) { Time.utc(2026, 1, 1) }
+
         let(:billable_metric) do
           create(
             :custom_billable_metric,
@@ -528,7 +654,7 @@ RSpec.describe Invoices::RefreshDraftService do
           )
         end
         let(:compute_result) do
-          BillingSegments::ComputeInvoiceService::Result.new.tap do |service_result|
+          BillingOperations::ComputeInvoiceService::Result.new.tap do |service_result|
             service_result.validation_failure!(errors: {base: ["invalid"]})
           end
         end
@@ -536,7 +662,7 @@ RSpec.describe Invoices::RefreshDraftService do
         before do
           original_fee
           invoice.update!(fees_amount_cents: 1_000, total_amount_cents: 1_000)
-          allow(BillingSegments::ComputeInvoiceService).to receive(:call!).and_raise(compute_result.error)
+          allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_raise(compute_result.error)
         end
 
         it "returns the invoice refresh failure and rolls back the reset" do

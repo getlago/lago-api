@@ -9,6 +9,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
   describe "POST /api/v2/rate_cards/:rate_card_id/rates" do
     subject { post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {rate: create_params}) }
 
+    let(:day) { 1.month.from_now.to_date.iso8601 }
     let(:create_params) do
       {
         code: "launch_price",
@@ -19,7 +20,20 @@ RSpec.describe Api::V2::RateCards::RatesController do
       }
     end
 
+    before { travel_to(Time.zone.parse("2026-11-01")) }
+
     include_examples "requires API permission", "rate_card", "write"
+
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rate_properties: {amount: "12", pricing_group_keys: ["region"]}) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
 
     it "appends a rate to the rate card" do
       subject
@@ -37,17 +51,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
     end
 
     context "when an arrears card receives a datetime string" do
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "canonicalizes it to its day's midnight" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T00:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T00:00:00.000000Z")
       end
 
       context "when the day already has a rate" do
-        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-12-01")) }
+        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse(day)) }
 
         it "returns a value_already_exist error" do
           subject
@@ -61,13 +75,13 @@ RSpec.describe Api::V2::RateCards::RatesController do
     context "with an advance card" do
       let(:rate_card) { create(:rate_card, organization:, billing_timing: "advance") }
 
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "accepts a datetime and returns it in full" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T17:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T17:00:00.000000Z")
       end
     end
 
@@ -132,11 +146,41 @@ RSpec.describe Api::V2::RateCards::RatesController do
       end
     end
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:update_params) { {rate_properties: {amount: "15", pricing_group_keys: []}} }
+
+      it "rejects the grouping field" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "updates the pending rate" do
       subject
 
       expect(response).to have_http_status(:success)
       expect(json[:rate][:min_amount_cents]).to eq(500)
+    end
+
+    context "when updating the rate_properties" do
+      let(:update_params) { {rate_properties: {amount: "15"}} }
+
+      it "replans the cards using the rate after commit" do
+        expect { subject }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "when the body resends the current values" do
+      let(:update_params) { {code: rate.code, rate_properties: {amount: "10"}, min_amount_cents: 0} }
+
+      it "updates the rate without replanning the cards using it" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:success)
+      end
     end
 
     context "when the rate does not exist" do
@@ -192,6 +236,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
         expect(response).to have_http_status(:bad_request)
         expect(json[:code]).to eq("invalid_pagination_parameter")
         expect(json[:details]).to eq([{code: "not_paginated", field: "page", meta: {}}, {code: "not_paginated", field: "per_page", meta: {}}])
+      end
+    end
+
+    context "with cursor pagination parameters" do
+      subject { get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {limit: 1, after: "x"}) }
+
+      it "returns a bad request error for each parameter" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "not_paginated", field: "limit", meta: {}}, {code: "not_paginated", field: "after", meta: {}}])
       end
     end
 

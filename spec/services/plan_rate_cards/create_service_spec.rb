@@ -149,8 +149,7 @@ RSpec.describe PlanRateCards::CreateService do
       expect(PlanRateCard.count).to eq(existing_count)
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phases]).to eq(["positions_must_be_contiguous"])
-      activity_call = activity_log_calls.find { |call| call[:args].last == "plan_rate_card.created" }
-      expect(activity_call.fetch(:block).call).not_to be_success
+      expect(activity_log_calls).to be_empty
     end
   end
 
@@ -188,6 +187,15 @@ RSpec.describe PlanRateCards::CreateService do
     it "forbids adding a rate card" do
       expect(result).not_to be_success
       expect(result.error.messages[:plan]).to eq(["plan_locked"])
+    end
+  end
+
+  context "when the plan's only contract was canceled" do
+    before { create(:contract, :canceled, catalog_plan:, organization:, customer: create(:customer, organization:)) }
+
+    it "adds the rate card" do
+      expect(result).to be_success
+      expect(catalog_plan.applied_rate_cards).to eq([result.plan_rate_card])
     end
   end
 end

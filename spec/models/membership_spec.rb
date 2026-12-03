@@ -7,6 +7,8 @@ RSpec.describe Membership do
 
   let_it_be(:organization) { create_default(:organization) }
 
+  it { is_expected.to belong_to(:organization) }
+  it { is_expected.to belong_to(:user) }
   it { is_expected.to have_many(:ai_conversations) }
   it { is_expected.to have_many(:data_exports) }
   it { is_expected.to have_many(:membership_roles) }
@@ -26,6 +28,35 @@ RSpec.describe Membership do
 
     it "returns only memberships with admin roles" do
       expect(described_class.admins).to eq([admin_membership])
+    end
+  end
+
+  describe "validations" do
+    describe "user_id uniqueness validation" do
+      subject(:new_membership) { build(:membership, organization:, user:) }
+
+      let(:user) { create(:user) }
+
+      context "when the user has an active membership in the organization" do
+        before { create(:membership, organization:, user:) }
+
+        it "is invalid" do
+          expect(new_membership).not_to be_valid
+          expect(new_membership.errors.details[:user_id].pluck(:error)).to eq([:taken])
+        end
+      end
+
+      context "when the user only has a revoked membership in the organization" do
+        before { create(:membership, :revoked, organization:, user:) }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when the user has an active membership in another organization" do
+        before { create(:membership, organization: create(:organization), user:) }
+
+        it { is_expected.to be_valid }
+      end
     end
   end
 
@@ -67,6 +98,32 @@ RSpec.describe Membership do
 
       it "returns all permissions as true" do
         expect(permissions_hash.values).to all(be true)
+      end
+    end
+
+    context "with admin role on a sandbox organization" do
+      let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+      let(:membership) { create(:membership, organization: sandbox, roles: %i[admin]) }
+
+      it "does not hold the permissions its production manages" do
+        expect(permissions_hash).to include(
+          "organization:members:create" => false,
+          "organization:members:update" => false,
+          "organization:members:delete" => false,
+          "roles:create" => false,
+          "roles:update" => false,
+          "roles:delete" => false,
+          "authentication_methods:update" => false
+        )
+      end
+
+      it "holds every other permission" do
+        expect(permissions_hash.except(*described_class::SANDBOX_DENIED_PERMISSIONS).values).to all(be true)
+        expect(permissions_hash).to include("customers:view" => true, "organization:integrations:create" => true)
+      end
+
+      it "only denies permissions that exist" do
+        expect(Permission.permissions_hash.keys).to include(*described_class::SANDBOX_DENIED_PERMISSIONS)
       end
     end
 

@@ -3,6 +3,8 @@
 module Types
   module BillingEntities
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Billing Entity input arguments"
 
       argument :id, ID, required: true
@@ -23,6 +25,7 @@ module Types
       argument :city, String, required: false
       argument :country, Types::CountryCodeEnum, required: false
       argument :net_payment_term, Integer, required: false
+      argument :payment_term, Types::PaymentTerms::Input, required: false
       argument :phone, String, required: false
       argument :state, String, required: false
       argument :zipcode, String, required: false
