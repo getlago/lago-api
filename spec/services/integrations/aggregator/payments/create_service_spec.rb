@@ -295,8 +295,10 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
             .and_raise(LagoHttpClient::HttpError.new(429, {fault: {type: "ThrottlingFault"}}.to_json, nil))
         end
 
-        it "retries at the next window" do
+        it "retries at the next window, without an error webhook or a link" do
           expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+          expect(SendWebhookJob).not_to have_been_enqueued
+          expect(IntegrationResource.where(syncable: payment)).to be_empty
         end
       end
     end
