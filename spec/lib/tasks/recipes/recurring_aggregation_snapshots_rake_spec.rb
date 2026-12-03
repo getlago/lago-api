@@ -416,6 +416,16 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
     end
   end
 
+  context "without contract snapshots" do
+    before { stub_stdin(organization.id, "y", subscription.id, csv_path) }
+
+    it "asks for the subscriptions to compare only" do
+      expect { task.invoke }.to output(
+        a_string_including("Subscription IDs to compare (comma or space separated, leave blank to sample the organization): ")
+      ).to_stdout
+    end
+  end
+
   context "with an unknown listed subscription" do
     before { stub_stdin(organization.id, "y", "#{subscription.id} #{SecureRandom.uuid}", csv_path) }
 

@@ -198,7 +198,8 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
     end
 
     context "when subscriptions are skipped" do
-      let(:answers) { ["none", "", "5"] }
+      # Any case, and a trailing separator, still read as none
+      let(:answers) { ["None,", "", "5"] }
 
       it "samples the contracts only" do
         expect { task.invoke }.to output(a_string_including("Auditing 0 subscription(s)", "Auditing 1 contract(s)")).to_stdout

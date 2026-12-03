@@ -30,12 +30,14 @@ module TaskPrompt
     ask(prompt).split(/[\s,]+/).reject(&:empty?)
   end
 
-  # nil when the answer is `none`
+  # nil when the answer is `none` alone
   def self.ask_for_ids_or_none(prompt)
-    answer = ask(prompt)
-    return if answer.strip.casecmp?("none")
-
-    answer.split(/[\s,]+/).reject(&:empty?)
+    ids = ask_for_ids(prompt)
+    if ids.size == 1 && ids.first.casecmp?("none")
+      nil
+    else
+      ids
+    end
   end
 
   # Asks the subscription, then the contract IDs. Each comes back nil when skipped (`none`, or left blank while the
@@ -95,21 +97,20 @@ module TaskPrompt
   # prompts alone. Both ID prompts come first (see ask_for_owner_ids), then the sample sizes of the blank ones.
   def self.ask_for_sampled_subscriptions_and_contracts(organization, verb:, subscription_scope:, subscription_scope_label:,
     contracts:, contracts_label:)
-    unless contracts.exists?
-      subscriptions = ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label)
-      return [subscriptions, []]
+    subscription_ids, contract_ids = if contracts.exists?
+      ask_for_owner_ids(verb:, blank_hint: "samples the organization")
+    else
+      [ask_for_ids("Subscription IDs to #{verb} (comma or space separated, leave blank to sample the organization): "), nil]
     end
 
-    subscription_ids, contract_ids = ask_for_owner_ids(verb:, blank_hint: "samples the organization")
-
-    subscriptions = if subscription_ids.nil?
+    sampled_subscriptions = if subscription_ids.nil?
       []
     else
       ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label, subscription_ids:)
     end
-    contracts = contract_ids.nil? ? [] : ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
+    sampled_contracts = contract_ids.nil? ? [] : ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
 
-    [subscriptions, contracts]
+    [sampled_subscriptions, sampled_contracts]
   end
 
   # The listed contracts among `contracts`, or a random sample of them. `label` names them in the output.
