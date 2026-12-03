@@ -374,9 +374,9 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
       context "with a value that the entitlement value refuses" do
         let(:privilege_params) { {seats_max.code => nil} }
 
-        it "fails on the path of the privilege with the keys of v1" do
+        it "fails on the path of the privilege with the key of the privilege value" do
           expect { result }.to raise_error(BaseService::ValidationFailure) do |error|
-            expect(error.messages).to eq("privilege.value": ["value_is_mandatory"])
+            expect(error.messages).to eq(max_privilege_value: ["value_is_mandatory"])
             expect(error.codes).to eq("entitlements.seats.max": ["value_is_mandatory"])
           end
           expect(contract.entitlements.reload).to be_empty

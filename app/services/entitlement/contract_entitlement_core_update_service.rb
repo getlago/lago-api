@@ -103,9 +103,14 @@ module Entitlement
       end
     end
 
-    # Without a path, the caller gets the ActiveRecord::RecordInvalid of an invalid value.
+    # Without a path, the caller gets the ActiveRecord::RecordInvalid of an invalid value. GraphQL clients read every
+    # value failure on <privilege>_privilege_value, as validate_value names it.
     def save_value!(privilege, &)
-      path ? save_value_at!(:"#{path}.#{privilege.code}", &) : yield
+      if path
+        save_value_at!(:"#{path}.#{privilege.code}", value_field: :"#{privilege.code}_privilege_value", &)
+      else
+        yield
+      end
     end
   end
 end

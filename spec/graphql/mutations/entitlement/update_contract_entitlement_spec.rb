@@ -129,15 +129,6 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
       end
     end
 
-    context "with the same privilege code twice" do
-      let(:privileges) { [{privilegeCode: "max", value: "70"}, {privilegeCode: "max", value: "60"}, {privilegeCode: "admins", value: "3"}] }
-
-      it "keeps the last value" do
-        expect(execution["data"]["updateContractEntitlement"]["privileges"].map { [it["code"], it["value"]] })
-          .to eq([["admins", "3"], ["max", "60"]])
-      end
-    end
-
     context "with the entitlement_events flag" do
       let(:feature_flags) { %w[product_catalog entitlement_events] }
       let(:privileges) { [{privilegeCode: "max", value: "60"}, {privilegeCode: "admins", value: "3"}] }
@@ -201,6 +192,26 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
 
     it "returns the privilege value validation error" do
       expect_unprocessable_entity(execution, details: {maxPrivilegeValue: ["value_is_invalid"]})
+      expect(contract.entitlements.reload).to be_empty
+    end
+  end
+
+  context "with an empty value" do
+    let(:privileges) { [{privilegeCode: "label", value: ""}] }
+
+    before { create(:privilege, organization:, feature: seats, code: "label", value_type: "string") }
+
+    it "returns the privilege value validation error" do
+      expect_unprocessable_entity(execution, details: {labelPrivilegeValue: ["value_is_mandatory"]})
+      expect(contract.entitlements.reload).to be_empty
+    end
+  end
+
+  context "with a repeated privilege code" do
+    let(:privileges) { [{privilegeCode: "max", value: "60"}, {privilegeCode: "admins", value: "3"}, {privilegeCode: "max", value: "70"}] }
+
+    it "returns value_already_exist on the repeated privilege" do
+      expect_unprocessable_entity(execution, details: {"privileges[2].privilegeCode": ["value_already_exist"]})
       expect(contract.entitlements.reload).to be_empty
     end
   end
