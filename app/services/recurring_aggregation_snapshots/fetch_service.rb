@@ -30,7 +30,7 @@ module RecurringAggregationSnapshots
       end
     end
 
-    Result = BaseResult[:snapshots, :period]
+    Result = BaseResult[:snapshots, :period, :stale]
 
     # key: a SubscriptionKey or ContractKey; filter: the bucket read, a charge filter or a product filter
     # charge_period: a ChargePeriod shared by the buckets of the key, loaded once for all of them
@@ -57,10 +57,15 @@ module RecurringAggregationSnapshots
 
     # Returns the snapshots of the latest period closed before from_datetime, one per group with
     # units or events, and that period. Both are nil when the aggregation must fall back to a full scan.
+    # stale: a period was closed but its snapshots no longer apply, so levels cached before it are stale too.
     def call
       own = own_period
-      marker, records = own || previous_period
-      return result unless marker && records.all? { same_grouped_by_keys?(it) }
+      period = own || previous_period
+      marker, records = period
+      unless marker && records.all? { same_grouped_by_keys?(it) }
+        result.stale = !period.nil?
+        return result
+      end
 
       result.period = Period.new(to_datetime: marker.to_datetime, watermark: marker.watermark, inherited: own.nil?)
       result.snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }

@@ -111,6 +111,8 @@ module BillableMetrics
         latest_value
       end
 
+      # A stale snapshot comes from a filter or grouping change that the cached rows predate too: the history
+      # counts again until the next snapshot.
       def latest_value
         return @latest_value if defined?(@latest_value)
 
@@ -118,7 +120,7 @@ module BillableMetrics
           return @latest_value = latest_snapshots.sum(BigDecimal(0), &:units) + unbilled_value
         end
 
-        return @latest_value = latest_value_from_events.first if boundary_cached_rows?
+        return @latest_value = latest_value_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_value = latest_cached_aggregation.current_aggregation + unbilled_value
@@ -142,7 +144,7 @@ module BillableMetrics
           return @latest_breakdowns = with_unbilled(latest_snapshots.flat_map(&:presentation_breakdowns), unbilled_breakdowns)
         end
 
-        return @latest_breakdowns = latest_value_from_events.second if boundary_cached_rows?
+        return @latest_breakdowns = latest_value_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_breakdowns = with_unbilled(latest_cached_aggregation.presentation_breakdowns, unbilled_breakdowns)
@@ -303,7 +305,7 @@ module BillableMetrics
           )
         end
 
-        return @grouped_latest_values = grouped_latest_values_from_events.first if boundary_cached_rows?
+        return @grouped_latest_values = grouped_latest_values_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           return @grouped_latest_values = with_unbilled(
@@ -331,7 +333,7 @@ module BillableMetrics
           return @grouped_latest_breakdowns = with_unbilled(breakdowns, unbilled_breakdowns)
         end
 
-        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if boundary_cached_rows?
+        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           breakdowns = grouped_latest_cached_aggregations.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }

@@ -38,6 +38,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
         expect(result).to be_success
         expect(result.snapshots).to be_nil
         expect(result.period).to be_nil
+        expect(result.stale).to be(false)
       end
     end
 
@@ -97,8 +98,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       context "when a filter of the product was created since the snapshot" do
         before { create(:product_filter, organization:, product:, created_at: watermark + 1.minute) }
 
-        it "returns no snapshot" do
-          expect(fetch_service.call.period).to be_nil
+        it "returns no snapshot, as stale" do
+          result = fetch_service.call
+
+          expect(result.period).to be_nil
+          expect(result.stale).to be(true)
         end
       end
 
@@ -197,6 +201,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
             expect(result.snapshots).to be_nil
             expect(result.period).to be_nil
+            expect(result.stale).to be(true)
           end
         end
       end
@@ -228,6 +233,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
           expect(result.snapshots).to be_nil
           expect(result.period).to be_nil
+          expect(result.stale).to be(true)
         end
       end
 
@@ -352,11 +358,12 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       context "when the charge filter is grouped on other keys than its snapshot" do
         let(:grouped_by_keys) { %w[region] }
 
-        it "returns no snapshot" do
+        it "returns no snapshot, as stale" do
           result = fetch_service.call
 
           expect(result.snapshots).to be_nil
           expect(result.period).to be_nil
+          expect(result.stale).to be(true)
         end
       end
 
@@ -376,8 +383,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       context "without the marker of the default bucket" do
         before { RecurringAggregationSnapshot.where(charge_filter_id: nil).delete_all }
 
-        it "returns no snapshot" do
-          expect(fetch_service.call.snapshots).to be_nil
+        it "returns no snapshot, as no period was closed" do
+          result = fetch_service.call
+
+          expect(result.snapshots).to be_nil
+          expect(result.stale).to be(false)
         end
       end
     end
