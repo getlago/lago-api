@@ -58,6 +58,16 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
       end
     end
 
+    context "with a manual payment entered as a date only, for a customer behind UTC" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+
+      before { payment.update!(payment_type: :manual, reference: "check-1", created_at: Time.zone.parse("2026-12-03")) }
+
+      it "keeps the date entered" do
+        expect(body["TxnDate"]).to eq("2026-12-03")
+      end
+    end
+
     context "with a fallback item and no account mapping" do
       before do
         create(:quickbooks_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "77"})

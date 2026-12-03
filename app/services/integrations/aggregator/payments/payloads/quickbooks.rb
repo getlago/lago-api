@@ -13,7 +13,7 @@ module Integrations
             {
               "CustomerRef" => {"value" => integration_customer.external_customer_id},
               "TotalAmt" => money(payment.amount_cents),
-              "TxnDate" => payment.created_at.in_time_zone(customer.applicable_timezone).to_date.iso8601,
+              "TxnDate" => txn_date.iso8601,
               "PrivateNote" => "Lago Payment: #{payment.id}",
               "Line" => invoice_shares.map do |paid_invoice, amount_cents|
                 {
@@ -53,6 +53,15 @@ module Integrations
           def deposit_account
             account_id = lookup_collection_mapping(:account, with_fallback_item: false)&.external_id
             account_id ? {"DepositToAccountRef" => {"value" => account_id}} : {}
+          end
+
+          # The payment day for the customer. A manual payment sent with a date only is stored at midnight UTC, and
+          # that date is the one the user entered.
+          def txn_date
+            created_at = payment.created_at
+            return created_at.utc.to_date if payment.payment_type_manual? && created_at.utc.seconds_since_midnight.zero?
+
+            created_at.in_time_zone(customer.applicable_timezone).to_date
           end
 
           def money(amount_cents)
