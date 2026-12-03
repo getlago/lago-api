@@ -307,6 +307,21 @@ RSpec.describe Events::PayInAdvanceService do
             )
             expect(Fees::CreatePayInAdvanceService).not_to have_received(:call)
           end
+
+          context "when the invoices have a date" do
+            subject(:result) { described_class.call(event:, inline: true, invoiced_at:) }
+
+            let(:invoiced_at) { event.timestamp + 20.days }
+
+            it "dates the invoice then" do
+              expect(result).to be_success
+              expect(Invoices::CreatePayInAdvanceChargeService).to have_received(:call).with(
+                metered_item: have_attributes(contract_rate_card:),
+                billing_context: have_attributes(contract_id: contract.id),
+                timestamp: invoiced_at
+              )
+            end
+          end
         end
 
         context "when the fee already exists" do

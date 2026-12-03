@@ -5,10 +5,12 @@ module Events
     Result = BaseResult[:event]
 
     # `inline: true` bills in this process, in the caller's order, instead of enqueueing one job
-    # per card: a backlog enqueued at once would contend on the advance state lock.
-    def initialize(event:, inline: false)
+    # per card: a backlog enqueued at once would contend on the advance state lock. `invoiced_at`
+    # dates its invoices instead of the event's timestamp, so that a backlog is not invoiced past due.
+    def initialize(event:, inline: false, invoiced_at: nil)
       @event = Events::CommonFactory.new_instance(source: event)
       @inline = inline
+      @invoiced_at = invoiced_at
       super
     end
 
@@ -49,7 +51,7 @@ module Events
 
     private
 
-    attr_reader :event, :inline
+    attr_reader :event, :inline, :invoiced_at
 
     delegate :billable_metric, :properties, to: :event
 
@@ -103,7 +105,7 @@ module Events
       return unless billing_context
 
       if metered_item.invoiceable?
-        Invoices::CreatePayInAdvanceChargeService.call(metered_item:, billing_context:, timestamp: event.timestamp)
+        Invoices::CreatePayInAdvanceChargeService.call(metered_item:, billing_context:, timestamp: invoiced_at || event.timestamp)
       else
         Fees::CreatePayInAdvanceService.call(metered_item:, billing_context:)
       end

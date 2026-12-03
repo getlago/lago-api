@@ -22,7 +22,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
     # Small batches, so that a batch boundary falls between events sharing a timestamp.
     stub_const("#{described_class}::BATCH_SIZE", 2)
     create(:contract_rate_card, organization:, contract:, rate_card:)
-    allow(Events::PayInAdvanceService).to receive(:call!) { |event:, inline:| replayed << event.transaction_id if inline }
+    allow(Events::PayInAdvanceService).to receive(:call!) { |event:, inline:, invoiced_at:| replayed << event.transaction_id if inline }
   end
 
   context "with the PostgreSQL event store" do
@@ -53,6 +53,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
     it "bills the advance card's events from the start, in the order PostgreSQL prices them, up to the replay's start" do
       expect(result).to be_success
       expect(replayed).to eq(%w[at_start during_draft_b during_draft_c during_draft_a later_during_draft while_publishing future])
+      expect(Events::PayInAdvanceService).to have_received(:call!).with(event: anything, inline: true, invoiced_at: published_at).exactly(7).times
     end
 
     context "when a terminated contract with the same external id billed the start of the period" do
@@ -122,7 +123,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
 
     context "when an event fails to bill" do
       before do
-        allow(Events::PayInAdvanceService).to receive(:call!) do |event:, inline:|
+        allow(Events::PayInAdvanceService).to receive(:call!) do |event:, inline:, invoiced_at:|
           if event.transaction_id == "during_draft_b"
             BaseService::Result.new.single_validation_failure!(field: :units, error_code: "value_is_invalid").raise_if_error!
           end
@@ -244,6 +245,7 @@ RSpec.describe Contracts::ReplayDraftUsageService do
 
         expect(Fee.where(contract:).pluck(:pay_in_advance_event_transaction_id))
           .to match_array(%w[during_draft_a during_draft_b during_draft_c while_publishing future])
+        expect(Invoice.where(customer:).pluck(:issuing_date).uniq).to eq([published_at.to_date])
       end
     end
   end

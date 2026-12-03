@@ -57,9 +57,9 @@ module Contracts
     end
 
     # Transient errors propagate, so that the job retries. A failure of one event does not stop
-    # the others.
+    # the others. Invoices are dated at the publication, when this usage became billable.
     def bill(event)
-      Events::PayInAdvanceService.call!(event:, inline: true)
+      Events::PayInAdvanceService.call!(event:, inline: true, invoiced_at: published_at)
     rescue BaseService::FailedResult => e
       @failure ||= e
     end
