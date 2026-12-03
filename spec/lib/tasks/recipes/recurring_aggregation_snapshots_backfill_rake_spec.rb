@@ -167,7 +167,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
     it "enqueues a job per contract as well and reports them apart" do
       expect { perform_enqueued_jobs { task.invoke } }.to output(
         a_string_including(
-          "or none when contract IDs are listed next",
+          "blank fills the whole organization unless contract IDs are listed next; none skips subscriptions",
           "1 active contract(s) with a recurring sum rate card and a closed period.",
           "Enqueued 2 job(s).",
           "Subscriptions backfilled: 1/1, failed: 0, not enqueued: 0, nothing written: 0",
@@ -208,6 +208,29 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
         ).to_stdout
 
         expect(RecurringAggregationSnapshot.where(subscription:)).to be_empty
+      end
+    end
+
+    context "when subscriptions are skipped" do
+      let(:subscription_ids) { "none" }
+
+      it "backfills every contract and no subscription" do
+        expect { perform_enqueued_jobs { task.invoke } }.to output(
+          a_string_including("0 active subscription(s)", "Enqueued 1 job(s).")
+        ).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractBackfillService).to have_received(:call).with(contract:)
+        expect(RecurringAggregationSnapshot.where(subscription:)).to be_empty
+      end
+    end
+
+    context "when contracts are skipped" do
+      let(:contract_ids) { "none" }
+
+      it "backfills every subscription and no contract" do
+        expect { perform_enqueued_jobs { task.invoke } }.to output(a_string_including("Enqueued 1 job(s).")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractBackfillService).not_to have_received(:call)
       end
     end
 

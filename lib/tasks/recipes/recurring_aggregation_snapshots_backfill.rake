@@ -14,41 +14,27 @@ namespace :recipes do
       organization = TaskPrompt.ask_for_organization
       recurring_snapshots_backfill_warn_writes_off(organization)
       # Contracts are asked only when the organization has some, so organizations without contracts keep the
-      # same prompts. Listing IDs at either prompt then limits the run to the listed ones.
+      # same prompt. See TaskPrompt.ask_for_owner_ids for the answers: nil skips an owner type, empty fills it whole.
       contracts = RecurringAggregationSnapshots::ContractBackfillService.backfillable_contracts(organization)
-      with_contracts = contracts.exists?
-      subscription_ids = if with_contracts
-        TaskPrompt.ask_for_ids(
-          "Subscription IDs to refill (comma or space separated, leave blank to fill every subscription of the organization, " \
-          "or none when contract IDs are listed next): "
-        )
+      subscription_ids, contract_ids = if contracts.exists?
+        TaskPrompt.ask_for_owner_ids(verb: "refill", blank_hint: "fills the whole organization")
       else
-        TaskPrompt.ask_for_subscription_ids
+        [TaskPrompt.ask_for_subscription_ids, nil]
       end
 
       subscriptions = RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization)
-      if subscription_ids.any?
+      if subscription_ids&.any?
         subscriptions = subscriptions.where(id: subscription_ids)
         left_out_ids = subscription_ids - subscriptions.pluck(:id)
         recurring_snapshots_backfill_list("Skipped, not found or without a recurring sum charge or an invoiced period", left_out_ids)
       end
-
-      contract_ids = []
-      if with_contracts
-        contract_ids = TaskPrompt.ask_for_ids(
-          "Contract IDs to refill (comma or space separated, leave blank to fill every contract of the organization, " \
-          "or none when subscription IDs were listed): "
-        )
-        if contract_ids.any?
-          contracts = contracts.where(id: contract_ids)
-          left_out_ids = contract_ids - contracts.pluck(:id)
-          recurring_snapshots_backfill_list("Skipped, not found or without a recurring sum rate card or a closed period", left_out_ids)
-        end
+      if contract_ids&.any?
+        contracts = contracts.where(id: contract_ids)
+        left_out_ids = contract_ids - contracts.pluck(:id)
+        recurring_snapshots_backfill_list("Skipped, not found or without a recurring sum rate card or a closed period", left_out_ids)
       end
-
-      listed = subscription_ids.any? || contract_ids.any?
-      subscriptions = subscriptions.none if listed && subscription_ids.empty?
-      contracts = contracts.none if listed && contract_ids.empty?
+      subscriptions = subscriptions.none if subscription_ids.nil?
+      contracts = contracts.none if contract_ids.nil?
 
       total = subscriptions.count
       contracts_total = contracts.count
@@ -61,8 +47,11 @@ namespace :recipes do
       puts "Enqueuing, while #{RecurringAggregationSnapshots::BackfillJob.queue_name} holds less than " \
            "#{RecurringAggregationSnapshots::EnqueueBackfillService::MAX_QUEUE_SIZE} jobs..."
       started_at = Time.current
+      # The service reads nil as every backfillable owner of a type, and an empty list as none
       enqueued = RecurringAggregationSnapshots::EnqueueBackfillService.call!(
-        organization:, subscription_ids: (subscription_ids if listed), contract_ids: (contract_ids if listed)
+        organization:,
+        subscription_ids: subscription_ids.nil? ? [] : subscription_ids.presence,
+        contract_ids: contract_ids.nil? ? [] : contract_ids.presence
       )
       enqueued_ids = enqueued.subscription_ids + enqueued.contract_ids
       puts "Enqueued #{enqueued_ids.size} job(s). Stopping this task leaves them running."
