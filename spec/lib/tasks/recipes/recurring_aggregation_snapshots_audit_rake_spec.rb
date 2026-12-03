@@ -197,6 +197,26 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
       end
     end
 
+    context "when subscriptions are skipped" do
+      let(:answers) { ["none", "", "5"] }
+
+      it "samples the contracts only" do
+        expect { task.invoke }.to output(a_string_including("Auditing 0 subscription(s)", "Auditing 1 contract(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).with(contract:)
+      end
+    end
+
+    context "when contracts are skipped" do
+      let(:answers) { ["", "none", "5"] }
+
+      it "samples the subscriptions only" do
+        expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
+      end
+    end
+
     context "with a period whose slices cannot be rebuilt" do
       let(:unresolved_periods) do
         [RecurringAggregationSnapshots::ContractAuditService::Period.new(product_id: product.id, product_filter_id: nil, to_datetime:)]

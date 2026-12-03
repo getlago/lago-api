@@ -362,6 +362,16 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:compare_usage" do # rubo
       end
     end
 
+    context "when subscriptions are skipped" do
+      before { stub_stdin(organization.id, "y", "none", "", "5", csv_path) }
+
+      it "samples the contracts only" do
+        expect { task.invoke }.to output(a_string_including("Comparing 0 subscription(s)", "Comparing 1 contract(s)")).to_stdout
+        expect(RecurringAggregationSnapshots::CompareUsageService).not_to have_received(:call)
+        expect(RecurringAggregationSnapshots::CompareContractUsageService).to have_received(:call).with(contract:)
+      end
+    end
+
     context "when contracts are skipped" do
       before do
         create_invoiced_period(subscription)

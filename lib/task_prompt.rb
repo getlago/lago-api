@@ -38,6 +38,24 @@ module TaskPrompt
     answer.split(/[\s,]+/).reject(&:empty?)
   end
 
+  # Asks the subscription, then the contract IDs. Each comes back nil when skipped (`none`, or left blank while the
+  # other prompt lists IDs), empty for the whole scope (blank), or as the listed IDs.
+  def self.ask_for_owner_ids(verb:, blank_hint:)
+    subscription_ids = ask_for_ids_or_none(
+      "Subscription IDs to #{verb} (comma or space separated; blank #{blank_hint} unless contract IDs are listed next; " \
+      "none skips subscriptions): "
+    )
+    contract_ids = ask_for_ids_or_none(
+      "Contract IDs to #{verb} (comma or space separated; blank #{blank_hint} unless subscription IDs were listed; " \
+      "none skips contracts): "
+    )
+    listed = subscription_ids&.any? || contract_ids&.any?
+    subscription_ids = nil if listed && subscription_ids&.empty?
+    contract_ids = nil if listed && contract_ids&.empty?
+
+    [subscription_ids, contract_ids]
+  end
+
   def self.ask_for_subscription_ids
     ask_for_ids("Subscription IDs to refill (comma or space separated, leave blank to fill a whole organization): ")
   end
@@ -74,8 +92,7 @@ module TaskPrompt
   end
 
   # Contracts are asked only when `contracts` holds some, so organizations without them keep the subscription
-  # prompts alone. Both ID prompts come first: listing IDs at either limits the run to the listed owners, and
-  # `none` skips that owner type.
+  # prompts alone. Both ID prompts come first (see ask_for_owner_ids), then the sample sizes of the blank ones.
   def self.ask_for_sampled_subscriptions_and_contracts(organization, verb:, subscription_scope:, subscription_scope_label:,
     contracts:, contracts_label:)
     unless contracts.exists?
@@ -83,26 +100,14 @@ module TaskPrompt
       return [subscriptions, []]
     end
 
-    subscription_ids = ask_for_ids_or_none(
-      "Subscription IDs to #{verb} (comma or space separated; blank samples the organization unless " \
-      "contract IDs are listed next; none skips subscriptions): "
-    )
-    contract_ids = ask_for_ids_or_none(
-      "Contract IDs to #{verb} (comma or space separated; blank samples the organization unless " \
-      "subscription IDs were listed; none skips contracts): "
-    )
-    listed = subscription_ids&.any? || contract_ids&.any?
+    subscription_ids, contract_ids = ask_for_owner_ids(verb:, blank_hint: "samples the organization")
 
-    subscriptions = if subscription_ids.nil? || (listed && subscription_ids.empty?)
+    subscriptions = if subscription_ids.nil?
       []
     else
       ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label, subscription_ids:)
     end
-    contracts = if contract_ids.nil? || (listed && contract_ids.empty?)
-      []
-    else
-      ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
-    end
+    contracts = contract_ids.nil? ? [] : ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
 
     [subscriptions, contracts]
   end
