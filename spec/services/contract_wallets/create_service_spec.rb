@@ -19,7 +19,7 @@ describe ContractWallets::CreateService do
       currency: "USD",
       tax_application: "tax_on_purchase",
       tax_codes: ["vat_20"],
-      applies_to: {include: [{type: "fee_type", code: "metered"}, {type: "product", code: "api_calls"}]},
+      scope: [{type: "contract", fee_types: ["metered"]}, {type: "contract", product_code: "api_calls"}],
       priority: 10,
       top_up_min_amount_cents: 1000,
       top_up_max_amount_cents: 50_000,
@@ -149,8 +149,8 @@ describe ContractWallets::CreateService do
       ["a priority that is not a number", {priority: "high"}, {priority: ["value_is_invalid"]}],
       ["a fractional top-up maximum", {top_up_max_amount_cents: 60_000.5}, {top_up_max_amount_cents: ["value_is_invalid"]}],
       ["a top-up minimum above the maximum", {top_up_min_amount_cents: 50_001}, {top_up_max_amount_cents: ["value_is_out_of_range"]}, {top_up_max_amount_cents: {min: 50_001}}],
-      ["an excluded scope", {applies_to: {exclude: [{type: "fee_type", code: "fixed"}]}}, {"applies_to.exclude": ["not_supported"]}],
-      ["a selector that does not exist", {applies_to: {include: [{type: "product", code: "unknown"}]}}, {"applies_to.include[0].code": ["product_not_found"]}]
+      ["a scope that is not a list", {scope: {}}, {scope: ["value_is_invalid"]}],
+      ["a selector that does not exist", {scope: [{type: "contract", product_code: "unknown"}]}, {"scope[0].product_code": ["product_not_found"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
         let(:params) { super().merge(overrides) }

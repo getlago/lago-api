@@ -7,7 +7,7 @@ module CopyToProduction
     class CatalogPlanItem < BaseItem
       ATTRIBUTES = %i[name code description invoice_display_name currency].freeze
       WALLET_ATTRIBUTES = PlanWallets::CreateService::ATTRIBUTES
-      # Read by `applies_to`, which names the targets by code.
+      # Read by `scope`, which names the targets by code.
       SELECTOR_ATTRIBUTES = %i[selector_type fee_type with_product_filters].freeze
       CREDIT_ALLOCATION_ATTRIBUTES = %i[
         code trigger billing_cycles threshold_amount_cents credit_amount_cents purchase_amount_cents priority
@@ -95,13 +95,11 @@ module CopyToProduction
       end
 
       def target_of(record)
-        record.try(:product_category) || record.product || record.product_filter
+        record.product || record.product_filter
       end
 
       def target_dependencies(record)
-        if record.try(:product_category)
-          [["product_category", record.product_category]]
-        elsif record.product
+        if record.product
           product_dependencies(record.product)
         elsif record.product_filter
           product_dependencies(record.product_filter.product)
@@ -132,7 +130,7 @@ module CopyToProduction
           catalog_plan: plan,
           params: wallet.slice(*WALLET_ATTRIBUTES).symbolize_keys.merge(
             tax_codes: wallet.taxes.map(&:code),
-            applies_to: applies_to(wallet),
+            scope: scope(wallet),
             metadata: wallet.metadata&.value
           )
         ).plan_wallet
@@ -149,22 +147,7 @@ module CopyToProduction
         wallet.alerts.sort_by(&:code).each { copy_alert!(it, live_wallet) }
       end
 
-      def applies_to(wallet)
-        entries = selectors(wallet).map do |selector|
-          case selector.selector_type
-          when "fee_type"
-            {type: "fee_type", code: selector.fee_type}
-          when "product_category"
-            {type: "product_category", code: selector.product_category.code}
-          when "product"
-            {type: "product", code: selector.product.code, with_product_filters: selector.with_product_filters}
-          when "product_filters"
-            {type: "product_filters", code: selector.product_filter.code, product_code: selector.product_filter.product.code}
-          end
-        end
-
-        {include: entries} if entries.any?
-      end
+      def scope(wallet) = V2::WalletScope.entries(selectors(wallet)).presence
 
       def live_targets(allocation, resolved)
         if allocation.product
