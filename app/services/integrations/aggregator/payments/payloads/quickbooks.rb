@@ -31,7 +31,9 @@ module Integrations
           def invoice_shares
             return [[invoice, payment.amount_cents]] unless invoice.is_a?(PaymentRequest)
 
-            shares = invoice.invoices.map { |paid_invoice| [paid_invoice, owed_amount_cents(paid_invoice)] }
+            shares = invoice.invoices.order(:issuing_date, :created_at).map do |paid_invoice|
+              [paid_invoice, owed_amount_cents(paid_invoice)]
+            end
             raise Failure.new(nil, code: "payment_split_mismatch") if shares.sum(&:last) != payment.amount_cents
 
             shares
