@@ -11,7 +11,7 @@ module PaymentReceipts
     end
 
     def perform(payment_receipt:)
-      PaymentReceiptMailer.with(payment_receipt:).created.deliver_later
+      PaymentReceiptMailer.with(payment_receipt:).created.deliver_after_commit
     end
   end
 end

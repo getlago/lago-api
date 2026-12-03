@@ -74,7 +74,7 @@ module PaymentRequests
         update_invoices_paid_amount_cents(payment_status: payable_payment_status)
         reset_customer_dunning_campaign_status(payable_payment_status)
 
-        PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_later if result.payable.payment_failed?
+        PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_after_commit if result.payable.payment_failed?
 
         result
       rescue ActiveRecord::RecordInvalid => e

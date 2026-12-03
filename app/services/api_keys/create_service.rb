@@ -20,7 +20,7 @@ module ApiKeys
         params.slice(:organization, :name, :permissions)
       )
 
-      ApiKeyMailer.with(api_key:).created.deliver_later
+      ApiKeyMailer.with(api_key:).created.deliver_after_commit
 
       register_security_log(api_key)
 

@@ -73,7 +73,7 @@ module PaymentRequests
 
         PaymentReceipts::CreateJob.perform_after_commit(payment) if payment.payable.organization.issue_receipts_enabled?
 
-        PaymentRequestMailer.with(payment_request: payable).requested.deliver_later if payable.payment_failed?
+        PaymentRequestMailer.with(payment_request: payable).requested.deliver_after_commit if payable.payment_failed?
 
         result
       rescue Invoices::Payments::AlreadyPaidError
@@ -91,7 +91,7 @@ module PaymentRequests
         result.payment = nil
         result
       rescue BaseService::ServiceFailure => e
-        PaymentRequestMailer.with(payment_request: payable).requested.deliver_later
+        PaymentRequestMailer.with(payment_request: payable).requested.deliver_after_commit
         result.payment = e.result.payment
         deliver_error_webhook(e.result)
         update_payable_payment_status(payment_status: e.result.payment.payable_payment_status)

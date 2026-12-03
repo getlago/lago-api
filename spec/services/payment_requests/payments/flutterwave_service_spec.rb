@@ -256,7 +256,7 @@ RSpec.describe PaymentRequests::Payments::FlutterwaveService do
 
         allow(PaymentRequestMailer).to receive(:with).and_return(mailer_with_double)
         allow(mailer_with_double).to receive(:requested).and_return(mailer_message_double)
-        allow(mailer_message_double).to receive(:deliver_later)
+        allow(mailer_message_double).to receive(:deliver_after_commit)
       end
 
       it "sends payment failure email" do

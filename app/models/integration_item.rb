@@ -31,6 +31,7 @@ end
 #  external_account_code :string
 #  external_name         :string
 #  item_type             :integer          not null
+#  tax_rate              :decimal(, )
 #  created_at            :datetime         not null
 #  updated_at            :datetime         not null
 #  external_id           :string           not null

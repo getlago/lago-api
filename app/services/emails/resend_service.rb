@@ -36,7 +36,7 @@ module Emails
       mailer_class
         .with(mailer_params)
         .created
-        .deliver_later
+        .deliver_after_commit
     end
 
     def mailer_class

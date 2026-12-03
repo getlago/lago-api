@@ -126,7 +126,7 @@ module Events
 
     def enqueue_post_process_jobs
       jobs = result.events.map { |event| Events::PostProcessJob.new(event:) }
-      ApplicationJob.perform_all_later(jobs)
+      ApplicationJob.perform_all_after_commit(jobs)
     rescue
       # `perform_all_later` is a single bulk push, so one failure strands the whole batch. Hard-deleted
       # rather than discarded for the same reason as in `Events::CreateService`.

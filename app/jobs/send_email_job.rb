@@ -9,7 +9,7 @@
 # 1. Automatic/scheduled sending (activity_source: :system)
 #    When the system sends emails automatically (e.g., invoice finalization):
 #
-#      InvoiceMailer.with(invoice:).created.deliver_later
+#      InvoiceMailer.with(invoice:).created.deliver_after_commit
 #
 # 2. Resend from UI by a user (activity_source: :front)
 #    When a user manually resends an email from the frontend:
@@ -18,7 +18,7 @@
 #        invoice:,
 #        resend: true,
 #        user_id: current_user.id
-#      ).created.deliver_later
+#      ).created.deliver_after_commit
 #
 # 3. API-triggered sending (activity_source: :api)
 #    When email is triggered via API request:
@@ -26,7 +26,7 @@
 #      CreditNoteMailer.with(
 #        credit_note:,
 #        api_key_id: CurrentContext.api_key_id
-#      ).created.deliver_later
+#      ).created.deliver_after_commit
 #
 class SendEmailJob < ActionMailer::MailDeliveryJob
   queue_as "mailers"

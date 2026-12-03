@@ -18,7 +18,7 @@ class ApplicationJob < ActiveJob::Base
   # It is also possible to rely on `ActiveJob::Base.enqueue_after_transaction_commit` but this doesn't allow incremental
   # changes, and it takes the activejob-uniqueness lock before the commit, so a rollback leaves the lock in place.
   #
-  # Configured jobs get the same method from `config/initializers/active_job_after_commit.rb`, e.g.
+  # Configured jobs get the same method from `config/initializers/enqueue_after_commit.rb`, e.g.
   # `Invoices::UpdateFeesPaymentStatusJob.set(wait: 30.seconds).perform_after_commit(invoice)`.
   #
   def self.perform_after_commit(...)
@@ -32,13 +32,29 @@ class ApplicationJob < ActiveJob::Base
   # the before_enqueue callbacks used by activejob-uniqueness.
   #
   def self.perform_all_later(jobs)
+    ensure_no_unique_jobs!(jobs)
+
+    ActiveJob.perform_all_later(jobs) # rubocop:disable Lago/ActiveJobPerformAllLater
+  end
+
+  # Same as `perform_all_later`, enqueued once the transaction commits, as `perform_after_commit` does.
+  # The unique job check runs at once, so the error is raised in the caller.
+  #
+  def self.perform_all_after_commit(jobs)
+    ensure_no_unique_jobs!(jobs)
+
+    AfterCommitEverywhere.after_commit do
+      perform_all_later(jobs)
+    end
+  end
+
+  def self.ensure_no_unique_jobs!(jobs)
     unique_jobs = jobs.select { |job| job.class.lock_strategy_class }
     if unique_jobs.any?
       raise ArgumentError, "perform_all_later is not compatible with unique jobs: #{unique_jobs.map { |j| j.class.name }.uniq.join(", ")}"
     end
-
-    ActiveJob.perform_all_later(jobs) # rubocop:disable Lago/ActiveJobPerformAllLater
   end
+  private_class_method :ensure_no_unique_jobs!
 
   # This method is a generic proc for specifying random wait between retries
   # Usage:

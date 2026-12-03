@@ -31,7 +31,7 @@ module Agents
         end
         return result unless result.success?
 
-        Agents::ClaimMailer.with(claim_id: claim.id).verification.deliver_later
+        Agents::ClaimMailer.with(claim_id: claim.id).verification.deliver_after_commit
         result.claim = claim
         result
       rescue ActiveRecord::RecordNotFound

@@ -26,7 +26,7 @@ module ApiKeys
       end
 
       ApiKeys::CacheService.expire_cache(api_key.value)
-      ApiKeyMailer.with(api_key:).rotated.deliver_later
+      ApiKeyMailer.with(api_key:).rotated.deliver_after_commit
 
       register_security_log(new_api_key)
 

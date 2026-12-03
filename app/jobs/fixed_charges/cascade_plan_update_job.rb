@@ -16,7 +16,7 @@ module FixedCharges
             )
           end
 
-          ApplicationJob.perform_all_later(jobs)
+          ApplicationJob.perform_all_after_commit(jobs)
       end
     end
   end

@@ -19,7 +19,7 @@ module ApiKeys
 
       api_key.touch(:expires_at) # rubocop:disable Rails/SkipsModelValidations
 
-      ApiKeyMailer.with(api_key:).destroyed.deliver_later unless force
+      ApiKeyMailer.with(api_key:).destroyed.deliver_after_commit unless force
       ApiKeys::CacheService.expire_cache(api_key.value)
 
       register_security_log

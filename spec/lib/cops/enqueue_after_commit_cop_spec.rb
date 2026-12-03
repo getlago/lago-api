@@ -3,15 +3,16 @@
 require "cop_helper"
 
 RSpec.describe Cops::EnqueueAfterCommitCop, :config do
-  let(:message) { "Use `perform_after_commit`: a job enqueued with `perform_later` inside a transaction, even one opened by a caller, can run before the commit." }
-  let(:transaction_message) { "Do not call `%s` inside a transaction: the job can run before the commit. Use an `after_commit {}` block." }
+  def message(method, replacement)
+    "Use `#{replacement}`: `#{method}` inside a transaction, even one opened by a caller, can enqueue before the commit."
+  end
 
   it "registers an offense and corrects perform_later inside a transaction" do
     expect_offense(<<~RUBY)
       ActiveRecord::Base.transaction do
         plan.update!(pending_deletion: true)
         Plans::DestroyJob.perform_later(plan)
-                          ^^^^^^^^^^^^^ #{message}
+                          ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
       end
     RUBY
 
@@ -27,7 +28,7 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
     expect_offense(<<~RUBY)
       def call
         SendWebhookJob.perform_later("customer.updated", customer)
-                       ^^^^^^^^^^^^^ #{message}
+                       ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
       end
     RUBY
 
@@ -41,7 +42,7 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
   it "registers an offense and corrects a configured job" do
     expect_offense(<<~RUBY)
       self.class.set(wait: 3.seconds).perform_later(invoice)
-                                      ^^^^^^^^^^^^^ #{message}
+                                      ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
     RUBY
 
     expect_correction(<<~RUBY)
@@ -52,7 +53,7 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
   it "registers an offense and corrects a job held in a variable" do
     expect_offense(<<~RUBY)
       resource[:job].perform_later
-                     ^^^^^^^^^^^^^ #{message}
+                     ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
     RUBY
 
     expect_correction(<<~RUBY)
@@ -60,37 +61,41 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
     RUBY
   end
 
-  it "registers an offense without correction when the job is read" do
+  it "registers an offense and corrects perform_all_later" do
+    expect_offense(<<~RUBY)
+      ApplicationJob.perform_all_later(jobs)
+                     ^^^^^^^^^^^^^^^^^ #{message("perform_all_later", "perform_all_after_commit")}
+    RUBY
+
+    expect_correction(<<~RUBY)
+      ApplicationJob.perform_all_after_commit(jobs)
+    RUBY
+  end
+
+  it "registers an offense and corrects deliver_later" do
+    expect_offense(<<~RUBY)
+      wallet.with_lock do
+        CreditNoteMailer.with(credit_note: credit_note).created.deliver_later(wait: 3.seconds)
+                                                                ^^^^^^^^^^^^^ #{message("deliver_later", "deliver_after_commit")}
+      end
+    RUBY
+
+    expect_correction(<<~RUBY)
+      wallet.with_lock do
+        CreditNoteMailer.with(credit_note: credit_note).created.deliver_after_commit(wait: 3.seconds)
+      end
+    RUBY
+  end
+
+  it "registers an offense without correction when the enqueued value is read" do
     expect_offense(<<~RUBY)
       job = Invoices::UpdateJob.perform_later(invoice)
-                                ^^^^^^^^^^^^^ #{message}
+                                ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+      count = ApplicationJob.perform_all_later(jobs)
+                             ^^^^^^^^^^^^^^^^^ #{message("perform_all_later", "perform_all_after_commit")}
     RUBY
 
     expect_no_corrections
-  end
-
-  it "registers an offense for perform_all_later and deliver_later inside a transaction" do
-    expect_offense(<<~RUBY, message_all: format(transaction_message, "perform_all_later"), message_mail: format(transaction_message, "deliver_later"))
-      wallet.with_lock do
-        ApplicationJob.perform_all_later(jobs)
-                       ^^^^^^^^^^^^^^^^^ %{message_all}
-        InvoiceMailer.with(invoice: invoice).created.deliver_later
-                                                     ^^^^^^^^^^^^^ %{message_mail}
-      end
-    RUBY
-
-    expect_no_corrections
-  end
-
-  it "does not register an offense for perform_all_later and deliver_later outside a transaction" do
-    expect_no_offenses(<<~RUBY)
-      ActiveRecord::Base.transaction do
-        def enqueue
-          ApplicationJob.perform_all_later(jobs)
-        end
-      end
-      InvoiceMailer.with(invoice: invoice).created.deliver_later
-    RUBY
   end
 
   it "does not register an offense inside an after_commit block" do
@@ -98,15 +103,19 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
       ActiveRecord::Base.transaction do
         after_commit do
           Plans::DestroyJob.perform_later(plan)
+          ApplicationJob.perform_all_later(jobs)
           InvoiceMailer.with(invoice: invoice).created.deliver_later
         end
       end
     RUBY
   end
 
-  it "does not register an offense for perform_after_commit or a call without a receiver" do
+  it "does not register an offense for the after-commit forms, ActiveJob or a call without a receiver" do
     expect_no_offenses(<<~RUBY)
       Plans::DestroyJob.perform_after_commit(plan)
+      ApplicationJob.perform_all_after_commit(jobs)
+      InvoiceMailer.with(invoice: invoice).created.deliver_after_commit
+      ActiveJob.perform_all_later(jobs)
 
       def self.perform_after_commit(...)
         AfterCommitEverywhere.after_commit { perform_later(...) }

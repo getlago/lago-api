@@ -259,7 +259,7 @@ module CreditNotes
       return unless credit_note.billing_entity.email_settings.include?("credit_note.created")
 
       CreditNoteMailer.with(credit_note:)
-        .created.deliver_later(wait: 3.seconds)
+        .created.deliver_after_commit(wait: 3.seconds)
     end
 
     def should_handle_refund?

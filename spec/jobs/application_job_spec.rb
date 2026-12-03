@@ -46,6 +46,51 @@ RSpec.describe ApplicationJob do
     end
   end
 
+  describe ".perform_all_after_commit" do
+    let(:non_unique_job_class) do
+      Class.new(ApplicationJob) do
+        def perform(arg)
+        end
+      end
+    end
+
+    let(:unique_job_class) do
+      Class.new(ApplicationJob) do
+        self.queue_adapter = :test
+        unique :until_executed
+
+        def perform
+        end
+      end
+    end
+
+    it "performs the jobs after the commit" do
+      ApplicationRecord.transaction do
+        described_class.perform_all_after_commit([non_unique_job_class.new(1), non_unique_job_class.new(2)])
+        expect(non_unique_job_class).not_to have_been_enqueued
+      end
+
+      expect(non_unique_job_class).to have_been_enqueued.with(1)
+      expect(non_unique_job_class).to have_been_enqueued.with(2)
+    end
+
+    it "does not perform the jobs when the transaction rolls back" do
+      ApplicationRecord.transaction do
+        described_class.perform_all_after_commit([non_unique_job_class.new(1)])
+        raise ActiveRecord::Rollback
+      end
+
+      expect(non_unique_job_class).not_to have_been_enqueued
+    end
+
+    it "raises ArgumentError at once when any job has uniqueness enabled" do
+      ApplicationRecord.transaction do
+        expect { described_class.perform_all_after_commit([unique_job_class.new]) }
+          .to raise_error(ArgumentError, /perform_all_later is not compatible with unique jobs/)
+      end
+    end
+  end
+
   describe ".linear_delay" do
     it "grows the delay linearly with the number of executions" do
       delay = described_class.linear_delay(10)

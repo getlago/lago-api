@@ -37,7 +37,7 @@ module DataExports
       end
 
       data_export.completed!
-      DataExportMailer.with(data_export:).completed.deliver_later
+      DataExportMailer.with(data_export:).completed.deliver_after_commit
 
       result
     end

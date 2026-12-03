@@ -20,7 +20,7 @@ module PasswordResets
         expire_at: Time.current + 30.minutes
       )
 
-      PasswordResetMailer.with(password_reset:).requested.deliver_later
+      PasswordResetMailer.with(password_reset:).requested.deliver_after_commit
       register_security_log
 
       result.id = password_reset.id

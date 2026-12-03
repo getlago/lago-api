@@ -11,7 +11,7 @@ module Invoices
     end
 
     def perform(invoice:)
-      InvoiceMailer.with(invoice:).created.deliver_later
+      InvoiceMailer.with(invoice:).created.deliver_after_commit
     end
   end
 end
