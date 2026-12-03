@@ -47,7 +47,7 @@ persisted_recurring_values:
   owners: ["@vincent-pochet"]
 
 skip_recurring_aggregation_snapshots:
-  description: "Opt an organization out of recurring aggregation snapshots: no snapshot is written or read, recurring aggregations scan the full event history"
+  description: "Opt an organization out of recurring aggregation snapshots: invoices neither write nor read them and recurring aggregations scan the full event history (a manual backfill still writes)"
   owners: ["@vincent-pochet"]
 
 skip_credit_invoice_auto_payment_delay:
