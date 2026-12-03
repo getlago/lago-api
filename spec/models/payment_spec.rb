@@ -753,6 +753,39 @@ RSpec.describe Payment do
           expect(method_call).to eq(false)
         end
       end
+
+      context "when an invoice of the request is a catalog invoice" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, invoice_type: :contract) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+
+      context "when the payment has not succeeded" do
+        let(:payment) { create(:payment, payable: payment_request, payable_payment_status: :pending) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
+
+    context "when the QuickBooks integration does not sync payments" do
+      before do
+        integration = create(:quickbooks_integration, organization:, sync_payments: false)
+        create(:quickbooks_customer, integration:, customer:)
+      end
+
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
+    end
+
+    context "when the customer has no accounting integration" do
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
     end
 
     context "when the customer's accounting integration is Xero" do
