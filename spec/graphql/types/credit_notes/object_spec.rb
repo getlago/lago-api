@@ -52,4 +52,27 @@ RSpec.describe Types::CreditNotes::Object do
     expect(subject).to have_field(:external_integration_id).of_type("String")
     expect(subject).to have_field(:integration_syncable).of_type("Boolean!")
   end
+
+  describe "#integration_syncable" do
+    subject(:integration_syncable) { described_class.authorized_new(credit_note, context).integration_syncable }
+
+    let(:context) { GraphQL::Query::Context.new(query: GraphQL::Query.new(LagoApiSchema), values: {}) }
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:credit_note) { create(:credit_note, customer:, organization:) }
+
+    before do
+      integration.update!(sync_credit_notes: true)
+      create(:quickbooks_customer, integration:, customer:)
+    end
+
+    it { is_expected.to be(true) }
+
+    context "when the refund is synced as a QuickBooks refund receipt" do
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt) }
+
+      it { is_expected.to be(false) }
+    end
+  end
 end

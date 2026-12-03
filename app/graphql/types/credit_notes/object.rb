@@ -74,7 +74,7 @@ module Types
           object.integration_resources
             .joins(:integration)
             .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
-            .where(resource_type: "credit_note", syncable_type: "CreditNote").none?
+            .where(resource_type: %w[credit_note refund_receipt], syncable_type: "CreditNote").none?
       end
 
       def tax_provider_syncable

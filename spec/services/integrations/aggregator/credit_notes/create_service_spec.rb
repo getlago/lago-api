@@ -752,13 +752,86 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
       end
 
       context "with a refund" do
-        before { credit_note.update!(refund_amount_cents: 1_000, credit_amount_cents: 9_000) }
+        let(:integration_collection_mapping3) do
+          create(:quickbooks_collection_mapping, integration:, mapping_type: :account, settings: {external_id: "35"})
+        end
+        let(:receipt_query) { "SELECT Id, PrivateNote FROM RefundReceipt WHERE DocNumber = 'LAGO-0001-CN001'" }
+        let(:receipt_records) { [] }
 
-        it "sends refund_not_supported and calls nothing" do
-          service_call
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "query-entities", input: {query: receipt_query}), headers)
+            .and_return(instance_double(Net::HTTPOK, body: {records: receipt_records}.to_json))
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-refund-receipt"), headers)
+            .and_return(instance_double(Net::HTTPOK, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/quickbooks_create_refund_receipt_response.json"))))
+        end
 
-          expect_error_webhook("refund_not_supported", "Refund not supported")
-          expect(lago_client).not_to have_received(:post_with_response)
+        def resources
+          IntegrationResource.where(syncable_id: credit_note.id).pluck(:resource_type, :external_id)
+        end
+
+        context "when it is all refunded" do
+          before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 10_000, balance_amount_cents: 0) }
+
+          it "books one refund receipt from the account mapping and no credit memo" do
+            service_call
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(
+                action_name: "quickbooks-create-refund-receipt",
+                input: hash_including(
+                  "privateNote" => "Lago Credit Note Refund: #{credit_note.id}",
+                  "requestId" => "#{credit_note.id}-refund",
+                  "depositToAccountRef" => {"value" => "35"}
+                )
+              ),
+              headers
+            )
+            expect_not_created
+            expect(resources).to eq([["refund_receipt", "2388"]])
+          end
+        end
+
+        context "when it is split between a credit and a refund" do
+          before { credit_note.update!(credit_amount_cents: 6_000, refund_amount_cents: 4_000, balance_amount_cents: 6_000) }
+
+          it "books the credit memo and the refund receipt, each linked" do
+            service_call
+
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-credit-memo", input: hash_including("line" => [hash_including("amount" => 60)])), headers)
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-refund-receipt", input: hash_including("line" => [hash_including("amount" => 40)])), headers)
+            expect(resources).to contain_exactly(["credit_note", "2376"], ["refund_receipt", "2388"])
+          end
+
+          context "when the credit memo is already linked" do
+            before do
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+            end
+
+            it "books only the refund receipt" do
+              service_call
+
+              expect_not_created
+              expect(resources).to contain_exactly(["credit_note", "2376"], ["refund_receipt", "2388"])
+            end
+          end
+        end
+
+        context "when the refund receipt of this credit note exists" do
+          let(:receipt_records) { [{"Id" => "2388", "PrivateNote" => "Lago Credit Note Refund: #{credit_note.id}"}] }
+
+          before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 10_000, balance_amount_cents: 0) }
+
+          it "links it without creating another" do
+            service_call
+
+            expect(lago_client).not_to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            expect(resources).to eq([["refund_receipt", "2388"]])
+          end
         end
       end
 
