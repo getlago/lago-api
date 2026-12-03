@@ -20,12 +20,13 @@ module CatalogWalletCreditAllocations
     def call
       return result.not_found_failure!(resource: "contract_wallet") unless catalog_wallet
 
-      validation = ValidateParamsService.call(catalog_wallet:, params:)
-      return result.fail_with_error!(validation.error) unless validation.success?
-
       ActiveRecord::Base.transaction do
         lock_wallet(catalog_wallet)
         return result unless result.success?
+
+        # Validated under the contract lock, so a rate card cannot be removed between the pricing check and the insert
+        validation = ValidateParamsService.call(catalog_wallet:, params:)
+        return result.fail_with_error!(validation.error) unless validation.success?
 
         result.credit_allocation = catalog_wallet.credit_allocations.create!(
           organization: catalog_wallet.organization,

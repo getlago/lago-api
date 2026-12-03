@@ -33,6 +33,10 @@ module ContractRateCards
         # A concurrent request removed it while this one waited for the lock.
         return result.not_found_failure!(resource: "applied_rate_card") if contract_rate_card.discarded?
 
+        if attached_to_credit_allocations?
+          return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_credit_allocations")
+        end
+
         phases = contract_rate_card.rate_phases.to_a
         RateOverride.where(id: phases.filter_map(&:rate_override_id)).discard_all!
         contract_rate_card.rate_phases.discard_all!
@@ -49,5 +53,15 @@ module ContractRateCards
     private
 
     attr_reader :contract_rate_card, :emit_events
+
+    def attached_to_credit_allocations?
+      contract = contract_rate_card.contract
+
+      contract.organization.catalog_wallets_enabled? &&
+        CatalogWalletCreditAllocation
+          .where(catalog_wallet_id: contract.wallets.select(:id))
+          .naming_slice_of(contract_rate_card.rate_card)
+          .exists?
+    end
   end
 end
