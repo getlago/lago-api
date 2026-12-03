@@ -451,7 +451,35 @@ describe "Pay in advance charges Scenarios", transaction: false do
         expect(transaction_ids.map do |transaction_id|
           cached = cached_aggregations.fetch(transaction_id)
           [cached.current_aggregation, cached.max_aggregation]
-        end).to eq([[6, 7], [7, 7]])
+        end).to eq([[-1, 0], [0, 0]]) # units applied in the period: user_1 removed, then user_8 added
+      end
+
+      it "keeps the units billed at renewal in the current usage after a removal and a replacement" do
+        travel_to(Time.utc(2026, 7, 2, 9)) { fetch_current_usage(customer:) }
+        usage_before = json[:customer_usage][:charges_usage].sole
+
+        [
+          {user_id: "user_1", operation_type: "remove"},
+          {user_id: "user_8", operation_type: "add"}
+        ].each.with_index do |properties, index|
+          travel_to(Time.utc(2026, 7, 2, 10, index)) do
+            create_event(
+              {
+                code: billable_metric.code,
+                transaction_id: SecureRandom.uuid,
+                external_subscription_id: subscription.external_id,
+                properties:
+              }
+            )
+          end
+        end
+
+        travel_to(Time.utc(2026, 7, 2, 11)) { fetch_current_usage(customer:) }
+        usage_after = json[:customer_usage][:charges_usage].sole
+
+        # 7 users billed at renewal at 10 each; user_8 replaces user_1, so nothing is added
+        expect(usage_before.slice(:units, :amount_cents)).to eq(units: "7.0", amount_cents: 7000)
+        expect(usage_after.slice(:units, :amount_cents)).to eq(units: "7.0", amount_cents: 7000)
       end
     end
 

@@ -21,7 +21,7 @@ module BillableMetrics
           result.aggregation = aggregation
         end
 
-        result.pay_in_advance_aggregation = BigDecimal(compute_pay_in_advance_aggregation(aggregation:))
+        result.pay_in_advance_aggregation = BigDecimal(compute_pay_in_advance_aggregation)
         result.pay_in_advance_count_delta = result.pay_in_advance_aggregation
 
         if presentation_by.present?
@@ -70,7 +70,7 @@ module BillableMetrics
         result
       end
 
-      def compute_pay_in_advance_aggregation(aggregation:)
+      def compute_pay_in_advance_aggregation
         return 0 unless event
         return 0 if event.properties.blank?
 
@@ -90,15 +90,17 @@ module BillableMetrics
         )
 
         unless cached_aggregation
-          max_aggregation = if operation_type == :remove && active_unique_property
-            aggregation + 1
+          # NOTE: The cached columns count units applied within the period. A removal of a unit carried
+          #       into the period lowers the count below the units already billed at the period start.
+          current_aggregation = if operation_type == :remove && active_unique_property
+            -1
           else
-            aggregation
+            newly_applied_units
           end
 
           handle_event_metadata(
-            current_aggregation: aggregation,
-            max_aggregation:,
+            current_aggregation:,
+            max_aggregation: newly_applied_units,
             units_applied: newly_applied_units
           )
 
