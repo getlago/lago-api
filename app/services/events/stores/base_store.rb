@@ -279,7 +279,7 @@ module Events
       end
 
       def timezone
-        @timezone ||= customer.applicable_timezone
+        @timezone ||= billing_context.timezone
       end
 
       # NOTE: This method is used mainly for WeightedSumQuery and UniqueCountQuery.

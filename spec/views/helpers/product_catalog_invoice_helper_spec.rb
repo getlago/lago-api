@@ -7,6 +7,7 @@ RSpec.describe ProductCatalogInvoiceHelper do
   let(:customer) { create(:customer, organization:) }
   let(:invoice) { create(:invoice, organization:, customer:, number: "INV-001", purchase_order_number: nil) }
   let(:contract) { create(:contract, organization:, customer:, name: "Platform", purchase_order_number: "PO-42") }
+  let(:billing_timezone) { nil }
 
   let(:infrastructure) { create(:product_category, organization:, name: "Infrastructure", invoice_display_name: nil) }
   let(:compute) { create(:product, organization:, product_category: infrastructure, name: "Compute") }
@@ -71,7 +72,7 @@ RSpec.describe ProductCatalogInvoiceHelper do
     else
       create(:rate_card, organization:, product:, product_filter:)
     end
-    contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card:)
+    contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone:)
 
     create(
       :fee,
@@ -437,6 +438,37 @@ RSpec.describe ProductCatalogInvoiceHelper do
 
     it "uses the fee boundaries in the customer timezone" do
       expect(label).to eq("From 1 Oct to 31 Oct 2026")
+    end
+
+    context "when the customer moved to another timezone after the card captured its own" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:billing_timezone) { "UTC" }
+
+      it "uses the fee boundaries in the card's billing timezone" do
+        expect(label).to eq("From 1 Oct to 31 Oct 2026")
+      end
+    end
+
+    context "when the card has no billing timezone" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+
+      it "falls back to the customer timezone" do
+        expect(label).to eq("From 30 Sep to 31 Oct 2026")
+      end
+    end
+
+    context "when the fee has no contract rate card" do
+      subject(:label) { described_class.period_label(fee) }
+
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:fee) do
+        build(:fee, invoice:, contract: nil, contract_rate_card: nil,
+          properties: {"from_datetime" => "2026-10-01T00:00:00Z", "to_datetime" => "2026-10-31T23:59:59Z"})
+      end
+
+      it "uses the customer timezone" do
+        expect(label).to eq("From 30 Sep to 31 Oct 2026")
+      end
     end
 
     context "with a true-up fee" do

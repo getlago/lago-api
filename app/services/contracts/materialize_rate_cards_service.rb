@@ -20,6 +20,7 @@ module Contracts
       return result unless contract.catalog_plan
 
       materialized = []
+      billing_timezone = contract.customer.applicable_timezone
       ActiveRecord::Base.transaction do
         # Locked so a concurrent phase edit (FOR UPDATE on the card) waits for
         # this contract to commit and then hits plan_locked, instead of landing a
@@ -30,7 +31,8 @@ module Contracts
           card = contract.applied_rate_cards.create!(
             organization: contract.organization,
             rate_card: plan_rate_card.rate_card,
-            **contract.default_rate_card_lifecycle
+            billing_timezone:,
+            **contract.default_rate_card_lifecycle(timezone: billing_timezone)
           )
           if plan_rate_card.units.present?
             card.terms.create!(organization: contract.organization, units: plan_rate_card.units, effective_date: card.effective_date)

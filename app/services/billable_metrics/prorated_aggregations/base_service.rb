@@ -18,7 +18,7 @@ module BillableMetrics
         proration_coefficient = Utils::Datetime.date_diff_with_timezone(
           event.timestamp,
           to_datetime,
-          customer.applicable_timezone
+          billing_context.timezone
         ).fdiv(period_duration)
 
         value = (result_without_proration * proration_coefficient).ceil(5)

@@ -54,11 +54,13 @@ module ContractRateCards
           return result.single_validation_failure!(field: :rate_card, error_code: slice_error_code(rate_card))
         end
 
+        billing_timezone = contract.customer.applicable_timezone
         contract_rate_card = contract.applied_rate_cards.create!(
           organization:,
           rate_card:,
           **params.slice(:billing_scope).compact,
-          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+          billing_timezone:,
+          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence, timezone: billing_timezone)
         )
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 

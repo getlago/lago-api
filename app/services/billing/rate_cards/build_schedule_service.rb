@@ -28,7 +28,7 @@ module Billing
             rates:,
             terms:,
             phases:,
-            starts_at: contract_rate_card.effective_date_in_customer_timezone,
+            starts_at: contract_rate_card.effective_date_in_billing_timezone,
             ends_at: contract.billing_ends_at,
             termination_billing_at: contract.terminated_at,
             anchor_date: contract_rate_card.billing_anchor_date,
@@ -46,7 +46,7 @@ module Billing
       attr_reader :contract_rate_card
 
       def timezone
-        contract_rate_card.contract.customer.applicable_timezone
+        contract_rate_card.applicable_billing_timezone
       end
 
       def phases
