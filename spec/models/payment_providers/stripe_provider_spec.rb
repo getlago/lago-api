@@ -210,4 +210,21 @@ RSpec.describe PaymentProviders::StripeProvider do
       expect(stripe_provider.require_terms_of_service_consent).to be(false)
     end
   end
+
+  describe "#test_mode_credentials?" do
+    it "is false for a live secret or restricted key" do
+      expect(build(:stripe_provider, secret_key: "sk_live_123")).not_to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: "rk_live_123")).not_to be_test_mode_credentials
+    end
+
+    it "is true for a test secret or restricted key" do
+      expect(build(:stripe_provider, secret_key: "sk_test_123")).to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: "rk_test_123")).to be_test_mode_credentials
+    end
+
+    it "is false for a key that does not prove test mode" do
+      expect(build(:stripe_provider, secret_key: "whsec_123")).not_to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: nil)).not_to be_test_mode_credentials
+    end
+  end
 end

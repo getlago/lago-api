@@ -20,9 +20,10 @@ module Contracts
 
       materialized = []
       ActiveRecord::Base.transaction do
-        # Locked so a concurrent phase edit waits for this contract to commit
-        # and then hits plan_locked, instead of landing a phase the copy missed.
-        contract.catalog_plan.applied_rate_cards.lock.includes(rate_phases: :rate_override).find_each do |plan_rate_card|
+        # Locked so a concurrent phase edit (FOR UPDATE on the card) waits for
+        # this contract to commit and then hits plan_locked, instead of landing a
+        # phase the copy missed. FOR SHARE lets contracts on one plan run in parallel.
+        contract.catalog_plan.applied_rate_cards.lock("FOR SHARE").includes(rate_phases: :rate_override).find_each do |plan_rate_card|
           card = contract.applied_rate_cards.create!(
             organization: contract.organization,
             rate_card: plan_rate_card.rate_card,

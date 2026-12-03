@@ -592,6 +592,29 @@ RSpec.describe Api::V1::CreditNotesController do
       end
     end
 
+    context "when invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
+          total_amount_cents: 100, total_paid_amount_cents: 100)
+      end
+      let(:credit_purchase_fee) { create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+      let(:create_params) do
+        {
+          invoice_id:,
+          reason: "other",
+          credit_amount_cents: 50,
+          items: [{fee_id: credit_purchase_fee.id, amount_cents: 50}]
+        }
+      end
+
+      it "returns an invalid type or status error without creating a credit note" do
+        expect { subject }.not_to change(CreditNote, :count)
+
+        expect(response).to have_http_status(:method_not_allowed)
+        expect(json).to eq(status: 405, error: "Method Not Allowed", code: "invalid_type_or_status")
+      end
+    end
+
     context "with credit invoices" do
       let(:wallet) { create(:wallet, customer:, balance_cents: 100) }
       let(:wallet_transaction) { create(:wallet_transaction, wallet:, invoice: credit_invoice, organization:) }
@@ -769,6 +792,21 @@ RSpec.describe Api::V1::CreditNotesController do
       expect(estimated_credit_note[:coupons_adjustment_amount_cents]).to eq(0)
       expect(estimated_credit_note[:items].first[:amount_cents]).to eq(50)
       expect(estimated_credit_note[:applied_taxes]).to be_blank
+    end
+
+    context "when invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
+          total_amount_cents: 100, total_paid_amount_cents: 100)
+      end
+      let(:fees) { [create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100)] }
+
+      it "returns an invalid type or status error" do
+        subject
+
+        expect(response).to have_http_status(:method_not_allowed)
+        expect(json).to eq(status: 405, error: "Method Not Allowed", code: "invalid_type_or_status")
+      end
     end
 
     context "with invalid invoice" do

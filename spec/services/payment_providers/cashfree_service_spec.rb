@@ -137,5 +137,18 @@ RSpec.describe PaymentProviders::CashfreeService do
         expect(result.error.messages[:client_secret]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "accepts it, as the sandbox calls Cashfree's sandbox host" do
+        result = cashfree_service.create_or_update(organization: sandbox, code:, name:, client_id:, client_secret:)
+
+        expect(result).to be_success
+        expect(result.cashfree_provider.base_url).to eq(PaymentProviders::CashfreeProvider::SANDBOX_BASE_URL)
+      end
+    end
   end
 end
