@@ -1123,6 +1123,7 @@ DROP INDEX IF EXISTS public.index_catalog_wallet_selectors_on_catalog_wallet_and
 DROP INDEX IF EXISTS public.index_catalog_wallet_credit_allocations_one_ongoing_balance;
 DROP INDEX IF EXISTS public.index_catalog_wallet_credit_allocations_on_wallet_and_code;
 DROP INDEX IF EXISTS public.index_catalog_wallet_credit_allocations_on_organization_id;
+DROP INDEX IF EXISTS public.index_catalog_wallet_credit_allocations_on_next_grant_at;
 DROP INDEX IF EXISTS public.index_catalog_wallet_consumptions_on_outbound_inbound_and_fee;
 DROP INDEX IF EXISTS public.index_catalog_wallet_consumptions_on_organization_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_consumptions_on_inbound_transaction_id;
@@ -3424,6 +3425,7 @@ CREATE TABLE public.catalog_wallet_credit_allocations (
     deleted_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
+    next_grant_at timestamp(6) without time zone,
     CONSTRAINT catalog_wallet_credit_allocations_billing_cycles_positive CHECK ((billing_cycles >= 1)),
     CONSTRAINT catalog_wallet_credit_allocations_credit_amount_positive CHECK ((credit_amount_cents > 0)),
     CONSTRAINT catalog_wallet_credit_allocations_trigger_fields CHECK (
@@ -11031,6 +11033,13 @@ CREATE INDEX index_catalog_wallet_consumptions_on_organization_id ON public.cata
 --
 
 CREATE UNIQUE INDEX index_catalog_wallet_consumptions_on_outbound_inbound_and_fee ON public.catalog_wallet_consumptions USING btree (outbound_transaction_id, inbound_transaction_id, fee_id) NULLS NOT DISTINCT;
+
+
+--
+-- Name: index_catalog_wallet_credit_allocations_on_next_grant_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_catalog_wallet_credit_allocations_on_next_grant_at ON public.catalog_wallet_credit_allocations USING btree (next_grant_at) WHERE (deleted_at IS NULL);
 
 
 --
@@ -19284,6 +19293,8 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261203133810'),
+('20261203133807'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),

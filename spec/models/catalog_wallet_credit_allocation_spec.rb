@@ -149,4 +149,21 @@ describe CatalogWalletCreditAllocation do
       expect { second.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
     end
   end
+
+  describe "#next_grant_at" do
+    let(:rule) { create(:catalog_wallet_credit_allocation) }
+
+    it "is nil on a new rule" do
+      expect(rule.reload.next_grant_at).to be_nil
+    end
+
+    context "when the rule is created with a next grant date" do
+      let(:next_grant_at) { Time.zone.parse("2026-12-01T00:00:00Z") }
+      let(:rule) { create(:catalog_wallet_credit_allocation, next_grant_at:) }
+
+      it "keeps the date" do
+        expect(rule.reload.next_grant_at).to eq(next_grant_at)
+      end
+    end
+  end
 end
