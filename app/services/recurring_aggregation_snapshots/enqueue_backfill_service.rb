@@ -26,7 +26,8 @@ module RecurringAggregationSnapshots
       subscriptions_to_backfill.find_in_batches(batch_size:) do |subscriptions|
         wait_for_room
         # A job still queued, or one that died, holds its unique lock until it expires: no second job then
-        enqueued = subscriptions.select { BackfillJob.perform_after_commit(it) }
+        # `perform_later` then returns false; `perform_after_commit` cannot return it inside a transaction.
+        enqueued = subscriptions.select { BackfillJob.perform_later(it) } # rubocop:disable Lago/EnqueueAfterCommit
         result.subscription_ids.concat(enqueued.map(&:id))
       end
 

@@ -98,6 +98,41 @@ RSpec.describe Cops::EnqueueAfterCommitCop, :config do
     expect_no_corrections
   end
 
+  it "registers an offense without correction when the enqueued value is read through a block, a condition or a fallback" do
+    expect_offense(<<~RUBY)
+      jobs = invoices.map { |invoice| FooJob.perform_later(invoice) }
+                                             ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+      log("enqueued") if FooJob.perform_later(invoice)
+                                ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+      FooJob.perform_later(invoice) || fallback
+             ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+    RUBY
+
+    expect_no_corrections
+  end
+
+  it "corrects the last statement of a method, a transaction or an each block" do
+    expect_offense(<<~RUBY)
+      def call
+        ActiveRecord::Base.transaction do
+          invoices.each { |invoice| FooJob.perform_later(invoice) if invoice.draft? }
+                                           ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+        end
+        FooJob.perform_later(invoice)
+               ^^^^^^^^^^^^^ #{message("perform_later", "perform_after_commit")}
+      end
+    RUBY
+
+    expect_correction(<<~RUBY)
+      def call
+        ActiveRecord::Base.transaction do
+          invoices.each { |invoice| FooJob.perform_after_commit(invoice) if invoice.draft? }
+        end
+        FooJob.perform_after_commit(invoice)
+      end
+    RUBY
+  end
+
   it "does not register an offense inside an after_commit block" do
     expect_no_offenses(<<~RUBY)
       ActiveRecord::Base.transaction do
