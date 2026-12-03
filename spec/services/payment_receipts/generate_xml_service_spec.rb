@@ -94,6 +94,11 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
     context "when the organization is a sandbox" do
       let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
       let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
+      let(:sandbox_customer) { create(:customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity) }
+      let(:sandbox_invoice) do
+        create(:invoice, customer: sandbox_customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
+      end
+      let(:payment) { create(:payment, customer: sandbox_customer, payable: sandbox_invoice) }
       let(:payment_receipt) do
         create(:payment_receipt, payment:, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
       end
@@ -105,14 +110,19 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
         expect(result.payment_receipt.xml_file).not_to be_attached
       end
 
+      it_behaves_like "dont generate"
+
       context "with admin context" do
         let(:context) { "admin" }
 
         it "does not generate the xml" do
           result = described_class.call(payment_receipt:, context:)
 
+          expect(result).to be_success
           expect(result.payment_receipt.xml_file).not_to be_attached
         end
+
+        it_behaves_like "dont generate"
       end
     end
 

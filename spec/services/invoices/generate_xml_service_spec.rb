@@ -89,14 +89,19 @@ RSpec.describe Invoices::GenerateXmlService do
         expect(result.invoice.xml_file).not_to be_attached
       end
 
+      it_behaves_like "dont generate"
+
       context "with admin context" do
         let(:context) { "admin" }
 
         it "does not generate the xml" do
           result = described_class.call(invoice:, context:)
 
+          expect(result).to be_success
           expect(result.invoice.xml_file).not_to be_attached
         end
+
+        it_behaves_like "dont generate"
       end
     end
 
