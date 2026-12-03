@@ -81,6 +81,40 @@ RSpec.describe SendEmailJob do
     end
   end
 
+  context "when the invoice belongs to a sandbox" do
+    let_it_be(:organization) { create(:organization, environment: "sandbox", production_organization: create(:organization)) }
+    let_it_be(:billing_entity) { create(:billing_entity, organization:, email: "billing@example.com") }
+    let_it_be(:customer) { create(:customer, organization:, billing_entity:, email: "customer@example.com") }
+    # Each example loads the organization afresh, so its admins are not cached from the previous one.
+    let_it_be(:invoice, refind: true) { create(:invoice, organization:, billing_entity:, customer:, fees_amount_cents: 100) }
+
+    before do
+      invoice.file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.pdf")), filename: "blank.pdf")
+    end
+
+    context "with an active admin" do
+      before { create(:membership, organization:, roles: [:admin], user: create(:user, email: "sandbox-admin@example.com")) }
+
+      it "delivers the email to the admin and logs the message sent" do
+        expect { perform_job }.to change { ActionMailer::Base.deliveries.count }.by(1)
+
+        expect(Utils::EmailActivityLog).to have_received(:produce).with(
+          document: invoice,
+          message: have_attributes(to: ["sandbox-admin@example.com"], subject: start_with("[TEST] ")),
+          error: nil
+        )
+      end
+    end
+
+    context "without an active admin" do
+      it "delivers nothing and logs nothing" do
+        expect { perform_job }.not_to change { ActionMailer::Base.deliveries.count }
+
+        expect(Utils::EmailActivityLog).not_to have_received(:produce)
+      end
+    end
+  end
+
   describe "retry configuration" do
     it "retries on PaymentReceipts::FilesNotReadyError" do
       matcher = described_class.rescue_handlers.find { |klass, _| klass == "PaymentReceipts::FilesNotReadyError" }

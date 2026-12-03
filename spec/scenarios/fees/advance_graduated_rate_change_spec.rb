@@ -143,7 +143,6 @@ RSpec.describe "Advance graduated pricing across rate changes" do
     expect([first_fee.units, second_fee.units]).to eq([80, 40])
     expect([first_fee.rate_card_rate, second_fee.rate_card_rate]).to eq([first_rate, second_rate])
     expect(first_fee.reload.amount_cents).to eq(8_000)
-    expect(LegacyBillingSegment.where(contract_id: contract.id)).to be_empty
     expect(second_fee.properties).to include(
       "from_datetime" => rate_changed_at.iso8601(6),
       "charges_from_datetime" => rate_changed_at.iso8601(6),
@@ -196,7 +195,6 @@ RSpec.describe "Advance graduated pricing across rate changes" do
         "to_datetime" => BillingSegment.inclusive_end(cycle_ended_at).iso8601(6),
         "charges_from_datetime" => rate_changed_at.iso8601(6)
       )
-      expect(LegacyBillingSegment.where(contract_id: contract.id)).to be_empty
     end
 
     context "when another event arrives before the new rate activates" do

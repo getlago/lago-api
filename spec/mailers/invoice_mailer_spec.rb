@@ -22,6 +22,33 @@ RSpec.describe InvoiceMailer do
   end
 
   describe "#created" do
+    it_behaves_like "a customer-facing mail" do
+      let(:mail) { invoice_mailer.with(invoice:).created }
+      let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+      let(:original_recipients) { [invoice.customer.email] }
+    end
+
+    context "when resent to custom recipients" do
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) do
+          invoice_mailer.with(invoice:, resend: true, to: ["to@example.com"], cc: ["cc@example.com"], bcc: ["bcc@example.com"]).created
+        end
+        let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+        let(:original_recipients) { %w[to@example.com cc@example.com] }
+        let(:original_copies) { %w[bcc@example.com] }
+      end
+    end
+
+    context "when the customer email holds several addresses" do
+      before { invoice.customer.update!(email: "first@example.com,second@example.com") }
+
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) { invoice_mailer.with(invoice:).created }
+        let(:subject_line) { "Your Invoice from ACME Corp ##{invoice.number}" }
+        let(:original_recipients) { %w[first@example.com second@example.com] }
+      end
+    end
+
     specify do
       mailer = invoice_mailer.with(invoice:).created
 
@@ -44,21 +71,17 @@ RSpec.describe InvoiceMailer do
     end
 
     context "with no pdf file" do
-      let(:pdf_service) { instance_double(Invoices::GeneratePdfService) }
-
       before do
         invoice.file = nil
 
-        allow(Invoices::GeneratePdfService).to receive(:new)
-          .and_return(pdf_service)
-        allow(pdf_service).to receive(:call)
+        allow(Invoices::GeneratePdfService).to receive(:call)
       end
 
       it "calls the invoice pdf generate service" do
         mailer = invoice_mailer.with(invoice:).created
 
         expect(mailer.to).not_to be_nil
-        expect(Invoices::GeneratePdfService).to have_received(:new)
+        expect(Invoices::GeneratePdfService).to have_received(:call).with(invoice:)
       end
     end
 

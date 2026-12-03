@@ -3,6 +3,8 @@
 module Types
   module Roles
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update Role input arguments"
 
       argument :description, String, required: false

@@ -44,18 +44,18 @@ class WebhookEndpoint < ApplicationRecord
 
   V2_ERROR_CODES = {invalid_types: "value_is_invalid", exceeded_limit: "exceeded_limit"}.freeze
 
+  enum :signature_algo, SIGNATURE_ALGOS
+
   belongs_to :organization
   has_many :webhooks, dependent: :delete_all
   has_many :signing_keys, class_name: "WebhookEndpointSigningKey", dependent: :delete_all
 
   validates :webhook_url, presence: true, url: {block_private_addresses: true}
   validates :webhook_url, uniqueness: {scope: :organization_id}
-  validate :max_webhook_endpoints, on: :create
+  validate :validate_max_webhook_endpoints, on: :create
   validate :validate_event_types, if: :event_types_changed?
 
   before_validation :normalize_event_types, if: :event_types_changed?
-
-  enum :signature_algo, SIGNATURE_ALGOS
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[webhook_url]
@@ -80,7 +80,7 @@ class WebhookEndpoint < ApplicationRecord
 
   private
 
-  def max_webhook_endpoints
+  def validate_max_webhook_endpoints
     errors.add(:base, :exceeded_limit) if organization &&
       organization.webhook_endpoints.reload.count >= LIMIT
   end

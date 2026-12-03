@@ -6,6 +6,23 @@ class Wallet < ApplicationRecord
   include Currencies
   include ConnectionResolvable
 
+  LOWEST_PRIORITY = 50
+
+  REFRESH_RELEVANT_ATTRIBUTES = %w[code priority allowed_fee_types].freeze
+
+  LIMITATION_FEE_TYPES = (Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s).freeze
+
+  STATUSES = [
+    :active,
+    :terminated
+  ].freeze
+
+  enum :status, STATUSES
+
+  monetize :balance_cents
+  monetize :consumed_amount_cents
+  monetize :ongoing_balance_cents, :ongoing_usage_balance_cents, with_model_currency: :balance_currency
+
   belongs_to :customer, -> { with_discarded }
   belongs_to :organization
   belongs_to :payment_method, optional: true
@@ -38,13 +55,9 @@ class Wallet < ApplicationRecord
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
 
-  monetize :balance_cents
-  monetize :consumed_amount_cents
-  monetize :ongoing_balance_cents, :ongoing_usage_balance_cents, with_model_currency: :balance_currency
-
-  LOWEST_PRIORITY = 50
-
-  REFRESH_RELEVANT_ATTRIBUTES = %w[code priority allowed_fee_types].freeze
+  scope :expired, -> { where("wallets.expiration_at::timestamp(0) <= ?", Time.current) }
+  scope :with_positive_balance, -> { where("balance_cents > 0") }
+  scope :ready_to_be_refreshed, -> { where(ready_to_be_refreshed: true) }
 
   validates :rate_amount, numericality: {greater_than: 0}
   validates :currency, inclusion: {in: currency_list}
@@ -54,19 +67,8 @@ class Wallet < ApplicationRecord
   validates :paid_top_up_max_amount_cents, numericality: {greater_than: 0}, allow_nil: true
   validates :priority, inclusion: {in: 1..LOWEST_PRIORITY}
   validates :balance_cents, numericality: {greater_than_or_equal_to: 0}, if: :traceable?
-  validate :paid_top_up_max_greater_than_or_equal_min
-  validate :unique_code_per_customer, if: :code_changed?
-
-  STATUSES = [
-    :active,
-    :terminated
-  ].freeze
-
-  enum :status, STATUSES
-
-  scope :expired, -> { where("wallets.expiration_at::timestamp(0) <= ?", Time.current) }
-  scope :with_positive_balance, -> { where("balance_cents > 0") }
-  scope :ready_to_be_refreshed, -> { where(ready_to_be_refreshed: true) }
+  validate :validate_paid_top_up_max_greater_than_or_equal_min
+  validate :validate_unique_code_per_customer, if: :code_changed?
 
   def self.in_application_order
     order(:priority, arel_table[:expiration_at].asc.nulls_last, :created_at)
@@ -127,7 +129,7 @@ class Wallet < ApplicationRecord
 
   private
 
-  def paid_top_up_max_greater_than_or_equal_min
+  def validate_paid_top_up_max_greater_than_or_equal_min
     return if paid_top_up_min_amount_cents.nil?
     return if paid_top_up_max_amount_cents.nil?
 
@@ -136,7 +138,7 @@ class Wallet < ApplicationRecord
     end
   end
 
-  def unique_code_per_customer
+  def validate_unique_code_per_customer
     return unless active?
 
     if code && Wallet.where(customer_id: customer_id, code: code, status: "active").where.not(id: id).exists?

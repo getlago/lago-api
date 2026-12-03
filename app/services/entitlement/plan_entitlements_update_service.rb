@@ -4,12 +4,10 @@ module Entitlement
   class PlanEntitlementsUpdateService < BaseService
     include ::Entitlement::Concerns::CreateOrUpdateConcern
     include ::Entitlement::Concerns::OwnerLockConcern
+    include ::Entitlement::Concerns::EntryPathConcern
+    include ::Entitlement::Concerns::EntitlementLimitsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
-
-    # Catalog plans only: legacy plans keep no limit.
-    MAX_CATALOG_PLAN_ENTITLEMENTS = 200
-    MAX_CATALOG_PLAN_ENTITLEMENT_VALUES = 50
 
     def initialize(organization:, plan:, entitlements_params:, partial:, send_webhook: true)
       @organization = organization
@@ -67,30 +65,6 @@ module Entitlement
     attr_reader :organization, :plan, :entitlements_params, :partial, :send_webhook
     alias_method :partial?, :partial
 
-    # NOTE: The failures keep the keys that v1 and GraphQL clients read, and put their codes on the path of
-    #       the failing entry of the request (entitlements.<feature>[.<privilege>]), which native v2 renders.
-    #       failed_field lets the v2 controller render an unknown feature or privilege on that path.
-    def not_found_at!(path, resource)
-      result.failed_field = path
-      result.not_found_failure!(resource:).raise_if_error!
-    end
-
-    # v1 and GraphQL clients read privilege.<attribute>.
-    def save_value_at!(path)
-      yield
-    rescue ActiveRecord::RecordInvalid => e
-      raise unless e.record.is_a?(EntitlementValue)
-
-      failure = BaseService::ValidationFailure.from_errors(result, e.record.errors)
-      at_path = ->(field) { (field.to_sym == :value) ? path : :"privilege.#{field}" }
-      raise BaseService::ValidationFailure.new(
-        result,
-        messages: failure.messages.transform_keys { :"privilege.#{it}" },
-        codes: failure.codes.transform_keys(&at_path),
-        meta: failure.meta.transform_keys(&at_path)
-      )
-    end
-
     def catalog_plan?
       plan.is_a?(CatalogPlan)
     end
@@ -118,12 +92,16 @@ module Entitlement
     end
 
     # The stored values of each kept entitlement of the plan, by privilege id, in two queries: enough to
-    # find the entitlements a call changed, without rendering them.
+    # find the entitlements a call changed, without rendering them. A legacy boolean is read as a word, so that the
+    # backfill rewriting it during the call is not a change.
     def stored_values_by_entitlement_id
       values = EntitlementValue.where(entitlement: plan.entitlements)
-        .pluck(:entitlement_entitlement_id, :entitlement_privilege_id, :value)
+        .joins("LEFT JOIN #{Privilege.table_name} ON #{Privilege.table_name}.id = #{EntitlementValue.table_name}.entitlement_privilege_id")
+        .pluck(:entitlement_entitlement_id, :entitlement_privilege_id, :value, "#{Privilege.table_name}.value_type")
         .group_by(&:first)
-        .transform_values { |rows| rows.to_h { |_, privilege_id, value| [privilege_id, value] } }
+        .transform_values do |rows|
+          rows.to_h { |_, privilege_id, value, value_type| [privilege_id, EntitlementValue.read_value(value, value_type)] }
+        end
 
       plan.entitlements.pluck(:id).index_with { values.fetch(it, {}) }
     end
@@ -200,37 +178,16 @@ module Entitlement
     # any write. A partial write and the values are checked on the state after the write.
     def refuse_oversized_replace!(baseline)
       count = entitlements_params.size
-      return unless count > MAX_CATALOG_PLAN_ENTITLEMENTS && count > baseline[:entitlements]
-
-      result.single_validation_failure!(
-        field: :base, error_code: "too_many_entitlements", meta: {max_items: MAX_CATALOG_PLAN_ENTITLEMENTS}
-      ).raise_if_error!
+      if count > MAX_ENTITLEMENTS && count > baseline[:entitlements]
+        result.single_validation_failure!(
+          field: :base, error_code: "too_many_entitlements", meta: {max_items: MAX_ENTITLEMENTS}
+        ).raise_if_error!
+      end
     end
 
-    # Counts the state after the write. A count already over its limit before the write is refused
-    # only when the write raises it, so that a plan over the limit can still be edited.
+    # Counts the state after the write: a partial write and the values are checked there.
     def check_catalog_plan_limits!(baseline)
-      after = catalog_plan_counts
-      errors = {}
-      meta = {}
-
-      if after[:entitlements] > MAX_CATALOG_PLAN_ENTITLEMENTS && after[:entitlements] > baseline[:entitlements]
-        errors[:base] = ["too_many_entitlements"]
-        meta[:base] = {max_items: MAX_CATALOG_PLAN_ENTITLEMENTS}
-      end
-
-      # Only the features of the body can gain values.
-      entitlements_params.each_key do |feature_code|
-        count = after[:values].fetch(feature_code, 0)
-        next unless count > MAX_CATALOG_PLAN_ENTITLEMENT_VALUES && count > baseline[:values].fetch(feature_code, 0)
-
-        field = :"entitlements.#{feature_code}"
-        errors[field] = ["too_many_values"]
-        meta[field] = {max_items: MAX_CATALOG_PLAN_ENTITLEMENT_VALUES}
-      end
-      return if errors.empty?
-
-      result.validation_failure!(errors:, meta:).raise_if_error!
+      check_entitlement_limits!(baseline, catalog_plan_counts, entitlements_params.keys)
     end
 
     def delete_missing_entitlements
@@ -295,7 +252,10 @@ module Entitlement
 
         save_value_at!(path) do
           if entitlement_value
-            entitlement_value.update!(value:)
+            # A value equal once cast keeps its stored form: rewriting a legacy "t" as "true" would be a change.
+            unless Utils::Entitlement.same_value?(privilege.value_type, entitlement_value.read_attribute(:value), value)
+              entitlement_value.update!(value:)
+            end
           else
             EntitlementValue.create!(organization:, entitlement:, privilege:, value:)
           end

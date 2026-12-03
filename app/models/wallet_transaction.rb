@@ -4,6 +4,36 @@ class WalletTransaction < ApplicationRecord
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
 
+  STATUSES = [
+    :pending,
+    :settled,
+    :failed
+  ].freeze
+
+  TRANSACTION_STATUSES = [
+    :purchased,
+    :granted,
+    :voided,
+    :invoiced
+  ].freeze
+
+  TRANSACTION_TYPES = [
+    :inbound,
+    :outbound
+  ].freeze
+
+  SOURCES = [
+    :manual,
+    :interval,
+    :threshold,
+    :x402
+  ].freeze
+
+  enum :status, STATUSES
+  enum :transaction_status, TRANSACTION_STATUSES
+  enum :transaction_type, TRANSACTION_TYPES
+  enum :source, SOURCES
+
   belongs_to :wallet
   belongs_to :organization
   belongs_to :billing_entity, optional: true
@@ -35,46 +65,6 @@ class WalletTransaction < ApplicationRecord
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
 
-  STATUSES = [
-    :pending,
-    :settled,
-    :failed
-  ].freeze
-
-  TRANSACTION_STATUSES = [
-    :purchased,
-    :granted,
-    :voided,
-    :invoiced
-  ].freeze
-
-  TRANSACTION_TYPES = [
-    :inbound,
-    :outbound
-  ].freeze
-
-  SOURCES = [
-    :manual,
-    :interval,
-    :threshold,
-    :x402
-  ].freeze
-
-  enum :status, STATUSES
-  enum :transaction_status, TRANSACTION_STATUSES
-  enum :transaction_type, TRANSACTION_TYPES
-  enum :source, SOURCES
-
-  validates :status, :transaction_type, :source, :transaction_status, presence: true
-  validates :priority, presence: true, inclusion: {in: 1..50}
-  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
-  validates :invoice_requires_successful_payment, exclusion: [nil]
-  validates :remaining_amount_cents,
-    numericality: {greater_than_or_equal_to: 0},
-    allow_nil: true,
-    if: :inbound?
-  validates :remaining_amount_cents, absence: true, if: :outbound?
-
   delegate :customer, to: :wallet
 
   scope :pending, -> { where(status: :pending) }
@@ -87,6 +77,16 @@ class WalletTransaction < ApplicationRecord
       :created_at => :asc
     )
   }
+
+  validates :status, :transaction_type, :source, :transaction_status, presence: true
+  validates :priority, presence: true, inclusion: {in: 1..50}
+  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
+  validates :invoice_requires_successful_payment, exclusion: [nil]
+  validates :remaining_amount_cents,
+    numericality: {greater_than_or_equal_to: 0},
+    allow_nil: true,
+    if: :inbound?
+  validates :remaining_amount_cents, absence: true, if: :outbound?
 
   def self.order_by_priority
     order(:priority)
@@ -175,14 +175,15 @@ end
 #
 # Indexes
 #
-#  idx_wallet_transactions_available_inbound       (wallet_id, priority, (\nCASE\n    WHEN (transaction_status = 1) THEN 0\n    ELSE 1\nEND), created_at) WHERE ((remaining_amount_cents > 0) AND (transaction_type = 0) AND (status = 1))
-#  index_wallet_transactions_on_billing_entity_id  (billing_entity_id)
-#  index_wallet_transactions_on_credit_note_id     (credit_note_id)
-#  index_wallet_transactions_on_invoice_id         (invoice_id)
-#  index_wallet_transactions_on_organization_id    (organization_id)
-#  index_wallet_transactions_on_payment_method_id  (payment_method_id)
-#  index_wallet_transactions_on_voided_invoice_id  (voided_invoice_id)
-#  index_wallet_transactions_on_wallet_id          (wallet_id)
+#  idx_wallet_transactions_available_inbound        (wallet_id, priority, (\nCASE\n    WHEN (transaction_status = 1) THEN 0\n    ELSE 1\nEND), created_at) WHERE ((remaining_amount_cents > 0) AND (transaction_type = 0) AND (status = 1))
+#  index_wallet_transactions_on_billing_entity_id   (billing_entity_id)
+#  index_wallet_transactions_on_credit_note_id      (credit_note_id)
+#  index_wallet_transactions_on_invoice_id          (invoice_id)
+#  index_wallet_transactions_on_organization_id     (organization_id)
+#  index_wallet_transactions_on_payment_method_id   (payment_method_id)
+#  index_wallet_transactions_on_voided_invoice_id   (voided_invoice_id)
+#  index_wallet_transactions_on_wallet_id           (wallet_id)
+#  index_wallet_transactions_pending_gated_top_ups  (created_at) WHERE ((status = 0) AND (transaction_type = 0) AND invoice_requires_successful_payment)
 #
 # Foreign Keys
 #

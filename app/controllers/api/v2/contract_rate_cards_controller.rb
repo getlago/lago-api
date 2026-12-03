@@ -3,11 +3,14 @@
 module Api
   module V2
     class ContractRateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
       include Api::V2::ContractLookup
 
       cursor_paginated_index(ContractRateCard)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::ContractAppliedRateCardSerializer, root: :applied_rate_card
+
+      rejects_rate_pricing_group_keys :applied_rate_card, :rate_phases, :rate_override, only: :create
 
       def create
         contract = find_contract(params[:contract_external_id])
@@ -69,7 +72,7 @@ module Api
         )
 
         if result.success?
-          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, :rate_card, :terms))
+          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, {rate_card: [:product, :product_filter]}, :terms))
         else
           render_error_response(result)
         end
@@ -84,7 +87,7 @@ module Api
 
       def create_params
         params.require(:applied_rate_card).permit(
-          :rate_card_code, :units, :billing_anchor_date,
+          :rate_card_code, :units, :billing_anchor_date, :billing_scope,
           rate_phases: [
             :code,
             :position,
@@ -111,7 +114,7 @@ module Api
       end
 
       def update_params
-        params.require(:applied_rate_card).permit(:units, :billing_anchor_date)
+        params.require(:applied_rate_card).permit(:units, :billing_anchor_date, :billing_scope)
       end
 
       def resource_name

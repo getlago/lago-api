@@ -2,18 +2,6 @@
 
 module Billing
   class Context
-    def self.from(subscription: nil, contract: nil)
-      new(subscription:, contract:)
-    end
-
-    def initialize(subscription: nil, contract: nil)
-      if [subscription, contract].compact.one?
-        @record = subscription || contract
-      else
-        raise ArgumentError, "exactly one of subscription or contract is required"
-      end
-    end
-
     delegate :external_id,
       :applicable_billing_entity_id,
       :organization,
@@ -30,6 +18,18 @@ module Billing
       :anniversary?,
       :fees,
       to: :record
+
+    def self.from(subscription: nil, contract: nil)
+      new(subscription:, contract:)
+    end
+
+    def initialize(subscription: nil, contract: nil)
+      if [subscription, contract].compact.one?
+        @record = subscription || contract
+      else
+        raise ArgumentError, "exactly one of subscription or contract is required"
+      end
+    end
 
     def subscription_id
       return record.id if subscription?

@@ -125,6 +125,27 @@ RSpec.describe BillableMetrics::Breakdown::SumService, transaction: false do
         expect(item.total_duration).to eq(31)
       end
 
+      context "with an event in the start millisecond" do
+        let(:from_datetime) { Time.zone.parse("2023-05-01 00:00:00.977438") }
+
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, customer:, subscription:,
+            timestamp: Time.zone.parse("2023-05-01 00:00:00.977"), properties: {total_count: 10})
+        end
+
+        it "lists it in the period only" do
+          expect(result.map { [it.date.to_s, it.amount] }).to eq([["2023-05-01", 5], ["2023-05-01", 10], ["2023-05-26", 12]])
+        end
+
+        context "when the period starts on a whole millisecond" do
+          let(:from_datetime) { Time.zone.parse("2023-05-01 00:00:00.977") }
+
+          it "lists it in the period only" do
+            expect(result.map { [it.date.to_s, it.amount] }).to eq([["2023-05-01", 5], ["2023-05-01", 10], ["2023-05-26", 12]])
+          end
+        end
+      end
+
       context "when subscription was terminated in the period" do
         let(:latest_events) { nil }
         let(:subscription) do

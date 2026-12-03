@@ -18,7 +18,10 @@ RSpec.describe Webhooks::Contracts::StartedService do
       skip_invoice_custom_sections: true
     )
   end
-  let(:rate_card) { create(:rate_card, organization: contract.organization, code: "standard") }
+  let(:rate_card) do
+    create(:rate_card, organization: contract.organization, code: "standard",
+      product: create(:product, organization: contract.organization, code: "platform"))
+  end
   let(:applied_rate_card) do
     create(
       :contract_rate_card,
@@ -70,9 +73,12 @@ RSpec.describe Webhooks::Contracts::StartedService do
             "lago_id" => applied_rate_card.id,
             "external_contract_id" => "contract_external_id",
             "rate_card_code" => "standard",
+            "product_code" => "platform",
+            "product_filter_code" => nil,
             "units" => "2.0",
             "effective_date" => "2026-01-01",
             "billing_anchor_date" => "2026-01-01",
+            "billing_scope" => "cycle",
             "next_billing_at" => "2026-02-01T00:00:00Z",
             "created_at" => applied_rate_card.created_at.iso8601,
             "updated_at" => applied_rate_card.updated_at.iso8601,

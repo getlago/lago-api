@@ -5,6 +5,8 @@ module Api
     module Plans
       module Entitlements
         class PrivilegesController < Api::V1::BaseController
+          include Api::ForbidsLegacyBilling
+
           before_action :find_plan
           before_action :find_entitlement
 

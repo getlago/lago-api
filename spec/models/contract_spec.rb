@@ -22,6 +22,19 @@ RSpec.describe Contract do
     end
   end
 
+  describe "BILLABLE_STATUSES" do
+    it "holds only the active status" do
+      expect(described_class::BILLABLE_STATUSES).to eq(%w[active])
+    end
+  end
+
+  describe "ignored columns" do
+    it "ignores the dropped billing_time column" do
+      expect(described_class.ignored_columns).to include("billing_time")
+      expect(described_class.column_names).not_to include("billing_time")
+    end
+  end
+
   describe "associations" do
     it do
       expect(contract).to belong_to(:organization)
@@ -33,6 +46,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:wallets).class_name("CatalogWallet")
       expect(contract).to have_many(:daily_usages)
       expect(contract).to have_many(:fees)
+      expect(contract).to have_many(:entitlements).class_name("Entitlement::Entitlement")
+      expect(contract).to have_many(:entitlement_removals).class_name("Entitlement::SubscriptionFeatureRemoval")
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
@@ -340,6 +355,76 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#billing_finished?" do
+    subject(:contract) { create(:contract, :terminated) }
+
+    let(:contract_rate_card) { create(:contract_rate_card, organization: contract.organization, contract:) }
+
+    def create_operation(**attributes)
+      create(:billing_operation, organization: contract.organization, customer: contract.customer, contract_rate_card:, **attributes)
+    end
+
+    it "is true once every operation is processed and its invoice finalized" do
+      create_operation(processed_at: Time.current, invoice: create(:invoice, customer: contract.customer, status: :finalized))
+      create_operation(processed_at: Time.current)
+      create_operation(cancelled_at: Time.current, cancellation_reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    it "is false while an operation is pending" do
+      create_operation
+
+      expect(contract.billing_finished?).to be(false)
+    end
+
+    it "ignores the pending operations of another contract of the customer" do
+      other_contract = create(:contract, organization: contract.organization, customer: contract.customer)
+      create(:billing_operation, organization: contract.organization, customer: contract.customer,
+        contract_rate_card: create(:contract_rate_card, organization: contract.organization, contract: other_contract))
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    it "ignores a pending operation that is never processed" do
+      create_operation(action_type: "reconcile_advance_coverage")
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    it "is false while a draft or generating invoice can still be computed again" do
+      draft_operation = create_operation(processed_at: Time.current, invoice: create(:invoice, :draft, customer: contract.customer))
+      expect(contract.billing_finished?).to be(false)
+
+      draft_operation.invoice.update!(status: :generating)
+      expect(contract.billing_finished?).to be(false)
+    end
+
+    context "when a priced card still has an obligation on its clock" do
+      before { create(:rate_card_rate, organization: contract.organization, rate_card: contract_rate_card.rate_card) }
+
+      it "is false until the obligation is billed" do
+        contract_rate_card.update!(next_billing_at: Time.current)
+        expect(contract.billing_finished?).to be(false)
+
+        contract_rate_card.update!(next_billing_at: nil)
+        expect(contract.billing_finished?).to be(true)
+      end
+    end
+
+    it "ignores the clock of a card with no price" do
+      contract_rate_card.update!(next_billing_at: Time.current)
+
+      expect(contract.billing_finished?).to be(true)
+    end
+
+    context "when the contract is active" do
+      subject(:contract) { create(:contract) }
+
+      it { expect(contract.billing_finished?).to be(false) }
+    end
+  end
+
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
@@ -381,6 +466,24 @@ RSpec.describe Contract do
   end
 
   describe "Scopes" do
+    describe ".eligible_for_billing" do
+      let(:timestamp) { Time.utc(2026, 11, 15) }
+      let(:active) { create(:contract, started_at: timestamp) }
+      let(:terminated) { create(:contract, :terminated, started_at: timestamp - 1.month, terminated_at: timestamp) }
+
+      before do
+        active
+        terminated
+        create(:contract, started_at: timestamp + 1.second)
+        create(:contract, :pending, started_at: timestamp)
+        create(:contract, :canceled, started_at: timestamp)
+      end
+
+      it "includes started active and terminated contracts" do
+        expect(described_class.eligible_for_billing(timestamp)).to contain_exactly(active, terminated)
+      end
+    end
+
     describe ".due_for_activation" do
       let(:timestamp) { Time.zone.parse("2026-09-30T00:00:00Z") }
       let(:due) { create(:contract, :pending, started_at: timestamp) }
@@ -446,6 +549,19 @@ RSpec.describe Contract do
         create(:contract, :canceled)
 
         expect(described_class.live).to match_array([draft, pending, active])
+      end
+    end
+
+    describe ".not_canceled" do
+      let(:kept) { %i[draft pending active terminated].map { create(:contract, status: it) } }
+
+      before do
+        kept
+        create(:contract, :canceled)
+      end
+
+      it "returns every contract but a canceled one" do
+        expect(described_class.not_canceled).to match_array(kept)
       end
     end
 

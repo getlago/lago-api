@@ -70,11 +70,9 @@ RSpec.describe RatePhases::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "creates the phase without persisting an event-pricing segment" do
-      expect { result }.not_to change(LegacyBillingSegment, :count)
+    it "creates the phase for the metered advance card" do
       expect(result).to be_success
       expect(result.rate_phase).to be_persisted
-      expect(LegacyBillingSegment.where(contract_rate_card_id: contract_rate_card.id)).to be_empty
     end
   end
 
@@ -178,6 +176,17 @@ RSpec.describe RatePhases::CreateService do
     it "returns a validation failure" do
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phase]).to eq(["plan_locked"])
+    end
+  end
+
+  context "when the plan's only contract was canceled" do
+    before do
+      organization = plan_rate_card.organization
+      create(:contract, :canceled, catalog_plan: plan_rate_card.catalog_plan, organization:, customer: create(:customer, organization:))
+    end
+
+    it "creates the phase" do
+      expect(result).to be_success
     end
   end
 

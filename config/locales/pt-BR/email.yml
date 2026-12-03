@@ -71,3 +71,6 @@ pt-BR:
         total_amount_due: O valor total devido é %{amount}.
     powered_by: Desenvolvido por
     questions: Dúvidas? Entre em contato conosco em
+    sandbox:
+      redirected_notice: Este e-mail teria sido enviado para %{recipients}
+      redirected_notice_with_copy: Este e-mail teria sido enviado para %{recipients}, com cópia para %{copies}

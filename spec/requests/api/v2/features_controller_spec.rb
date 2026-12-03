@@ -122,6 +122,39 @@ RSpec.describe Api::V2::FeaturesController do
       end
     end
 
+    context "with an array search term" do
+      let(:params) { {search_term: ["a", "b"]} }
+
+      it "ignores it and returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
+    context "with a hash search term" do
+      let(:params) { {search_term: {a: "b"}} }
+
+      it "ignores it and returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
+    context "with an empty search term" do
+      let(:params) { {search_term: ""} }
+
+      it "returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
     context "with a limit of 1" do
       let(:params) { {limit: 1} }
 
@@ -490,16 +523,253 @@ RSpec.describe Api::V2::FeaturesController do
       expect(Utils::ActivityLog).to have_produced("feature.created").after_commit.with(feature)
     end
 
-    context "with privileges in the body" do
-      let(:feature_params) { super().merge(privileges: [{code: "max", value_type: "integer"}]) }
+    context "with privileges of each value type" do
+      let(:feature_params) do
+        super().merge(
+          privileges: [
+            {code: "max", name: "Max", value_type: "integer"},
+            {code: "label", name: "Label", value_type: "string"},
+            {code: "enabled", value_type: "boolean", select_options: ["ignored"]},
+            {code: "plan", name: "Plan", value_type: "select", select_options: ["basic", "pro"]}
+          ]
+        )
+      end
 
-      it "ignores them and creates the feature without privileges" do
-        expect { request }
-          .to change(organization.features, :count).by(1)
-          .and not_change(Entitlement::Privilege, :count)
+      it "creates the feature and every privilege, and renders no privileges without expands" do
+        travel_to(Time.zone.parse("2026-11-14T10:00:00.123456Z"), with_usec: true) do
+          expect { request }
+            .to change(organization.features, :count).by(1)
+            .and change(organization.privileges, :count).by(4)
+            .and have_enqueued_job_after_commit(SendWebhookJob).with("feature.created", instance_of(Entitlement::Feature)) # exactly once by default
+        end
+
+        feature = organization.features.sole
+        expect(response).to have_http_status(:success)
+        expect(json[:feature]).to eq(
+          lago_id: feature.id,
+          code: "seats",
+          name: "Seats",
+          description: "Number of seats",
+          created_at: "2026-11-14T10:00:00.123456Z",
+          updated_at: "2026-11-14T10:00:00.123456Z",
+          deleted_at: nil
+        )
+        expect(feature.privileges.map { [it.code, it.name, it.value_type, it.config] }).to match_array([
+          ["max", "Max", "integer", {}],
+          ["label", "Label", "string", {}],
+          ["enabled", nil, "boolean", {}],
+          ["plan", "Plan", "select", {"select_options" => ["basic", "pro"]}]
+        ])
+        expect(Utils::ActivityLog).to have_produced("feature.created").after_commit.with(feature)
+      end
+
+      context "with expands[]=privileges" do
+        subject(:request) { post_with_token(organization, "/api/v2/features?expands[]=privileges", params) }
+
+        it "embeds the created privileges in the v2 shape" do
+          travel_to(Time.zone.parse("2026-11-14T10:00:00.123456Z"), with_usec: true) { request }
+
+          feature = organization.features.sole
+          privilege_ids = feature.privileges.to_h { [it.code, it.id] }
+          expect(response).to have_http_status(:success)
+          expect(json[:feature].except(:privileges)).to eq(
+            lago_id: feature.id,
+            code: "seats",
+            name: "Seats",
+            description: "Number of seats",
+            created_at: "2026-11-14T10:00:00.123456Z",
+            updated_at: "2026-11-14T10:00:00.123456Z",
+            deleted_at: nil
+          )
+          timestamps = {created_at: "2026-11-14T10:00:00.123456Z", updated_at: "2026-11-14T10:00:00.123456Z", deleted_at: nil}
+          expect(json[:feature][:privileges]).to match_array([
+            {lago_id: privilege_ids["max"], feature_code: "seats", code: "max", name: "Max", value_type: "integer", select_options: nil, **timestamps},
+            {lago_id: privilege_ids["label"], feature_code: "seats", code: "label", name: "Label", value_type: "string", select_options: nil, **timestamps},
+            {lago_id: privilege_ids["enabled"], feature_code: "seats", code: "enabled", name: nil, value_type: "boolean", select_options: nil, **timestamps},
+            {lago_id: privilege_ids["plan"], feature_code: "seats", code: "plan", name: "Plan", value_type: "select", select_options: ["basic", "pro"], **timestamps}
+          ])
+        end
+      end
+    end
+
+    context "with an unknown expansion" do
+      subject(:request) { post_with_token(organization, "/api/v2/features?expands[]=foo", params) }
+
+      it "returns an invalid_expand error and creates nothing" do
+        expect { request }.not_to change(Entitlement::Feature, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(
+          code: "invalid_expand",
+          details: [
+            {code: "invalid_expand", field: "expands", meta: {invalid_values: ["foo"], allowed_values: ["privileges"]}}
+          ]
+        )
+      end
+    end
+
+    context "with 50 privileges" do
+      let(:feature_params) { super().merge(privileges: Array.new(50) { |i| {code: "priv_#{i}", value_type: "boolean"} }) }
+
+      it "creates the feature with its 50 privileges" do
+        expect { request }.to change(organization.privileges, :count).by(50)
 
         expect(response).to have_http_status(:success)
-        expect(json[:feature]).not_to have_key(:privileges)
+      end
+    end
+
+    context "with 51 privileges" do
+      let(:feature_params) { super().merge(privileges: Array.new(51) { |i| {code: "priv_#{i}", value_type: "boolean"} }) }
+
+      it "returns too_many_privileges on privileges and creates nothing" do
+        expect { request }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+          .and not_have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "too_many_privileges", field: "privileges", meta: {max_items: 50}}]
+        )
+      end
+    end
+
+    {
+      "a blank code" => [{code: "", value_type: "string"}, "privileges[1].code", "value_is_mandatory"],
+      "a name too long" => [{code: "b", name: "a" * 256, value_type: "string"}, "privileges[1].name", "value_is_too_long", {max_length: 255}],
+      "an unknown value_type" => [{code: "b", value_type: "float"}, "privileges[1].value_type", "value_is_invalid"],
+      "a list as value_type" => [{code: "b", value_type: ["integer"]}, "privileges[1].value_type", "value_is_invalid"],
+      "an object as value_type" => [{code: "b", value_type: {x: 1}}, "privileges[1].value_type", "value_is_invalid"],
+      "a list as code" => [{code: ["b"], value_type: "string"}, "privileges[1].code", "value_is_invalid"],
+      "a non-string code" => [{code: 1}, "privileges[1].code", "value_is_invalid"],
+      "an object as name" => [{code: "b", name: {x: 1}, value_type: "string"}, "privileges[1].name", "value_is_invalid"],
+      "a select without select_options" => [{code: "b", value_type: "select"}, "privileges[1].select_options", "invalid_format"],
+      "a select with empty select_options" => [{code: "b", value_type: "select", select_options: []}, "privileges[1].select_options", "invalid_format"],
+      "a select with a string as select_options" => [{code: "b", value_type: "select", select_options: "pro"}, "privileges[1].select_options", "invalid_format"],
+      "a select with a number in select_options" => [{code: "b", value_type: "select", select_options: [1]}, "privileges[1].select_options", "invalid_format"],
+      "a code repeated once stripped" => [{code: " max ", value_type: "string"}, "privileges[1].code", "value_already_exist"]
+    }.each do |label, (invalid_privilege, field, code, meta)|
+      context "with a privilege with #{label}" do
+        let(:feature_params) { super().merge(privileges: [{code: "max", value_type: "integer"}, invalid_privilege]) }
+
+        it "returns #{code} on #{field} and creates nothing" do
+          expect { request }
+            .to not_change(Entitlement::Feature, :count)
+            .and not_change(Entitlement::Privilege, :count)
+            .and not_have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code:, field:, meta: meta || {}}])
+        end
+      end
+    end
+
+    {"no value_type" => {code: "b"}, "a null value_type" => {code: "b", value_type: nil}}.each do |label, privilege|
+      context "with a privilege with #{label}" do
+        let(:feature_params) { super().merge(privileges: [privilege]) }
+
+        it "creates the privilege with the string value_type" do
+          expect { request }.to change(organization.privileges, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(organization.privileges.sole.value_type).to eq("string")
+        end
+      end
+    end
+
+    {
+      "a string" => "max",
+      "a single object" => {code: "max", value_type: "integer"},
+      "an object with numeric keys" => {"0" => {code: "a", value_type: "string"}, "1" => {code: "b", value_type: "string"}}
+    }.each do |label, privileges|
+      context "when privileges is #{label}" do
+        let(:feature_params) { super().merge(privileges:) }
+
+        it "returns value_is_invalid on privileges and creates nothing" do
+          expect { request }
+            .to not_change(Entitlement::Feature, :count)
+            .and not_change(Entitlement::Privilege, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "privileges", meta: {}}])
+        end
+      end
+    end
+
+    {"no code" => {value_type: "string"}, "a blank code" => {code: " ", value_type: "string"}}.each do |label, privilege|
+      context "with two privileges with #{label}" do
+        let(:feature_params) { super().merge(privileges: [privilege, privilege]) }
+
+        it "returns value_is_mandatory on the code of the first one and creates nothing" do
+          expect { request }
+            .to not_change(Entitlement::Feature, :count)
+            .and not_change(Entitlement::Privilege, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "privileges[0].code", meta: {}}])
+        end
+      end
+    end
+
+    context "with two privileges with the same non-string code" do
+      let(:feature_params) { super().merge(privileges: [{code: 1}, {code: 1}]) }
+
+      it "returns value_is_invalid on the code of the first one and creates nothing" do
+        expect { request }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+          .and not_have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "privileges[0].code", meta: {}}])
+      end
+    end
+
+    {
+      "a non-string code between two equal codes" => [[{code: "a"}, {code: 1}, {code: "a"}], "privileges[1].code"],
+      "a non-string code and a non-string name" => [[{code: 1, name: 2}], "privileges[0].code"]
+    }.each do |label, (privileges, field)|
+      context "with privileges with #{label}" do
+        let(:feature_params) { super().merge(privileges:) }
+
+        it "returns value_is_invalid on #{field} only and creates nothing" do
+          expect { request }
+            .to not_change(Entitlement::Feature, :count)
+            .and not_change(Entitlement::Privilege, :count)
+            .and not_have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field:, meta: {}}])
+        end
+      end
+    end
+
+    context "when an item of privileges is not an object" do
+      let(:feature_params) { super().merge(privileges: ["s", {code: "b", value_type: "string"}]) }
+
+      it "returns value_is_invalid on that item and creates nothing" do
+        expect { request }
+          .to not_change(Entitlement::Feature, :count)
+          .and not_change(Entitlement::Privilege, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "privileges[0]", meta: {}}])
+      end
+    end
+
+    {"an empty object" => {}, "an empty list" => [], "null" => nil}.each do |label, privileges|
+      context "when privileges is #{label}" do
+        let(:feature_params) { super().merge(privileges:) }
+
+        it "creates the feature without privileges" do
+          expect { request }
+            .to change(organization.features, :count).by(1)
+            .and not_change(Entitlement::Privilege, :count)
+
+          expect(response).to have_http_status(:success)
+          expect(json[:feature]).not_to have_key(:privileges)
+        end
       end
     end
 

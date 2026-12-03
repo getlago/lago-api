@@ -39,6 +39,107 @@ RSpec.describe Utils::Entitlement do
     end
   end
 
+  describe ".duplicated_privilege_code_index" do
+    subject(:index) { utils_entitlement.duplicated_privilege_code_index(privileges_params) }
+
+    context "when privileges params are nil" do
+      let(:privileges_params) { nil }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when privileges params are empty" do
+      let(:privileges_params) { [] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are distinct" do
+      let(:privileges_params) { [{code: "a"}, {code: "b"}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when a later code is equal to an earlier one once stripped" do
+      let(:privileges_params) { [{code: "a"}, {code: "b"}, {code: " a "}] }
+
+      it { expect(index).to eq(2) }
+    end
+
+    context "when several codes are blank" do
+      let(:privileges_params) { [{code: ""}, {code: "  "}, {code: "a"}] }
+
+      it { expect(index).to eq(1) }
+
+      context "with skip_blank" do
+        subject(:index) { utils_entitlement.duplicated_privilege_code_index(privileges_params, skip_blank: true) }
+
+        it { expect(index).to be_nil }
+
+        context "when a later code is equal to an earlier one" do
+          let(:privileges_params) { [{code: ""}, {}, {code: "a"}, {code: " a"}] }
+
+          it { expect(index).to eq(3) }
+        end
+      end
+    end
+  end
+
+  describe ".non_string_privilege_code_index" do
+    subject(:index) { utils_entitlement.non_string_privilege_code_index(privileges_params) }
+
+    context "when privileges params are nil" do
+      let(:privileges_params) { nil }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when privileges params are empty" do
+      let(:privileges_params) { [] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are strings or symbols" do
+      let(:privileges_params) { [{code: "a"}, {code: :b}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are blank" do
+      let(:privileges_params) { [{code: nil}, {code: ""}, {code: " "}, {code: false}, {}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are an empty list or an empty object" do
+      let(:privileges_params) { [{code: []}, {code: {}}] }
+
+      it { expect(index).to be_nil }
+    end
+
+    context "when codes are not strings" do
+      let(:privileges_params) { [{code: "a"}, {code: 1.5}, {code: 2}] }
+
+      it { expect(index).to eq(1) }
+    end
+
+    context "when a code is true" do
+      let(:privileges_params) { [{code: "a"}, {code: true}] }
+
+      it { expect(index).to eq(1) }
+    end
+  end
+
+  describe ".privilege_config" do
+    it "keeps the select_options of a select privilege only" do
+      expect(utils_entitlement.privilege_config("select", %w[pro basic])).to eq("select_options" => %w[pro basic])
+      expect(utils_entitlement.privilege_config("select", nil)).to eq("select_options" => nil)
+      expect(utils_entitlement.privilege_config("string", %w[pro])).to eq({})
+      expect(utils_entitlement.privilege_config(nil, nil)).to eq({})
+    end
+  end
+
   describe ".privilege_code_is_duplicated?" do
     subject(:duplicated) { utils_entitlement.privilege_code_is_duplicated?(privileges_params) }
 

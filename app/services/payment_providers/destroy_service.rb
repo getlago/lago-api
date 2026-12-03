@@ -4,15 +4,17 @@ module PaymentProviders
   class DestroyService < BaseService
     Result = BaseResult[:payment_provider]
 
-    def initialize(payment_provider)
+    # `force` deletes a connection that an agent storefront uses, for a connection that must not stay connected.
+    def initialize(payment_provider, force: false)
       @payment_provider = payment_provider
+      @force = force
 
-      super
+      super(payment_provider)
     end
 
     def call
       return result.not_found_failure!(resource: "payment_provider") unless payment_provider
-      return result.forbidden_failure!(code: "payment_provider_used_by_agent_storefront") if used_by_agent_storefront?
+      return result.forbidden_failure!(code: "payment_provider_used_by_agent_storefront") if !force && used_by_agent_storefront?
 
       customer_ids = payment_provider.customer_ids
 
@@ -21,7 +23,7 @@ module PaymentProviders
         payment_provider.payment_provider_customers.update_all(updated_at: now, deleted_at: now) # rubocop:disable Rails/SkipsModelValidations
         payment_provider.discard!
 
-        Customer.where(id: customer_ids).update_all(payment_provider: nil, payment_provider_code: nil) # rubocop:disable Rails/SkipsModelValidations
+        Customer.where(id: customer_ids).update_all(payment_provider: nil, payment_provider_code: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       end
 
       # TODO: Create job to unregister webhook
@@ -33,7 +35,7 @@ module PaymentProviders
 
     private
 
-    attr_reader :payment_provider
+    attr_reader :payment_provider, :force
 
     def used_by_agent_storefront?
       payment_provider.is_a?(PaymentProviders::StripeProvider) &&

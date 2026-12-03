@@ -12,6 +12,10 @@ RSpec.describe Wallet do
     let(:resolvable) { create(:wallet) }
   end
 
+  describe "enums" do
+    it { is_expected.to define_enum_for(:status).with_values(%i[active terminated]) }
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:organization)
@@ -50,6 +54,38 @@ RSpec.describe Wallet do
       it "falls back to the customer billing_entity" do
         expect(wallet.billing_entity).to eq(customer.billing_entity)
       end
+    end
+  end
+
+  describe ".expired" do
+    subject { described_class.expired }
+
+    let(:expired_wallet) { create(:wallet, expiration_at: 1.day.ago) }
+
+    before do
+      freeze_time
+      expired_wallet
+      create(:wallet, expiration_at: 1.day.from_now)
+      create(:wallet, expiration_at: nil)
+    end
+
+    it "returns the wallets whose expiration date is past" do
+      expect(subject).to eq([expired_wallet])
+    end
+  end
+
+  describe ".ready_to_be_refreshed" do
+    subject { described_class.ready_to_be_refreshed }
+
+    let(:ready_wallet) { create(:wallet, ready_to_be_refreshed: true) }
+
+    before do
+      ready_wallet
+      create(:wallet, ready_to_be_refreshed: false)
+    end
+
+    it "returns the wallets flagged for a refresh" do
+      expect(subject).to eq([ready_wallet])
     end
   end
 
@@ -203,6 +239,28 @@ RSpec.describe Wallet do
     end
   end
 
+  describe "money attributes" do
+    subject(:wallet) do
+      build(
+        :wallet,
+        currency: "USD",
+        balance_cents: 1_000,
+        consumed_amount_cents: 200,
+        ongoing_balance_cents: 800,
+        ongoing_usage_balance_cents: 300
+      )
+    end
+
+    it "returns the amounts in the wallet currency" do
+      expect(wallet).to have_attributes(
+        balance: Money.new(1_000, "USD"),
+        consumed_amount: Money.new(200, "USD"),
+        ongoing_balance: Money.new(800, "USD"),
+        ongoing_usage_balance: Money.new(300, "USD")
+      )
+    end
+  end
+
   describe "currency" do
     it "returns the wallet currency" do
       expect(wallet.currency).to eq(wallet.balance_currency)
@@ -321,6 +379,13 @@ RSpec.describe Wallet do
 
       wallet.paid_top_up_max_amount_cents = nil
       expect(wallet.paid_top_up_max_credits).to be_nil
+    end
+  end
+
+  describe "LIMITATION_FEE_TYPES" do
+    it "lists every fee type but credit purchases, as strings" do
+      expect(described_class::LIMITATION_FEE_TYPES).to eq((Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s))
+      expect(described_class::LIMITATION_FEE_TYPES).not_to include("credit_purchase")
     end
   end
 

@@ -31,14 +31,20 @@ module PaymentProviders
       adyen_provider.live_prefix = args[:live_prefix] if args.key?(:live_prefix)
       adyen_provider.hmac_key = args[:hmac_key] if args.key?(:hmac_key) && !Types::ObfuscatedStringType.obfuscated?(args[:hmac_key])
       adyen_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
-      adyen_provider.save!
+      ApplicationRecord.transaction do
+        if live_credentials_in_sandbox?(adyen_provider)
+          refuse_sandbox_credentials(field: :live_prefix)
+        else
+          adyen_provider.save!
 
-      if payment_provider_code_changed?(adyen_provider, old_code, args)
-        adyen_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+          if payment_provider_code_changed?(adyen_provider, old_code, args)
+            adyen_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end
+
+          result.adyen_provider = adyen_provider
+          result
+        end
       end
-
-      result.adyen_provider = adyen_provider
-      result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     end

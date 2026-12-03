@@ -8,21 +8,26 @@ module Integrations
       "index_integrations_on_code_and_organization_id" => :code
     }.freeze
 
-    validates :connection_id, presence: true
-    validate :realm_id_uniqueness
-
-    settings_accessors :sync_invoices, :sync_credit_notes, :sync_payments, :realm_id, :sandbox
+    settings_accessors :sync_invoices, :sync_credit_notes, :sync_payments, :realm_id, :sandbox, :realm_id_mismatch
     secrets_accessors :connection_id
+
+    validates :connection_id, presence: true
+    validate :validate_realm_id_uniqueness
 
     # The setting is stored uncast: only true and "true" select the sandbox
     def sandbox?
       sandbox.to_s == "true"
     end
 
+    # The setting is stored uncast: only true and "true" flag a connection moved to another company
+    def realm_id_mismatch?
+      realm_id_mismatch.to_s == "true"
+    end
+
     private
 
     # Gives the friendly error before the insert. The unique index enforces it under concurrency.
-    def realm_id_uniqueness
+    def validate_realm_id_uniqueness
       return if realm_id.blank?
 
       duplicate = ::Integrations::QuickbooksIntegration
@@ -55,8 +60,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

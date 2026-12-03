@@ -146,24 +146,21 @@ module Invoices
     end
 
     def billing_segments
-      return @billing_segments if @billing_segments
-
       operations = invoice.billing_operations
         .order(:target_cycle_started_at, :billing_at, :id)
-        .includes(contract_rate_card: [
+        .includes(segments: [:rate_card_rate, :rate_override], contract_rate_card: [
           :organization,
           :terms,
           {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
           {contract: :customer},
-          {rate_card: [:rates, {product: :billable_metric}]},
-          {rate_phases: :rate_override}
-        ])
+          {rate_card: {product: :billable_metric}}
+        ]).load
 
       result.not_allowed_failure!(code: "missing_billing_operations").raise_if_error! if operations.empty?
 
       pricing_units = pricing_units_by_code(operations.map(&:contract_rate_card))
-      @billing_segments = operations.flat_map do |operation|
-        BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).segments
+      operations.flat_map do |operation|
+        BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments
       end
     end
 
@@ -196,7 +193,7 @@ module Invoices
 
     def preserve_subscription_fee_creation_date
       # NOTE: In case of a refresh the same day of the termination.
-      invoice.fees.update_all(created_at: invoice.created_at) # rubocop:disable Rails/SkipsModelValidations
+      invoice.fees.update_all(created_at: invoice.created_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     end
 
     def tax_error?(error)
@@ -204,7 +201,7 @@ module Invoices
     end
 
     def reset_subscription_invoice_values!
-      invoice.credit_notes.each { |cn| cn.items.update_all(fee_id: nil) } # rubocop:disable Rails/SkipsModelValidations
+      invoice.credit_notes.each { |cn| cn.items.update_all(fee_id: nil, updated_at: Time.current) } # rubocop:disable Rails/SkipsModelValidations
       invoice.fees.destroy_all
       invoice_subscriptions.destroy_all
       reset_shared_invoice_values!

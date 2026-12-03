@@ -305,6 +305,13 @@ describe X402::Settlement do
 
         expect(settlement.reload.update(status: "failed")).to be(true)
       end
+
+      it "normalizes the addresses on create only" do
+        settlement.asset = "0x036cbd53842c5426634e7929541ec2318f3dcf7e"
+
+        expect(settlement).to be_valid
+        expect(settlement.asset).to eq("0x036cbd53842c5426634e7929541ec2318f3dcf7e")
+      end
     end
   end
 

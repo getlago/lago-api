@@ -241,6 +241,34 @@ RSpec.describe ::V1::InvoiceSerializer do
     end
   end
 
+  context "when includes fees of a credit purchase invoice" do
+    subject(:serializer) { described_class.new(purchase_invoice, root_name: "invoice", includes: %i[fees]) }
+
+    let(:purchase_invoice) { create(:invoice, :credit_purchase) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+    let(:fee) { create(:credit_purchase_fee, invoice: purchase_invoice, wallet_transaction:, invoice_display_name: nil) }
+
+    before { fee }
+
+    it "returns the credit purchase fee" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["fees"]).to eq([JSON.parse(::V1::FeeSerializer.new(fee).serialize.to_json)])
+      expect(result["invoice"]["fees"].sole["item"]).to eq(
+        "type" => "credit_purchase",
+        "code" => "credit_purchase",
+        "name" => "credit_purchase",
+        "description" => "credit_purchase",
+        "invoice_display_name" => "credit_purchase",
+        "filters" => nil,
+        "filter_invoice_display_name" => nil,
+        "lago_item_id" => wallet_transaction.id,
+        "item_type" => "CatalogWalletTransaction",
+        "grouped_by" => {}
+      )
+    end
+  end
+
   context "when the tax was deleted" do
     let(:includes) { %i[applied_taxes] }
 
