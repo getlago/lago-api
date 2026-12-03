@@ -133,9 +133,48 @@ RSpec.describe Billing::Context do
     end
 
     context "with a contract" do
-      subject(:context) { described_class.from(contract: build_stubbed(:contract)) }
+      subject(:context) { described_class.from(contract:) }
 
-      it "returns nil" do
+      let(:contract) { create(:contract) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization: contract.organization, contract:) }
+      let(:other_card) { create(:contract_rate_card, organization: contract.organization, contract:) }
+
+      def close_coverage(coverage_ended_at, card: contract_rate_card, action_type: "close_metered_arrears", **attributes)
+        create(:billing_operation, organization: contract.organization, contract_rate_card: card, action_type:,
+          reason: :periodic_continuation, billing_at: coverage_ended_at, target_cycle_started_at: coverage_ended_at - 1.month,
+          coverage_ended_at:, processed_at: coverage_ended_at, **attributes)
+      end
+
+      before do
+        close_coverage(Time.zone.parse("2026-04-01"))
+        close_coverage(Time.zone.parse("2026-05-01"))
+        close_coverage(Time.zone.parse("2026-06-01"), processed_at: nil)
+        close_coverage(Time.zone.parse("2026-06-01"), processed_at: nil, cancelled_at: Time.zone.parse("2026-05-20"),
+          cancellation_reason: :rate_change)
+        close_coverage(Time.zone.parse("2026-06-01"), action_type: "renew_recurring_metered_advance")
+        close_coverage(Time.zone.parse("2026-06-01"), card: other_card)
+        close_coverage(Time.zone.parse("2026-07-01"))
+      end
+
+      it "returns the inclusive end of the card's latest processed arrears close ending by the time" do
+        expect(context.last_billed_charges_to_datetime(before:, contract_rate_card:)).to eq(april_end)
+      end
+
+      it "counts a close ending at the time" do
+        expect(context.last_billed_charges_to_datetime(before: before + 1.month, contract_rate_card:))
+          .to eq(BillingSegment.inclusive_end(before + 1.month))
+      end
+
+      it "loads it once per time and card" do
+        context.last_billed_charges_to_datetime(before:, contract_rate_card:)
+        close_coverage(before)
+
+        expect(context.last_billed_charges_to_datetime(before:, contract_rate_card:)).to eq(april_end)
+        expect(context.last_billed_charges_to_datetime(before:, contract_rate_card: other_card))
+          .to eq(BillingSegment.inclusive_end(before))
+      end
+
+      it "returns nil without a card" do
         expect(context.last_billed_charges_to_datetime(before:)).to be_nil
       end
     end

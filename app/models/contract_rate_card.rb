@@ -11,6 +11,9 @@ class ContractRateCard < ApplicationRecord
   ).freeze
 
   self.discard_column = :deleted_at
+  # The billing clock moves on every scheduling and billing pass: versioned, it would push the
+  # card's edits out of PaperTrail's version limit. Edits still snapshot it.
+  self.paper_trail_options = paper_trail_options.merge(ignore: %w[next_billing_at])
   # The contract end date is the only end of a card; drop once released.
   self.ignored_columns += %w[ended_date]
   self.ignored_columns += %w[units]

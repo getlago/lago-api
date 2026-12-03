@@ -209,6 +209,32 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     {march_invoice:, april_usage:, april_invoice:, june_usage:, may_invoice: bill_at(Time.utc(2026, 6, 1, 1))}
   end
 
+  def bill_with_a_product_filter_created_in_april
+    start_contract
+    send_event(10, at: Time.utc(2026, 3, 5), region: "eu")
+    send_event(3, at: Time.utc(2026, 3, 10), region: "us")
+    send_event(2, at: march_watermark, timestamp: Time.utc(2026, 3, 31, 12), region: "eu")
+    send_event(1, at: march_watermark + 2.minutes, timestamp: Time.utc(2026, 3, 31, 18), region: "us")
+    march_invoice = bill_at(march_billed_at)
+
+    travel_to(Time.utc(2026, 4, 2)) do
+      api_call do
+        post_with_token(organization, "/api/v2/products/storage/filters", {filter: {
+          name: "EU", code: "eu", values: [{key: "region", value: "eu"}]
+        }})
+      end
+    end
+    send_event(7, at: Time.utc(2026, 4, 2, 1), timestamp: Time.utc(2026, 3, 20), region: "us")
+    send_event(5, at: Time.utc(2026, 4, 15), region: "eu")
+    april_usage = usage_at(Time.utc(2026, 4, 20))
+    april_invoice = bill_at(Time.utc(2026, 5, 1, 1))
+
+    send_event(4, at: Time.utc(2026, 5, 10), region: "us")
+    june_usage = usage_at(Time.utc(2026, 6, 1, 0, 0, 30))
+
+    {march_invoice:, april_usage:, april_invoice:, june_usage:, may_invoice: bill_at(Time.utc(2026, 6, 1, 1))}
+  end
+
   # A read that ignores the stored values bills the full history, as every other example expects
   shared_examples "bills from the stored snapshot" do
     context "with a snapshot edited after it was written" do
@@ -399,6 +425,60 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     include_examples "on each ClickHouse pipeline", "a rate change inside a cycle"
   end
 
+  shared_examples "a weighted sum rate change inside a cycle" do
+    let(:aggregation_type) { "weighted_sum_agg" }
+    let(:weighted_interval) { "seconds" }
+    let(:rates) do
+      [
+        {code: "base", effective_from: started_at, amount: "1"},
+        {code: "raise", effective_from: Time.utc(2026, 4, 15), amount: "2"}
+      ]
+    end
+    # Slice 1, 1 to 15 April at $1: (16 × 9 + 21 × 5) / 14 days = 17.79
+    # Slice 2, 15 April to 1 May at $2, from slice 1's closing level 21: (21 × 5 + 25 × 11) / 16 days = 23.75
+    let(:billed) do
+      {
+        # Both slices on one card: 17.79 + 23.75 units, 1779 + 2 × 2375 cents.
+        # Slice 2 starts from the unbilled 21, not the March 16.
+        april_usage: [{amount_cents: 1779 + 4750, units: BigDecimal("41.5357142857"), events_count: 2}],
+        april_invoice: [
+          {amount_cents: 1779, units: BigDecimal("17.7857142857"), events_count: 1},
+          {amount_cents: 4750, units: BigDecimal("23.75"), events_count: 1}
+        ]
+      }
+    end
+    let(:snapshots) do
+      [
+        # 10 + 3 + 2 + 1
+        {to: march_snapshot, units: 16, events_count: 0},
+        # 16 + 5
+        {to: BillingSegment.inclusive_end(Time.utc(2026, 4, 15)), units: 21, events_count: 0},
+        # 21 + 4
+        {to: april_snapshot, units: 25, events_count: 0}
+      ]
+    end
+    let(:invoice_reads) { [nil, march_snapshot, BillingSegment.inclusive_end(Time.utc(2026, 4, 15))] }
+    let(:usage_reads) { [march_snapshot, march_snapshot] }
+
+    def bill
+      start_contract
+      send_march_events
+      march_invoice = bill_at(march_billed_at)
+
+      send_event(5, at: Time.utc(2026, 4, 10))
+      send_event(4, at: Time.utc(2026, 4, 20))
+      april_usage = usage_at(Time.utc(2026, 4, 25))
+
+      {march_invoice:, april_usage:, april_invoice: bill_at(Time.utc(2026, 5, 1, 1))}
+    end
+
+    include_examples "bills the same with every snapshot flag"
+  end
+
+  describe "with a recurring weighted sum and a rate change inside a cycle" do
+    it_behaves_like "a weighted sum rate change inside a cycle"
+  end
+
   shared_examples "a prorated recurring sum" do
     let(:proration) { true }
     let(:billed) do
@@ -458,8 +538,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         april_invoice: [{amount_cents: 1867, units: BigDecimal("18.6666666667"), events_count: 1}],
         # (21 × 9 + 25 × 22) / 31 days
         may_invoice: [{amount_cents: 2384, units: BigDecimal("23.8387096774"), events_count: 1}],
-        # The April level: the +4 of May, not billed yet, is missed with every flag (known gap)
-        june_usage: [{amount_cents: 2100, units: 21, events_count: 0}]
+        # The April level, plus the +4 of May, not billed yet: 21 + 4
+        june_usage: [{amount_cents: 2500, units: 25, events_count: 0}]
       }
     end
     # The level closing each period; a weighted sum stores no event count
@@ -475,7 +555,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     end
 
     it "counts the late and unbilled events" do
-      pending "the late March event and the unbilled May event are missed"
+      pending "the late March event is missed"
 
       expect(bill.slice(:april_invoice, :may_invoice, :june_usage).transform_values { |fees| fees.pluck(:units) }).to eq(
         # 16 + 7, then + 5 on 15 April: (23 × 14 + 28 × 16) / 30 days
@@ -642,29 +722,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     let(:usage_reads) { [nil, april_snapshot] }
 
     def bill
-      start_contract
-      send_event(10, at: Time.utc(2026, 3, 5), region: "eu")
-      send_event(3, at: Time.utc(2026, 3, 10), region: "us")
-      send_event(2, at: march_watermark, timestamp: Time.utc(2026, 3, 31, 12), region: "eu")
-      send_event(1, at: march_watermark + 2.minutes, timestamp: Time.utc(2026, 3, 31, 18), region: "us")
-      march_invoice = bill_at(march_billed_at)
-
-      travel_to(Time.utc(2026, 4, 2)) do
-        api_call do
-          post_with_token(organization, "/api/v2/products/storage/filters", {filter: {
-            name: "EU", code: "eu", values: [{key: "region", value: "eu"}]
-          }})
-        end
-      end
-      send_event(7, at: Time.utc(2026, 4, 2, 1), timestamp: Time.utc(2026, 3, 20), region: "us")
-      send_event(5, at: Time.utc(2026, 4, 15), region: "eu")
-      april_usage = usage_at(Time.utc(2026, 4, 20))
-      april_invoice = bill_at(Time.utc(2026, 5, 1, 1))
-
-      send_event(4, at: Time.utc(2026, 5, 10), region: "us")
-      june_usage = usage_at(Time.utc(2026, 6, 1, 0, 0, 30))
-
-      {march_invoice:, april_usage:, april_invoice:, june_usage:, may_invoice: bill_at(Time.utc(2026, 6, 1, 1))}
+      bill_with_a_product_filter_created_in_april
     end
 
     include_examples "bills the same with every snapshot flag"
@@ -686,6 +744,45 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     it_behaves_like "a product filter created after a snapshot"
 
     include_examples "on each ClickHouse pipeline", "a product filter created after a snapshot"
+  end
+
+  shared_examples "a weighted sum with a product filter created after a snapshot" do
+    let(:metric_params) { super().merge(filters: [{key: "region", values: %w[eu us]}]) }
+    let(:aggregation_type) { "weighted_sum_agg" }
+    let(:weighted_interval) { "seconds" }
+    let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+
+    def bill
+      bill_with_a_product_filter_created_in_april
+    end
+
+    # Without snapshots, the cached level of March still counts the eu units: only a stale snapshot tells
+    it "starts April from the history of the unfiltered card, not from the cached March level" do
+      expect(bill.slice(:april_usage, :april_invoice, :may_invoice, :june_usage)).to eq(
+        # us 3 + 1 + 7, not the 16 cached in March with the eu events
+        april_usage: [{amount_cents: 1100, units: 11, events_count: 0}],
+        april_invoice: [{amount_cents: 1100, units: 11, events_count: 0}],
+        # (11 × 9 + 15 × 22) / 31 days, from the April snapshot
+        may_invoice: [{amount_cents: 1384, units: BigDecimal("13.8387096774"), events_count: 1}],
+        # The April level, plus the +4 of May, not billed yet: 11 + 4
+        june_usage: [{amount_cents: 1500, units: 15, events_count: 0}]
+      )
+      expect(written_snapshots.map { it.slice(:to, :units) }).to match_array(
+        [
+          {to: march_snapshot, units: 16},
+          {to: april_snapshot, units: 11},
+          {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), units: 15}
+        ]
+      )
+      # March closes no earlier period, and the filter makes the March snapshot stale in April
+      expect(read_periods).to eq(invoice: [nil, nil, april_snapshot], usage: [nil, april_snapshot])
+    end
+  end
+
+  describe "with a recurring weighted sum and a product filter created after a snapshot" do
+    it_behaves_like "a weighted sum with a product filter created after a snapshot"
+
+    include_examples "on each ClickHouse pipeline", "a weighted sum with a product filter created after a snapshot"
   end
 
   describe "with a terminated contract" do
