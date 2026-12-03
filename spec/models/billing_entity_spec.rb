@@ -438,6 +438,34 @@ RSpec.describe BillingEntity do
     end
   end
 
+  describe "#eligible_for_einvoicing?" do
+    subject(:billing_entity) { build(:billing_entity, organization:, einvoicing:, country:) }
+
+    let(:organization) { build(:organization) }
+    let(:einvoicing) { true }
+    let(:country) { "fr" }
+
+    it { is_expected.to be_eligible_for_einvoicing }
+
+    context "when einvoicing is off" do
+      let(:einvoicing) { false }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
+    end
+
+    context "when the country does not support e-invoicing" do
+      let(:country) { "US" }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
+    end
+
+    context "when the organization is a sandbox" do
+      let(:organization) { build(:organization, :sandbox) }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
+    end
+  end
+
   describe "#from_email_address" do
     subject(:from_email_address) { billing_entity.from_email_address }
 

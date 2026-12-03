@@ -158,6 +158,9 @@ class BillingEntity < ApplicationRecord
   end
 
   def eligible_for_einvoicing?
+    # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
+    return false if organization.sandbox?
+
     einvoicing && EINVOICING_COUNTRIES.include?(country.try(:upcase))
   end
 

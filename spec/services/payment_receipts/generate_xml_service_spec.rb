@@ -19,8 +19,8 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
   let(:status) { :finalized }
   let(:blank_xml_path) { Rails.root.join("spec/fixtures/blank.xml") }
   let(:fake_xml) { "<xml>content</xml>" }
-  let(:create_xml_result) { EInvoices::Invoices::Ubl::CreateService::Result.new.tap { |result| result.xml = fake_xml } }
-  let(:xml_service) { EInvoices::Invoices::Ubl::CreateService }
+  let(:create_xml_result) { EInvoices::Payments::Ubl::CreateService::Result.new.tap { |result| result.xml = fake_xml } }
+  let(:xml_service) { EInvoices::Payments::Ubl::CreateService }
 
   let_it_be(:organization, refind: true) { create_default(:organization, name: "LAGO") }
   let_it_be(:einvoicing) { true }
@@ -42,7 +42,7 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
   describe "#call" do
     before do
       allow(xml_service).to receive(:call)
-        .with(payment_receipt:)
+        .with(payment:)
         .and_return(create_xml_result)
     end
 
@@ -52,6 +52,7 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
       expect(result.payment_receipt.xml_file).to be_present
       expect(result.payment_receipt.xml_file.filename.to_s).to eq("#{payment_receipt.number}.xml")
       expect(result.payment_receipt.xml_file.content_type).to eq("application/xml")
+      expect(result.payment_receipt.xml_file.download).to eq(fake_xml)
     end
 
     context "when the worker stops during the storage upload" do
@@ -87,6 +88,41 @@ RSpec.describe PaymentReceipts::GenerateXmlService do
 
           expect(xml_tempfile).to have_received(:unlink)
         end
+      end
+    end
+
+    context "when the organization is a sandbox" do
+      let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+      let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
+      let(:sandbox_customer) { create(:customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity) }
+      let(:sandbox_invoice) do
+        create(:invoice, customer: sandbox_customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
+      end
+      let(:payment) { create(:payment, customer: sandbox_customer, payable: sandbox_invoice) }
+      let(:payment_receipt) do
+        create(:payment_receipt, payment:, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
+      end
+
+      it "does not generate the xml" do
+        result = described_class.call(payment_receipt:, context:)
+
+        expect(result).to be_success
+        expect(result.payment_receipt.xml_file).not_to be_attached
+      end
+
+      it_behaves_like "dont generate"
+
+      context "with admin context" do
+        let(:context) { "admin" }
+
+        it "does not generate the xml" do
+          result = described_class.call(payment_receipt:, context:)
+
+          expect(result).to be_success
+          expect(result.payment_receipt.xml_file).not_to be_attached
+        end
+
+        it_behaves_like "dont generate"
       end
     end
 

@@ -79,6 +79,38 @@ RSpec.describe CreditNotes::GenerateXmlService, type: :service do
       end
     end
 
+    context "when the organization is a sandbox" do
+      let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+      let(:sandbox_billing_entity) { create(:billing_entity, organization: sandbox_organization, country: "FR", einvoicing: true) }
+      let(:sandbox_customer) { create(:customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity) }
+      let(:sandbox_invoice) do
+        create(:invoice, customer: sandbox_customer, organization: sandbox_organization, billing_entity: sandbox_billing_entity)
+      end
+      let(:credit_note) { create(:credit_note, status:, invoice: sandbox_invoice, customer: sandbox_customer) }
+
+      it "does not generate the xml" do
+        result = described_class.call(credit_note:, context:)
+
+        expect(result).to be_success
+        expect(result.credit_note.xml_file).not_to be_attached
+      end
+
+      it_behaves_like "dont generate"
+
+      context "with admin context" do
+        let(:context) { "admin" }
+
+        it "does not generate the xml" do
+          result = described_class.call(credit_note:, context:)
+
+          expect(result).to be_success
+          expect(result.credit_note.xml_file).not_to be_attached
+        end
+
+        it_behaves_like "dont generate"
+      end
+    end
+
     context "when cant generate" do
       context "with credit_note not found" do
         let(:credit_note) { nil }
