@@ -157,13 +157,9 @@ module Contracts
     # anchor follows the contract, one set on the card is kept.
     def reseed_rate_cards(previous_billing_anchor_date, reset_billing_clock:)
       cards = contract.applied_rate_cards.preload(:terms, contract: {customer: :billing_entity})
-      if reset_billing_clock
-        cards = cards
-          .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override)
-          .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
-      end
+      cards = cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS) if reset_billing_clock
 
-      cards.find_each(batch_size: 50) do |card|
+      cards.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         own_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date) ? nil : card.billing_anchor_date
         ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock:)
         card.rate_card.rates.reset if reset_billing_clock

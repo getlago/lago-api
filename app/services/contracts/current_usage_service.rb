@@ -240,12 +240,7 @@ module Contracts
       taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees)
       return taxes_result if taxes_result.failure? || taxable_fees.empty?
 
-      taxes_by_key = taxes_result.fees.each_with_object({}) do |item, index|
-        key = item.item_key
-        # A JSON number may come back as a float, which previously matched an integer via ==.
-        key = key.to_i if key.is_a?(Float) && key.finite? && key == key.to_i
-        index[key] ||= item
-      end
+      taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_by(taxes_result.fees, key: :item_key)
 
       taxable_fees.each do |fee|
         Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_key[fee.item_key])

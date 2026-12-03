@@ -6,6 +6,13 @@ class ContractRateCard < ApplicationRecord
 
   BILLING_SCOPES = {cycle: "cycle", segment: "segment"}.freeze
 
+  BILLING_CLOCK_BATCH_SIZE = 50
+  BILLING_CLOCK_PRELOADS = [
+    {rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override},
+    :earliest_pending_periodic_operation,
+    :latest_completed_periodic_operation
+  ].freeze
+
   TERMINATION_BILLING_ACTIONS = BillingOperation::ACTION_TYPES.values_at(
     :close_fixed_arrears, :close_metered_arrears, :regroup_paid_fees
   ).freeze

@@ -96,28 +96,18 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       let(:segment_count) { 3 }
 
       it "keeps the zero-create and final-update applied-tax audit history", versioning: true do
-        fee_validations = 0
-        trace = TracePoint.new(:call) do |event|
-          fee_validations += 1 if event.defined_class == Fee && event.method_id == :validate_contract_provenance
-        end
-        queries = ActiveRecord::Base.uncached { capture_sql { trace.enable { result } } }
+        ActiveRecord::Base.uncached { result }
 
         expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
         expect(invoice.fees.map(&:taxes_precise_amount_cents)).to eq([100.to_d] * 3)
         applied_taxes = Fee::AppliedTax.where(organization:, fee_id: invoice.fees.map(&:id))
         expect(applied_taxes.size).to eq(3)
 
-        audit_events = applied_taxes.sum do |tax|
+        applied_taxes.each do |tax|
           expect(tax).to have_attributes(tax_code: invoice_entity_tax.code, amount_cents: 100, precise_amount_cents: 100.to_d)
           events = tax.versions.pluck(:event)
           expect(events).to match_array(%w[create update])
           expect(tax.versions.where(event: "update").sole.reify.amount_cents).to eq(0)
-          events.size
-        end
-
-        if ENV["PROFILE_FEE_LIFECYCLE"] == "1"
-          writes = queries.filter_map { |sql| sql[/\A(?:INSERT INTO|UPDATE) "(?:fees|fees_taxes)"/] }.tally
-          warn({fee_validations:, writes:, audit_events:}.to_json)
         end
       end
     end

@@ -51,10 +51,10 @@ module Contracts
     attr_reader :contract, :reset_billing_clock
 
     def initialize_billing_clocks(cards)
-      cards.each_slice(50) do |batch|
+      cards.each_slice(ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |batch|
         ActiveRecord::Associations::Preloader.new(
           records: batch,
-          associations: [{rate_card: :rates, rate_phases: :rate_override}, :earliest_pending_periodic_operation, :latest_completed_periodic_operation]
+          associations: ContractRateCard::BILLING_CLOCK_PRELOADS
         ).call
         batch.each do |card|
           ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card)

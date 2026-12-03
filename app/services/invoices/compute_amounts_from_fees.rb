@@ -63,9 +63,7 @@ module Invoices
     end
 
     def fee_taxes(fee)
-      @fee_taxes_by_id ||= provider_taxes.each_with_object({}) do |item, index|
-        index[item.item_id] ||= item
-      end
+      @fee_taxes_by_id ||= Integrations::Aggregator::Taxes::TaxResult.index_by(provider_taxes, key: :item_id)
 
       @fee_taxes_by_id[fee.id]
     end

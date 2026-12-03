@@ -71,7 +71,7 @@ module Contracts
     def schedule_initial_billing
       start_day = contract.default_rate_card_lifecycle[:effective_date]
       created_operation = false
-      cards_for_activation.find_each(batch_size: 50) do |card|
+      cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         reseed_stale_rate_card(card) if card.effective_date != start_day
         planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
         if planned_operation && planned_operation.billing_at <= timestamp
@@ -91,9 +91,8 @@ module Contracts
 
     def cards_for_activation
       contract.applied_rate_cards
-        .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override)
+        .preload(*ContractRateCard::BILLING_CLOCK_PRELOADS)
         .preload(:organization, :terms, contract: {customer: :billing_entity})
-        .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
     end
 
     def active_sibling?
