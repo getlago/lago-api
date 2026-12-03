@@ -51,6 +51,10 @@ class ContractRateCard < ApplicationRecord
     )
   }
 
+  scope :for_slice, ->(product_id, product_filter_id) {
+    joins(:rate_card).where(rate_cards: {product_id:, product_filter_id:})
+  }
+
   scope :due_for_billing, ->(timestamp) {
     priced
       .starting_before_contract_end
