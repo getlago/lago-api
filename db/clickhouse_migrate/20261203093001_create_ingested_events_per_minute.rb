@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 class CreateIngestedEventsPerMinute < ActiveRecord::Migration[8.1]
-  # The events each organization sent, per minute of their insert into ClickHouse. A minute is
+  # The events each product catalog organization sent, per minute of their insert into
+  # ClickHouse, fed by ingested_product_events_per_minute_mv on product_events_raw. A minute is
   # stamped when the insert starts but only readable once its part is committed, and on a
   # replicated or shared table once the reading replica has it, so it can still grow a short
   # while after it ends. Readers leave it to settle, on ClickHouse's clock:
@@ -27,7 +28,6 @@ class CreateIngestedEventsPerMinute < ActiveRecord::Migration[8.1]
   def down
     safety_assured do
       execute "DROP VIEW IF EXISTS ingested_product_events_per_minute_mv"
-      execute "DROP VIEW IF EXISTS ingested_events_per_minute_mv"
       execute "DROP TABLE IF EXISTS ingested_events_per_minute"
     end
   end

@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
 class CreateIngestedProductEventsPerMinuteMv < ActiveRecord::Migration[8.1]
-  # Each event goes to one of the two raw tables, so it is counted once, by one of the two views:
-  # v1 events of a product catalog organization go to product_events_raw when the product topic
-  # is configured and to events_raw otherwise; v2 events always go to the product topic. Without
-  # that topic, v2 events of a PostgreSQL-store organization reach neither table and are not
-  # counted, so the product topic is a precondition of this count.
+  # Only product_events_raw is counted. Every event of a product catalog organization goes there
+  # when the product topic is configured, through the v1 and v2 APIs alike, so the product topic
+  # is a precondition of this count. Bucketed on the insert time, not the event timestamp: a
+  # backdated event counts in the minute it arrived, so a minute stops changing once it has
+  # settled (see ingested_events_per_minute).
   def up
     return unless table_exists?(:product_events_raw)
 
