@@ -68,7 +68,7 @@ class ProductCatalogInvoiceHelper
     elsif from_datetime.blank? || to_datetime.blank?
       ""
     else
-      timezone = fee.invoice.customer.applicable_timezone
+      timezone = fee.contract_rate_card&.applicable_billing_timezone || fee.invoice.customer.applicable_timezone
       from_date = Time.zone.parse(from_datetime).in_time_zone(timezone).to_date
       to_date = Time.zone.parse(to_datetime).in_time_zone(timezone).to_date
 

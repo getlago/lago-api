@@ -463,6 +463,29 @@ RSpec.describe Contract do
 
       expect(contract.default_rate_card_lifecycle(billing_anchor_date: Date.new(2026, 3, 1))[:billing_anchor_date]).to eq(Date.new(2026, 3, 1))
     end
+
+    context "with a timezone" do
+      let(:customer) { create(:customer, timezone: "America/New_York") }
+      let(:contract) { build(:contract, customer:, organization: customer.organization, started_at: Time.zone.parse("2026-03-01T00:00:00Z")) }
+
+      it "derives the start day and inherited anchor in that timezone" do
+        lifecycle = contract.default_rate_card_lifecycle(timezone: "UTC")
+
+        expect(lifecycle).to eq(
+          effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1),
+          next_billing_at: contract.started_at
+        )
+        # The contract-level anchor stays customer-local (2026-02-28 19:00 in New York)
+        expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 2, 28))
+      end
+
+      it "keeps the contract's signed anchor" do
+        contract.billing_anchor_date = Date.new(2026, 3, 10)
+
+        expect(contract.default_rate_card_lifecycle(timezone: "UTC")[:billing_anchor_date]).to eq(Date.new(2026, 3, 10))
+      end
+    end
   end
 
   describe "Scopes" do

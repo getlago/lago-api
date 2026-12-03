@@ -61,6 +61,27 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     end
   end
 
+  describe "billing timezone" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Europe/Paris") }
+
+    it "freezes the customer timezone on the new card" do
+      result
+
+      expect(contract.reload.applied_rate_cards.sole.billing_timezone).to eq("Europe/Paris")
+    end
+
+    context "when the customer has no timezone" do
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+
+      it "freezes the billing entity timezone" do
+        result
+
+        expect(contract.reload.applied_rate_cards.sole.billing_timezone).to eq("Asia/Tokyo")
+      end
+    end
+  end
+
   describe "rate phases" do
     let(:plan_rate_card) { catalog_plan.applied_rate_cards.sole }
     let(:rate_override) do

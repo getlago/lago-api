@@ -17,6 +17,8 @@ class ContractRateCard < ApplicationRecord
 
   enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
 
+  attr_readonly :billing_timezone
+
   belongs_to :organization
   belongs_to :contract
   belongs_to :rate_card, -> { with_discarded }
@@ -46,8 +48,7 @@ class ContractRateCard < ApplicationRecord
     joins(contract: {customer: :billing_entity}).where(
       "LEAST(contracts.ended_at, contracts.terminated_at) IS NULL OR " \
       "LEAST(contracts.ended_at, contracts.terminated_at) AT TIME ZONE 'UTC' > " \
-      "(contract_rate_cards.effective_date::timestamp AT TIME ZONE " \
-      "COALESCE(customers.timezone, billing_entities.timezone, 'UTC'))"
+      "(contract_rate_cards.effective_date::timestamp AT TIME ZONE #{Utils::Timezone.billing_timezone_sql})"
     )
   }
 
@@ -63,10 +64,16 @@ class ContractRateCard < ApplicationRecord
   # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
   validates :next_billing_at, presence: true, on: :create
   validates :effective_date, presence: true
+  validates :billing_timezone, timezone: true, allow_nil: true, on: :create
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
 
-  def effective_date_in_customer_timezone
-    effective_date.in_time_zone(contract.customer.applicable_timezone)
+  # The fallback to the customer is transitional: it serves legacy cards saved before the timezone was captured.
+  def applicable_billing_timezone
+    billing_timezone || contract.customer.applicable_timezone
+  end
+
+  def effective_date_in_billing_timezone
+    effective_date.in_time_zone(applicable_billing_timezone)
   end
 
   # A card seeded from its contract carries the contract's explicit anchor, or
@@ -109,7 +116,7 @@ class ContractRateCard < ApplicationRecord
   def requires_termination_billing?(timestamp:)
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
-      effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
+      effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
   def edit_error_code
@@ -125,6 +132,7 @@ end
 #  id                  :uuid             not null, primary key
 #  billing_anchor_date :date             not null
 #  billing_scope       :enum             default("cycle"), not null
+#  billing_timezone    :string
 #  deleted_at          :datetime
 #  effective_date      :date             not null
 #  next_billing_at     :datetime

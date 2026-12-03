@@ -502,6 +502,18 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages).to eq([])
       end
     end
+
+    context "when the replacement's captured timezone is behind the customer's current timezone" do
+      let(:timestamp) { Time.utc(2027, 2, 1, 4, 59, 59) }
+      let(:new_contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card: new_rate_card, billing_timezone: "America/New_York",
+          effective_date: Date.new(2027, 2, 1), billing_anchor_date: Date.new(2027, 2, 1))
+      end
+
+      it "prices the older version until the replacement's own midnight" do
+        expect(result.rate_card_usages.sole.contract_rate_card).to eq(contract_rate_card)
+      end
+    end
   end
 
   context "with an intro phase" do

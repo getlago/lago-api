@@ -105,9 +105,7 @@ module Contracts
         .includes(rate_card: [{product_filter: {values: :billable_metric_filter}}, :product])
         .order(:effective_date, :created_at, :id)
         .to_a
-      date = timestamp.in_time_zone(customer.applicable_timezone).to_date
-
-      ContractRateCards::SelectEffectiveService.call!(contract_rate_cards: cards, date:).contract_rate_cards
+      ContractRateCards::SelectEffectiveService.call!(contract_rate_cards: cards, at: timestamp).contract_rate_cards
     end
 
     def matches_filters?(card)
@@ -192,7 +190,7 @@ module Contracts
           metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
             billing_segment:, max_timestamp: [timestamp, billing_segment.ended_at].min
           ),
-          billing_context:,
+          billing_context: Billing::Context.for_contract_rate_card(billing_segment.contract_rate_card),
           options: Fees::ChargeService::Options.new(context: :current_usage)
         ).fees
       else
@@ -261,10 +259,6 @@ module Contracts
         currency: contract.currency,
         issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date
       )
-    end
-
-    def billing_context
-      @billing_context ||= Billing::Context.from(contract:)
     end
   end
 end

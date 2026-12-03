@@ -2,15 +2,20 @@
 
 module Utils
   class Timezone
-    def self.date_in_customer_timezone_sql(customer, value)
+    def self.date_in_timezone_sql(timezone, value)
       sanitized_field_name = if value.is_a?(String)
         ActiveRecord::Base.sanitize_sql_for_conditions(value)
       else
         "'#{value}'"
       end
-      sanitized_timezone = ActiveRecord::Base.sanitize_sql_for_conditions(customer.applicable_timezone)
+      quoted_timezone = ActiveRecord::Base.connection.quote(timezone)
 
-      "(#{sanitized_field_name})::timestamptz AT TIME ZONE '#{sanitized_timezone}'"
+      "(#{sanitized_field_name})::timestamptz AT TIME ZONE #{quoted_timezone}"
+    end
+
+    # The SQL twin of ContractRateCard#applicable_billing_timezone.
+    def self.billing_timezone_sql
+      "COALESCE(contract_rate_cards.billing_timezone, customers.timezone, billing_entities.timezone, 'UTC')"
     end
 
     def self.at_time_zone_sql(customer: "customers", billing_entity: "billing_entities")

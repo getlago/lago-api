@@ -3,13 +3,13 @@
 module ContractRateCards
   # A contract can hold several versions of the card pricing the same product and product
   # filter, each taking over from its effective date. This picks, for each of them, the
-  # version effective on the given date: the latest that started on or before it.
+  # version with the latest start on or before the timestamp, using each card's own calendar.
   class SelectEffectiveService < BaseService
     Result = BaseResult[:contract_rate_cards]
 
-    def initialize(contract_rate_cards:, date:)
+    def initialize(contract_rate_cards:, at:)
       @contract_rate_cards = contract_rate_cards
-      @date = date
+      @at = at
       super
     end
 
@@ -22,13 +22,13 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract_rate_cards, :date
+    attr_reader :contract_rate_cards, :at
 
     def effective_version(versions)
-      ordered = versions.sort_by { |card| [card.effective_date, card.created_at, card.id] }
-      first_later_index = ordered.bsearch_index { |card| card.effective_date > date } || ordered.length
-
-      ordered[first_later_index - 1] unless first_later_index.zero?
+      versions.filter_map do |card|
+        started_at = card.effective_date_in_billing_timezone
+        [card, started_at] if started_at <= at
+      end.max_by { |card, started_at| [started_at, card.created_at, card.id] }&.first
     end
   end
 end

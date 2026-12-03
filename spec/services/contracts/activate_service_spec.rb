@@ -351,6 +351,73 @@ RSpec.describe Contracts::ActivateService do
     end
   end
 
+  context "when the customer moved timezone after the card was captured" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:started_at) { Time.zone.parse("2026-03-01T00:00:00Z") }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card,
+        organization:,
+        contract:,
+        billing_timezone:,
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    before do
+      contract_rate_card
+      allow(ContractRateCards::SeedLifecycleService).to receive(:call!).and_call_original
+    end
+
+    it "does not reseed a card whose start day matches in its own timezone" do
+      expect(result).to be_success
+      expect(ContractRateCards::SeedLifecycleService).not_to have_received(:call!)
+      expect(contract_rate_card.reload).to have_attributes(
+        billing_timezone: "UTC",
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    context "with a stale card" do
+      let(:contract_rate_card) do
+        create(
+          :contract_rate_card,
+          organization:,
+          contract:,
+          billing_timezone:,
+          effective_date: Date.new(2026, 2, 15),
+          billing_anchor_date: Date.new(2026, 2, 15)
+        )
+      end
+
+      it "reseeds it in its own timezone" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: "UTC",
+          effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1)
+        )
+      end
+    end
+
+    context "with a legacy card without a timezone" do
+      let(:billing_timezone) { nil }
+
+      it "reseeds it in the customer's current timezone and leaves the timezone empty" do
+        expect(result).to be_success
+        # 2026-03-01T00:00Z is 2026-02-28 19:00 in New York
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: nil,
+          effective_date: Date.new(2026, 2, 28),
+          billing_anchor_date: Date.new(2026, 2, 28)
+        )
+      end
+    end
+  end
+
   context "with a card whose cadence changed while the contract was pending" do
     let(:rate_card) { create(:rate_card, organization:) }
     let(:timestamp) { Time.current }

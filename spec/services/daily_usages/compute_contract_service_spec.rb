@@ -166,6 +166,36 @@ RSpec.describe DailyUsages::ComputeContractService do
     end
   end
 
+  context "when hourly runs for the same card day overlap", transaction: false do
+    it "does not record a second row after the first run commits" do
+      first_run = Thread.current
+      next_run_ready = Queue.new
+      allow(Customers::LockService).to receive(:call!).and_wrap_original do |lock, **args, &block|
+        # Release the first run only after the next run reaches the lock (or finishes without it).
+        next_run_ready << true unless Thread.current == first_run
+        lock.call(**args, &block)
+      end
+
+      contract_id = contract.id
+      next_timestamp = timestamp + 1.hour
+      next_run = nil
+      ApplicationRecord.transaction do
+        result
+        next_run = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            described_class.call!(contract: Contract.find(contract_id), timestamp: next_timestamp)
+          end
+        ensure
+          next_run_ready << true
+        end
+        Timeout.timeout(10) { next_run_ready.pop }
+      end
+
+      expect(Timeout.timeout(10) { next_run.value }.daily_usages).to eq([])
+      expect(contract.daily_usages.where(contract_rate_card:, usage_date: Date.new(2027, 2, 10)).count).to eq(1)
+    end
+  end
+
   context "when the contract was terminated during the usage date" do
     before { contract.update!(status: :terminated, terminated_at: Time.zone.parse("2027-02-10 18:00:00")) }
 
@@ -218,16 +248,30 @@ RSpec.describe DailyUsages::ComputeContractService do
     end
   end
 
-  context "when the card has no usage on later runs of the scheduling window", cache: :memory do
+  context "when the card has no usage on later runs of the scheduling window", cache: :memory, transaction: false do
     let(:event_timestamps) { [] }
+    let(:cache_key) { "daily_usages/contract_rate_card/#{contract_rate_card.id}/2027-02-10" }
 
     it "computes the usage once" do
       allow(Contracts::CurrentUsageService).to receive(:call).and_call_original
 
-      described_class.call!(contract:, timestamp:)
+      ApplicationRecord.transaction do
+        result
+        expect(Rails.cache.exist?(cache_key)).to be(false)
+      end
       described_class.call!(contract:, timestamp: timestamp + 1.hour)
 
+      expect(Rails.cache.exist?(cache_key)).to be(true)
       expect(Contracts::CurrentUsageService).to have_received(:call).once
+    end
+
+    it "does not mark the day as computed if the outer transaction rolls back" do
+      ApplicationRecord.transaction do
+        result
+        raise ActiveRecord::Rollback
+      end
+
+      expect(Rails.cache.exist?(cache_key)).to be(false)
     end
   end
 
@@ -373,6 +417,170 @@ RSpec.describe DailyUsages::ComputeContractService do
         expect(daily_usages.map { |du| du.usage["amount_cents"] }).to eq([200, 300, 500])
         expect(daily_usages.drop(1).map(&:from_datetime)).to eq([Time.zone.parse("2027-02-10 06:00:00"), Time.zone.parse("2027-02-10 12:00:00")])
       end
+    end
+  end
+
+  context "with cards on different billing timezones" do
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone: "UTC",
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+    let(:tokyo_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+    let(:tokyo_rate_card) do
+      create(:rate_card, organization:, product: create(:product, :metered, organization:, billable_metric: tokyo_metric), currency: "EUR")
+    end
+    let(:tokyo_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card: tokyo_rate_card, billing_timezone: "Asia/Tokyo",
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+    # Feb 11, 00:05 in Tokyo, still Feb 10 in UTC.
+    let(:timestamp) { Time.zone.parse("2027-02-10 15:05:00") }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card: tokyo_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+        rate_properties: {"amount" => "2"})
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+        code: tokyo_metric.code, timestamp: Time.zone.parse("2027-02-05 10:00:00"))
+      tokyo_card
+    end
+
+    it "records each card on the previous day of its own timezone" do
+      expect(result.daily_usages.to_h { [it.contract_rate_card_id, it.usage_date] }).to eq(
+        contract_rate_card.id => Date.new(2027, 2, 9),
+        tokyo_card.id => Date.new(2027, 2, 10)
+      )
+    end
+
+    context "when one card's day was already recorded" do
+      # Feb 11, 00:05 in UTC: the UTC card enters Feb 10, which the Tokyo card recorded at its own midnight.
+      let(:later_run) { described_class.call!(contract:, timestamp: Time.zone.parse("2027-02-11 00:05:00")) }
+
+      before { described_class.call!(contract:, timestamp:) }
+
+      it "records the other card's day" do
+        expect { later_run }.to change(DailyUsage, :count).by(1)
+        expect(later_run.daily_usages.map { [it.contract_rate_card_id, it.usage_date] })
+          .to eq([[contract_rate_card.id, Date.new(2027, 2, 10)]])
+      end
+    end
+
+    context "when a card has no usage", cache: :memory do
+      let(:event_timestamps) { [] }
+
+      it "marks only that card's day as computed" do
+        result
+
+        expect(Rails.cache.exist?("daily_usages/contract_rate_card/#{contract_rate_card.id}/2027-02-09")).to be(true)
+        expect(Rails.cache.exist?("daily_usages/contract_rate_card/#{tokyo_card.id}/2027-02-10")).to be(false)
+      end
+    end
+  end
+
+  context "when the customer timezone changed after the card stored its own" do
+    let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo", currency: "EUR") }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone: "UTC",
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+    # Feb 11, 00:05 in Tokyo, still Feb 10 in UTC.
+    let(:timestamp) { Time.zone.parse("2027-02-10 15:05:00") }
+
+    it "records the previous day of the card's timezone" do
+      expect(result.daily_usages.sole.usage_date).to eq(Date.new(2027, 2, 9))
+    end
+
+    context "when that day was already recorded" do
+      before { described_class.call!(contract:, timestamp: Time.zone.parse("2027-02-10 00:05:00")) }
+
+      it "records nothing more" do
+        expect { result }.not_to change(DailyUsage, :count)
+      end
+    end
+  end
+
+  # A card created before it stored its timezone is read on its customer's day, as before.
+  context "when the card has no stored billing timezone" do
+    let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo", currency: "EUR") }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone: nil,
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+    # Feb 11, 00:05 in Tokyo, still Feb 10 in UTC.
+    let(:timestamp) { Time.zone.parse("2027-02-10 15:05:00") }
+
+    it "records the previous day of the customer's timezone" do
+      daily_usage = result.daily_usages.sole.reload
+
+      expect(daily_usage).to have_attributes(
+        contract_rate_card_id: contract_rate_card.id,
+        usage_date: Date.new(2027, 2, 10),
+        from_datetime: Time.zone.parse("2027-01-31 15:00:00"), # Feb 1 in Tokyo
+        to_datetime: BillingSegment.inclusive_end(Time.zone.parse("2027-02-28 15:00:00")), # Mar 1 in Tokyo
+        refreshed_at: timestamp
+      )
+      expect(daily_usage.usage).to include(
+        "from_datetime" => "2027-02-01T00:00:00.000+09:00",
+        "to_datetime" => "2027-02-28T23:59:59.999+09:00",
+        "issuing_date" => "2027-03-01", # Feb 28 15:00 UTC on the Tokyo calendar
+        "amount_cents" => 400 # 2 events at 2 EUR
+      )
+    end
+
+    context "when that day was already recorded" do
+      # Feb 11, 01:05 in Tokyo: the next run of the scheduling window.
+      let(:next_run) { described_class.call!(contract:, timestamp: Time.zone.parse("2027-02-10 16:05:00")) }
+
+      before { result }
+
+      it "records nothing more" do
+        expect { next_run }.not_to change(DailyUsage, :count)
+      end
+    end
+
+    context "when the card has no usage", cache: :memory do
+      let(:event_timestamps) { [] }
+
+      it "marks the customer's day as computed" do
+        result
+
+        expect(Rails.cache.exist?("daily_usages/contract_rate_card/#{contract_rate_card.id}/2027-02-10")).to be(true)
+        expect(Rails.cache.exist?("daily_usages/contract_rate_card/#{contract_rate_card.id}/2027-02-09")).to be(false)
+      end
+    end
+  end
+
+  context "when a rate takes effect inside the card's day on a timezone ahead of the customer's" do
+    let(:billing_scope) { "segment" }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone: "Asia/Tokyo",
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+    # Feb 11, 00:05 in Tokyo. The new rate starts at UTC midnight, 09:00 in Tokyo on Feb 10.
+    let(:timestamp) { Time.zone.parse("2027-02-10 15:05:00") }
+    let(:boundary) { Time.zone.parse("2027-02-10 00:00:00") }
+    let(:event_timestamps) { [Time.zone.parse("2027-02-09 20:00:00"), Time.zone.parse("2027-02-10 03:00:00")] }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: boundary, rate_properties: {"amount" => "3"})
+    end
+
+    it "records the segment that ended during the card's day and the one that started" do
+      ended, started = result.daily_usages.sort_by(&:from_datetime)
+
+      expect(result.daily_usages.map(&:usage_date)).to eq([Date.new(2027, 2, 10)] * 2)
+      expect(ended.to_datetime).to eq(BillingSegment.inclusive_end(boundary))
+      expect(ended.usage["amount_cents"]).to eq(200) # the Feb 9 20:00 event at 2 EUR
+      expect(started.from_datetime).to eq(boundary)
+      expect(started.usage["amount_cents"]).to eq(300) # the Feb 10 03:00 event at 3 EUR
+    end
+  end
+
+  context "when the previous release marked the contract's day as computed", cache: :memory do
+    before { Rails.cache.write("daily_usages/contract/#{contract.id}/2027-02-10", true) }
+
+    it "records the card's usage despite the old empty-day marker" do
+      expect { result }.to change(DailyUsage, :count).by(1)
+      expect(result.daily_usages.sole).to have_attributes(contract_rate_card:, usage_date: Date.new(2027, 2, 10))
     end
   end
 end

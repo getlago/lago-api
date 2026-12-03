@@ -65,10 +65,12 @@ module Contracts
 
     # Cards seeded before a pending contract's start moved still start on the old
     # day, from which billing would invoice periods before the contract started.
+    # Each card compares the start day in its own timezone. The billing preloads
+    # of cards_for_activation are left to the planning pass that needs them.
     def reseed_stale_rate_cards
-      start_day = contract.default_rate_card_lifecycle[:effective_date]
+      contract.applied_rate_cards.find_each do |card|
+        next if card.effective_date == contract.default_rate_card_lifecycle(timezone: card.applicable_billing_timezone)[:effective_date]
 
-      cards_for_activation.where.not(effective_date: start_day).find_each do |card|
         own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
         ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor)
       end

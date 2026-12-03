@@ -66,7 +66,7 @@ module BillingOperations
       fees_result = ::Fees::ChargeService.call!(
         invoice:,
         metered_item: build_metered_item(segment),
-        billing_context: Billing::Context.from(contract: segment.contract),
+        billing_context: Billing::Context.for_contract_rate_card(segment.contract_rate_card),
         options: ::Fees::ChargeService::Options.new(
           context: charge_service_context(segment),
           skip_adjusted_fees: true

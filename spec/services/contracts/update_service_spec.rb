@@ -358,6 +358,19 @@ RSpec.describe Contracts::UpdateService do
       expect(card.rate_phases.map(&:code)).to eq(["intro"])
     end
 
+    context "when the customer moved timezone since the replaced card was captured" do
+      let(:customer) { create(:customer, organization:, timezone: "Europe/Paris") }
+      let(:old_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:), billing_timezone: "UTC")
+      end
+
+      it "captures the customer's current timezone on the new cards" do
+        expect(result).to be_success
+        expect(contract.reload.applied_rate_cards.sole.billing_timezone).to eq("Europe/Paris")
+        expect(old_card.reload.billing_timezone).to eq("UTC")
+      end
+    end
+
     it "discards the replaced cards along with their phases" do
       result
 

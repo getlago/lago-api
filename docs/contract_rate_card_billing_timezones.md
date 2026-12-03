@@ -1,0 +1,13 @@
+# Contract rate card billing timezones
+
+A contract rate card captures the customer's effective timezone at creation, including the billing-entity fallback. Later edits to either timezone do not retime that card, even if its contract has not activated. Coverage, billing-day proration and service-period labels use the captured timezone. Contract input and invoice document dates still follow the customer timezone.
+
+A Plan replacement during contract authoring creates new cards. A future replacement that continues existing coverage must inherit the original card's timezone. A genuinely new billing lifecycle may capture a different timezone, but must have a separate, explicit handover instant. There is no timezone edit or copy API for applied cards.
+
+## Rolling out to existing cards
+
+1. Add the nullable column first. Pause contract billing reads and writes before switching the API and workers to timezone-aware code. Let in-flight work finish; keep unstarted jobs queued. Resume under one version so old and new processes do not use different calendars for a captured card.
+2. Inventory null values, including discarded cards referenced by fees or queued work. Approve an IANA timezone per card using historical evidence. Compare it with saved cycles, coverage, pending work, fees, refreshable drafts and any usage-alert window state. Neither matching UTC boundaries nor the current customer timezone proves the original IANA timezone. An event-only card can have billed fees without any operations. For cards proved never to have billed or produced daily usage, capturing today's timezone is a separate initialization decision.
+3. Inventory with `bin/rails migrations:contract_rate_card_timezones ORGANIZATION_ID=<uuid>`. Add `MAPPING_FILE=/path/to/approved.json` to preview a JSON object mapping card IDs to approved IANA timezones. The task checks saved cycle starts against local midnight as a sanity check; this does not verify historical coverage.
+4. Pause affected billing, event pricing, draft refresh and daily-usage/alert jobs before rerunning with `DRY_RUN=false`. Mappings apply per card; retry with the same file to skip values already applied. Check operations, fees, cursors and alert baselines before resuming; do not rewrite or clear them. Old job payloads are unchanged and reload the owning card, including a discarded one.
+5. Leave unmapped cards on the transitional fallback, which still follows the customer's timezone. Do not remove the fallback or add a `NOT NULL` constraint until all legacy cards needed by billing and replay are resolved and old writers are gone. Keep the column and verified mappings on rollback. Returning to mutable-calendar readers requires another coordinated switch.

@@ -34,6 +34,25 @@ RSpec.describe ContractRateCards::CreateService do
     expect(card.rate_phases.sole.code).to eq("default")
   end
 
+  describe "billing timezone" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR", timezone: "Europe/Paris") }
+
+    it "freezes the customer timezone on the new card" do
+      expect(result).to be_success
+      expect(result.contract_rate_card.reload.billing_timezone).to eq("Europe/Paris")
+    end
+
+    context "when the customer has no timezone" do
+      let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR", timezone: nil) }
+
+      it "freezes the billing entity timezone" do
+        expect(result).to be_success
+        expect(result.contract_rate_card.reload.billing_timezone).to eq("Asia/Tokyo")
+      end
+    end
+  end
+
   context "when the rate card has a price" do
     let(:contract) do
       create(

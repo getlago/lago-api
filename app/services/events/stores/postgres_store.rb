@@ -169,7 +169,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -186,7 +186,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -217,7 +217,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -385,7 +385,7 @@ module Events
       end
 
       def sum_date_breakdown
-        date_field = ::Utils::Timezone.date_in_customer_timezone_sql(customer, "events.timestamp")
+        date_field = ::Utils::Timezone.date_in_timezone_sql(timezone, "events.timestamp")
 
         events.group(Arel.sql("DATE(#{date_field})"))
           .order(Arel.sql("DATE(#{date_field}) ASC"))
@@ -604,10 +604,10 @@ module Events
       delegate :sanitize_sql_for_conditions, to: :"ActiveRecord::Base"
 
       # NOTE: Compute pro-rata of the duration in days between the datetimes over the duration of the billing period
-      #       Dates are in customer timezone to make sure the duration is good
+      #       Dates are in the billing context timezone to make sure the duration is good
       def duration_ratio_sql(from, to, duration)
-        from_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, from)
-        to_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, to)
+        from_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, from)
+        to_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, to)
 
         "((DATE(#{to_in_timezone}) - DATE(#{from_in_timezone}))::numeric + 1) / #{duration}::numeric"
       end
