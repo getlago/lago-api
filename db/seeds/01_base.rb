@@ -263,4 +263,14 @@ organizations_data.each do |org_data|
       short_name: "XYZ"
     )
   end
+
+  # NOTE: invoice custom sections can only be created through GraphQL; the E2E suite selects these by code.
+  [["lago_test_section_a", "Section A"], ["lago_test_section_b", "Section B"]].each do |code, name|
+    next if InvoiceCustomSection.exists?(organization:, code:)
+
+    InvoiceCustomSections::CreateService.call!(
+      organization:,
+      create_params: {code:, name:, display_name: name, details: "#{name} details"}
+    )
+  end
 end
