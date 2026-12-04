@@ -4,9 +4,10 @@ module Invoices
   class GeneratePdfService < BaseService
     Result = BaseResult[:invoice]
 
-    def initialize(invoice:, context: nil)
+    def initialize(invoice:, context: nil, notify: true)
       @invoice = invoice
       @context = context
+      @notify = notify
 
       super
     end
@@ -17,8 +18,11 @@ module Invoices
 
       if should_generate_pdf?
         generate_pdf
-        SendWebhookJob.perform_later("invoice.generated", invoice)
-        Utils::ActivityLog.produce(invoice, "invoice.generated")
+
+        if notify
+          SendWebhookJob.perform_later("invoice.generated", invoice)
+          Utils::ActivityLog.produce(invoice, "invoice.generated")
+        end
       end
 
       result.invoice = invoice
@@ -33,7 +37,7 @@ module Invoices
 
     private
 
-    attr_reader :invoice, :context
+    attr_reader :invoice, :context, :notify
 
     def generate_pdf
       I18n.with_locale(invoice.customer.preferred_document_locale) do

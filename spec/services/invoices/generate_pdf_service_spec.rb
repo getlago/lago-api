@@ -207,6 +207,26 @@ RSpec.describe Invoices::GeneratePdfService do
       end
     end
 
+    context "when notify is false" do
+      subject(:generate_pdf) { described_class.call(invoice:, context: "admin", notify: false) }
+
+      before do
+        invoice.file.attach(
+          io: StringIO.new(File.read(blank_pdf_path)),
+          filename: "invoice.pdf",
+          content_type: "application/pdf"
+        )
+      end
+
+      it "regenerates the pdf without the webhook and the activity log" do
+        expect { generate_pdf }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(generate_pdf).to be_success
+        expect(invoice.reload.file.filename.to_s).to eq("#{invoice.number}.pdf")
+        expect(Utils::ActivityLog).not_to have_produced("invoice.generated")
+      end
+    end
+
     context "when creating temp files" do
       let(:pdf_tempfile) { instance_double(Tempfile).as_null_object }
 
