@@ -147,6 +147,34 @@ RSpec.describe Api::V1::SecurityLogsController, clickhouse: true do
           expect(response).to have_http_status(:success)
           expect(returned_ids).to contain_exactly(stored_ids.first)
         end
+
+        context "with several log events" do
+          let(:params) { {to_date: Time.current.iso8601, log_events: ["user.signed_in", "other"]} }
+
+          it "returns the security logs of each log event" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(returned_ids).to eq(stored_ids)
+          end
+        end
+      end
+
+      context "when a list filter is not a list" do
+        %i[user_ids api_key_ids log_types log_events].each do |filter|
+          {"a single value" => "unknown", "a hash" => {a: "unknown"}, "a list of hashes" => [{a: "unknown"}]}.each do |shape, value|
+            context "with #{shape} for #{filter}" do
+              let(:params) { {:to_date => Time.current.iso8601, filter => value} }
+
+              it "ignores the filter" do
+                subject
+
+                expect(response).to have_http_status(:success)
+                expect(returned_ids).to eq(stored_ids)
+              end
+            end
+          end
+        end
       end
 
       context "with pagination" do
