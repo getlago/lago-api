@@ -670,6 +670,20 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
           .and not_change(WalletTransaction, :count)
       end
     end
+
+    context "when the two dates are swapped" do
+      before do
+        ENV["ISSUED_AFTER"] = "2100-01-01"
+        ENV["ISSUED_BEFORE"] = "2000-01-01"
+      end
+
+      it "aborts without writing" do
+        expect do
+          expect { task.invoke }.to raise_error(SystemExit)
+        end.to output(/ISSUED_AFTER \(2100-01-01\) must be before ISSUED_BEFORE \(2000-01-01\)/).to_stderr
+          .and not_change(WalletTransaction, :count)
+      end
+    end
   end
 
   context "with ISSUED_AFTER" do
