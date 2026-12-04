@@ -69,12 +69,20 @@ module Types
         object.applied_taxes.order(tax_rate: :desc)
       end
 
+      # Syncable while a document the credit note should become is not linked yet. A QuickBooks credit note can
+      # become a credit memo and a refund receipt, each linked on its own; other providers sync one document.
       def integration_syncable
-        object.should_sync_credit_note? &&
-          object.integration_resources
-            .joins(:integration)
-            .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
-            .where(resource_type: %w[credit_note refund_receipt], syncable_type: "CreditNote").none?
+        return false unless object.should_sync_credit_note?
+
+        linked_types = object.integration_resources
+          .joins(:integration)
+          .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
+          .where(syncable_type: "CreditNote")
+          .pluck(:resource_type)
+        accounting_integration = object.customer.integration_customers.accounting_kind.first&.integration
+        expected_types = accounting_integration.is_a?(::Integrations::QuickbooksIntegration) ? object.quickbooks_resource_types : %w[credit_note]
+
+        (expected_types - linked_types).any?
       end
 
       def tax_provider_syncable

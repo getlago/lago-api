@@ -104,9 +104,9 @@ module Integrations
         # once synced, so a retry only sends what is missing.
         def sync_to_quickbooks
           quickbooks_payload = payload
-          sync_credit_memo = credit_note.credit_amount_cents + credit_note.offset_amount_cents > 0 &&
-            !quickbooks_payload.integration_credit_note
-          sync_refund_receipt = credit_note.refund_amount_cents.positive? && !quickbooks_payload.integration_refund_receipt
+          resource_types = credit_note.quickbooks_resource_types
+          sync_credit_memo = resource_types.include?("credit_note") && !quickbooks_payload.integration_credit_note
+          sync_refund_receipt = resource_types.include?("refund_receipt") && !quickbooks_payload.integration_refund_receipt
           return result unless sync_credit_memo || sync_refund_receipt
 
           credit_memo_body = quickbooks_payload.body if sync_credit_memo

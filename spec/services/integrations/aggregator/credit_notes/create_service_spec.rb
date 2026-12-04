@@ -844,8 +844,48 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
         context "when it is all refunded" do
           before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 10_000, balance_amount_cents: 0) }
 
+          def expect_receipt_refused(code, message)
+            expect { service_call }.not_to change(IntegrationResource, :count)
+
+            expect_error_webhook(code, message)
+          end
+
+          context "when another QuickBooks refund receipt holds the number" do
+            let(:receipt_records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
+
+            it "sends number_conflict and creates nothing" do
+              expect_receipt_refused("number_conflict", "Another QuickBooks refund receipt already holds the number LAGO-0001-CN001")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "when the refund receipt lookup returns no records" do
+            before do
+              allow(lago_client).to receive(:post_with_response)
+                .with(hash_including(action_name: "query-entities", input: {query: receipt_query}), headers)
+                .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+            end
+
+            it "sends refund_receipt_lookup_failed and creates nothing" do
+              expect_receipt_refused("refund_receipt_lookup_failed", "QuickBooks refund receipt lookup failed")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "when quickbooks-create-refund-receipt returns no id" do
+            before do
+              allow(lago_client).to receive(:post_with_response)
+                .with(hash_including(action_name: "quickbooks-create-refund-receipt"), headers)
+                .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+            end
+
+            it "sends refund_receipt_id_missing without a link" do
+              expect_receipt_refused("refund_receipt_id_missing", "QuickBooks returned no refund receipt id")
+            end
+          end
+
           it "books one refund receipt from the account mapping and no credit memo" do
-            service_call
+            expect(service_call.external_id).to eq("2388")
 
             expect(lago_client).to have_received(:post_with_response).with(
               hash_including(
@@ -867,13 +907,48 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
           before { credit_note.update!(credit_amount_cents: 6_000, refund_amount_cents: 4_000, balance_amount_cents: 6_000) }
 
           it "books the credit memo and the refund receipt, each linked" do
-            service_call
+            expect(service_call.external_id).to eq("2376")
 
             expect(lago_client).to have_received(:post_with_response)
               .with(hash_including(action_name: "quickbooks-create-credit-memo", input: hash_including("line" => [hash_including("amount" => 60)])), headers)
             expect(lago_client).to have_received(:post_with_response)
               .with(hash_including(action_name: "quickbooks-create-refund-receipt", input: hash_including("line" => [hash_including("amount" => 40)])), headers)
             expect(resources).to contain_exactly(["credit_note", "2376"], ["refund_receipt", "2388"])
+          end
+
+          context "when another QuickBooks credit memo holds the number" do
+            let(:records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
+
+            it "stops before the refund receipt" do
+              expect { service_call }.not_to change(IntegrationResource, :count)
+
+              expect_error_webhook("number_conflict", "Another QuickBooks credit memo already holds the number LAGO-0001-CN001")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "without an account mapping" do
+            let(:integration_collection_mapping3) { nil }
+
+            it "sends invalid_mapping before any call" do
+              service_call
+
+              expect_error_webhook("invalid_mapping", "Invalid mapping")
+              expect(lago_client).not_to have_received(:post_with_response)
+            end
+          end
+
+          context "when both documents are already linked" do
+            before do
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "2388")
+            end
+
+            it "sends nothing" do
+              service_call
+
+              expect(lago_client).not_to have_received(:post_with_response)
+            end
           end
 
           context "when the credit memo is already linked" do

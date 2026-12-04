@@ -256,6 +256,9 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
     end
 
     context "with a credit and a refund" do
+      # Refund tax: 270 * 1000 / 2970 = 90.9, rounded to 91; memo tax 270 - 91 = 179.
+      # Refund subtotal 1000 - 91 = 909: lines 2000, 1000, -300 times 909 / 2700 give 673.33, 336.67, -101,
+      # rounded to 673, 337, -101 to sum to 909; memo lines 1327, 663, -199 (sum 1791 + 179 = 1970).
       before { credit_note.update!(credit_amount_cents: 1_970, refund_amount_cents: 1_000) }
 
       it "gives each document its share of the lines and the tax, adding up to the credit note" do
