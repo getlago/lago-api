@@ -83,6 +83,11 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
+        # Drawn before the phase 1 entitlement routes, the merge and the wallets: the greedy :plan_code would read a
+        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: [], controller: "plan_entitlements" do
+          match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+        end
         # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
         # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
         resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "plans/entitlements" do

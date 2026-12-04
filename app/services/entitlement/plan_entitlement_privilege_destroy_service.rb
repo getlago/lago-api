@@ -3,6 +3,7 @@
 module Entitlement
   class PlanEntitlementPrivilegeDestroyService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
+    include ::Entitlement::Concerns::PlanEntitlementEventsConcern
 
     Result = BaseResult[:entitlement]
 
@@ -57,44 +58,18 @@ module Entitlement
         lock_plan!(owner)
 
         locked_value = find_entitlement_value
-        entitlement_before = locked_entitlement
+        entitlement_before = reload_plan_entitlement(entitlement.id)
         result.not_found_failure!(resource: "privilege").raise_if_error! unless locked_value && entitlement_before
 
-        values_before = rendered_values(entitlement_before) if entitlement_events?
+        events = catalog_plan_entitlement_events?(entitlement.organization)
+        values_before = render_plan_entitlement_values(entitlement_before) if events
         locked_value.discard!
         # Its values are its content: its updated_at tells API and webhook clients they changed.
         Entitlement.where(id: entitlement.id).touch_all # rubocop:disable Rails/SkipsModelValidations
 
-        result.entitlement = locked_entitlement
-        send_updated_events(values_before) if entitlement_events?
+        result.entitlement = reload_plan_entitlement(entitlement.id)
+        send_plan_entitlement_updated_events(result.entitlement, values_before) if events
       end
-    end
-
-    def entitlement_events?
-      entitlement.organization.feature_flag_enabled?(:entitlement_events)
-    end
-
-    # The log gets its render from here, where the values are preloaded, so that it does not serialize the
-    # entitlement on its own after the commit.
-    def send_updated_events(values_before)
-      if Utils::ActivityLog.available?
-        render = ::V2::PlanEntitlementSerializer.new(result.entitlement).serialize
-        Utils::ActivityLog.produce_after_commit(
-          result.entitlement, "plan_entitlement.updated",
-          changes: {"values" => [values_before, render[:values]]},
-          activity_object: render
-        )
-      end
-      SendWebhookJob.perform_after_commit("plan_entitlement.updated", result.entitlement)
-    end
-
-    # The kept entitlement with what its serializers read, loaded again on each call.
-    def locked_entitlement
-      Entitlement.includes(:catalog_plan, :feature, values: :privilege).find_by(id: entitlement.id)
-    end
-
-    def rendered_values(entitlement)
-      ::V2::PlanEntitlementSerializer.new(entitlement).serialize[:values]
     end
 
     def destroy_plan_value(entitlement_value)
