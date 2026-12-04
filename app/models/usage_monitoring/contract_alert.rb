@@ -55,10 +55,8 @@ module UsageMonitoring
 
         if product_id.nil?
           rate_card.product.metered?
-        elsif product_filter_id.nil?
-          rate_card.product_id == product_id && (with_product_filters || rate_card.product_filter_id.nil?)
         else
-          rate_card.product_id == product_id && rate_card.product_filter_id == product_filter_id
+          rate_card.in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
         end
       end
     end
