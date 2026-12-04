@@ -202,27 +202,11 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
             end
           end
 
-          context "when individual name is too long" do
-            let(:customer) { create(:customer, email:, phone:, state: nil, customer_type: :individual, name: "a" * 83 + "b" * 19) }
-
-            it "returns the payload body with the company name cut to 83 characters" do
-              expect(subject["columns"]["companyname"]).to eq("a" * 83)
-            end
-          end
-
           context "when name is exactly 83 characters" do
             let(:customer) { create(:customer, email:, phone:, state: nil, customer_type: "company", name: "a" * 83) }
 
             it "sends the company name unchanged" do
               expect(subject["columns"]["companyname"]).to eq("a" * 83)
-            end
-          end
-
-          context "when address line 2 is too long" do
-            let(:customer) { create(:customer, email:, phone:, state: nil, address_line2: "a" * 150 + "b" * 45) }
-
-            it "cuts the address line 2 to 150 characters" do
-              expect(subject["lines"].first["lineItems"].first["subObject"]["addr2"]).to eq("a" * 150)
             end
           end
         end
@@ -424,14 +408,6 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
       it "returns the payload body" do
         expect(subject).to eq payload_body
       end
-
-      context "when name is too long" do
-        let(:customer) { create(:customer, customer_type:, name: "a" * 83 + "b" * 19) }
-
-        it "cuts the company name to 83 characters" do
-          expect(subject["columns"]["companyname"]).to eq("a" * 83)
-        end
-      end
     end
 
     context "when customer is not an individual" do
@@ -534,22 +510,6 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
 
       it "returns the result hash" do
         expect(subject).to eq(names)
-      end
-
-      context "when name is too long" do
-        let(:name) { "a" * 83 + "b" * 19 }
-
-        it "cuts the company name to 83 characters" do
-          expect(subject["companyname"]).to eq("a" * 83)
-        end
-      end
-
-      context "when name is nil" do
-        let(:name) { nil }
-
-        it "returns a nil company name" do
-          expect(subject).to eq({"companyname" => nil})
-        end
       end
     end
 

@@ -6,9 +6,8 @@ module Integrations
       module Payloads
         class Netsuite < BasePayload
           BASE_LIMIT = 30
-          ADDR1_LIMIT = 150
+          ADDRESS_LINE_LIMIT = 150
           CITY_LIMIT = 50
-          ADDR2_LIMIT = 150
           COMPANY_NAME_LIMIT = 83
 
           def create_body
@@ -55,15 +54,17 @@ module Integrations
           private
 
           def names
+            company_name = customer.name&.first(COMPANY_NAME_LIMIT)
+
             # customer_type might be nil -> in that case it's a company so we better check for an individual type here
-            return {"companyname" => customer.name&.first(COMPANY_NAME_LIMIT)} unless customer.customer_type_individual?
+            return {"companyname" => company_name} unless customer.customer_type_individual?
 
             names_hash = {
               "firstname" => customer.firstname&.first(BASE_LIMIT),
               "lastname" => customer.lastname&.first(BASE_LIMIT)
             }
 
-            customer.name.present? ? names_hash.merge("companyname" => customer.name.first(COMPANY_NAME_LIMIT)) : names_hash
+            company_name.present? ? names_hash.merge("companyname" => company_name) : names_hash
           end
 
           def isperson
@@ -75,62 +76,36 @@ module Integrations
           end
 
           def lines
-            if customer.same_billing_and_shipping_address?
-              [
-                {
-                  "lineItems" => [
-                    {
-                      "defaultshipping" => true,
-                      "defaultbilling" => true,
-                      "subObjectId" => "addressbookaddress",
-                      "subObject" => {
-                        "addr1" => customer.address_line1&.first(ADDR1_LIMIT),
-                        "addr2" => customer.address_line2&.first(ADDR2_LIMIT),
-                        "city" => customer.city&.first(CITY_LIMIT),
-                        "zip" => customer.zipcode,
-                        "state" => customer.state&.first(BASE_LIMIT),
-                        "country" => customer.country
-                      }
-                    }
-                  ],
-                  "sublistId" => "addressbook"
-                }
-              ]
+            line_items = if customer.same_billing_and_shipping_address?
+              [address_line_item(billing_address, default_billing: true, default_shipping: true)]
             else
               [
-                {
-                  "lineItems" => [
-                    {
-                      "defaultshipping" => false,
-                      "defaultbilling" => true,
-                      "subObjectId" => "addressbookaddress",
-                      "subObject" => {
-                        "addr1" => customer.address_line1&.first(ADDR1_LIMIT),
-                        "addr2" => customer.address_line2&.first(ADDR2_LIMIT),
-                        "city" => customer.city&.first(CITY_LIMIT),
-                        "zip" => customer.zipcode,
-                        "state" => customer.state&.first(BASE_LIMIT),
-                        "country" => customer.country
-                      }
-                    },
-                    {
-                      "defaultshipping" => true,
-                      "defaultbilling" => false,
-                      "subObjectId" => "addressbookaddress",
-                      "subObject" => {
-                        "addr1" => customer.shipping_address_line1&.first(ADDR1_LIMIT),
-                        "addr2" => customer.shipping_address_line2&.first(ADDR2_LIMIT),
-                        "city" => customer.shipping_city&.first(CITY_LIMIT),
-                        "zip" => customer.shipping_zipcode,
-                        "state" => customer.shipping_state&.first(BASE_LIMIT),
-                        "country" => customer.shipping_country
-                      }
-                    }
-                  ],
-                  "sublistId" => "addressbook"
-                }
+                address_line_item(billing_address, default_billing: true, default_shipping: false),
+                address_line_item(customer.shipping_address, default_billing: false, default_shipping: true)
               ]
             end
+
+            [{"lineItems" => line_items, "sublistId" => "addressbook"}]
+          end
+
+          def address_line_item(address, default_billing:, default_shipping:)
+            {
+              "defaultshipping" => default_shipping,
+              "defaultbilling" => default_billing,
+              "subObjectId" => "addressbookaddress",
+              "subObject" => {
+                "addr1" => address[:address_line1]&.first(ADDRESS_LINE_LIMIT),
+                "addr2" => address[:address_line2]&.first(ADDRESS_LINE_LIMIT),
+                "city" => address[:city]&.first(CITY_LIMIT),
+                "zip" => address[:zipcode],
+                "state" => address[:state]&.first(BASE_LIMIT),
+                "country" => address[:country]
+              }
+            }
+          end
+
+          def billing_address
+            customer.slice(:address_line1, :address_line2, :city, :zipcode, :state, :country)
           end
         end
       end
