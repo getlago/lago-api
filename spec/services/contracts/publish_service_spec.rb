@@ -8,7 +8,8 @@ RSpec.describe Contracts::PublishService do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:started_at) { 1.month.from_now.beginning_of_day }
-  let(:contract) { create(:contract, :draft, organization:, customer:, started_at:) }
+  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at:) }
 
   before do
     allow(Utils::ActivityLog).to receive(:produce)
@@ -229,6 +230,35 @@ RSpec.describe Contracts::PublishService do
     it "activates it" do
       expect(result).to be_success
       expect(contract.reload).to be_active
+    end
+  end
+
+  context "without a plan" do
+    let(:catalog_plan) { nil }
+    let(:started_at) { 1.month.ago }
+
+    it "refuses to activate it without any rate card, as an active contract takes none" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+      expect(contract.reload).to be_draft
+    end
+
+    context "with a rate card" do
+      before { create(:contract_rate_card, organization:, contract:) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+    end
+
+    context "when the start is ahead" do
+      let(:started_at) { 1.month.from_now.beginning_of_day }
+
+      it "makes it pending, so rate cards can still be added" do
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
     end
   end
 
