@@ -7862,6 +7862,11 @@ type FeatureObject {
   id: ID!
   name: String
   privileges: [PrivilegeObject!]!
+
+  """
+  Number of privileges attached to a feature
+  """
+  privilegesCount: Int!
   subscriptionsCount: Int!
 }
 
