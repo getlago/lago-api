@@ -2,6 +2,8 @@
 
 module PaymentProviders
   class BaseService < BaseService
+    include BillingEngineMigrations::ShadowOutboundGuard
+
     SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
     UNAVAILABLE_IN_SANDBOX = "payment_provider_unavailable_in_sandbox"
 

@@ -7,6 +7,8 @@ module PaymentProviders
     REDIRECT_URI = "#{ENV["LAGO_OAUTH_PROXY_URL"]}/gocardless/callback".freeze
 
     def create_or_update(**args)
+      return shadow_outbound_failure if shadow_outbound_refused?(args[:organization].id)
+
       # Before the OAuth exchange, so no live token is minted for nothing. Checked again on the locked organization.
       if args[:organization].sandbox? && !PaymentProviders::GocardlessProvider.sandbox_environment?
         return refuse_unavailable_in_sandbox
