@@ -28,6 +28,8 @@ module Integrations
       rescue LagoHttpClient::HttpError => e
         log_nango_failure(LOOKUP_FAILURE_LOG, e, status: e.error_code)
         raise throttling_error(:quickbooks) if quickbooks_rate_limited?(e)
+        # A server error is left to the job's retry. It is raised again without the URI, which holds the realm id.
+        raise LagoHttpClient::HttpError.new(e.error_code, "", nil) if e.error_code.to_i >= 500
 
         lookup_failed
       rescue *LOOKUP_ERRORS => e

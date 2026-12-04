@@ -2,9 +2,40 @@
 
 module Integrations
   module Aggregator
-    # Amounts as QuickBooks takes them, shared by the invoice and payment payloads so a payment line matches the
-    # invoice balance it pays.
+    # Amounts and documents as QuickBooks takes them, shared by the invoice, credit note and payment payloads so
+    # a payment line matches the invoice balance it pays and every document follows the same rules.
     module QuickbooksAmounts
+      MAX_CURRENCY_DECIMALS = 2
+      MAX_DOCUMENT_NUMBER_LENGTH = 21
+
+      # The amounts start from integer cents divided by the subunit, so the subunit must be a power of ten.
+      def supported_currency?(currency)
+        currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
+      end
+
+      def document_number_too_long?(number)
+        number.length > MAX_DOCUMENT_NUMBER_LENGTH
+      end
+
+      # A zero-amount payment that applies a credit memo to an invoice, QuickBooks' own way to use a credit. Its
+      # private note is how a retry finds it, since create-payment takes no request id.
+      def quickbooks_credit_application(customer_id:, txn_date:, private_note:, amount:, invoice_id:, credit_memo_id:)
+        {
+          "CustomerRef" => {"value" => customer_id},
+          "TotalAmt" => 0,
+          "TxnDate" => txn_date,
+          "PrivateNote" => private_note,
+          "Line" => [
+            {"Amount" => amount, "LinkedTxn" => [{"TxnId" => invoice_id, "TxnType" => "Invoice"}]},
+            {"Amount" => amount, "LinkedTxn" => [{"TxnId" => credit_memo_id, "TxnType" => "CreditMemo"}]}
+          ]
+        }
+      end
+
+      def failure(code)
+        Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
+      end
+
       # Integer cents as a JSON number in currency units, divided as a BigDecimal: 10007 is 100.07, 10000 is 100.
       def quickbooks_amount(amount_cents, currency)
         json_number(BigDecimal(amount_cents) / currency.subunit_to_unit)

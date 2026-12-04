@@ -151,14 +151,13 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     }
   end
 
-  # Lines plus tax equal the invoice total before credit note credits, which are applied from their credit memos,
-  # and qty x unitPrice equals amount on every line, in decimal units.
+  # Lines plus tax equal the invoice total, and qty x unitPrice equals amount on every line, in decimal units.
   def expect_balanced_lines(body)
     lines = body["line"]
     scale = 10**Money::Currency.new(currency).exponent
 
     total = lines.sum(BigDecimal("0")) { |line| decimal(line["amount"]) } + decimal(body["txnTaxDetail"]["totalTax"])
-    expect(total * scale).to eq(invoice.total_amount_cents + invoice.credit_notes_amount_cents)
+    expect(total * scale).to eq(invoice.total_amount_cents)
     expect(body["txnTaxDetail"]["txnTaxCodeRef"]).to eq("value" => "TAX-0")
     lines.each do |line|
       detail = line["salesItemLineDetail"]
@@ -196,7 +195,8 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
               qb_line("QB-STORAGE", "Storage (7 units at 1.4285714 each)", 1, 10, 10),
               qb_line("QB-CREDIT", "Usage already billed", 1, -20, -20),
               qb_line("QB-COUPON", "Coupons", 1, -10, -10),
-              qb_line("QB-CREDIT", "Prepaid credit", 1, -6, -6, tax_code: "NON")
+              qb_line("QB-CREDIT", "Prepaid credit", 1, -6, -6, tax_code: "NON"),
+              qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")
             ],
             total_tax: 11
           )
@@ -262,11 +262,11 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       let(:prepaid_credit_amount_cents) { 0 }
       let(:fees) { [subscription_fee] }
 
-      it "sends the fee and the tax, the credit notes being applied from their credit memos" do
+      it "sends the fee, the credit notes and the tax in the same body" do
         expect(invoice.total_amount_cents).to eq(0)
         expect(sent(body)).to eq(
           expected_body(
-            lines: [subscription_line],
+            lines: [subscription_line, qb_line("QB-CN", "Credit notes", 1, -110, -110, tax_code: "NON")],
             total_tax: 10
           )
         )
@@ -483,8 +483,15 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       let(:prepaid_credit_amount_cents) { 0 }
       let(:fees) { [subscription_fee] }
 
-      it "sends no credit notes line and expects the total before credit notes" do
-        expect(sent(body)).to eq(expected_body(lines: [subscription_line]))
+      it "sends one negative non-taxable credit notes line and expects the invoice total" do
+        expect(sent(body)).to eq(
+          expected_body(
+            lines: [
+              subscription_line,
+              qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")
+            ]
+          )
+        )
         expect(invoice.total_amount_cents).to eq(8_500)
         expect_balanced_lines(body)
       end
@@ -492,9 +499,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       context "without a credit note mapping" do
         let(:credit_note_mapping) { nil }
 
-        it "does not need one" do
-          expect(sent(body)["line"]).to eq([subscription_line])
-        end
+        it { expect_invalid_mapping }
       end
     end
 
@@ -531,13 +536,14 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       let(:prepaid_credit_amount_cents) { 3_000 }
       let(:fees) { [subscription_fee] }
 
-      it "flags the fee and the coupon TAX, the prepaid credits NON, and leaves the credit notes out" do
+      it "flags the fee and the coupon TAX, the prepaid credits and the credit notes NON" do
         expect(sent(body)).to eq(
           expected_body(
             lines: [
               subscription_line,
               qb_line("QB-COUPON", "Coupons", 1, -10, -10),
-              qb_line("QB-CREDIT", "Prepaid credit", 1, -30, -30, tax_code: "NON")
+              qb_line("QB-CREDIT", "Prepaid credit", 1, -30, -30, tax_code: "NON"),
+              qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")
             ],
             total_tax: 18
           )
@@ -810,28 +816,87 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     end
   end
 
-  describe "#credit_application_body" do
-    let(:credit_note) { create(:credit_note, customer:, invoice:, organization:) }
-    let(:credit) { create(:credit_note_credit, invoice:, credit_note:, amount_cents: 1_500, amount_currency: currency, organization:) }
-
-    it "applies the credit memo to the invoice for the credit amount with a zero-amount payment" do
-      expect(payload.credit_application_body(credit:, invoice_id: "145", credit_memo_id: "2376")).to eq(
-        "CustomerRef" => {"value" => integration_customer.external_customer_id},
-        "TotalAmt" => 0,
-        "TxnDate" => "2026-11-01",
-        "PrivateNote" => "Lago Credit Applied: #{credit.id}",
-        "Line" => [
-          {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "145", "TxnType" => "Invoice"}]},
-          {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "2376", "TxnType" => "CreditMemo"}]}
-        ]
-      )
+  describe "credit note credits applied from credit memos" do
+    let(:fees_amount_cents) { 10_000 }
+    let(:progressive_billing_credit_amount_cents) { 0 }
+    let(:coupons_amount_cents) { 0 }
+    let(:taxes_amount_cents) { 0 }
+    let(:credit_notes_amount_cents) { 1_500 }
+    let(:prepaid_credit_amount_cents) { 0 }
+    let(:fees) { [subscription_fee] }
+    let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+    let!(:credit) do
+      create(:credit_note_credit, invoice:, credit_note:, amount_cents: 1_500, amount_currency: currency, organization:)
     end
 
-    it "lists only the credit note credits of the invoice" do
-      credit
-      create(:credit, invoice:, applied_coupon: create(:applied_coupon, customer:), amount_cents: 100, amount_currency: currency, organization:)
+    before { integration.update!(sync_credit_notes: true) }
 
-      expect(payload.credit_note_credits).to eq([credit])
+    context "when the credit note has its credit memo" do
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376") }
+
+      it "sends no credit notes line, expects the total before the credit and applies it from the memo" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line])
+        expect(payload.credits_to_apply).to eq([[credit, "2376"]])
+        expect(payload.credit_memos_pending?).to be(false)
+      end
+
+      it "builds a zero-amount payment applying the memo to the invoice" do
+        expect(payload.credit_application_body(credit:, invoice_id: "145", credit_memo_id: "2376")).to eq(
+          "CustomerRef" => {"value" => integration_customer.external_customer_id},
+          "TotalAmt" => 0,
+          "TxnDate" => "2026-11-01",
+          "PrivateNote" => "Lago Credit Applied: #{credit.id}",
+          "Line" => [
+            {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "145", "TxnType" => "Invoice"}]},
+            {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "2376", "TxnType" => "CreditMemo"}]}
+          ]
+        )
+      end
+    end
+
+    context "when the credit memo is not synced yet" do
+      it "waits for it" do
+        expect(payload.credits_to_apply).to eq([[credit, nil]])
+        expect(payload.credit_memos_pending?).to be(true)
+      end
+    end
+
+    context "when only another integration has a memo for the credit note" do
+      before do
+        other = create(:quickbooks_integration, organization: create(:organization))
+        create(:integration_resource, integration: other, syncable: credit_note, resource_type: :credit_note, external_id: "999")
+      end
+
+      it "does not use it" do
+        expect(payload.credit_memos_pending?).to be(true)
+      end
+    end
+
+    context "when the integration does not sync credit notes" do
+      before { integration.update!(sync_credit_notes: false) }
+
+      it "keeps the credit on the credit notes line, since no memo will come" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+      end
+    end
+
+    context "with credits of several credit notes and of another invoice" do
+      let(:later_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+      let(:credit_notes_amount_cents) { 2_000 }
+      let!(:later_credit) do
+        create(:credit_note_credit, invoice:, credit_note: later_credit_note, amount_cents: 500, amount_currency: currency, organization:, created_at: 1.minute.from_now)
+      end
+
+      before do
+        create(:credit_note_credit, invoice: create(:invoice, customer:, organization:), credit_note:, amount_cents: 100, amount_currency: currency, organization:)
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+        create(:integration_resource, integration:, syncable: later_credit_note, resource_type: :credit_note, external_id: "2377")
+      end
+
+      it "applies only this invoice's credits, oldest first" do
+        expect(payload.credits_to_apply).to eq([[credit, "2376"], [later_credit, "2377"]])
+      end
     end
   end
 end

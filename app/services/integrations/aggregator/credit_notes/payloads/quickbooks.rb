@@ -7,8 +7,6 @@ module Integrations
         class Quickbooks < BasePayload
           include Integrations::Aggregator::QuickbooksAmounts
 
-          MAX_CURRENCY_DECIMALS = 2
-          MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
 
           # The input of the Nango quickbooks-create-credit-memo action for the credit and the offset, which creates
@@ -49,21 +47,16 @@ module Integrations
               IntegrationResource.find_by(integration:, syncable: credit_note, resource_type: "refund_receipt")
           end
 
-          # The input of Nango's create-payment action for the offset: a zero-amount payment that applies the
-          # credit memo to the original invoice, QuickBooks' own way to use a credit.
+          # The input of Nango's create-payment action for the offset: the credit memo applied to the original invoice.
           def offset_payment_body(credit_memo_id:, invoice_id:)
-            amount = money(credit_note.offset_amount_cents)
-
-            {
-              "CustomerRef" => {"value" => integration_customer.external_customer_id},
-              "TotalAmt" => 0,
-              "TxnDate" => txn_date,
-              "PrivateNote" => offset_private_note,
-              "Line" => [
-                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => invoice_id, "TxnType" => "Invoice"}]},
-                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => credit_memo_id, "TxnType" => "CreditMemo"}]}
-              ]
-            }
+            quickbooks_credit_application(
+              customer_id: integration_customer.external_customer_id,
+              txn_date:,
+              private_note: offset_private_note,
+              amount: money(credit_note.offset_amount_cents),
+              invoice_id:,
+              credit_memo_id:
+            )
           end
 
           def offset_private_note
@@ -140,8 +133,8 @@ module Integrations
           # Refuses the credit note before anything is sent, in the order of the invoice payload: currency, number,
           # mappings, tax code, then amounts.
           def check_credit_note!
-            raise failure("unsupported_currency") unless supported_currency?
-            raise failure("document_number_too_long") if credit_note.number.length > MAX_DOCUMENT_NUMBER_LENGTH
+            raise failure("unsupported_currency") unless supported_currency?(currency)
+            raise failure("document_number_too_long") if document_number_too_long?(credit_note.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error
@@ -150,10 +143,6 @@ module Integrations
             if built_lines.sum { |line| line["amount_cents"] } + credit_note.taxes_amount_cents != credit_note.total_amount_cents
               raise failure("amount_mismatch")
             end
-          end
-
-          def supported_currency?
-            currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
           end
 
           # Lago rounds the subtotal once from precise amounts (CreditNote#sub_total_excluding_taxes_amount_cents),
@@ -216,10 +205,6 @@ module Integrations
 
           def money(amount_cents)
             quickbooks_amount(amount_cents, currency)
-          end
-
-          def failure(code)
-            Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
           end
         end
       end
