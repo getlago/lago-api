@@ -23,6 +23,7 @@ require:
   - ./dev/cops/stub_perform_all_later_cop.rb
   - ./dev/cops/no_expect_receive_on_job_cop.rb
   - ./dev/cops/v2_timestamp_format_cop.rb
+  - ./dev/cops/perform_later_in_transaction_cop.rb
   - ./dev/cops/model_settings_after_constants_cop.rb
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
