@@ -10,7 +10,8 @@ module UsageMonitoring
       )
     end
 
-    unique :until_executed, on_conflict: :log
+    # Not until_executed as v1's: no balance refresh re-dispatches a change committed during a run
+    unique :until_executing, on_conflict: :log
 
     def perform(catalog_wallet)
       ProcessCatalogWalletAlertsService.call!(catalog_wallet:) if License.premium?
