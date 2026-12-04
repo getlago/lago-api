@@ -15,7 +15,7 @@ module UsageMonitoring
       end
 
       def call
-        CatalogWalletAlert.where(catalog_wallet: catalog_wallets).delete_all unless catalog_wallets.nil?
+        delete_contract_wallet_alerts unless catalog_wallets.nil?
         PlanWalletAlert.where(plan_wallet: plan_wallets).delete_all unless plan_wallets.nil?
         result
       end
@@ -23,6 +23,12 @@ module UsageMonitoring
       private
 
       attr_reader :catalog_wallets, :plan_wallets
+
+      # Locked in id order first, as a baseline locks the alerts it starts: deleted in scan order, they could deadlock
+      def delete_contract_wallet_alerts
+        ids = CatalogWalletAlert.where(catalog_wallet: catalog_wallets).order(:id).lock.ids
+        CatalogWalletAlert.where(id: ids).delete_all
+      end
     end
   end
 end

@@ -44,6 +44,14 @@ describe CatalogWallets::Ledger::SettleService do
     expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet:).once
   end
 
+  context "when the wallet has an alert", :premium do
+    before { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet, previous_value: 5_000, last_processed_at: 1.hour.ago) }
+
+    it "dispatches its evaluation once the transaction commits" do
+      expect { result }.to have_enqueued_job_after_commit(UsageMonitoring::ProcessCatalogWalletAlertsJob).with(wallet)
+    end
+  end
+
   context "when the entry is loaded without its wallet" do
     subject(:result) { described_class.call(wallet_transaction: loaded_transaction) }
 
