@@ -7,8 +7,6 @@ module Integrations
         Result = BaseResult[:invoice_id, :external_id]
 
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
-        QUICKBOOKS_FAULT_CODE = "Validation error"
-        QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
 
         def initialize(invoice:, find_first: false)
@@ -200,27 +198,6 @@ module Integrations
         def non_retryable_failure(code, message)
           deliver_error_webhook(customer:, code:, message:)
           result.non_retryable_failure!(code:, message:)
-        end
-
-        # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses the invoice,
-        # such as a currency the customer does not use. Sending it again cannot succeed, even when the fault
-        # carries no message. Nil for every other fault, such as a SystemFault, which is left to the retry.
-        def quickbooks_fault_messages(http_error)
-          return unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
-
-          fault = quickbooks_fault(http_error)
-          return unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
-
-          Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
-        end
-
-        # "Message: Detail" when the detail adds the reason.
-        def quickbooks_error_message(error)
-          message = error["Message"].presence
-          detail = error["Detail"].presence
-          return message || detail unless message && detail && detail != message
-
-          "#{message}: #{detail}"
         end
 
         def create_integration_resource

@@ -7,8 +7,6 @@ module Integrations
         class Quickbooks < BasePayload
           include Integrations::Aggregator::QuickbooksAmounts
 
-          MAX_CURRENCY_DECIMALS = 2
-          MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
 
           # The input of the Nango quickbooks-create-credit-memo action, which creates the credit memo with its tax
@@ -80,8 +78,8 @@ module Integrations
           def check_credit_note!
             # Refunds become QuickBooks refund receipts, not credit memos. Until then nothing is sent for them.
             raise failure("refund_not_supported") if credit_note.refund_amount_cents.positive?
-            raise failure("unsupported_currency") unless supported_currency?
-            raise failure("document_number_too_long") if credit_note.number.length > MAX_DOCUMENT_NUMBER_LENGTH
+            raise failure("unsupported_currency") unless supported_currency?(currency)
+            raise failure("document_number_too_long") if document_number_too_long?(credit_note.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error
@@ -90,10 +88,6 @@ module Integrations
             if built_lines.sum { |line| line["amount_cents"] } + credit_note.taxes_amount_cents != credit_note.total_amount_cents
               raise failure("amount_mismatch")
             end
-          end
-
-          def supported_currency?
-            currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
           end
 
           # Lago rounds the subtotal once from precise amounts (CreditNote#sub_total_excluding_taxes_amount_cents),
@@ -156,10 +150,6 @@ module Integrations
 
           def money(amount_cents)
             quickbooks_amount(amount_cents, currency)
-          end
-
-          def failure(code)
-            Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
           end
         end
       end

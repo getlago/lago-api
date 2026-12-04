@@ -7,8 +7,6 @@ module Integrations
         class Quickbooks < BasePayload
           include Integrations::Aggregator::QuickbooksAmounts
 
-          MAX_CURRENCY_DECIMALS = 2
-          MAX_DOCUMENT_NUMBER_LENGTH = 21
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
 
@@ -79,8 +77,8 @@ module Integrations
           # Refuses the invoice before anything is sent, in this order: currency, number, mappings,
           # tax code, then amounts.
           def check_invoice!
-            raise failure("unsupported_currency") unless supported_currency?
-            raise failure("document_number_too_long") if invoice.number.length > MAX_DOCUMENT_NUMBER_LENGTH
+            raise failure("unsupported_currency") unless supported_currency?(currency)
+            raise failure("document_number_too_long") if document_number_too_long?(invoice.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error
@@ -91,11 +89,6 @@ module Integrations
             if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != expected_cents
               raise failure("amount_mismatch")
             end
-          end
-
-          # The amounts start from integer cents divided by the subunit, so the subunit must be a power of ten.
-          def supported_currency?
-            currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
           end
 
           # QuickBooks accepts zero-amount lines, so the zero-amount fee filter of BasePayload is bypassed.
@@ -195,10 +188,6 @@ module Integrations
 
           def invalid_mapping_failure
             failure("invalid_mapping")
-          end
-
-          def failure(code)
-            Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
           end
         end
       end

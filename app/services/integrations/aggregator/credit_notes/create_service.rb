@@ -23,6 +23,12 @@ module Integrations
           end
         end
 
+        # Failures that pass once QuickBooks or Lago catch up, so the job retries them: the invoice is synced, a
+        # lookup answers, or "Automatically apply credits" is turned off.
+        RETRIED_QUICKBOOKS_FAILURES = %w[
+          invoice_missing offset_lookup_failed quickbooks_auto_apply_credit_on quickbooks_preferences_lookup_failed
+        ].freeze
+
         def call
           return result unless integration
           return result unless integration.sync_credit_notes
@@ -51,6 +57,12 @@ module Integrations
           raise RequestLimitError.new(e) if request_limit_error?(e)
           raise_if_quickbooks_rate_limited!(e)
 
+          fault_messages = quickbooks_fault_messages(e)
+          if fault_messages
+            deliver_error_webhook(customer:, code: QUICKBOOKS_FAULT_CODE, message: fault_messages.join(". ").presence || message(e))
+            return result
+          end
+
           code = code(e)
           message = message(e)
 
@@ -60,6 +72,8 @@ module Integrations
 
           raise e
         rescue Integrations::Aggregator::BasePayload::Failure => e
+          raise if provider == "quickbooks" && RETRIED_QUICKBOOKS_FAILURES.include?(e.code)
+
           deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
           result
         end
@@ -95,7 +109,7 @@ module Integrations
 
           if credit_note.offset_amount_cents.positive?
             invoice_id = quickbooks_invoice_id
-            return quickbooks_failure("invoice_missing", "The invoice of this credit note is not in QuickBooks") unless invoice_id
+            raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: "invoice_missing") unless invoice_id
           end
 
           throttle!(:quickbooks)
@@ -127,15 +141,7 @@ module Integrations
           input = quickbooks_payload.offset_payment_body(credit_memo_id: result.external_id, invoice_id:)
 
           throttle!(:quickbooks)
-          records = quickbooks_query_records(
-            "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = #{quickbooks_quote(input.dig("CustomerRef", "value"))} " \
-            "AND TxnDate = #{quickbooks_quote(input["TxnDate"])}"
-          )
-          unless records
-            quickbooks_failure("offset_lookup_failed", "QuickBooks offset payment lookup failed")
-            return false
-          end
-          return true if records.grep(Hash).any? { |record| record["PrivateNote"] == input["PrivateNote"] }
+          return true if existing_quickbooks_payment_id(input, lookup_failure_code: "offset_lookup_failed")
 
           throttle!(:quickbooks)
           response = JSON.parse(trigger_action(input, action_name: "create-payment").body)
