@@ -116,6 +116,14 @@ class RateCard < ApplicationRecord
   def active_rate
     rates.effective.order(effective_from: :desc).first
   end
+
+  def in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
+    if product_filter_id.present?
+      self.product_filter_id == product_filter_id && (product_id.nil? || self.product_id == product_id)
+    else
+      self.product_id == product_id && (with_product_filters || self.product_filter_id.nil?)
+    end
+  end
 end
 
 # == Schema Information
