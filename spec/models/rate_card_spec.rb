@@ -277,4 +277,62 @@ RSpec.describe RateCard do
       end
     end
   end
+
+  describe "#in_product_scope?" do
+    subject(:covered) { cards.map { it.in_product_scope?(product_id:, product_filter_id:, with_product_filters:) } }
+
+    let_it_be(:product) { create(:product) }
+    let_it_be(:eu) { create(:product_filter, organization: product.organization, product:) }
+    let_it_be(:us) { create(:product_filter, organization: product.organization, product:) }
+
+    let(:base_card) { build_stubbed(:rate_card, product:) }
+    let(:eu_card) { build_stubbed(:rate_card, product:, product_filter: eu) }
+    let(:us_card) { build_stubbed(:rate_card, product:, product_filter: us) }
+    let(:other_card) { build_stubbed(:rate_card) }
+    let(:cards) { [base_card, eu_card, us_card, other_card] }
+
+    context "with a product scope" do
+      let(:product_id) { product.id }
+      let(:product_filter_id) { nil }
+      let(:with_product_filters) { false }
+
+      it "covers the product's unfiltered card only" do
+        expect(covered).to eq([true, false, false, false])
+      end
+
+      context "with product filters" do
+        let(:with_product_filters) { true }
+
+        it "covers every card of the product" do
+          expect(covered).to eq([true, true, true, false])
+        end
+      end
+    end
+
+    context "with a filter scope" do
+      let(:product_id) { product.id }
+      let(:product_filter_id) { eu.id }
+      let(:with_product_filters) { false }
+
+      it "covers that filter's card only" do
+        expect(covered).to eq([false, true, false, false])
+      end
+
+      context "without a product" do
+        let(:product_id) { nil }
+
+        it "covers that filter's card only" do
+          expect(covered).to eq([false, true, false, false])
+        end
+      end
+
+      context "with another product" do
+        let(:product_id) { other_card.product_id }
+
+        it "covers no card" do
+          expect(covered).to eq([false, false, false, false])
+        end
+      end
+    end
+  end
 end
