@@ -11,7 +11,7 @@ RSpec.describe Customers::CreateService do
 
   let(:create_args) do
     {
-      organization_id: organization.id,
+      organization:,
       external_id:,
       name: "Foo Bar",
       currency: "EUR",
@@ -255,7 +255,7 @@ RSpec.describe Customers::CreateService do
         name: "Foo Bar",
         firstname: "First",
         lastname: "Last",
-        organization_id: organization.id,
+        organization:,
         timezone: "Europe/Paris",
         invoice_grace_period: 2
       }
@@ -295,7 +295,7 @@ RSpec.describe Customers::CreateService do
         external_id: SecureRandom.uuid,
         name: "Foo Bar",
         customer_type: "individual",
-        organization_id: organization.id
+        organization:
       }
     end
 
@@ -306,7 +306,7 @@ RSpec.describe Customers::CreateService do
   end
 
   context "with an x402 agent address" do
-    let(:create_args) { {organization_id: organization.id, external_id:, x402_agent_address: "0xf4a43b9cc729c9e4e139cb86808f48e3ed09dcb2"} }
+    let(:create_args) { {organization:, external_id:, x402_agent_address: "0xf4a43b9cc729c9e4e139cb86808f48e3ed09dcb2"} }
 
     it "stores the checksummed address" do
       expect(result.customer.x402_agent_address).to eq("0xf4a43B9cc729c9E4E139CB86808f48e3eD09Dcb2")
@@ -314,7 +314,7 @@ RSpec.describe Customers::CreateService do
   end
 
   context "with a malformed x402 agent address" do
-    let(:create_args) { {organization_id: organization.id, external_id:, x402_agent_address: "0x1234"} }
+    let(:create_args) { {organization:, external_id:, x402_agent_address: "0x1234"} }
 
     it "returns a validation failure" do
       expect(result.error.messages).to eq(x402_agent_address: ["invalid_format"])
@@ -322,7 +322,7 @@ RSpec.describe Customers::CreateService do
   end
 
   context "with exclude_from_dunning_campaign" do
-    let(:create_args) { {organization_id: organization.id, external_id:, exclude_from_dunning_campaign: true} }
+    let(:create_args) { {organization:, external_id:, exclude_from_dunning_campaign: true} }
 
     it "excludes the customer from dunning campaigns" do
       expect(result.customer).to be_exclude_from_dunning_campaign
@@ -342,7 +342,7 @@ RSpec.describe Customers::CreateService do
       {
         external_id: SecureRandom.uuid,
         name: "Foo Bar",
-        organization_id: organization.id,
+        organization:,
         currency: "EUR",
         metadata: [
           {
@@ -394,7 +394,7 @@ RSpec.describe Customers::CreateService do
       {
         external_id: SecureRandom.uuid,
         name: "Foo Bar",
-        organization_id: organization.id,
+        organization:,
         provider_customer: {provider_customer_id: "cus_12345"}
       }
     end
@@ -418,7 +418,7 @@ RSpec.describe Customers::CreateService do
         {
           external_id: SecureRandom.uuid,
           name: "Foo Bar",
-          organization_id: organization.id,
+          organization:,
           payment_provider: "stripe",
           provider_customer: {provider_customer_id: "cus_12345"}
         }
@@ -447,7 +447,7 @@ RSpec.describe Customers::CreateService do
         {
           external_id: SecureRandom.uuid,
           name: "Foo Bar",
-          organization_id: organization.id,
+          organization:,
           payment_provider: "gocardless",
           provider_customer: {provider_customer_id: "cus_12345"}
         }
@@ -467,7 +467,7 @@ RSpec.describe Customers::CreateService do
         {
           external_id: SecureRandom.uuid,
           name: "Foo Bar",
-          organization_id: organization.id,
+          organization:,
           payment_provider: "gocardless",
           provider_customer: {sync_with_provider: true}
         }
@@ -527,7 +527,7 @@ RSpec.describe Customers::CreateService do
   context "when a non EU customer without tax identification number is created" do
     let(:billing_entity) { create(:billing_entity, country: "FR", eu_tax_management: true) }
     let(:create_args) do
-      {organization_id: organization.id, external_id:, name: "Foo Bar", currency: "EUR", country: "GB", tax_codes:}
+      {organization:, external_id:, name: "Foo Bar", currency: "EUR", country: "GB", tax_codes:}
     end
     let(:tax_codes) { ["uk_vat"] }
 

@@ -7,7 +7,7 @@ module Customers
     Result = BaseResult[:customer]
 
     def initialize(**args)
-      @organization = Organization.find_by(id: args[:organization_id])
+      @organization = args[:organization]
       @args = args
       super
     end
@@ -42,7 +42,7 @@ module Customers
       end
 
       customer = billing_entity.customers.new(
-        organization_id: organization.id,
+        organization:,
         external_id: args[:external_id],
         name: args[:name],
         country: args[:country]&.upcase,
@@ -95,7 +95,8 @@ module Customers
       assign_premium_attributes(customer, args)
 
       if api_context? && customer.payment_provider.present? && !args.key?(:payment_provider_customers)
-        customer.payment_provider_code = required_payment_provider(customer).code
+        @resolved_payment_provider = required_payment_provider(customer)
+        customer.payment_provider_code = resolved_payment_provider.code
       end
 
       ActiveRecord::Base.transaction do
@@ -110,7 +111,7 @@ module Customers
         args[:tax_codes] = eu_tax_code_result.tax_codes if eu_tax_code_result.success?
 
         if args[:tax_codes].present?
-          taxes_result = Customers::ApplyTaxesService.call(customer:, tax_codes: args[:tax_codes])
+          taxes_result = Customers::ApplyTaxesService.call(customer:, tax_codes: args[:tax_codes], new_customer: true)
           taxes_result.raise_if_error!
         end
 
@@ -119,7 +120,8 @@ module Customers
             customer:,
             skip_invoice_custom_sections: args[:skip_invoice_custom_sections],
             section_ids: args[:configurable_invoice_custom_section_ids],
-            section_codes: args[:invoice_custom_section_codes]
+            section_codes: args[:invoice_custom_section_codes],
+            new_customer: true
           ).raise_if_error!
         end
 
@@ -168,7 +170,7 @@ module Customers
 
     private
 
-    attr_reader :args, :organization
+    attr_reader :args, :organization, :resolved_payment_provider
 
     def valid_metadata_count?(metadata:)
       return true if metadata.blank?
@@ -179,7 +181,7 @@ module Customers
 
     def create_metadata(customer:, args:)
       customer.metadata.create!(
-        organization_id: organization.id,
+        organization:,
         key: args[:key],
         value: args[:value],
         display_in_invoice: args[:display_in_invoice] || false
@@ -208,7 +210,7 @@ module Customers
       PaymentProviders::CreateCustomerFactory.new_instance(
         provider: billing_configuration[:payment_provider] || customer.payment_provider,
         customer:,
-        payment_provider_id: payment_provider(customer)&.id,
+        payment_provider_id: (resolved_payment_provider || payment_provider(customer))&.id,
         params: billing_configuration,
         async: !(billing_configuration || {})[:sync]
       ).call.raise_if_error!

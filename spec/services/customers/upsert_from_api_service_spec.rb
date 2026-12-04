@@ -718,6 +718,20 @@ RSpec.describe Customers::UpsertFromApiService do
       expect(customer.selected_invoice_custom_sections.first).to eq(invoice_custom_section)
       expect(customer.skip_invoice_custom_sections).to eq(false)
     end
+
+    context "when the customer exists with another section" do
+      let(:customer) { create(:customer, organization:, external_id:) }
+      let(:previous_section) { create(:invoice_custom_section, organization:) }
+
+      before do
+        create(:customer_applied_invoice_custom_section, customer:, organization:, invoice_custom_section: previous_section)
+      end
+
+      it "replaces its sections" do
+        expect(result).to be_success
+        expect(customer.reload.manual_selected_invoice_custom_sections).to eq([invoice_custom_section])
+      end
+    end
   end
 
   context "when customer already exists" do

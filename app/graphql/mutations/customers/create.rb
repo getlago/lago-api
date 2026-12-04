@@ -17,7 +17,7 @@ module Mutations
 
       def resolve(**args)
         result = ::Customers::CreateService.call(
-          **args.merge(organization_id: current_organization.id)
+          **args.merge(organization: current_organization)
         )
 
         result.success? ? result.customer : result_error(result)

@@ -32,7 +32,7 @@ module X402
       def create_customer(external_id)
         ActiveRecord::Base.transaction(requires_new: true) do
           ::Customers::CreateService.call!(
-            organization_id: organization.id,
+            organization:,
             external_id:,
             name: X402::Network.normalize_address(address, family:),
             x402_agent_address: address,

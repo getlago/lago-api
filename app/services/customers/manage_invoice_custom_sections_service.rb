@@ -4,11 +4,12 @@ module Customers
   class ManageInvoiceCustomSectionsService < BaseService
     Result = BaseResult[:customer]
 
-    def initialize(customer:, skip_invoice_custom_sections:, section_ids: nil, section_codes: nil)
+    def initialize(customer:, skip_invoice_custom_sections:, section_ids: nil, section_codes: nil, new_customer: false)
       @customer = customer
       @section_ids = section_ids
       @section_codes = section_codes
       @skip_invoice_custom_sections = skip_invoice_custom_sections
+      @new_customer = new_customer
 
       super
     end
@@ -20,7 +21,7 @@ module Customers
 
       ActiveRecord::Base.transaction do
         if !skip_invoice_custom_sections.nil?
-          customer.selected_invoice_custom_sections = InvoiceCustomSection.none if !!skip_invoice_custom_sections
+          customer.selected_invoice_custom_sections = InvoiceCustomSection.none if !!skip_invoice_custom_sections && !new_customer
           customer.skip_invoice_custom_sections = skip_invoice_custom_sections
         end
 
@@ -29,7 +30,7 @@ module Customers
 
           assign_selected_sections unless selected_sections_match?
         end
-        customer.save!
+        customer.save! if customer.changed_for_autosave?
       end
 
       result.customer = customer
@@ -40,7 +41,7 @@ module Customers
 
     private
 
-    attr_reader :customer, :section_ids, :skip_invoice_custom_sections, :section_codes
+    attr_reader :customer, :section_ids, :skip_invoice_custom_sections, :section_codes, :new_customer
 
     def fail_with_double_selection
       result.validation_failure!(errors: {invoice_custom_sections: ["section_ids_and_section_codes_sent_together"]})
@@ -51,8 +52,11 @@ module Customers
     end
 
     def selected_sections_match?
-      customer.selected_invoice_custom_sections.ids == section_ids ||
-        customer.selected_invoice_custom_sections.map(&:code) == section_codes
+      # A customer created in the same transaction has no section yet.
+      return false if new_customer
+
+      selected = customer.selected_invoice_custom_sections.pluck(:id, :code)
+      selected.map(&:first) == section_ids || selected.map(&:last) == section_codes
     end
 
     def assign_selected_sections
@@ -65,16 +69,17 @@ module Customers
         InvoiceCustomSection.none
       end
 
-      system_generated_sections = customer.system_generated_invoice_custom_sections
-
       # Clear existing manual sections
-      customer.applied_invoice_custom_sections.where.not(invoice_custom_section: system_generated_sections).destroy_all
+      unless new_customer
+        system_generated_sections = customer.system_generated_invoice_custom_sections
+        customer.applied_invoice_custom_sections.where.not(invoice_custom_section: system_generated_sections).destroy_all
+      end
 
       # Create new join records for selected sections
       selected_sections.each do |section|
         customer.applied_invoice_custom_sections.create!(
-          organization_id: customer.organization_id,
-          billing_entity_id: customer.billing_entity_id,
+          organization: customer.organization,
+          billing_entity: customer.billing_entity,
           invoice_custom_section: section
         )
       end

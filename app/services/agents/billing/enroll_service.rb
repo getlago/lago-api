@@ -76,7 +76,7 @@ module Agents
         registration.claims.delete_all
 
         ::Customers::CreateService.call!(
-          organization_id: storefront.organization_id,
+          organization: storefront.organization,
           external_id: Agents::ExternalIds.customer(registration),
           name: "Agent · #{registration.id}",
           finalize_zero_amount_invoice: :skip,

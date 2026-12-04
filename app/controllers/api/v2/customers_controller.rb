@@ -73,7 +73,7 @@ module Api
         validation = ::Customers::ValidateApiInputService.call(params: input)
         return render_error_response(validation) unless validation.success?
 
-        result = ::Customers::CreateService.call(**input, organization_id: current_organization.id)
+        result = ::Customers::CreateService.call(**input, organization: current_organization)
 
         if result.success?
           render_customer(result.customer)

@@ -35,11 +35,12 @@ module PaymentProviders
 
       @scope = scope.where(code:) if code.present?
 
-      unless scope.exists?
+      payment_provider = scope.first
+      unless payment_provider
         return result.service_failure!(code: "payment_provider_not_found", message: "Payment provider not found")
       end
 
-      result.payment_provider = scope.first
+      result.payment_provider = payment_provider
       result
     end
   end

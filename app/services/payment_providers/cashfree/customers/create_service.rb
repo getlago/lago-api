@@ -18,9 +18,9 @@ module PaymentProviders
         def call
           provider_customer = PaymentProviderCustomers::CashfreeCustomer.find_by(customer_id: customer.id)
           provider_customer ||= PaymentProviderCustomers::CashfreeCustomer.new(
-            customer_id: customer.id,
+            customer:,
             payment_provider_id:,
-            organization_id: organization.id
+            organization:
           )
 
           if params.key?(:sync_with_provider)
