@@ -198,6 +198,21 @@ enum ActivityTypeEnum {
   contract_wallet_created
 
   """
+  contract_wallet_credit_allocation.created
+  """
+  contract_wallet_credit_allocation_created
+
+  """
+  contract_wallet_credit_allocation.deleted
+  """
+  contract_wallet_credit_allocation_deleted
+
+  """
+  contract_wallet_credit_allocation.updated
+  """
+  contract_wallet_credit_allocation_updated
+
+  """
   contract_wallet.deleted
   """
   contract_wallet_deleted
@@ -15701,6 +15716,11 @@ enum ResourceTypeEnum {
   CatalogWallet
   """
   contract_wallet
+
+  """
+  CatalogWalletCreditAllocation
+  """
+  contract_wallet_credit_allocation
 
   """
   Coupon
