@@ -77,6 +77,25 @@ RSpec.describe UsageMonitoring::CatalogWalletAlert do
     end
   end
 
+  describe "#baseline_due?" do
+    let(:funded_wallet) { build(:catalog_wallet, balance_cents: 1) }
+    let(:empty_wallet) { build(:catalog_wallet, balance_cents: 0) }
+    let(:balance_alert) { build(:catalog_wallet_alert, alert_type: "balance") }
+    let(:ongoing_balance_alert) { build(:catalog_wallet_alert, alert_type: "ongoing_balance") }
+
+    it "is due for a balance alert once the wallet holds money" do
+      expect(balance_alert.baseline_due?(funded_wallet)).to be(true)
+    end
+
+    it "is not due for a balance alert while the wallet is empty, since every line would be in alarm" do
+      expect(balance_alert.baseline_due?(empty_wallet)).to be(false)
+    end
+
+    it "is due for an ongoing balance alert even at 0" do
+      expect(ongoing_balance_alert.baseline_due?(empty_wallet)).to be(true)
+    end
+  end
+
   describe "database constraints" do
     let(:existing) { create(:catalog_wallet_alert, alert_type: "balance", code: "low") }
 
