@@ -306,15 +306,15 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
   context "when the wallet is terminated with credit left" do
     before { wallet.mark_as_terminated! }
 
-    it "grants the missing cent without consuming the leftover credit" do
-      expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant/).to_stdout
+    it "pays the missing cent from the leftover credit" do
+      expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit/).to_stdout
 
-      grant = wallet.wallet_transactions.inbound.where.not(id: inbound.id).sole
+      expect(wallet.wallet_transactions.inbound.where.not(id: inbound.id)).to be_empty
       correction = invoice.wallet_transactions.outbound.where.not(id: outbound.id).sole
       expect(correction.fundings.pluck(:inbound_wallet_transaction_id, :consumed_amount_cents))
-        .to eq([[grant.id, 1]])
-      expect(inbound.reload.remaining_amount_cents).to eq(500)
-      expect(wallet.reload).to have_attributes(status: "terminated", balance_cents: 500, consumed_amount_cents: 21)
+        .to eq([[inbound.id, 1]])
+      expect(inbound.reload.remaining_amount_cents).to eq(499) # 500 - 1 cent
+      expect(wallet.reload).to have_attributes(status: "terminated", balance_cents: 499, consumed_amount_cents: 21)
       expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
     end
   end
@@ -390,20 +390,42 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
     end
   end
 
-  context "when the customer syncs invoices to an accounting integration" do
+  context "when the invoice was synced to an accounting integration" do
+    let(:integration) { create(:netsuite_integration, organization:) }
+
+    before do
+      create(:integration_resource, syncable: invoice, integration:, organization:, resource_type: :invoice)
+    end
+
+    it "flags the corrected invoice" do
+      expect { task.invoke }
+        .to output(
+          /#{invoice.id} #{invoice.number} existing_credit synced_to_accounting\n.*Summary: existing_credit=1, synced_to_accounting=1/m
+        ).to_stdout
+
+      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+    end
+
+    context "when the integration is not an accounting one" do
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      it "does not flag the invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} existing_credit\n.*Summary: existing_credit=1\n/m).to_stdout
+      end
+    end
+  end
+
+  context "when the customer syncs invoices to an accounting integration but the invoice was not synced" do
     before do
       integration = create(:netsuite_integration, organization:)
       integration.update!(sync_invoices: true)
       create(:netsuite_customer, customer:, integration:, organization:)
     end
 
-    it "flags the corrected invoice for a manual resync" do
+    it "does not flag the invoice" do
       expect { task.invoke }
-        .to output(
-          /#{invoice.id} #{invoice.number} existing_credit accounting_sync_needed\n.*Summary: existing_credit=1, accounting_sync_needed=1/m
-        ).to_stdout
-
-      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+        .to output(/#{invoice.id} #{invoice.number} existing_credit\n.*Summary: existing_credit=1\n/m).to_stdout
     end
   end
 

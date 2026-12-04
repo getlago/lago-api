@@ -7,16 +7,18 @@
 # `sub_total_including_taxes_amount_cents - credit_notes_amount_cents - prepaid_credit_amount_cents = 1`.
 #
 # Each invoice gets a 1-cent outbound wallet transaction:
-# - existing_credit: the active wallet still has credit, the cent is consumed by priority.
-# - grant: the wallet has no credit left, or is terminated (even with credit left), a 1-cent
-#   granted inbound is created first and the outbound consumes only from it.
+# - existing_credit: the wallet still has credit, the cent is consumed by priority. A terminated
+#   wallet with credit left pays the cent from that credit too.
+# - grant: the wallet has no credit left, terminated or not, a 1-cent granted inbound is created
+#   first and the outbound consumes only from it.
 # The invoice prepaid credit and its breakdown grow by 1 cent.
 # Total, payment status and paid amount are unchanged. No webhook, activity log or
 # wallet alert is sent.
 # No document is regenerated: the PDF and UBL services rebuild the files from today's customer
 # and billing entity data, so the issued files are kept. Regenerate one on request if needed.
-# Accounting integrations are not synced again: a corrected invoice whose customer syncs invoices
-# to an accounting tool is flagged `accounting_sync_needed`, so it can be resynced by hand.
+# Accounting integrations are not synced again, as the sync skips an invoice it already sent:
+# a corrected invoice already synced to an accounting tool is flagged `synced_to_accounting`,
+# so it can be fixed there by hand.
 #
 # Voided invoices, other gaps, invoices paid from several wallets, without an outbound
 # transaction, on a non-traceable wallet or a wallet in another currency are skipped and listed.
@@ -42,7 +44,7 @@ class PrepaidCreditRoundingCorrection
   EXISTING_CREDIT = "existing_credit"
   GRANT = "grant"
   CORRECTION_PATHS = [EXISTING_CREDIT, GRANT].freeze
-  ACCOUNTING_SYNC_NEEDED = "accounting_sync_needed"
+  SYNCED_TO_ACCOUNTING = "synced_to_accounting"
 
   def initialize(organization_id:, dry_run:, issued_before:, issued_after:)
     @organization_id = organization_id
@@ -58,9 +60,9 @@ class PrepaidCreditRoundingCorrection
     invoices.find_each do |invoice|
       outcome = process(invoice)
       counts[outcome.start_with?("error") ? "error" : outcome] += 1
-      if CORRECTION_PATHS.include?(outcome) && invoice.should_sync_invoice?
-        counts[ACCOUNTING_SYNC_NEEDED] += 1
-        outcome = "#{outcome} #{ACCOUNTING_SYNC_NEEDED}"
+      if CORRECTION_PATHS.include?(outcome) && synced_to_accounting?(invoice)
+        counts[SYNCED_TO_ACCOUNTING] += 1
+        outcome = "#{outcome} #{SYNCED_TO_ACCOUNTING}"
       end
       puts "#{invoice.id} #{invoice.number} #{outcome}"
     end
@@ -115,11 +117,18 @@ class PrepaidCreditRoundingCorrection
     end
   end
 
-  # A terminated wallet is never consumed, as in Credits::AppliedPrepaidCreditsService.
+  # A terminated wallet with credit left pays the cent from that credit too.
   def credit_available?(wallet)
-    wallet.active? &&
-      wallet.balance_cents >= CORRECTION_CENTS &&
+    wallet.balance_cents >= CORRECTION_CENTS &&
       wallet.wallet_transactions.available_inbound.sum(:remaining_amount_cents) >= CORRECTION_CENTS
+  end
+
+  def synced_to_accounting?(invoice)
+    invoice.integration_resources
+      .where(resource_type: :invoice, organization_id:)
+      .joins(:integration)
+      .where(integrations: {type: Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
+      .exists?
   end
 
   def correct(invoice)
