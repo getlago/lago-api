@@ -72,6 +72,17 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
     expect(result["data"]["features"]["metadata"]["totalCount"]).to eq(2)
   end
 
+  it "does not count discarded privileges" do
+    feature = create(:feature, organization:)
+    create(:privilege, feature:)
+    create(:privilege, feature:).discard!
+
+    result = subject
+
+    data = result["data"]["features"]["collection"].find { |f| f["code"] == feature.code }
+    expect(data["privilegesCount"]).to eq(1)
+  end
+
   it "does not trigger N+1 queries for privileges", :bullet do
     features = create_list(:feature, 3, organization:)
     features.each do |feature|
