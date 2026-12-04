@@ -217,7 +217,7 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
       end
 
       context "when the fee's window ends after the termination" do
-        let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
+        let(:window_ended_at) { Time.zone.parse("2026-04-15 00:01:00") }
 
         it { is_expected.to be(false) }
       end
