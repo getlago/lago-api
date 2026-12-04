@@ -867,6 +867,7 @@ DROP INDEX IF EXISTS public.index_lifetime_usages_on_subscription_id;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_invoiced_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_current_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_organization_id;
+DROP INDEX IF EXISTS public.index_lifetime_usages_flagged_invoiced_by_organization;
 DROP INDEX IF EXISTS public.index_item_metadata_on_value;
 DROP INDEX IF EXISTS public.index_item_metadata_on_owner_type_and_owner_id;
 DROP INDEX IF EXISTS public.index_item_metadata_on_organization_id;
@@ -13601,6 +13602,13 @@ CREATE INDEX index_item_metadata_on_value ON public.item_metadata USING gin (val
 
 
 --
+-- Name: index_lifetime_usages_flagged_invoiced_by_organization; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_lifetime_usages_flagged_invoiced_by_organization ON public.lifetime_usages USING btree (organization_id, id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true));
+
+
+--
 -- Name: index_lifetime_usages_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20126,6 +20134,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261207113001'),
 ('20261207101201'),
 ('20261207101158'),
+('20261204133412'),
 ('20261203133810'),
 ('20261203133807'),
 ('20261203081845'),
