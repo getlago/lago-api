@@ -55,12 +55,12 @@ module V2
 
     def with_timestamp_range(scope)
       if ActiveModel::Type::Boolean.new.cast(filters.timestamp_from_started_at)
-        # The contract in force first: a draft, a pending replacement or a canceled contract on the
-        # same external id can start later, and would hide the active contract's events. A canceled
-        # contract never took effect, so it comes last.
+        # A contract that took effect first, the active one then the latest terminated one: a draft,
+        # a pending replacement or a canceled contract on the same external id can start later, and
+        # would hide its events. A canceled contract never took effect, so it comes last.
         contract = organization.contracts
           .order(
-            Arel.sql("status = 'active' DESC, status = 'canceled' ASC, terminated_at DESC NULLS FIRST"),
+            Arel.sql("status = 'active' DESC, status = 'terminated' DESC, status = 'canceled' ASC, terminated_at DESC NULLS FIRST"),
             started_at: :desc, created_at: :desc
           )
           .find_by(external_id: filters.external_contract_id)

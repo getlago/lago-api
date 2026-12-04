@@ -212,6 +212,22 @@ RSpec.describe Api::V2::EventsController, :capture_kafka_messages do
         end
       end
 
+      %i[draft pending].each do |status|
+        context "when the contract was terminated and a #{status} one starts later" do
+          let(:contract) { create(:contract, :terminated, organization:, external_id: "contract.eu") }
+
+          before do
+            create(:contract, status, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+          end
+
+          it "uses the start of the terminated contract" do
+            request
+
+            expect(json[:events]).to eq([expected_payload(event)])
+          end
+        end
+      end
+
       context "when the only contract is a draft" do
         let(:contract) { create(:contract, :draft, organization:, external_id: "contract.eu") }
 
