@@ -170,6 +170,57 @@ RSpec.describe Api::V2::EventsController, :capture_kafka_messages do
         expect(response).to have_http_status(:ok)
         expect(json[:events]).to eq([expected_payload(event)])
       end
+
+      %i[draft pending canceled].each do |status|
+        context "when a #{status} contract on the same external id starts later" do
+          before do
+            create(:contract, status, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+          end
+
+          it "uses the start of the active contract" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(json[:events]).to eq([expected_payload(event)])
+          end
+        end
+      end
+
+      context "when a terminated contract started earlier" do
+        before do
+          create(:contract, :terminated, organization:, external_id: contract.external_id, started_at: contract.started_at - 1.day)
+        end
+
+        it "uses the start of the active contract" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
+
+      context "when the active contract was terminated and a later one canceled" do
+        let(:contract) { create(:contract, :terminated, organization:, external_id: "contract.eu") }
+
+        before do
+          create(:contract, :canceled, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+        end
+
+        it "uses the start of the terminated contract" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
+
+      context "when the only contract is a draft" do
+        let(:contract) { create(:contract, :draft, organization:, external_id: "contract.eu") }
+
+        it "uses the draft's own start" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
     end
 
     context "with another organization's event" do
