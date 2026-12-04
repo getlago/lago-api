@@ -527,6 +527,16 @@ class Invoice < ApplicationRecord
     open? && subscriptions.any?(&:gated?)
   end
 
+  # Kept open until it is paid: a gated subscription invoice or a credit purchase.
+  def gated?
+    (open? && credit_purchase?) || subscription_gated?
+  end
+
+  # One-offs and credit purchases are paid in full, so no credit note or wallet credit reduces them.
+  def applies_customer_credits?
+    !one_off? && !credit_purchase?
+  end
+
   def subscription_payment_gated?
     open? && subscriptions.any?(&:payment_gated?)
   end

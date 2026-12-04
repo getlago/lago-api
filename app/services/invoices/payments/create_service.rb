@@ -258,7 +258,7 @@ module Invoices
       end
 
       def payment_reference
-        if invoice.subscription_gated?
+        if invoice.gated?
           "#{invoice.billing_entity.name} - Invoice #{invoice.id}"
         else
           "#{invoice.billing_entity.name} - Invoice #{invoice.number}"
