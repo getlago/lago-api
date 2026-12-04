@@ -20,17 +20,18 @@
 # Usage:
 #   # 1. Preview (no writes):
 #   lago exec api bundle exec rails migrations:prepaid_credit_rounding_correction \
-#     ORGANIZATION_ID=<uuid>
+#     ORGANIZATION_ID=<uuid> ISSUED_AFTER=2025-12-01 ISSUED_BEFORE=2026-03-11
 #
 #   # 2. Apply:
 #   lago exec api bundle exec rails migrations:prepaid_credit_rounding_correction \
-#     ORGANIZATION_ID=<uuid> DRY_RUN=false
+#     ORGANIZATION_ID=<uuid> ISSUED_AFTER=2025-12-01 ISSUED_BEFORE=2026-03-11 DRY_RUN=false
 #
 # Env:
 #   ORGANIZATION_ID  Required. Organization whose invoices are corrected.
 #   DRY_RUN          "false" to apply the correction. Default: true (report only).
-#   ISSUED_BEFORE    Optional ISO 8601 date. Only invoices with issuing_date < ISSUED_BEFORE.
-#   ISSUED_AFTER     Optional ISO 8601 date. Only invoices with issuing_date >= ISSUED_AFTER.
+#   ISSUED_AFTER     Required ISO 8601 date. Only invoices with issuing_date >= ISSUED_AFTER.
+#   ISSUED_BEFORE    Required ISO 8601 date. Only invoices with issuing_date < ISSUED_BEFORE.
+#                    Both bounds keep the search fast on organizations with many invoices.
 
 class PrepaidCreditRoundingCorrection
   CORRECTION_CENTS = 1
@@ -38,7 +39,7 @@ class PrepaidCreditRoundingCorrection
   GRANT = "grant"
   CORRECTION_PATHS = [EXISTING_CREDIT, GRANT].freeze
 
-  def initialize(organization_id:, dry_run:, issued_before: nil, issued_after: nil)
+  def initialize(organization_id:, dry_run:, issued_before:, issued_after:)
     @organization_id = organization_id
     @dry_run = dry_run
     @issued_before = issued_before
@@ -63,13 +64,11 @@ class PrepaidCreditRoundingCorrection
   attr_reader :organization_id, :dry_run, :issued_before, :issued_after
 
   def invoices
-    scope = Invoice
+    Invoice
       .where(organization_id:, status: [:finalized, :voided], total_amount_cents: 0)
+      .where(issuing_date: issued_after...issued_before)
       .where("prepaid_credit_amount_cents > 0")
       .where("sub_total_including_taxes_amount_cents - credit_notes_amount_cents - prepaid_credit_amount_cents > 0")
-    scope = scope.where(issuing_date: ...issued_before) if issued_before
-    scope = scope.where(issuing_date: issued_after..) if issued_after
-    scope
   end
 
   def process(invoice)
@@ -221,12 +220,16 @@ namespace :migrations do
   desc "Add the missing cent of prepaid credit to finalized invoices of one organization (DRY_RUN=true by default)"
   task prepaid_credit_rounding_correction: :environment do
     organization_id = ENV["ORGANIZATION_ID"].presence
-    abort "Missing ORGANIZATION_ID\n\nUsage: rake migrations:prepaid_credit_rounding_correction ORGANIZATION_ID=<uuid> [DRY_RUN=false]" if organization_id.blank?
+    usage = "Usage: rake migrations:prepaid_credit_rounding_correction ORGANIZATION_ID=<uuid> " \
+      "ISSUED_AFTER=<date> ISSUED_BEFORE=<date> [DRY_RUN=false]"
+    abort "Missing ORGANIZATION_ID\n\n#{usage}" if organization_id.blank?
 
     dates = %w[ISSUED_BEFORE ISSUED_AFTER].index_with do |name|
-      value = ENV[name].presence
+      value = ENV[name]
+      abort "Missing #{name}\n\n#{usage}" if value.blank?
+
       begin
-        value && Date.iso8601(value)
+        Date.iso8601(value)
       rescue Date::Error
         abort "Invalid #{name}: #{value} (expected an ISO 8601 date, such as 2026-03-11)"
       end

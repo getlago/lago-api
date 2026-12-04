@@ -81,10 +81,14 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
   around do |example|
     ENV["ORGANIZATION_ID"] = organization.id
+    ENV["ISSUED_AFTER"] = "2000-01-01"
+    ENV["ISSUED_BEFORE"] = "2100-01-01"
     ENV["DRY_RUN"] = "false"
     example.run
   ensure
     ENV["ORGANIZATION_ID"] = nil
+    ENV["ISSUED_AFTER"] = nil
+    ENV["ISSUED_BEFORE"] = nil
     ENV["DRY_RUN"] = nil
   end
 
@@ -352,9 +356,21 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
   end
 
   context "with ISSUED_BEFORE" do
+    context "when it is missing" do
+      before { ENV["ISSUED_BEFORE"] = nil }
+
+      it "aborts without writing" do
+        expect do
+          expect { task.invoke }.to raise_error(SystemExit)
+        end.to output(/Missing ISSUED_BEFORE/).to_stderr
+          .and not_change(WalletTransaction, :count)
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+      end
+    end
+
     context "when the invoice is issued on the bound" do
       before { ENV["ISSUED_BEFORE"] = invoice.issuing_date.iso8601 }
-      after { ENV["ISSUED_BEFORE"] = nil }
 
       it "excludes the invoice" do
         expect { task.invoke }.to output(/nothing to correct/).to_stdout.and not_change(WalletTransaction, :count)
@@ -363,7 +379,6 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
     context "when the invoice is issued before the bound" do
       before { ENV["ISSUED_BEFORE"] = (invoice.issuing_date + 1.day).iso8601 }
-      after { ENV["ISSUED_BEFORE"] = nil }
 
       it "corrects the invoice" do
         expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit/).to_stdout
@@ -372,7 +387,6 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
     context "when the date is invalid" do
       before { ENV["ISSUED_BEFORE"] = "2026-13-45" }
-      after { ENV["ISSUED_BEFORE"] = nil }
 
       it "aborts without writing" do
         expect do
@@ -384,9 +398,21 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
   end
 
   context "with ISSUED_AFTER" do
+    context "when it is missing" do
+      before { ENV["ISSUED_AFTER"] = nil }
+
+      it "aborts without writing" do
+        expect do
+          expect { task.invoke }.to raise_error(SystemExit)
+        end.to output(/Missing ISSUED_AFTER/).to_stderr
+          .and not_change(WalletTransaction, :count)
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+      end
+    end
+
     context "when the invoice is issued before the bound" do
       before { ENV["ISSUED_AFTER"] = (invoice.issuing_date + 1.day).iso8601 }
-      after { ENV["ISSUED_AFTER"] = nil }
 
       it "excludes the invoice" do
         expect { task.invoke }.to output(/nothing to correct/).to_stdout.and not_change(WalletTransaction, :count)
@@ -395,7 +421,6 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
     context "when the invoice is issued on the bound" do
       before { ENV["ISSUED_AFTER"] = invoice.issuing_date.iso8601 }
-      after { ENV["ISSUED_AFTER"] = nil }
 
       it "corrects the invoice" do
         expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit/).to_stdout
