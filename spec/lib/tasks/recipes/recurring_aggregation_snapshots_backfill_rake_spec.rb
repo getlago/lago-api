@@ -100,9 +100,11 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
         create(:organization, feature_flags: %w[recurring_aggregation_snapshots skip_recurring_aggregation_snapshots])
       end
 
-      it "warns that no invoice will write the snapshots" do
+      it "warns that no invoice will write the snapshots, and still writes them" do
         expect { perform_enqueued_jobs { task.invoke } }
           .to output(/Warning: recurring_aggregation_snapshots is off or skip_recurring_aggregation_snapshots is on/).to_stdout
+
+        expect(RecurringAggregationSnapshot.where(subscription:).sole).to have_attributes(charge_id: charge.id, units: 0)
       end
     end
   end
