@@ -90,8 +90,16 @@ module BillableMetrics
         )
 
         unless cached_aggregation
+          # NOTE: The cached columns count units applied within the period. A removal of a unit carried
+          #       into the period lowers the count below the units already billed at the period start.
+          current_aggregation = if operation_type == :remove && active_unique_property
+            -1
+          else
+            newly_applied_units
+          end
+
           handle_event_metadata(
-            current_aggregation: newly_applied_units,
+            current_aggregation:,
             max_aggregation: newly_applied_units,
             units_applied: newly_applied_units
           )

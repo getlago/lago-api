@@ -26,7 +26,17 @@ namespace :recipes do
 
       organization = TaskPrompt.ask_for_organization
 
-      subscriptions, contracts = recurring_snapshots_audit_owners(organization)
+      subscriptions, contracts = TaskPrompt.ask_for_sampled_subscriptions_and_contracts(
+        organization,
+        verb: "audit",
+        subscription_scope: RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization),
+        subscription_scope_label: "have a recurring charge and an invoiced period",
+        # Contract periods need no marker of their own
+        contracts: organization.contracts.where(
+          id: ContractRecurringAggregationSnapshot.where(organization_id: organization.id).select(:contract_id)
+        ),
+        contracts_label: "contract(s) with snapshots"
+      )
       abort "No subscription or contract to audit." if subscriptions.empty? && contracts.empty?
 
       default_path = Rails.root.join("tmp", "recurring_snapshots_audit_#{organization.id}_#{Time.current.to_i}.csv").to_s
@@ -88,56 +98,6 @@ namespace :recipes do
       puts "Differences: #{csv_path}"
     end
   end
-end
-
-# Contracts are asked only when the organization has contract snapshots, so organizations without them keep
-# the same prompts. Listing IDs at either prompt then limits the audit to the listed ones.
-def recurring_snapshots_audit_owners(organization)
-  scope = RecurringAggregationSnapshots::BackfillService.backfillable_subscriptions(organization)
-  scope_label = "have a recurring charge and an invoiced period"
-  audited = organization.contracts.where(
-    id: ContractRecurringAggregationSnapshot.where(organization_id: organization.id).select(:contract_id)
-  )
-  return [TaskPrompt.ask_for_sampled_subscriptions(organization, scope:, scope_label:), []] unless audited.exists?
-
-  subscription_ids = TaskPrompt.ask_for_ids(
-    "Subscription IDs to audit (comma or space separated, leave blank to sample the organization, " \
-    "or none when contract IDs are listed next): "
-  )
-  contract_ids = TaskPrompt.ask_for_ids(
-    "Contract IDs to audit (comma or space separated, leave blank to sample the organization, " \
-    "or none when subscription IDs were listed): "
-  )
-  listed = subscription_ids.any? || contract_ids.any?
-
-  subscriptions = if listed && subscription_ids.empty?
-    []
-  else
-    TaskPrompt.ask_for_sampled_subscriptions(organization, scope:, scope_label:, subscription_ids:)
-  end
-  contracts = (listed && contract_ids.empty?) ? [] : recurring_snapshots_audit_contracts(audited, contract_ids)
-
-  [subscriptions, contracts]
-end
-
-# Contract periods need no marker of their own
-def recurring_snapshots_audit_contracts(audited, contract_ids)
-  return recurring_snapshots_audit_sampled_contracts(audited) if contract_ids.empty?
-
-  contracts = audited.where(id: contract_ids).to_a
-  missing_ids = contract_ids - contracts.map(&:id)
-  puts "Not found in the organization or without snapshots, skipped: #{missing_ids.join(", ")}" if missing_ids.any?
-
-  contracts
-end
-
-def recurring_snapshots_audit_sampled_contracts(audited)
-  puts "Organization has #{audited.count} contract(s) with snapshots."
-  sample_size = TaskPrompt.ask("Number of contracts to sample [50]: ")
-  sample_size = sample_size.empty? ? 50 : Integer(sample_size, exception: false)
-  abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
-
-  audited.order(Arel.sql("RANDOM()")).limit(sample_size).to_a
 end
 
 def recurring_snapshots_audit_count(totals, audit)

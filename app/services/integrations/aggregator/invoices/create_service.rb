@@ -84,7 +84,13 @@ module Integrations
         def call_async
           return result.not_found_failure!(resource: "invoice") unless invoice
 
-          ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:, find_first:)
+          # NOTE: find_first only drives the NetSuite reconcile. Other jobs are enqueued without it, so the
+          # automatic create and the manual sync of one invoice have the same arguments and share one job lock.
+          if integration && provider == "netsuite"
+            ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:, find_first:)
+          else
+            ::Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:)
+          end
 
           result.invoice_id = invoice.id
           result

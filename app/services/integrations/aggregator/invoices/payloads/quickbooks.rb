@@ -12,6 +12,7 @@ module Integrations
 
           # The input of the Nango quickbooks-create-invoice action, which creates the invoice with its tax in one
           # call: every line with its tax flag, the invoice tax on the tax mapping and the Lago marker.
+          # requestId lets the action make the create idempotent on the provider side, keyed on the Lago invoice id.
           def body
             check_invoice!
 
@@ -22,6 +23,7 @@ module Integrations
               "docNumber" => invoice.number,
               "currencyRef" => {"value" => invoice.currency},
               "privateNote" => private_note,
+              "requestId" => invoice.id,
               "line" => lines.map do |line|
                 {
                   "detailType" => "SalesItemLineDetail",

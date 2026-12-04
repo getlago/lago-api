@@ -24,6 +24,8 @@ RSpec.describe PaymentProviders::BaseProvider do
 
   it { is_expected.to validate_presence_of(:name) }
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "validations" do
     describe "of code uniqueness" do
       let(:error) { payment_provider.errors.where(:code, :taken) }
@@ -55,6 +57,24 @@ RSpec.describe PaymentProviders::BaseProvider do
           expect(error).to be_present
         end
       end
+    end
+  end
+
+  describe "#webhook_secret" do
+    it "assigns and retrieves a setting" do
+      provider.webhook_secret = "whsec_123"
+
+      expect(provider.webhook_secret).to eq("whsec_123")
+      expect(provider.settings).to eq("webhook_secret" => "whsec_123")
+    end
+  end
+
+  describe "#success_redirect_url" do
+    it "assigns and retrieves a setting" do
+      provider.success_redirect_url = "https://example.com/success"
+
+      expect(provider.success_redirect_url).to eq("https://example.com/success")
+      expect(provider.settings).to eq("success_redirect_url" => "https://example.com/success")
     end
   end
 

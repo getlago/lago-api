@@ -7,6 +7,29 @@ RSpec.describe PaymentProviders::CashfreeProvider do
 
   let(:organization) { create(:organization) }
 
+  describe "validations" do
+    it { is_expected.to validate_presence_of(:client_id) }
+    it { is_expected.to validate_presence_of(:client_secret) }
+  end
+
+  describe "#client_id" do
+    it "assigns and retrieves a secret" do
+      provider.client_id = "client_123"
+
+      expect(provider.client_id).to eq("client_123")
+      expect(provider.secrets_json).to include("client_id" => "client_123")
+    end
+  end
+
+  describe "#client_secret" do
+    it "assigns and retrieves a secret" do
+      provider.client_secret = "secret_123"
+
+      expect(provider.client_secret).to eq("secret_123")
+      expect(provider.secrets_json).to include("client_secret" => "secret_123")
+    end
+  end
+
   describe "#base_url" do
     it "is the sandbox host outside production" do
       expect(provider.base_url).to eq(described_class::SANDBOX_BASE_URL)

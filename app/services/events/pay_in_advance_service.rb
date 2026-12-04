@@ -4,8 +4,13 @@ module Events
   class PayInAdvanceService < BaseService
     Result = BaseResult[:event]
 
-    def initialize(event:)
+    # `inline: true` bills in this process, in the caller's order, instead of enqueueing one job
+    # per card: a backlog enqueued at once would contend on the advance state lock. `invoiced_at`
+    # dates its invoices instead of the event's timestamp, so that a backlog is not invoiced past due.
+    def initialize(event:, inline: false, invoiced_at: nil)
       @event = Events::CommonFactory.new_instance(source: event)
+      @inline = inline
+      @invoiced_at = invoiced_at
       super
     end
 
@@ -23,11 +28,22 @@ module Events
         return result if event.id.nil? && !event.organization.clickhouse_events_store?
       end
 
+      failure = nil
+
       metered_item_selections.each do |selection|
         next if already_processed?(selection.metered_item)
 
-        enqueue_pay_in_advance_job(selection)
+        unless inline
+          enqueue_pay_in_advance_job(selection)
+          next
+        end
+
+        # A failure stops this card only, as its own job would: the event's other cards still bill.
+        bill_result = bill_now(selection.metered_item)
+        failure ||= bill_result.error if bill_result && !billed?(bill_result)
       end
+
+      return result.fail_with_error!(failure) if failure
 
       result.event = event
       result
@@ -35,7 +51,7 @@ module Events
 
     private
 
-    attr_reader :event
+    attr_reader :event, :inline, :invoiced_at
 
     delegate :billable_metric, :properties, to: :event
 
@@ -81,6 +97,29 @@ module Events
       else
         Fees::CreatePayInAdvanceJob.perform_later(metered_item:)
       end
+    end
+
+    # As the jobs enqueued above do.
+    def bill_now(metered_item)
+      billing_context = PayInAdvanceArguments.new(metered_item:).billing_context
+      return unless billing_context
+
+      if metered_item.invoiceable?
+        Invoices::CreatePayInAdvanceChargeService.call(metered_item:, billing_context:, timestamp: invoiced_at || event.timestamp)
+      else
+        Fees::CreatePayInAdvanceService.call(metered_item:, billing_context:)
+      end
+    end
+
+    # As for the jobs, a fee that already exists is billed, and an invoice that failed on taxes
+    # is kept as a failed invoice.
+    def billed?(bill_result)
+      return true if bill_result.success?
+      return false unless bill_result.error.is_a?(BaseService::ValidationFailure)
+
+      messages = bill_result.error.messages
+      messages[:pay_in_advance_event_transaction_id]&.include?("pay_in_advance_fee_already_exists") ||
+        messages[:tax_error].present?
     end
 
     def kafka_producer_enabled?

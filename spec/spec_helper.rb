@@ -145,6 +145,7 @@ RSpec.configure do |config|
 
   config.example_status_persistence_file_path = "tmp/rspec_examples.txt"
   config.filter_run_when_matching :focus
+  config.filter_run_excluding billing_scale: true
 
   # Filter lines from Rails gems in backtraces.
   config.filter_rails_from_backtrace!

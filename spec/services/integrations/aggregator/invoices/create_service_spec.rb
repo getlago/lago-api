@@ -326,6 +326,44 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             .with(invoice:, find_first: true)
         end
       end
+
+      [
+        [:quickbooks_integration, :quickbooks_customer],
+        [:xero_integration, :xero_customer]
+      ].each do |integration_factory, customer_factory|
+        context "with a #{customer_factory}" do
+          let(:integration) { create(integration_factory, organization:) }
+          let(:integration_customer) { create(customer_factory, integration:, customer:) }
+
+          it "enqueues the job without find_first" do
+            expect { service_call_async }
+              .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+              .with(invoice:)
+          end
+
+          context "when find_first: true is passed" do
+            subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+            it "enqueues the job without find_first" do
+              expect { service_call_async }
+                .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+                .with(invoice:)
+            end
+          end
+        end
+      end
+
+      context "when the customer has no accounting integration" do
+        subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+        let(:integration_customer) { nil }
+
+        it "enqueues the job without find_first" do
+          expect { service_call_async }
+            .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+            .with(invoice:)
+        end
+      end
     end
 
     context "when invoice does not exist" do
@@ -731,6 +769,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "docNumber" => "LAGO-202611-0001",
               "currencyRef" => {"value" => "USD"},
               "privateNote" => "Lago Invoice: #{invoice.id}",
+              "requestId" => invoice.id,
               "line" => [
                 {
                   "detailType" => "SalesItemLineDetail",
@@ -747,6 +786,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
             )
           end
+        end
+
+        it "sends the Lago invoice id as requestId in the create input only" do
+          service_call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-invoice", input: hash_including("requestId" => invoice.id)), headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "query-entities", input: hash_excluding("requestId")}, headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
         end
 
         it "throttles each of the two QuickBooks calls" do

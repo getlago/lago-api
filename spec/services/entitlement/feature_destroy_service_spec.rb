@@ -127,6 +127,8 @@ RSpec.describe Entitlement::FeatureDestroyService do
       let(:other_feature_removal) { create(:subscription_feature_removal, :contract, contract:, feature: other_feature) }
       let(:other_organization_removal) { create(:subscription_feature_removal, :contract, feature: other_organization_feature) }
       let(:subscription_removal) { create(:subscription_feature_removal, feature:) }
+      let(:subscription_privilege_removal) { create(:subscription_feature_removal, privilege: privilege2) }
+      let(:other_feature_subscription_removal) { create(:subscription_feature_removal, feature: other_feature) }
 
       before do
         feature_removal
@@ -134,9 +136,11 @@ RSpec.describe Entitlement::FeatureDestroyService do
         other_feature_removal
         other_organization_removal
         subscription_removal
+        subscription_privilege_removal
+        other_feature_subscription_removal
       end
 
-      it "discards the contract removals of the feature and of its privileges only" do
+      it "discards the removals of every owner of the feature and of its privileges only" do
         freeze_time do
           subject
 
@@ -144,7 +148,9 @@ RSpec.describe Entitlement::FeatureDestroyService do
           expect(privilege_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
           expect(other_feature_removal.reload.deleted_at).to be_nil
           expect(other_organization_removal.reload.deleted_at).to be_nil
-          expect(subscription_removal.reload.deleted_at).to be_nil
+          expect(subscription_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+          expect(subscription_privilege_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+          expect(other_feature_subscription_removal.reload.deleted_at).to be_nil
         end
       end
     end

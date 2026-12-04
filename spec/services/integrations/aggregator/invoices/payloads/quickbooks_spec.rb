@@ -145,6 +145,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       "docNumber" => invoice.number,
       "currencyRef" => {"value" => currency},
       "privateNote" => "Lago Invoice: #{invoice.id}",
+      "requestId" => invoice.id,
       "line" => lines,
       "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => tax_code_id}, "totalTax" => total_tax}
     }

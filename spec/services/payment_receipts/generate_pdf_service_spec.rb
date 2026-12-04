@@ -247,6 +247,21 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
       context "with FR country" do
         let(:country) { "FR" }
 
+        context "when the organization is a sandbox" do
+          let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+          let(:sandbox_customer) { create(:customer, organization: sandbox_organization) }
+          let(:invoice) { create(:invoice, customer: sandbox_customer, status: :finalized, organization: sandbox_organization) }
+          let(:payment_receipt) { create(:payment_receipt, payment:, organization: sandbox_organization) }
+
+          it "does not attach the CII XML" do
+            result = described_class.call(payment_receipt:, context:)
+
+            expect(EInvoices::Payments::Cii::CreateService).not_to have_received(:call)
+            expect(Utils::PdfAttachmentService).not_to have_received(:call!)
+            expect(result.payment_receipt.file).to be_present
+          end
+        end
+
         it "generates the payment_receipt with attached cii xml synchronously" do
           result = described_class.call(payment_receipt:, context:)
 

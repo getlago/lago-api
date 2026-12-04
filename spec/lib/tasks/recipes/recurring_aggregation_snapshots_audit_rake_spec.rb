@@ -158,7 +158,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
     it "samples the subscriptions and the contracts with snapshots and writes their differing leaves" do
       expect { task.invoke }.to output(
         a_string_including(
-          "or none when contract IDs are listed next",
+          "blank samples the organization unless contract IDs are listed next; none skips subscriptions",
           "Organization has 1 contract(s) with snapshots.",
           "Auditing 1 subscription(s)",
           "Auditing 1 contract(s)",
@@ -180,7 +180,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
 
       it "audits them only, without subscriptions" do
         expect { task.invoke }.to output(
-          a_string_including("Not found in the organization or without snapshots, skipped: ", "Auditing 0 subscription(s)")
+          a_string_including("Not found among the organization's contract(s) with snapshots, skipped: ", "Auditing 0 subscription(s)")
         ).to_stdout
 
         expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).once
@@ -191,6 +191,27 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
       let(:answers) { [subscription.id, ""] }
 
       it "leaves the contracts out" do
+        expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
+      end
+    end
+
+    context "when subscriptions are skipped" do
+      # Any case, and a trailing separator, still read as none
+      let(:answers) { ["None,", "", "5"] }
+
+      it "samples the contracts only" do
+        expect { task.invoke }.to output(a_string_including("Auditing 0 subscription(s)", "Auditing 1 contract(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).with(contract:)
+      end
+    end
+
+    context "when contracts are skipped" do
+      let(:answers) { ["", "none", "5"] }
+
+      it "samples the subscriptions only" do
         expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
 
         expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
