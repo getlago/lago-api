@@ -92,6 +92,26 @@ RSpec.describe Customers::ViesCheckJob do
             .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(gated_invoice)
         end
       end
+
+      context "when customer has a credit purchase waiting for the VIES check" do
+        let(:purchase_invoice) do
+          create(:invoice, :credit_purchase, :open, customer:, organization: customer.organization, tax_status: :pending)
+        end
+        let(:closed_purchase_invoice) do
+          create(:invoice, :credit_purchase, customer:, organization: customer.organization, status: :closed, tax_status: :failed)
+        end
+
+        before do
+          purchase_invoice
+          closed_purchase_invoice
+        end
+
+        it "enqueues FinalizePendingViesInvoiceJob for the waiting purchase only" do
+          expect { described_class.perform_now(customer) }
+            .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(purchase_invoice)
+            .and not_have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(closed_purchase_invoice)
+        end
+      end
     end
   end
 
