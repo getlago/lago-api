@@ -392,9 +392,11 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
   context "when the invoice was synced to an accounting integration" do
     let(:integration) { create(:netsuite_integration, organization:) }
+    let(:resource_type) { :invoice }
+    let(:resource_organization) { organization }
 
     before do
-      create(:integration_resource, syncable: invoice, integration:, organization:, resource_type: :invoice)
+      create(:integration_resource, syncable: invoice, integration:, organization: resource_organization, resource_type:)
     end
 
     it "flags the corrected invoice" do
@@ -412,6 +414,71 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       it "does not flag the invoice" do
         expect { task.invoke }
           .to output(/#{invoice.id} #{invoice.number} existing_credit\n.*Summary: existing_credit=1\n/m).to_stdout
+      end
+    end
+
+    context "when the synced resource is not an invoice" do
+      let(:resource_type) { :payment }
+
+      it "does not flag the invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} existing_credit\n.*Summary: existing_credit=1\n/m).to_stdout
+      end
+    end
+
+    context "when the synced resource belongs to another organization" do
+      let(:resource_organization) { create(:organization) }
+
+      it "does not flag the invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} existing_credit\n.*Summary: existing_credit=1\n/m).to_stdout
+      end
+    end
+
+    context "when the invoice is skipped" do
+      before { invoice.update!(sub_total_including_taxes_amount_cents: 22) }
+
+      it "does not flag the invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} skipped: other_gap\n.*Summary: skipped: other_gap=1\n/m).to_stdout
+          .and not_change(WalletTransaction, :count)
+      end
+    end
+
+    context "when DRY_RUN is not set" do
+      before { ENV["DRY_RUN"] = nil }
+
+      it "flags the invoice and writes nothing" do
+        expect { task.invoke }
+          .to output(
+            /#{invoice.id} #{invoice.number} existing_credit synced_to_accounting\n.*Summary: existing_credit=1, synced_to_accounting=1/m
+          ).to_stdout
+          .and not_change(WalletTransaction, :count)
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+      end
+    end
+
+    context "when the wallet has no unconsumed credit" do
+      let(:inbound) do
+        create(
+          :wallet_transaction,
+          wallet:,
+          organization:,
+          transaction_type: :inbound,
+          transaction_status: :granted,
+          amount: 0.2,
+          credit_amount: 0.2,
+          remaining_amount_cents: 0
+        )
+      end
+
+      it "flags the granted invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} grant synced_to_accounting\n.*Summary: grant=1, synced_to_accounting=1/m)
+          .to_stdout
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
       end
     end
   end
@@ -857,6 +924,87 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
             ).and(match(/Summary: .*error=1/))
           ).to_stdout
 
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+        expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
+
+    context "when a service fails" do
+      before do
+        allow(Wallet).to receive(:find_by!).and_call_original
+        allow(WalletTransactions::CreateService).to receive(:call!).and_wrap_original do |original, **kwargs|
+          raise BaseService::FailedResult.new(BaseService::Result.new, "x") if kwargs[:wallet].id == wallet.id
+
+          original.call(**kwargs)
+        end
+      end
+
+      it "lists that invoice and goes on" do
+        expect { task.invoke }
+          .to output(
+            a_string_including(
+              "#{invoice.id} #{invoice.number} error: BaseService::FailedResult: x",
+              "#{other_invoice.id} #{other_invoice.number} existing_credit"
+            ).and(match(/Summary: .*error=1/))
+          ).to_stdout
+
+        expect(invoice.wallet_transactions.count).to eq(1)
+        expect(wallet.reload.balance_cents).to eq(500)
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+        expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
+
+    context "when the customer lock cannot be acquired" do
+      before do
+        allow(Wallet).to receive(:find_by!).and_call_original
+        allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+          raise BaseLockService::FailedToAcquireLock, "Failed to acquire lock" if kwargs[:customer].id == customer.id
+
+          original.call(**kwargs, &block)
+        end
+      end
+
+      it "lists that invoice and goes on" do
+        expect { task.invoke }
+          .to output(
+            a_string_including(
+              "#{invoice.id} #{invoice.number} error: BaseLockService::FailedToAcquireLock",
+              "#{other_invoice.id} #{other_invoice.number} existing_credit"
+            ).and(match(/Summary: .*error=1/))
+          ).to_stdout
+
+        expect(invoice.wallet_transactions.count).to eq(1)
+        expect(wallet.reload.balance_cents).to eq(500)
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+        expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
+
+    context "when the accounting sync check fails" do
+      before do
+        allow(Wallet).to receive(:find_by!).and_call_original
+        allow(PrepaidCreditRoundingCorrection).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do |correction|
+            allow(correction).to receive(:synced_to_accounting?).and_call_original
+            allow(correction).to receive(:synced_to_accounting?)
+              .with(having_attributes(id: invoice.id))
+              .and_raise(ActiveRecord::StatementInvalid, "statement timeout")
+          end
+        end
+      end
+
+      it "lists that invoice without correcting it and goes on" do
+        expect { task.invoke }
+          .to output(
+            a_string_including(
+              "#{invoice.id} #{invoice.number} error: ActiveRecord::StatementInvalid",
+              "#{other_invoice.id} #{other_invoice.number} existing_credit"
+            ).and(match(/Summary: .*error=1/))
+          ).to_stdout
+
+        expect(invoice.wallet_transactions.count).to eq(1)
+        expect(wallet.reload.balance_cents).to eq(500)
         expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
         expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
       end

@@ -58,9 +58,9 @@ class PrepaidCreditRoundingCorrection
 
     counts = Hash.new(0)
     invoices.find_each do |invoice|
-      outcome = process(invoice)
+      outcome, synced = process(invoice)
       counts[outcome.start_with?("error") ? "error" : outcome] += 1
-      if CORRECTION_PATHS.include?(outcome) && synced_to_accounting?(invoice)
+      if synced && CORRECTION_PATHS.include?(outcome)
         counts[SYNCED_TO_ACCOUNTING] += 1
         outcome = "#{outcome} #{SYNCED_TO_ACCOUNTING}"
       end
@@ -82,16 +82,16 @@ class PrepaidCreditRoundingCorrection
       .where("sub_total_including_taxes_amount_cents - credit_notes_amount_cents - prepaid_credit_amount_cents > 0")
   end
 
+  # Returns the outcome and whether the invoice was synced to an accounting integration.
   def process(invoice)
     outcome, _wallet = classify(invoice)
+    return [outcome, false] if CORRECTION_PATHS.exclude?(outcome)
 
-    if dry_run || CORRECTION_PATHS.exclude?(outcome)
-      outcome
-    else
-      correct(invoice)
-    end
+    # Checked before the correction, so a failing check writes nothing and the invoice is listed again.
+    synced = synced_to_accounting?(invoice)
+    [dry_run ? outcome : correct(invoice), synced]
   rescue ActiveRecord::ActiveRecordError, BaseService::FailedResult, BaseLockService::FailedToAcquireLock => e
-    "error: #{e.class}: #{e.message}"
+    ["error: #{e.class}: #{e.message}", false]
   end
 
   # Returns the outcome (a correction path or a skip reason) and the wallet to correct.
