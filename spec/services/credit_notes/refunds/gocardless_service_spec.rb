@@ -326,6 +326,92 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
         expect(result).to be_success
         expect(result.refund).to be_nil
       end
+
+      context "without metadata" do
+        it "returns an empty result" do
+          result = gocardless_service.update_status(
+            organization_id: organization.id,
+            provider_refund_id: "foo",
+            status: "paid",
+            metadata: nil
+          )
+
+          expect(result).to be_success
+          expect(result.refund).to be_nil
+        end
+      end
+
+      context "with a credit note id but no invoice id in metadata" do
+        it "returns an empty result" do
+          result = gocardless_service.update_status(
+            organization_id: organization.id,
+            provider_refund_id: "foo",
+            status: "paid",
+            metadata: {lago_credit_note_id: credit_note.id}
+          )
+
+          expect(result).to be_success
+          expect(result.refund).to be_nil
+        end
+      end
+
+      context "with invoice id in metadata" do
+        subject(:result) do
+          gocardless_service.update_status(
+            organization_id: organization.id,
+            provider_refund_id: "RF123456",
+            status: "paid",
+            metadata:
+          )
+        end
+
+        let(:metadata) { {lago_invoice_id: invoice.id} }
+
+        context "when invoice belongs to the organization but the refund was not created by lago" do
+          it "returns an empty result and does not change the credit note" do
+            expect(result).to be_success
+            expect(result.refund).to be_nil
+            expect(Refund.where(provider_refund_id: "RF123456")).to be_empty
+            expect(credit_note.reload).to be_pending
+          end
+        end
+
+        context "when the refund was created by lago" do
+          let(:metadata) { {lago_invoice_id: invoice.id, lago_credit_note_id: credit_note.id} }
+
+          context "with a credit note id" do
+            it "returns a not found failure" do
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::NotFoundFailure)
+              expect(result.error.message).to eq("gocardless_refund_not_found")
+            end
+          end
+
+          context "with a refund reason" do
+            let(:metadata) { {lago_invoice_id: invoice.id, lago_refund_reason: "order_change"} }
+
+            it "returns a not found failure" do
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::NotFoundFailure)
+              expect(result.error.message).to eq("gocardless_refund_not_found")
+            end
+          end
+
+          context "when the invoice belongs to another organization" do
+            let(:metadata) do
+              {
+                lago_invoice_id: create(:invoice, organization: create(:organization)).id,
+                lago_credit_note_id: credit_note.id
+              }
+            end
+
+            it "returns an empty result" do
+              expect(result).to be_success
+              expect(result.refund).to be_nil
+            end
+          end
+        end
+      end
     end
 
     context "when status is not valid" do

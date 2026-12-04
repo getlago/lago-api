@@ -814,6 +814,34 @@ RSpec.describe CreditNotes::Refunds::StripeService do
         expect(result.refund).to be_nil
       end
 
+      context "without metadata" do
+        it "returns an empty result" do
+          result = stripe_service.update_status(
+            organization_id: organization.id,
+            provider_refund_id: "foo",
+            status: "succeeded",
+            metadata: nil
+          )
+
+          expect(result).to be_success
+          expect(result.refund).to be_nil
+        end
+      end
+
+      context "with a credit note id but no invoice id in metadata" do
+        it "returns an empty result" do
+          result = stripe_service.update_status(
+            organization_id: organization.id,
+            provider_refund_id: "foo",
+            status: "succeeded",
+            metadata: {lago_credit_note_id: credit_note.id}
+          )
+
+          expect(result).to be_success
+          expect(result.refund).to be_nil
+        end
+      end
+
       context "with invoice id in metadata" do
         it "returns an empty result" do
           result = stripe_service.update_status(
@@ -827,10 +855,8 @@ RSpec.describe CreditNotes::Refunds::StripeService do
           expect(result.refund).to be_nil
         end
 
-        context "when invoice belongs to lago" do
-          let(:invoice) { create(:invoice) }
-
-          it "returns a not found failure" do
+        context "when invoice belongs to the organization but the refund was not created by lago" do
+          it "returns an empty result and does not change the credit note" do
             result = stripe_service.update_status(
               organization_id: organization.id,
               provider_refund_id: "re_123456",
@@ -838,9 +864,55 @@ RSpec.describe CreditNotes::Refunds::StripeService do
               metadata: {lago_invoice_id: invoice.id}
             )
 
-            expect(result).not_to be_success
-            expect(result.error).to be_a(BaseService::NotFoundFailure)
-            expect(result.error.message).to eq("stripe_refund_not_found")
+            expect(result).to be_success
+            expect(result.refund).to be_nil
+            expect(Refund.where(provider_refund_id: "re_123456")).to be_empty
+            expect(credit_note.reload).to be_pending
+          end
+        end
+
+        context "when the refund was created by lago" do
+          subject(:result) do
+            stripe_service.update_status(
+              organization_id: organization.id,
+              provider_refund_id: "re_123456",
+              status: "succeeded",
+              metadata:
+            )
+          end
+
+          let(:metadata) { {lago_invoice_id: invoice.id, lago_credit_note_id: credit_note.id} }
+
+          context "with a credit note id" do
+            it "returns a not found failure" do
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::NotFoundFailure)
+              expect(result.error.message).to eq("stripe_refund_not_found")
+            end
+          end
+
+          context "with a refund reason" do
+            let(:metadata) { {lago_invoice_id: invoice.id, lago_refund_reason: "order_change"} }
+
+            it "returns a not found failure" do
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::NotFoundFailure)
+              expect(result.error.message).to eq("stripe_refund_not_found")
+            end
+          end
+
+          context "when the invoice belongs to another organization" do
+            let(:metadata) do
+              {
+                lago_invoice_id: create(:invoice, organization: create(:organization)).id,
+                lago_credit_note_id: credit_note.id
+              }
+            end
+
+            it "returns an empty result" do
+              expect(result).to be_success
+              expect(result.refund).to be_nil
+            end
           end
         end
       end
