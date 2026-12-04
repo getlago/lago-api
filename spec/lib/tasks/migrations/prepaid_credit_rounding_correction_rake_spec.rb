@@ -72,7 +72,8 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       consumed_amount_cents: 20
     )
 
-    allow(Invoices::GeneratePdfService).to receive(:call).and_return(Invoices::GeneratePdfService::Result.new)
+    allow(Invoices::GeneratePdfService).to receive(:call)
+    allow(Invoices::GenerateXmlService).to receive(:call)
 
     Rake.application.rake_require("tasks/migrations/prepaid_credit_rounding_correction")
     Rake::Task.define_task(:environment)
@@ -132,7 +133,8 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         total_paid_amount_cents: 0
       )
 
-      expect(Invoices::GeneratePdfService).to have_received(:call).with(invoice:, context: "admin", notify: false)
+      expect(Invoices::GeneratePdfService).not_to have_received(:call)
+      expect(Invoices::GenerateXmlService).not_to have_received(:call)
       expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
@@ -236,7 +238,8 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         payment_status: "succeeded",
         total_paid_amount_cents: 0
       )
-      expect(Invoices::GeneratePdfService).to have_received(:call).with(invoice:, context: "admin", notify: false)
+      expect(Invoices::GeneratePdfService).not_to have_received(:call)
+      expect(Invoices::GenerateXmlService).not_to have_received(:call)
     end
 
     context "when the wallet is terminated" do
@@ -696,76 +699,21 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
     end
   end
 
-  context "when the PDF generation fails" do
+  context "when the invoice has documents" do
     before do
-      allow(Invoices::GeneratePdfService).to receive(:call)
-        .and_return(Invoices::GeneratePdfService::Result.new.not_found_failure!(resource: "invoice"))
+      invoice.file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.pdf")), filename: "invoice.pdf")
+      invoice.xml_file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.xml")), filename: "invoice.xml")
     end
 
-    it "lists the invoice and keeps the correction" do
+    it "keeps the issued files" do
       expect { task.invoke }
-        .to output(/#{invoice.id} #{invoice.number} existing_credit pdf_failed\n/).to_stdout
+        .to output(/#{invoice.id} #{invoice.number} existing_credit\n/).to_stdout
+        .and not_change { invoice.reload.file.blob.id }
+        .and not_change { invoice.reload.xml_file.blob.id }
 
-      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
-      expect(wallet.reload.balance_cents).to eq(499)
-    end
-  end
-
-  context "when the PDF generation raises" do
-    before { allow(Invoices::GeneratePdfService).to receive(:call).and_raise("boom") }
-
-    it "lists the invoice and keeps the correction" do
-      expect { task.invoke }
-        .to output(/#{invoice.id} #{invoice.number} existing_credit pdf_failed: RuntimeError: boom/).to_stdout
-
-      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
-    end
-  end
-
-  context "with the UBL e-invoice" do
-    let(:xml_result) { Invoices::GenerateXmlService::Result.new }
-
-    before { allow(Invoices::GenerateXmlService).to receive(:call).and_return(xml_result) }
-
-    context "when the invoice has no UBL file" do
-      it "does not create one" do
-        expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit\n/).to_stdout
-
-        expect(Invoices::GenerateXmlService).not_to have_received(:call)
-      end
-    end
-
-    context "when the invoice has a UBL file" do
-      before do
-        invoice.xml_file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.xml")), filename: "invoice.xml")
-      end
-
-      it "rebuilds it" do
-        expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit\n/).to_stdout
-
-        expect(Invoices::GenerateXmlService).to have_received(:call).with(invoice:, context: "admin")
-      end
-
-      context "when the UBL generation fails" do
-        let(:xml_result) { Invoices::GenerateXmlService::Result.new.not_found_failure!(resource: "invoice") }
-
-        it "lists the invoice and keeps the correction" do
-          expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit xml_failed\n/).to_stdout
-
-          expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
-        end
-      end
-
-      context "when the UBL generation raises" do
-        before { allow(Invoices::GenerateXmlService).to receive(:call).and_raise("boom") }
-
-        it "lists the invoice and keeps the correction" do
-          expect { task.invoke }
-            .to output(/#{invoice.id} #{invoice.number} existing_credit xml_failed: RuntimeError: boom/).to_stdout
-
-          expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
-        end
-      end
+      expect(invoice.prepaid_credit_amount_cents).to eq(21) # 20 + 1 cent
+      expect(Invoices::GeneratePdfService).not_to have_received(:call)
+      expect(Invoices::GenerateXmlService).not_to have_received(:call)
     end
   end
 end

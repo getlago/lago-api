@@ -10,10 +10,11 @@
 # - existing_credit: the wallet still has credit, the cent is consumed by priority.
 # - grant: the wallet has no credit left (or is terminated), a 1-cent granted inbound
 #   is created first and the outbound consumes only from it.
-# The invoice prepaid credit and its breakdown grow by 1 cent, and its PDF is regenerated,
-# with its UBL e-invoice when it has one.
+# The invoice prepaid credit and its breakdown grow by 1 cent.
 # Total, payment status and paid amount are unchanged. No webhook, activity log or
 # wallet alert is sent.
+# No document is regenerated: the PDF and UBL services rebuild the files from today's customer
+# and billing entity data, so the issued files are kept. Regenerate one on request if needed.
 #
 # Voided invoices, other gaps, invoices paid from several wallets, without an outbound
 # transaction, on a non-traceable wallet or a wallet in another currency are skipped and listed.
@@ -124,13 +125,7 @@ class PrepaidCreditRoundingCorrection
       end
     end
 
-    if CORRECTION_PATHS.include?(outcome)
-      regenerate_documents(invoice, outcome)
-    else
-      outcome
-    end
-  rescue => e
-    "error: #{e.class}: #{e.message}"
+    outcome
   end
 
   def apply_correction(invoice, wallet, path)
@@ -203,26 +198,6 @@ class PrepaidCreditRoundingCorrection
     end
 
     invoice.save!
-  end
-
-  # Runs after the commit: a document failure keeps the corrected data.
-  def regenerate_documents(invoice, outcome)
-    [outcome, regenerate_pdf(invoice), regenerate_xml(invoice)].compact.join(" ")
-  end
-
-  def regenerate_pdf(invoice)
-    "pdf_failed" unless Invoices::GeneratePdfService.call(invoice:, context: "admin", notify: false).success?
-  rescue => e
-    "pdf_failed: #{e.class}: #{e.message}"
-  end
-
-  # Only an existing UBL file is rebuilt: the admin context skips the e-invoicing eligibility check.
-  def regenerate_xml(invoice)
-    return unless invoice.xml_file.attached?
-
-    "xml_failed" unless Invoices::GenerateXmlService.call(invoice:, context: "admin").success?
-  rescue => e
-    "xml_failed: #{e.class}: #{e.message}"
   end
 end
 
