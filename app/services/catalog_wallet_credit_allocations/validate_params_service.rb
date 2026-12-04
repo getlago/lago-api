@@ -6,6 +6,9 @@ module CatalogWalletCreditAllocations
 
     BILLING_CYCLE_FIELDS = %i[product_code product_filter_code billing_cycles].freeze
     ONGOING_BALANCE_FIELDS = %i[threshold_credits purchase_amount_cents invoice_requires_successful_payment].freeze
+    INTEGER_FORMAT = /\A[+-]?\d+\z/
+    MAX_INTEGER = 2_147_483_647
+    BOOLEANS = {true => true, false => false, "true" => true, "false" => false}.freeze
 
     def initialize(catalog_wallet:, params:, credit_allocation: nil)
       @catalog_wallet = catalog_wallet
@@ -93,7 +96,7 @@ module CatalogWalletCreditAllocations
     def ongoing_balance_errors
       errors = not_supported_errors(BILLING_CYCLE_FIELDS)
       errors[:threshold_credits] = presence_error(:threshold_credits)
-      errors[:purchase_amount_cents] = integer_error(:purchase_amount_cents, required: true)
+      errors[:purchase_amount_cents] = integer_error(:purchase_amount_cents, required: true, max: ParseAmountService::MAX_AMOUNT_CENTS)
       errors[:invoice_requires_successful_payment] = boolean_error(:invoice_requires_successful_payment)
       errors
     end
@@ -126,10 +129,10 @@ module CatalogWalletCreditAllocations
       "value_is_invalid" unless params[field].nil? || params[field].is_a?(String)
     end
 
-    def integer_error(field, required:)
+    def integer_error(field, required:, max: MAX_INTEGER)
       if params[field].nil?
         presence_error(field) if required
-      elsif !params[field].is_a?(Integer)
+      elsif (value = integer_value(params[field])).nil? || value.abs > max
         "value_is_invalid"
       end
     end
@@ -137,9 +140,21 @@ module CatalogWalletCreditAllocations
     def boolean_error(field)
       if params[field].nil?
         presence_error(field)
-      elsif ![true, false].include?(params[field])
+      elsif !BOOLEANS.key?(params[field])
         "value_is_invalid"
       end
+    end
+
+    def integer_value(value)
+      if value.is_a?(Integer)
+        value
+      elsif value.is_a?(String) && value.match?(INTEGER_FORMAT)
+        Integer(value, 10)
+      end
+    end
+
+    def cast(field)
+      (field == :invoice_requires_successful_payment) ? BOOLEANS[params[field]] : integer_value(params[field])
     end
 
     def amount_attributes
@@ -194,7 +209,7 @@ module CatalogWalletCreditAllocations
 
     def plain_attributes
       fields = billing_cycle? ? %i[priority billing_cycles] : %i[priority purchase_amount_cents invoice_requires_successful_payment]
-      fields.select { sent?(it) }.index_with { params[it] }
+      fields.select { sent?(it) }.index_with { cast(it) }
     end
 
     def refuse!(field, error_code)
