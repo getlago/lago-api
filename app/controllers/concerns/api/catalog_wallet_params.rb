@@ -53,6 +53,5 @@ module Api
         unfiltered(allocation)
       end
     end
-
   end
 end
