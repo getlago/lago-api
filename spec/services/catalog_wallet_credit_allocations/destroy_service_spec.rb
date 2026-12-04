@@ -97,7 +97,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
   end
 
   context "when the credit allocation was deleted before the lock" do
-    let(:deleted_at) { Time.current }
+    before { CatalogWalletCreditAllocation.find(credit_allocation.id).discard! }
 
     it "fails and logs nothing" do
       expect(result).to be_failure

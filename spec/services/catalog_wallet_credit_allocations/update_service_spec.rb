@@ -99,7 +99,7 @@ describe CatalogWalletCreditAllocations::UpdateService do
 
     it "fails on priority and keeps the credit allocation" do
       expect(result).not_to be_success
-      expect(result.error.messages.keys).to eq([:priority])
+      expect(result.error.messages).to eq({priority: ["value_is_invalid"]})
       expect(credit_allocation.reload.priority).to eq(10)
     end
   end
