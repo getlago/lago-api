@@ -685,10 +685,14 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       let(:query_request) { {action_name: "query-entities", input: {query:}} }
       let(:create_request) { {action_name: "quickbooks-create-invoice", input: payload.body} }
       let(:records) { [] }
+      let(:auto_apply_credit) { false }
 
       before do
         allow(Throttling).to receive(:for).and_call_original
         allow(Throttling).to receive(:for).with(:quickbooks).and_return(limiter)
+        allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call).and_return(
+          Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = auto_apply_credit }
+        )
         allow(limiter).to receive(:check).and_return(true)
 
         allow(lago_client).to receive(:post_with_response)
@@ -845,6 +849,28 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             expect(result.external_id).to eq("145")
             expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
           end
+        end
+      end
+
+      context "when QuickBooks applies open credits by itself" do
+        let(:auto_apply_credit) { true }
+
+        it "fails with quickbooks_auto_apply_credit_on and calls nothing" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "quickbooks_auto_apply_credit_on", "Quickbooks auto apply credit on")
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "when the QuickBooks preferences cannot be read" do
+        let(:auto_apply_credit) { nil }
+
+        it "fails with quickbooks_preferences_lookup_failed and calls nothing" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "quickbooks_preferences_lookup_failed", "Quickbooks preferences lookup failed")
+          expect(lago_client).not_to have_received(:post_with_response)
         end
       end
 

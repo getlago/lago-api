@@ -676,4 +676,57 @@ RSpec.describe Integrations::Aggregator::BaseService do
       end
     end
   end
+
+  describe "#check_quickbooks_auto_apply_credit!" do
+    let(:integration) { create(:quickbooks_integration) }
+    let(:other_integration) { create(:quickbooks_integration, organization: create(:organization)) }
+    let(:values) { [false] }
+    let(:cache) { ActiveSupport::Cache::MemoryStore.new }
+
+    before do
+      allow(Rails).to receive(:cache).and_return(cache)
+      allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call) do
+        Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = values.shift }
+      end
+    end
+
+    def check
+      described_class.new(integration:).send(:check_quickbooks_auto_apply_credit!)
+    end
+
+    def failure_code
+      check
+      nil
+    rescue Integrations::Aggregator::BasePayload::Failure => e
+      e.code
+    end
+
+    it "reads the setting once per integration for 10 minutes, then again" do
+      values.replace([false, false, false])
+
+      2.times { check }
+      described_class.new(integration: other_integration).send(:check_quickbooks_auto_apply_credit!)
+      travel_to(10.minutes.from_now + 1.second) { check }
+
+      expect(Integrations::Aggregator::FetchQuickbooksPreferencesService).to have_received(:call).with(integration:).twice
+      expect(Integrations::Aggregator::FetchQuickbooksPreferencesService).to have_received(:call).with(integration: other_integration).once
+    end
+
+    it "does not keep a failed read" do
+      values.replace([nil, false])
+
+      expect(failure_code).to eq("quickbooks_preferences_lookup_failed")
+      expect(failure_code).to be_nil
+    end
+
+    it "refuses while the setting is on, and reports it once for the integration" do
+      values.replace([true])
+
+      expect(failure_code).to eq("quickbooks_auto_apply_credit_on")
+      expect(failure_code).to eq("quickbooks_auto_apply_credit_on")
+      expect(SendWebhookJob).to have_been_enqueued
+        .with("integration.provider_error", integration, hash_including(provider_error: hash_including(error_code: "quickbooks_auto_apply_credit_on")))
+        .once
+    end
+  end
 end

@@ -1,0 +1,52 @@
+{
+  "Preferences": {
+    "SalesFormsPrefs": {
+      "UsingProgressInvoicing": false,
+      "CustomField": [
+        {
+          "CustomField": [
+            {
+              "Name": "SalesFormsPrefs.UseSalesCustom3",
+              "Type": "BooleanType",
+              "BooleanValue": false
+            },
+            {
+              "Name": "SalesFormsPrefs.UseSalesCustom1",
+              "Type": "BooleanType",
+              "BooleanValue": false
+            },
+            {
+              "Name": "SalesFormsPrefs.UseSalesCustom2",
+              "Type": "BooleanType",
+              "BooleanValue": false
+            }
+          ]
+        }
+      ],
+      "CustomTxnNumbers": false,
+      "EmailCopyToCompany": false,
+      "AllowDeposit": false,
+      "AllowDiscount": true,
+      "DefaultDiscountAccount": "86",
+      "AllowEstimates": true,
+      "ETransactionEnabledStatus": "NotApplicable",
+      "ETransactionAttachPDF": false,
+      "ETransactionPaymentEnabled": false,
+      "IPNSupportEnabled": false,
+      "AllowServiceDate": false,
+      "AllowShipping": false,
+      "DefaultTerms": {
+        "value": "3"
+      },
+      "AutoApplyCredit": true,
+      "AutoApplyPayments": true,
+      "UsingPriceLevels": false,
+      "DefaultCustomerMessage": "Thank you for your business and have a great day!"
+    },
+    "domain": "QBO",
+    "sparse": false,
+    "Id": "1",
+    "SyncToken": "3"
+  },
+  "time": "2026-12-03T08:55:18.509-08:00"
+}

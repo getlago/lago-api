@@ -108,6 +108,7 @@ module Integrations
         # any other is a conflict. Otherwise quickbooks-create-invoice creates the invoice with its tax in one call.
         def sync_to_quickbooks
           body = payload.body
+          check_quickbooks_auto_apply_credit!
 
           existing = find_quickbooks_invoice
           return result if result.failure?
