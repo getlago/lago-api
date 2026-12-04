@@ -492,6 +492,61 @@ RSpec.describe ChargeFilter do
     end
   end
 
+  describe ".unique_ids_by_values" do
+    let(:charge) { create(:standard_charge) }
+    let(:region) { create(:billable_metric_filter, billable_metric: charge.billable_metric, key: "region", values: %w[eu us]) }
+    let(:tier) { create(:billable_metric_filter, billable_metric: charge.billable_metric, key: "tier", values: %w[gold silver]) }
+
+    def filter_with(values_by_filter)
+      filter = create(:charge_filter, charge:)
+      values_by_filter.each { |bm_filter, values| create(:charge_filter_value, charge_filter: filter, billable_metric_filter: bm_filter, values:) }
+      filter
+    end
+
+    it "maps the sorted values of each filter to its id" do
+      eu = filter_with(region => %w[eu])
+      us = filter_with(region => %w[us])
+
+      expect(described_class.unique_ids_by_values([eu.id, us.id, eu.id])).to eq(
+        {"region" => %w[eu]} => eu.id,
+        {"region" => %w[us]} => us.id
+      )
+    end
+
+    it "matches values given in another order" do
+      filter = filter_with(region => %w[us eu], tier => %w[silver gold])
+
+      expect(described_class.unique_ids_by_values([filter.id])).to eq({"region" => %w[eu us], "tier" => %w[gold silver]} => filter.id)
+    end
+
+    it "leaves out values shared by several filters and filters without values" do
+      first = filter_with(region => %w[eu])
+      second = filter_with(region => %w[eu])
+      empty = filter_with({})
+      us = filter_with(region => %w[us])
+
+      expect(described_class.unique_ids_by_values([first.id, second.id, empty.id, us.id])).to eq({"region" => %w[us]} => us.id)
+    end
+
+    it "ignores discarded filters and values by default" do
+      filter = filter_with(region => %w[eu])
+      filter.values.each(&:discard!)
+      filter.discard!
+
+      expect(described_class.unique_ids_by_values([filter.id])).to eq({})
+    end
+
+    context "with discarded filters" do
+      it "keys a discarded filter by its discarded values" do
+        filter = filter_with(region => %w[us eu])
+        filter.values.each(&:discard!)
+        filter.discard!
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({"region" => %w[eu us]} => filter.id)
+      end
+    end
+  end
+
   describe "#assign_code!" do
     let(:charge) { create(:standard_charge) }
     let(:bm_filter) { create(:billable_metric_filter, billable_metric: charge.billable_metric, key: "model", values: %w[a b]) }

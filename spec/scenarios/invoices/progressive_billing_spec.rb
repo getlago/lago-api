@@ -464,4 +464,110 @@ describe "Progressive billing invoices", :premium, transaction: false do
       expect(subscription.invoices.order(:created_at).last.total_amount_cents).to eq(2200)
     end
   end
+
+  context "when the charge filters are recreated with the same values after a progressive billing invoice" do
+    let(:billing_entity) { organization.default_billing_entity }
+    let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0, pay_in_advance: false) }
+    let(:billable_metric_filter) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {"amount" => "1"}) }
+    let(:charge_filter) { create(:charge_filter, charge:, properties: {"amount" => "1"}) }
+    let(:usage_threshold) { create(:usage_threshold, plan:, amount_cents: 30_00) }
+
+    let(:charge_params) do
+      {id: charge.id, billable_metric_id: billable_metric.id, charge_model: "standard", properties: {amount: "1"}}
+    end
+
+    before do
+      create(:charge_filter_value, charge_filter:, billable_metric_filter:, values: ["eu"])
+      create_tax({name: "VAT", code: "vat_20", rate: 20.0, applied_to_organization: true})
+    end
+
+    def ingest_eu_usage(subscription, units)
+      create_event({
+        code: billable_metric.code,
+        external_subscription_id: subscription.external_id,
+        properties: {"total" => units, "region" => "eu"}
+      })
+      perform_usage_update
+    end
+
+    it "applies the progressive billing credit on the fee of the recreated filter before taxes" do
+      time_0 = DateTime.new(2022, 12, 1)
+      travel_to(time_0) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+      end
+      subscription = customer.subscriptions.sole
+
+      travel_to(time_0 + 5.days) { ingest_eu_usage(subscription, 30) }
+      progressive_billing_invoice = subscription.invoices.progressive_billing.sole
+      expect(progressive_billing_invoice).to have_attributes(fees_amount_cents: 30_00, taxes_amount_cents: 6_00)
+
+      travel_to(time_0 + 10.days) do
+        update_plan(plan, {charges: [charge_params.merge(filters: [])]})
+        update_plan(plan, {
+          charges: [charge_params.merge(filters: [{properties: {amount: "1"}, values: {region: ["eu"]}}])]
+        })
+      end
+      recreated_filter = charge.reload.filters.sole
+      expect(recreated_filter.id).not_to eq(charge_filter.id)
+      expect(recreated_filter.to_h).to eq("region" => ["eu"])
+
+      travel_to(time_0 + 15.days) { ingest_eu_usage(subscription, 10) }
+      travel_to(time_0 + 1.month) { perform_billing }
+
+      invoice = subscription.invoices.subscription.sole
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 40_00, # 30 + 10 units at 1.00 on the region=eu filter
+        progressive_billing_credit_amount_cents: 30_00, # fees of the progressive billing invoice
+        sub_total_excluding_taxes_amount_cents: 10_00, # 40.00 - 30.00
+        taxes_amount_cents: 2_00, # 20% of 10.00
+        credit_notes_amount_cents: 0,
+        total_amount_cents: 12_00 # 10.00 + 2.00
+      )
+      filter_fee = invoice.fees.charge.find_by(charge_filter_id: recreated_filter.id)
+      expect(filter_fee).to have_attributes(
+        amount_cents: 40_00, progressive_billing_credit_amount_cents: 30_00, precise_coupons_amount_cents: 30_00
+      )
+      expect(progressive_billing_invoice.credit_notes).to be_empty
+    end
+
+    it "applies the progressive billing credit on the fee of the recreated filter of the next threshold invoice" do
+      create(:usage_threshold, plan:, amount_cents: 50_00)
+
+      time_0 = DateTime.new(2022, 12, 1)
+      travel_to(time_0) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+      end
+      subscription = customer.subscriptions.sole
+
+      travel_to(time_0 + 5.days) { ingest_eu_usage(subscription, 30) }
+      first_invoice = subscription.invoices.progressive_billing.sole
+      expect(first_invoice).to have_attributes(fees_amount_cents: 30_00, taxes_amount_cents: 6_00)
+
+      travel_to(time_0 + 10.days) do
+        update_plan(plan, {charges: [charge_params.merge(filters: [])]})
+        update_plan(plan, {
+          charges: [charge_params.merge(filters: [{properties: {amount: "1"}, values: {region: ["eu"]}}])]
+        })
+      end
+      recreated_filter = charge.reload.filters.sole
+      expect(recreated_filter.id).not_to eq(charge_filter.id)
+
+      travel_to(time_0 + 15.days) { ingest_eu_usage(subscription, 25) }
+
+      second_invoice = subscription.invoices.progressive_billing.where.not(id: first_invoice.id).sole
+      expect(second_invoice).to have_attributes(
+        fees_amount_cents: 55_00, # 30 + 25 units at 1.00 on the region=eu filter, crossing the 50.00 threshold
+        progressive_billing_credit_amount_cents: 30_00, # fees of the first progressive billing invoice
+        sub_total_excluding_taxes_amount_cents: 25_00, # 55.00 - 30.00
+        taxes_amount_cents: 5_00, # 20% of 25.00
+        total_amount_cents: 30_00 # 25.00 + 5.00
+      )
+      filter_fee = second_invoice.fees.charge.find_by(charge_filter_id: recreated_filter.id)
+      expect(filter_fee).to have_attributes(
+        amount_cents: 55_00, progressive_billing_credit_amount_cents: 30_00, precise_coupons_amount_cents: 30_00
+      )
+      expect(first_invoice.credit_notes).to be_empty
+    end
+  end
 end
