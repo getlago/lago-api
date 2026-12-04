@@ -654,10 +654,8 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
       context "when QuickBooks applies open credits by itself" do
         let(:auto_apply_credit) { true }
 
-        it "sends quickbooks_auto_apply_credit_on and calls nothing" do
-          service_call
-
-          expect_error_webhook("quickbooks_auto_apply_credit_on", "Quickbooks auto apply credit on")
+        it "raises quickbooks_auto_apply_credit_on so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_auto_apply_credit_on") }
           expect(lago_client).not_to have_received(:post_with_response)
         end
       end
@@ -742,11 +740,83 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
         context "when the original invoice is not in QuickBooks" do
           let(:invoice_resource) { nil }
 
-          it "sends invoice_missing and creates nothing" do
-            expect { service_call }.not_to change(IntegrationResource, :count)
+          it "raises invoice_missing so the job retries it once the invoice is synced, and creates nothing" do
+            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("invoice_missing") }
 
-            expect_error_webhook("invoice_missing", "The invoice of this credit note is not in QuickBooks")
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
             expect_not_created
+          end
+        end
+
+        context "when the credit memo already exists but its offset is not applied" do
+          let(:records) { [{"Id" => "2401", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}] }
+
+          it "applies the offset from the existing memo and records the link" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+            expect_not_created
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(
+                action_name: "create-payment",
+                input: hash_including("Line" => include({"Amount" => 30, "LinkedTxn" => [{"TxnId" => "2401", "TxnType" => "CreditMemo"}]}))
+              ),
+              headers
+            ).once
+            expect(IntegrationResource.find_by(syncable_id: credit_note.id).external_id).to eq("2401")
+          end
+        end
+
+        context "when the customer has another payment that day" do
+          let(:payment_records) { [{"Id" => "77", "PrivateNote" => "Lago Payment: another"}] }
+
+          it "still applies the offset" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+            expect(lago_client).to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), headers).once
+          end
+        end
+
+        context "when the offset payment lookup returns no records" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "query-entities", input: {query: payment_query}), headers)
+              .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+          end
+
+          it "raises offset_lookup_failed so the job retries it, without applying or linking" do
+            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("offset_lookup_failed") }
+
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
+          end
+        end
+
+        context "when QuickBooks refuses the offset payment" do
+          before do
+            fault = {error: {payload: {Fault: {Error: [{Message: "Invalid Reference Id", Detail: "Invoice is closed"}], type: "ValidationFault"}}}}
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "create-payment"), headers)
+              .and_raise(LagoHttpClient::HttpError.new(400, fault.to_json, nil))
+          end
+
+          it "sends QuickBooks' message and records no link" do
+            expect { service_call }.not_to change(IntegrationResource.where(syncable_type: "CreditNote"), :count)
+
+            expect_error_webhook("Validation error", "Invalid Reference Id: Invoice is closed")
+          end
+        end
+
+        context "when the offset payment hits a server error" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "create-payment"), headers)
+              .and_raise(LagoHttpClient::HttpError.new(500, {error: {message: "boom"}}.to_json, nil))
+          end
+
+          it "raises for the job retry and records no link" do
+            expect { service_call }.to raise_error(LagoHttpClient::HttpError)
+
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
           end
         end
       end
