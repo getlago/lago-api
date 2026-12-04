@@ -7812,7 +7812,6 @@ Organization Feature Flag Values
 """
 enum FeatureFlagEnum {
   account_tree
-  agent_storefront
   catalog_wallets
   charge_filters_single_scan
   contract_alerts
