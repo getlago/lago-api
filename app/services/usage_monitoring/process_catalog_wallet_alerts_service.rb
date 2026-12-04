@@ -20,6 +20,8 @@ module UsageMonitoring
 
     attr_reader :catalog_wallet
 
+    # Read without a lock: a termination deletes the alerts under its contract lock, and an alert deleted while its
+    # evaluation waits is skipped
     def evaluable?
       catalog_wallet.contract.active? && !catalog_wallet.terminated_at?
     end
@@ -38,12 +40,22 @@ module UsageMonitoring
       raise exception_to_raise if exception_to_raise
     end
 
+    # One transaction per alert, so one that raises rolls back only its own evaluation
     def evaluate(alert)
-      if alert.previous_value.nil?
-        # The alerts were read before the wallet was reloaded under another alert's lock: one baselined since is not missing
-        report_missing_baseline(alert) if alert.baseline_due?(catalog_wallet) && alert.reload.previous_value.nil?
-      else
-        ProcessAlertService.call!(alert:, alertable: catalog_wallet, current_metrics: catalog_wallet)
+      ActiveRecord::Base.transaction do
+        # The wallet before the alert: the history takes this lock anyway, and taken after the alert it deadlocks with a
+        # deletion holding the wallet. The reload also gives baseline_due? the last committed balance
+        catalog_wallet.lock!("FOR KEY SHARE")
+        # Read again under the lock, held until the evaluation commits: a termination or a wallet deletion may have
+        # deleted the alert since the run loaded it, or a baseline set it
+        current = alert.class.lock.find_by(id: alert.id)
+        next unless current
+
+        if current.previous_value.nil?
+          report_missing_baseline(current) if current.baseline_due?(catalog_wallet)
+        else
+          ProcessAlertService.call!(alert: current, alertable: catalog_wallet, current_metrics: catalog_wallet)
+        end
       end
     end
 
