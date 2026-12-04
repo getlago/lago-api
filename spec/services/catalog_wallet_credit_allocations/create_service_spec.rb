@@ -67,13 +67,12 @@ describe CatalogWalletCreditAllocations::CreateService do
       .with(result.credit_allocation, "contract_wallet_credit_allocation.created", after_commit: true)
   end
 
-  it "locks the contract and the wallet" do
+  it "locks the contract, then the wallet" do
     statements = capture_sql { result }
 
-    expect(statements).to include(
-      a_string_matching(/FROM "contracts".*FOR SHARE/),
-      a_string_matching(/FROM "catalog_wallets".*FOR NO KEY UPDATE/)
-    )
+    contract_lock = statements.index { it.match?(/FROM "contracts".*FOR SHARE/) }
+    wallet_lock = statements.index { it.match?(/FROM "catalog_wallets".*FOR NO KEY UPDATE/) }
+    expect(contract_lock).to be < wallet_lock
   end
 
   context "with a product filter credit allocation" do
@@ -283,11 +282,35 @@ describe CatalogWalletCreditAllocations::CreateService do
     end
   end
 
-  context "when the contract is pending" do
-    let(:contract) { create(:contract, :pending, organization:, customer:) }
+  %i[draft pending].each do |status|
+    context "when the contract is #{status}" do
+      let(:contract) { create(:contract, status, organization:, customer:) }
 
-    it "creates the credit allocation" do
-      expect(result).to be_success
+      it "creates the credit allocation" do
+        expect(result).to be_success
+      end
+    end
+  end
+
+  context "when the contract was terminated before the lock" do
+    before { Contracts::TerminateService.call!(contract: Contract.find(contract.id)) }
+
+    it "refuses the write and creates nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.code).to eq("contract_not_live")
+    end
+  end
+
+  context "when the wallet was deleted before the lock" do
+    before { CatalogWallet.find(catalog_wallet.id).discard! }
+
+    it "fails and writes nothing" do
+      expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("contract_wallet_not_found")
     end
   end
 
