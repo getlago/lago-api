@@ -120,6 +120,13 @@ module Contracts
       # Read before saving: attaching invoice sections saves the contract again,
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
+
+      # An active contract takes no card, so a plan-less one activated empty could never be priced.
+      if start_moved && contract.activation_due?(at: Time.current) && contract.catalog_plan.nil? &&
+          (plan_changed || contract.applied_rate_cards.none?)
+        return result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory")
+      end
+
       lifecycle_moved = start_moved || contract.billing_anchor_date_changed?
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)

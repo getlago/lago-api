@@ -2,7 +2,8 @@
 
 module Contracts
   # Records a new agreement. The plan is optional by design: a plan-less
-  # contract prices through directly attached rate cards. The contract is
+  # contract prices through directly attached rate cards, so it is created as
+  # a draft or with a future start, while cards can still be added. The contract is
   # active when its start has arrived, pending when it starts in the future
   # — lifecycle state lives in the status, the dates only carry the window.
   # A draft stays a draft whatever its start date, until it is published.
@@ -57,6 +58,12 @@ module Contracts
       end
 
       started_at = params[:started_at].present? ? started_at_in_customer_timezone : Time.current
+
+      # Cards are added to a draft or pending contract only, so a plan-less
+      # contract created active could never be priced.
+      if catalog_plan.nil? && !draft? && started_at <= Time.current
+        return result.single_validation_failure!(field: :status, error_code: "value_is_mandatory")
+      end
 
       ActiveRecord::Base.transaction do
         Customers::LockService.call!(customer:, scope: :billing_schedule) do
