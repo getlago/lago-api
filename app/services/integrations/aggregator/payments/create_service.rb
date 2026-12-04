@@ -23,6 +23,12 @@ module Integrations
           end
         end
 
+        # Failures that pass once QuickBooks or the Lago data catch up, so the job retries them: the invoice is
+        # synced, the lookup answers, or "Automatically apply credits" is turned off. There is no manual payment sync.
+        RETRIED_QUICKBOOKS_FAILURES = %w[
+          invoice_missing payment_lookup_failed quickbooks_auto_apply_credit_on quickbooks_preferences_lookup_failed
+        ].freeze
+
         def call
           return result unless integration
           return result unless integration.sync_payments
@@ -63,7 +69,7 @@ module Integrations
 
           raise e
         rescue Integrations::Aggregator::BasePayload::Failure => e
-          raise if provider != "quickbooks" || %w[invoice_missing payment_lookup_failed].include?(e.code)
+          raise if provider != "quickbooks" || RETRIED_QUICKBOOKS_FAILURES.include?(e.code)
 
           deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
           result

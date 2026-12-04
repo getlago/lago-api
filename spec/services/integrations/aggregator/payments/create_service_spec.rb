@@ -299,9 +299,8 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
         before { allow(lago_client).to receive(:post_with_response) }
 
-        it "sends quickbooks_auto_apply_credit_on and calls nothing" do
-          expect { service_call }.to have_enqueued_job(SendWebhookJob)
-            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "quickbooks_auto_apply_credit_on")))
+        it "raises quickbooks_auto_apply_credit_on so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_auto_apply_credit_on") }
           expect(lago_client).not_to have_received(:post_with_response)
           expect(IntegrationResource.where(syncable: payment)).to be_empty
         end
@@ -312,9 +311,8 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
         before { allow(lago_client).to receive(:post_with_response) }
 
-        it "sends quickbooks_preferences_lookup_failed and calls nothing" do
-          expect { service_call }.to have_enqueued_job(SendWebhookJob)
-            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "quickbooks_preferences_lookup_failed")))
+        it "raises quickbooks_preferences_lookup_failed so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_preferences_lookup_failed") }
           expect(lago_client).not_to have_received(:post_with_response)
         end
       end
