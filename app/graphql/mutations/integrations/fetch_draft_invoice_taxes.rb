@@ -34,6 +34,8 @@ module Mutations
       # They fail loudly if tax reporting starts reading an attribute we did not anticipate.
       DraftInvoice = Data.define(:issuing_date, :currency, :customer) do
         def voided? = false
+
+        def credit_purchase? = false
       end
 
       DraftFee = Data.define(:add_on_id, :item_id, :sub_total_excluding_taxes_amount_cents) do
@@ -50,6 +52,8 @@ module Mutations
         def charge? = false
 
         def product? = false
+
+        def credit_purchase? = false
 
         def fixed_charge? = false
 
