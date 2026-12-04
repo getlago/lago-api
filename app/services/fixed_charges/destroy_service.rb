@@ -2,20 +2,29 @@
 
 module FixedCharges
   class DestroyService < BaseService
+    include Plans::NotifiesPlanUpdate
+
     Result = BaseResult[:fixed_charge]
 
-    def initialize(fixed_charge:, cascade_updates: false)
+    def initialize(fixed_charge:, cascade_updates: false, notify_plan_update: false)
       @fixed_charge = fixed_charge
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
 
+    notifies_plan_update(plan: -> { fixed_charge&.plan })
+
     def call
       return result.not_found_failure!(resource: "fixed_charge") unless fixed_charge
 
-      fixed_charge.discard!
-      result.fixed_charge = fixed_charge
+      ActiveRecord::Base.transaction do
+        fixed_charge.discard!
+        result.fixed_charge = fixed_charge
+
+        notify_plan_update!(fixed_charge.plan)
+      end
 
       if cascade_updates && fixed_charge.children.exists?
         FixedCharges::DestroyChildrenJob.perform_later(fixed_charge.id)
@@ -32,6 +41,6 @@ module FixedCharges
 
     private
 
-    attr_reader :fixed_charge, :cascade_updates
+    attr_reader :fixed_charge, :cascade_updates, :notify_plan_update
   end
 end

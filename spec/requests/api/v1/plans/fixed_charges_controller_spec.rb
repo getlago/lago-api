@@ -241,6 +241,27 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
         expect(FixedCharges::CreateChildrenJob).to have_been_enqueued
       end
     end
+
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "when the fixed charge is invalid" do
+        let(:create_params) { {code: "new_fixed_charge_code", charge_model: "standard", properties: {amount: "100"}} }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
   end
 
   describe "PUT /api/v1/plans/:plan_code/fixed_charges/:code" do
@@ -316,6 +337,27 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
         expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued
       end
     end
+
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "when the fixed charge is invalid" do
+        let(:update_params) { {charge_model: "standard", units: -1, properties: {amount: "200"}} }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
   end
 
   describe "DELETE /api/v1/plans/:plan_code/fixed_charges/:code" do
@@ -364,6 +406,27 @@ RSpec.describe Api::V1::Plans::FixedChargesController do
 
         expect(response).to have_http_status(:success)
         expect(FixedCharges::DestroyChildrenJob).to have_been_enqueued.with(fixed_charge.id)
+      end
+    end
+
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "when the fixed charge does not exist" do
+        subject { delete_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges/invalid_code") }
+
+        it "notifies nothing" do
+          expect { subject }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to be_not_found_error("fixed_charge")
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
       end
     end
   end

@@ -48,6 +48,22 @@ RSpec.describe Charges::DestroyChildrenService do
       end
     end
 
+    # The API destroys the parent charge with notify_plan_update: true, then the job cascades it to the children.
+    context "when the parent charge is destroyed through the API" do
+      let(:charge) { create(:standard_charge, plan:, billable_metric:) }
+
+      it "notifies the parent plan once and never the child plan" do
+        Charges::DestroyService.call!(charge:, notify_plan_update: true)
+        destroy_service.call
+
+        expect(child_charge.reload).to be_discarded
+        expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan).exactly(:once)
+        expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", child_plan)
+        expect(Utils::ActivityLog).to have_received(:produce).with(plan, "plan.updated", any_args).once
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(child_plan, "plan.updated", any_args)
+      end
+    end
+
     context "when charge is not found" do
       let(:charge) { nil }
       let(:child_charge) { nil }

@@ -83,7 +83,7 @@ module Plans
 
       cascade_subscription_fee_update(old_amount_cents)
 
-      flag_draft_invoices_for_refresh
+      Plans::FlagDraftInvoicesForRefreshJob.perform_after_commit(plan.id)
 
       SendWebhookJob.perform_after_commit("plan.updated", plan) if send_webhook
       result.plan = plan.reload
@@ -99,32 +99,6 @@ module Plans
     attr_reader :plan, :params, :timestamp, :partial_metadata, :send_webhook
 
     delegate :organization, to: :plan
-
-    def flag_draft_invoices_for_refresh
-      matching_subscription_join = ActiveRecord::Base.sanitize_sql_array([
-        <<~SQL.squish,
-          CROSS JOIN LATERAL (
-            SELECT 1
-            FROM invoice_subscriptions
-            INNER JOIN subscriptions
-              ON subscriptions.id = invoice_subscriptions.subscription_id
-            WHERE invoice_subscriptions.invoice_id = invoices.id
-              AND subscriptions.plan_id = :plan_id
-            LIMIT 1
-          ) matching_subscription
-        SQL
-        {plan_id: plan.id}
-      ])
-
-      # Check subscriptions only for the organization's draft invoices.
-      # LIMIT 1 keeps the lateral lookup dependent on each candidate invoice.
-      invoice_ids = organization.invoices.draft
-        .joins(matching_subscription_join)
-        .select(:id)
-
-      Invoice.where(id: invoice_ids) # rubocop:disable Lago/UpdateAllUpdatedAt -- refresh flag, the job that clears it writes the change
-        .update_all(ready_to_be_refreshed: true) # rubocop:disable Rails/SkipsModelValidations
-    end
 
     def update_metadata!
       return unless params.key?(:metadata)

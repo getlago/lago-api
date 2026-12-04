@@ -261,6 +261,111 @@ RSpec.describe Charges::CreateService do
       end
     end
 
+    context "with notify_plan_update" do
+      subject(:result) { described_class.call(plan:, params:, notify_plan_update:) }
+
+      let(:notify_plan_update) { true }
+      let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+      let(:params) { {billable_metric_id: sum_billable_metric.id, code: "notified", charge_model: "standard", properties: {amount: "100"}} }
+
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+        allow(Utils::KafkaProducer).to receive(:produce_async)
+      end
+
+      it "sends the plan.updated webhook, produces the activity log and flags the plan's draft invoices" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(result).to be_success
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Utils::KafkaProducer).to have_received(:produce_async).once
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "with filters" do
+        let(:params) { {billable_metric_id: sum_billable_metric.id, code: "notified", charge_model: "standard", properties: {amount: "100"}, filters: [filter_params]} }
+        let(:filter_params) { {invoice_display_name: "US", properties: {amount: "5"}, values: {region: ["us"]}} }
+
+        before { create(:billable_metric_filter, billable_metric: sum_billable_metric, key: "region", values: %w[us eu]) }
+
+        it "sends a single plan.updated when the charge is created with filters" do
+          expect { result }.to have_enqueued_job(SendWebhookJob).with("plan.updated", plan).exactly(:once)
+
+          expect(result.charge.filters.count).to eq(1)
+          expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+          expect(Utils::KafkaProducer).to have_received(:produce_async).once
+        end
+      end
+
+      context "when notify_plan_update is not given" do
+        subject(:result) { described_class.call(plan:, params:) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is a child plan" do
+        let(:plan) { create(:plan, organization:, parent: create(:plan, organization:)) }
+
+        it "sends the webhook and flags the draft invoices without an activity log" do
+          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+          expect(result).to be_success
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+        end
+      end
+
+      context "when the billable metric is not found" do
+        let(:params) { {billable_metric_id: "non-existing-id"} }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("billable_metric_not_found")
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is not found" do
+        let(:plan) { nil }
+        let(:params) { {} }
+
+        it "notifies nothing and does not raise" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("plan_not_found")
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the charge is invalid" do
+        let(:params) do
+          {
+            billable_metric_id: sum_billable_metric.id,
+            code: "invalid",
+            charge_model: "graduated_percentage",
+            properties: {graduated_percentage_ranges: [{from_value: 0, to_value: nil, rate: "3", flat_amount: "0"}]}
+          }
+        end
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.messages[:charge_model]).to eq(["graduated_percentage_requires_premium_license"])
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
+
     context "when an agent storefront sells the plan", :premium do
       let(:plan) { create(:plan, organization:, amount_cents: 0) }
       let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }

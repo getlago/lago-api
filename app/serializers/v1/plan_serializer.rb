@@ -49,7 +49,7 @@ module V1
 
     def fixed_charges
       ::CollectionSerializer.new(
-        model.fixed_charges,
+        model.fixed_charges.includes(:add_on, :taxes),
         ::V1::FixedChargeSerializer,
         collection_name: "fixed_charges",
         includes: include?(:taxes) ? %i[taxes] : []
