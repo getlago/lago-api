@@ -299,6 +299,16 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       end
     end
 
+    context "with snapshot writes and reads skipped by the opt-out" do
+      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values skip_recurring_aggregation_snapshots] }
+
+      it "bills from the full history without writing snapshots" do
+        expect(bill.slice(*billed.keys)).to eq(billed)
+        expect(written_snapshots).to be_empty
+        expect(read_periods).to eq(usage: [], invoice: [])
+      end
+    end
+
     context "with snapshot reads only" do
       let(:snapshot_flags) { %w[persisted_recurring_values] }
 
