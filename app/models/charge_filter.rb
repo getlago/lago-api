@@ -54,6 +54,21 @@ class ChargeFilter < ApplicationRecord
     "#{base_code}_#{suffix}"
   end
 
+  # Maps the sorted values of the given filters to their id, to pair filters across two sets (a plan
+  # and its override, a filter and its recreation). Many filters have no code to match on. Values
+  # shared by several filters are left out, so no filter hides another.
+  def self.unique_ids_by_values(charge_filter_ids, with_discarded: false)
+    filters = if with_discarded
+      self.with_discarded.where(id: charge_filter_ids.uniq)
+    else
+      where(id: charge_filter_ids.uniq).includes(values: :billable_metric_filter)
+    end
+
+    filters.group_by { (with_discarded ? it.to_h_with_discarded : it.to_h).transform_values(&:sort) }
+      .filter_map { |values, matches| [values, matches.sole.id] if values.present? && matches.one? }
+      .to_h
+  end
+
   def display_name(separator: ", ")
     invoice_display_name.presence || (values.map do |value|
       next value.billable_metric_filter.key if value.values == [ChargeFilterValue::ALL_FILTER_VALUES]
