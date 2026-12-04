@@ -232,7 +232,7 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
   {
     code: {"value" => "monthly"},
     trigger: ["billing_cycle"],
-    priority: "10",
+    priority: "ten",
     product_code: ["api_calls"],
     product_filter_code: {"code" => "premium_model"},
     billing_cycles: 2.5,
@@ -248,7 +248,7 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
   {
     priority: true,
     purchase_amount_cents: 2.5,
-    invoice_requires_successful_payment: 1,
+    invoice_requires_successful_payment: "yes",
     threshold_credits: {"value" => "10"}
   }.each do |field, value|
     context "with #{field} sent as #{value.inspect} on an ongoing_balance credit allocation" do
@@ -258,10 +258,25 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
     end
   end
 
-  context "with invoice_requires_successful_payment sent as a string" do
-    let(:params) { ongoing_balance_params.merge(invoice_requires_successful_payment: "true") }
+  context "with integers and a boolean sent as strings" do
+    let(:params) { ongoing_balance_params.merge(priority: "5", purchase_amount_cents: "100", invoice_requires_successful_payment: "true") }
 
-    it_behaves_like "a refused request", {invoice_requires_successful_payment: ["value_is_invalid"]}
+    it "casts them" do
+      expect(result).to be_success
+      expect(result.attributes).to include(priority: 5, purchase_amount_cents: 100, invoice_requires_successful_payment: true)
+    end
+  end
+
+  context "with billing_cycles above the integer column" do
+    let(:params) { billing_cycle_params.merge(billing_cycles: 2**31) }
+
+    it_behaves_like "a refused request", {billing_cycles: ["value_is_invalid"]}
+  end
+
+  context "with purchase_amount_cents above the bigint column" do
+    let(:params) { ongoing_balance_params.merge(purchase_amount_cents: 2**63) }
+
+    it_behaves_like "a refused request", {purchase_amount_cents: ["value_is_invalid"]}
   end
 
   context "with a credit amount finer than USD" do
@@ -356,6 +371,16 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
 
   context "with a product priced on another contract" do
     let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract: create(:contract, organization:, customer:)) }
+
+    it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+  end
+
+  context "with a product whose contract card was removed" do
+    let(:rate_card) { create(:rate_card, organization:) }
+
+    before do
+      create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product:), effective_date:, deleted_at: Time.current)
+    end
 
     it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
   end
