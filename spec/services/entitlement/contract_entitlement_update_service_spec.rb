@@ -915,14 +915,19 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect(Entitlement::SubscriptionFeatureRemoval.where(contract:)).to be_empty
       end
 
-      it "takes no lock on the features" do
+      it "locks the features of the input after the catalog plan and before reading their entitlements" do
         queries = []
         subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { queries << it.payload[:sql] }
 
         result
 
         ActiveSupport::Notifications.unsubscribe(subscriber)
-        expect(queries).not_to include(a_string_matching(/FROM "entitlement_features".*FOR KEY SHARE/m))
+        plan_lock = queries.index { it.match?(/FROM "catalog_plans".*FOR SHARE/m) }
+        feature_lock = queries.index { it.match?(/FROM "entitlement_features".*FOR SHARE/m) }
+        entitlements_read = queries.index { it.match?(/FROM "entitlement_entitlements"/) }
+        expect([plan_lock, feature_lock, entitlements_read]).to all(be_present)
+        expect(plan_lock).to be < feature_lock
+        expect(feature_lock).to be < entitlements_read
       end
     end
 
@@ -949,7 +954,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
 
         ActiveSupport::Notifications.unsubscribe(subscriber)
         plan_lock = queries.index { it.match?(/FROM "catalog_plans".*FOR SHARE/m) }
-        feature_lock = queries.index { it.match?(/FROM "entitlement_features".*FOR KEY SHARE/m) }
+        feature_lock = queries.index { it.match?(/FROM "entitlement_features".*FOR SHARE/m) }
         entitlements_read = queries.index { it.match?(/FROM "entitlement_entitlements"/) }
         expect([plan_lock, feature_lock, entitlements_read]).to all(be_present)
         expect(plan_lock).to be < feature_lock

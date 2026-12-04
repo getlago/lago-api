@@ -32,6 +32,7 @@ module Entitlement
     def call
       ActiveRecord::Base.transaction do
         lock_plan!(plan)
+        @features_by_code = lock_features!(entitlements_params.keys)
         baseline = catalog_plan_counts if catalog_plan?
         refuse_oversized_replace!(baseline) if catalog_plan? && !partial?
         stored_before = stored_values_by_entitlement_id if catalog_plan?
@@ -62,7 +63,7 @@ module Entitlement
 
     private
 
-    attr_reader :organization, :plan, :entitlements_params, :partial, :send_webhook
+    attr_reader :organization, :plan, :entitlements_params, :partial, :send_webhook, :features_by_code
     alias_method :partial?, :partial
 
     def catalog_plan?
@@ -204,11 +205,6 @@ module Entitlement
 
     def update_entitlements
       return if entitlements_params.blank?
-
-      features_by_code = organization.features
-        .where(code: entitlements_params.keys)
-        .includes(:privileges)
-        .index_by(&:code)
 
       entitlements_by_feature_id = plan.entitlements
         .where(entitlement_feature_id: features_by_code.values.map(&:id))

@@ -30,7 +30,7 @@ module Entitlement
           # The limits and the events compare the entitlements before and after the write: a catalog plan write
           # committed between the two reads would count as a change of this call.
           contract.catalog_plan&.lock!("FOR SHARE")
-          lock_features! unless partial?
+          lock_entry_features!
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
         end
         # NOTE: Without entitlement_events, the write logs and sends nothing.
@@ -57,26 +57,23 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params, :partial
+    attr_reader :contract, :entitlements_params, :partial, :features_by_code
     delegate :organization, to: :contract
     alias_method :partial?, :partial
 
-    # A full input removes the privileges left out, so it takes the lock of ContractFeaturePrivilegeRemoveService on
-    # each feature, in id order against deadlocks, before it reads their privileges and entitlements. lock! reloads
-    # the feature, so update_entitlements reads the privileges after it.
-    def lock_features!
-      organization.features.where(code: entitlements_params.keys).order(:id).each do |feature|
-        lock_feature_for_contract_removal!(feature, path: :"entitlements.#{feature.code}")
+    # A feature or privilege delete locks the feature FOR UPDATE: a write waits for a delete in progress, and a full
+    # input then removes only the privileges left. A code unknown or deleted meanwhile fails on its entry before any
+    # write. includes reads the privileges after the lock.
+    def lock_entry_features!
+      @features_by_code = lock_features!(entitlements_params.keys)
+      entitlements_params.each_key do |feature_code|
+        not_found_at!(:"entitlements.#{feature_code}", "feature") unless features_by_code.key?(feature_code)
       end
     end
 
     def update_entitlements
       return if entitlements_params.blank?
 
-      features_by_code = organization.features
-        .where(code: entitlements_params.keys)
-        .includes(:privileges)
-        .index_by(&:code)
       feature_ids = features_by_code.values.map(&:id)
 
       plan_entitlements_by_feature_id = contract_plan_entitlements(contract)

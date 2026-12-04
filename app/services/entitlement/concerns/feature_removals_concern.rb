@@ -14,13 +14,10 @@ module Entitlement
       end
 
       # FOR KEY SHARE waits for a feature or privilege delete in progress, which discards its removals of every owner,
-      # so no removal is stored for a deleted feature. lock! reloads unscoped, hence the discarded? check. With `path:`,
-      # the failure is on the entry of the request (EntryPathConcern).
-      def lock_feature_for_contract_removal!(feature, path: nil)
+      # so no removal is stored for a deleted feature. lock! reloads unscoped, hence the discarded? check.
+      def lock_feature_for_removal!(feature)
         feature&.lock!("FOR KEY SHARE")
-        if feature.nil? || feature.discarded?
-          path ? not_found_at!(path, "feature") : result.not_found_failure!(resource: "feature").raise_if_error!
-        end
+        result.not_found_failure!(resource: "feature").raise_if_error! if feature.nil? || feature.discarded?
       end
 
       def discard_privilege_removals(organization_id, privilege_ids)

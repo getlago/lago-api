@@ -24,7 +24,7 @@ module Entitlement
 
       ActiveRecord::Base.transaction do
         lock_contract!(contract)
-        lock_feature_for_contract_removal!(feature)
+        lock_feature_for_removal!(feature)
         # A privilege delete holds the feature lock, so the privilege read before it may be discarded since.
         result.not_found_failure!(resource: "privilege").raise_if_error! if privilege.nil? || privilege.reload.discarded?
         before_render = find_contract_entitlement_before!

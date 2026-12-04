@@ -160,6 +160,54 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
       end
     end
 
+    context "with a feature delete" do
+      let(:contract_entitlements) { Entitlement::Entitlement.where(contract_id: contract.id, entitlement_feature_id: feature.id) }
+
+      it "waits for a delete holding the feature lock and fails on the entry without writing" do
+        holder = hold_feature_lock(feature.id)
+        locked.pop
+
+        writer = write(contract.id, 20)
+        expect(writer.join(0.5)).to be_nil
+
+        release << -> { Entitlement::FeatureDestroyService.call!(feature: Entitlement::Feature.find(feature.id)) }
+        holder.join
+        result = writer.value
+
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("feature_not_found")
+        expect(result.failed_field).to eq(:"entitlements.#{feature.code}")
+        expect(contract_entitlements.with_discarded).to be_empty
+      end
+
+      # The writer holds the feature lock when it reaches the insert, after it read the feature. The delete starts
+      # there and must wait for the writer to commit, then discards what it wrote.
+      it "makes a feature delete wait for a write that read the feature" do
+        deleter = nil
+        blocked = Queue.new
+
+        allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, *args, **kwargs|
+          deleter ||= Thread.new do
+            ActiveRecord::Base.connection_pool.with_connection do
+              Entitlement::FeatureDestroyService.call(feature: Entitlement::Feature.find(feature.id))
+            end
+          end
+          blocked << deleter.join(0.5).nil?
+          original.call(*args, **kwargs)
+        end
+
+        writer = write(contract.id, 20)
+        expect(writer.join(5)).to eq(writer)
+        expect(deleter.join(5)).to eq(deleter)
+
+        expect(blocked.pop(timeout: 1)).to be(true)
+        expect(writer.value).to be_success
+        expect(deleter.value).to be_success
+        expect(contract_entitlements).to be_empty
+        expect(contract_entitlements.with_discarded.count).to eq(1)
+      end
+    end
+
     context "with partial: false and a delete holding the feature lock" do
       let(:other_privilege) { create(:privilege, organization:, feature:, code: "other", value_type: "integer") }
       let(:removals) { Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract_id: contract.id) }
