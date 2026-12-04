@@ -10,7 +10,8 @@
 # - existing_credit: the wallet still has credit, the cent is consumed by priority.
 # - grant: the wallet has no credit left (or is terminated), a 1-cent granted inbound
 #   is created first and the outbound consumes only from it.
-# The invoice prepaid credit and its breakdown grow by 1 cent, and its PDF is regenerated.
+# The invoice prepaid credit and its breakdown grow by 1 cent, and its PDF is regenerated,
+# with its UBL e-invoice when it has one.
 # Total, payment status and paid amount are unchanged. No webhook, activity log or
 # wallet alert is sent.
 #
@@ -79,6 +80,8 @@ class PrepaidCreditRoundingCorrection
     else
       correct(invoice)
     end
+  rescue => e
+    "error: #{e.class}: #{e.message}"
   end
 
   # Returns the outcome (a correction path or a skip reason) and the wallet to correct.
@@ -122,7 +125,7 @@ class PrepaidCreditRoundingCorrection
     end
 
     if CORRECTION_PATHS.include?(outcome)
-      regenerate_pdf(invoice, outcome)
+      regenerate_documents(invoice, outcome)
     else
       outcome
     end
@@ -202,17 +205,24 @@ class PrepaidCreditRoundingCorrection
     invoice.save!
   end
 
-  # Runs after the commit: a PDF failure keeps the corrected data.
-  def regenerate_pdf(invoice, outcome)
-    pdf_result = Invoices::GeneratePdfService.call(invoice:, context: "admin", notify: false)
+  # Runs after the commit: a document failure keeps the corrected data.
+  def regenerate_documents(invoice, outcome)
+    [outcome, regenerate_pdf(invoice), regenerate_xml(invoice)].compact.join(" ")
+  end
 
-    if pdf_result.success?
-      outcome
-    else
-      "#{outcome} pdf_failed"
-    end
+  def regenerate_pdf(invoice)
+    "pdf_failed" unless Invoices::GeneratePdfService.call(invoice:, context: "admin", notify: false).success?
   rescue => e
-    "#{outcome} pdf_failed: #{e.class}: #{e.message}"
+    "pdf_failed: #{e.class}: #{e.message}"
+  end
+
+  # Only an existing UBL file is rebuilt: the admin context skips the e-invoicing eligibility check.
+  def regenerate_xml(invoice)
+    return unless invoice.xml_file.attached?
+
+    "xml_failed" unless Invoices::GenerateXmlService.call(invoice:, context: "admin").success?
+  rescue => e
+    "xml_failed: #{e.class}: #{e.message}"
   end
 end
 

@@ -93,6 +93,8 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
   end
 
   context "when the wallet has unconsumed credit" do
+    before { freeze_time }
+
     it "adds the missing cent from the existing credit" do
       expect { task.invoke }.to output(/#{invoice.id}/).to_stdout
 
@@ -102,6 +104,7 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         amount: 0.01,
         credit_amount: 0.01,
         status: "settled",
+        settled_at: Time.current,
         transaction_status: "invoiced",
         name: "Rounding correction #{invoice.number}"
       )
@@ -115,7 +118,9 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         ongoing_balance_cents: 499,
         credits_ongoing_balance: 4.99,
         consumed_amount_cents: 21,
-        consumed_credits: 0.21
+        consumed_credits: 0.21,
+        last_balance_sync_at: Time.current,
+        last_consumed_credit_at: Time.current
       )
 
       expect(invoice.reload).to have_attributes(
@@ -185,6 +190,8 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
     end
 
     it "grants the missing cent and consumes it on the invoice" do
+      freeze_time
+
       expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant\n.*Summary: grant=1/m).to_stdout
 
       grant = wallet.wallet_transactions.inbound.where.not(id: inbound.id).sole
@@ -192,6 +199,7 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         amount: 0.01,
         credit_amount: 0.01,
         status: "settled",
+        settled_at: Time.current,
         transaction_status: "granted",
         invoice_id: nil,
         remaining_amount_cents: 0, # 1 granted cent - 1 consumed cent
@@ -199,7 +207,12 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       )
 
       correction = invoice.wallet_transactions.outbound.where.not(id: outbound.id).sole
-      expect(correction).to have_attributes(amount: 0.01, credit_amount: 0.01, transaction_status: "invoiced")
+      expect(correction).to have_attributes(
+        amount: 0.01,
+        credit_amount: 0.01,
+        transaction_status: "invoiced",
+        settled_at: Time.current
+      )
       expect(correction.fundings.pluck(:inbound_wallet_transaction_id, :consumed_amount_cents))
         .to eq([[grant.id, 1]])
       expect(inbound.reload.remaining_amount_cents).to eq(0)
@@ -210,7 +223,9 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         ongoing_balance_cents: 0,
         credits_ongoing_balance: 0,
         consumed_amount_cents: 21, # 20 + 1
-        consumed_credits: 0.21
+        consumed_credits: 0.21,
+        last_balance_sync_at: Time.current,
+        last_consumed_credit_at: Time.current
       )
 
       expect(invoice.reload).to have_attributes(
@@ -280,6 +295,32 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         prepaid_granted_credit_amount_cents: 20,
         prepaid_purchased_credit_amount_cents: 1 # nil counts as 0
       )
+    end
+  end
+
+  context "when the invoice has a credit note" do
+    before do
+      invoice.update!(sub_total_including_taxes_amount_cents: 31, credit_notes_amount_cents: credit_notes_amount_cents)
+    end
+
+    context "when the credit note leaves a 1-cent gap" do
+      let(:credit_notes_amount_cents) { 10 }
+
+      it "corrects the invoice" do
+        expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit/).to_stdout # 31 - 10 - 20 = 1
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
+
+    context "when the credit note amount is 0" do
+      let(:credit_notes_amount_cents) { 0 }
+
+      it "skips the invoice" do
+        expect { task.invoke }
+          .to output(/#{invoice.id} #{invoice.number} skipped: other_gap/).to_stdout # 31 - 0 - 20 = 11
+          .and not_change(WalletTransaction, :count)
+      end
     end
   end
 
@@ -630,6 +671,29 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
       expect(other_wallet.reload.balance_cents).to eq(99)
     end
+
+    context "when the first classification raises" do
+      before do
+        allow(Wallet).to receive(:find_by!).and_wrap_original do |original, **kwargs|
+          raise ActiveRecord::RecordNotFound if kwargs[:id] == wallet.id
+
+          original.call(**kwargs)
+        end
+      end
+
+      it "lists that invoice and goes on" do
+        expect { task.invoke }
+          .to output(
+            a_string_including(
+              "#{invoice.id} #{invoice.number} error: ActiveRecord::RecordNotFound",
+              "#{other_invoice.id} #{other_invoice.number} existing_credit"
+            ).and(match(/Summary: .*error=1/))
+          ).to_stdout
+
+        expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
+        expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
   end
 
   context "when the PDF generation fails" do
@@ -655,6 +719,53 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         .to output(/#{invoice.id} #{invoice.number} existing_credit pdf_failed: RuntimeError: boom/).to_stdout
 
       expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+    end
+  end
+
+  context "with the UBL e-invoice" do
+    let(:xml_result) { Invoices::GenerateXmlService::Result.new }
+
+    before { allow(Invoices::GenerateXmlService).to receive(:call).and_return(xml_result) }
+
+    context "when the invoice has no UBL file" do
+      it "does not create one" do
+        expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit\n/).to_stdout
+
+        expect(Invoices::GenerateXmlService).not_to have_received(:call)
+      end
+    end
+
+    context "when the invoice has a UBL file" do
+      before do
+        invoice.xml_file.attach(io: File.open(Rails.root.join("spec/fixtures/blank.xml")), filename: "invoice.xml")
+      end
+
+      it "rebuilds it" do
+        expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit\n/).to_stdout
+
+        expect(Invoices::GenerateXmlService).to have_received(:call).with(invoice:, context: "admin")
+      end
+
+      context "when the UBL generation fails" do
+        let(:xml_result) { Invoices::GenerateXmlService::Result.new.not_found_failure!(resource: "invoice") }
+
+        it "lists the invoice and keeps the correction" do
+          expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} existing_credit xml_failed\n/).to_stdout
+
+          expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+        end
+      end
+
+      context "when the UBL generation raises" do
+        before { allow(Invoices::GenerateXmlService).to receive(:call).and_raise("boom") }
+
+        it "lists the invoice and keeps the correction" do
+          expect { task.invoke }
+            .to output(/#{invoice.id} #{invoice.number} existing_credit xml_failed: RuntimeError: boom/).to_stdout
+
+          expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+        end
+      end
     end
   end
 end
