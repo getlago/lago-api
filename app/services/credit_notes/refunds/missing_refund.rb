@@ -3,13 +3,13 @@
 module CreditNotes
   module Refunds
     module MissingRefund
-      OWNERSHIP_METADATA_KEYS = %i[lago_credit_note_id lago_refund_reason].freeze
+      OWNERSHIP_METADATA_KEYS = %i[lago_credit_note_id].freeze
 
       private
 
       def handle_missing_refund(organization_id, metadata, resource:)
-        # NOTE: Credit note refunds set lago_credit_note_id, and lago_refund_reason is reserved for
-        #       refunds made without a credit note. lago_invoice_id alone can be copied from outside Lago.
+        # NOTE: Refunds that Lago creates for a credit note set lago_credit_note_id.
+        #       lago_invoice_id alone can be copied onto a refund made outside Lago.
         return result unless OWNERSHIP_METADATA_KEYS.any? { metadata&.key?(it) }
 
         # NOTE: Only an invoice of this lago organization makes the refund ours

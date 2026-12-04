@@ -891,16 +891,6 @@ RSpec.describe CreditNotes::Refunds::StripeService do
             end
           end
 
-          context "with a refund reason" do
-            let(:metadata) { {lago_invoice_id: invoice.id, lago_refund_reason: "order_change"} }
-
-            it "returns a not found failure" do
-              expect(result).not_to be_success
-              expect(result.error).to be_a(BaseService::NotFoundFailure)
-              expect(result.error.message).to eq("stripe_refund_not_found")
-            end
-          end
-
           context "when the invoice belongs to another organization" do
             let(:metadata) do
               {
