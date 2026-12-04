@@ -18,6 +18,8 @@ module Integrations
             "netsuite-create-payment"
           when "xero"
             "xero-create-payment"
+          when "quickbooks"
+            "create-payment"
           end
         end
 
@@ -28,7 +30,7 @@ module Integrations
           return result if invoice.product_catalog?
           return result if payload.integration_payment
 
-          throttle!(:netsuite, :xero)
+          throttle!(:netsuite, :xero, :quickbooks)
 
           response = trigger_action(payload.body)
           body = JSON.parse(response.body)
@@ -53,6 +55,7 @@ module Integrations
           result
         rescue LagoHttpClient::HttpError => e
           raise RequestLimitError.new(e) if request_limit_error?(e)
+          raise_if_quickbooks_rate_limited!(e)
 
           code = code(e)
           message = message(e)
@@ -88,6 +91,8 @@ module Integrations
         end
 
         def process_hash_result(body)
+          return process_quickbooks_result(body) if provider == "quickbooks"
+
           external_id = body["succeededPayment"]&.first.try(:[], "id")
 
           if external_id
@@ -98,6 +103,14 @@ module Integrations
 
             deliver_error_webhook(customer:, code:, message:)
           end
+        end
+
+        # Nango's create-payment action returns the QuickBooks payment itself.
+        def process_quickbooks_result(body)
+          result.external_id = body["id"]&.to_s.presence
+          return if result.external_id
+
+          deliver_error_webhook(customer:, code: "payment_id_missing", message: "QuickBooks returned no payment id")
         end
 
         def process_string_result(body)
