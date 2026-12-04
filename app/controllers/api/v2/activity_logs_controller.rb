@@ -47,12 +47,6 @@ module Api
           :to_date,
           :external_customer_id,
           :external_subscription_id,
-          # Each list filter also takes a single value, which filters like a one-item list.
-          :activity_types,
-          :activity_sources,
-          :user_emails,
-          :resource_ids,
-          :resource_types,
           activity_types: [],
           activity_sources: [],
           user_emails: [],

@@ -158,26 +158,34 @@ RSpec.describe Api::V1::ApiLogsController, clickhouse: true do
           expect(json[:api_logs].first[:request_path]).to eq(bm_api_log.request_path)
         end
 
-        context "with a single value instead of a list" do
-          let(:params) { {request_paths: "*billable_metrics*"} }
+        context "with several paths" do
+          let(:params) { {request_paths: ["/v1/customers/", "*billable_metrics*"]} }
+          let(:customer_api_log) { create(:clickhouse_api_log, organization:, request_path: "/v1/customers/") }
 
-          it "returns the same api logs as a one-item list" do
+          before { customer_api_log }
+
+          it "returns the api logs of each path" do
             subject
 
             expect(response).to have_http_status(:success)
-            expect(json[:api_logs].map { |l| l[:request_id] }).to eq([bm_api_log.request_id])
-            expect(json[:api_logs].first[:request_path]).to eq(bm_api_log.request_path)
+            expect(json[:api_logs].map { |l| l[:request_id] }).to match_array([bm_api_log.request_id, customer_api_log.request_id])
           end
         end
+      end
 
-        context "with a single exact path instead of a list" do
-          let(:params) { {request_paths: "/v1/billable_metrics/"} }
+      context "when a list filter is not a list" do
+        %i[http_methods http_statuses request_paths clients].each do |filter|
+          {"a single value" => "unknown", "a hash" => {a: "unknown"}, "a list of hashes" => [{a: "unknown"}]}.each do |shape, value|
+            context "with #{shape} for #{filter}" do
+              let(:params) { {filter => value} }
 
-          it "returns only the api logs of that path" do
-            subject
+              it "ignores the filter" do
+                subject
 
-            expect(response).to have_http_status(:success)
-            expect(json[:api_logs].map { |l| l[:request_id] }).to eq([bm_api_log.request_id])
+                expect(response).to have_http_status(:success)
+                expect(json[:api_logs].map { |l| l[:request_id] }).to eq([api_log.request_id])
+              end
+            end
           end
         end
       end

@@ -51,11 +51,6 @@ module Api
         params.permit(
           :from_date,
           :to_date,
-          # A single value filters as a one-item list.
-          :user_ids,
-          :api_key_ids,
-          :log_types,
-          :log_events,
           user_ids: [],
           api_key_ids: [],
           log_types: [],
