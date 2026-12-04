@@ -824,6 +824,7 @@ DROP INDEX IF EXISTS public.index_lifetime_usages_on_subscription_id;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_invoiced_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_current_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_organization_id;
+DROP INDEX IF EXISTS public.index_lifetime_usages_flagged_invoiced_by_organization;
 DROP INDEX IF EXISTS public.index_item_metadata_on_value;
 DROP INDEX IF EXISTS public.index_item_metadata_on_owner_type_and_owner_id;
 DROP INDEX IF EXISTS public.index_item_metadata_on_organization_id;
@@ -13127,6 +13128,13 @@ CREATE INDEX index_item_metadata_on_value ON public.item_metadata USING gin (val
 
 
 --
+-- Name: index_lifetime_usages_flagged_invoiced_by_organization; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_lifetime_usages_flagged_invoiced_by_organization ON public.lifetime_usages USING btree (organization_id, id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true));
+
+
+--
 -- Name: index_lifetime_usages_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19284,6 +19292,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261204133412'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
