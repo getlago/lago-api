@@ -191,9 +191,9 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       )
     end
 
-    it "grants the missing cent and consumes it on the invoice" do
-      freeze_time
+    before { freeze_time }
 
+    it "grants the missing cent and consumes it on the invoice" do
       expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant\n.*Summary: grant=1/m).to_stdout
 
       grant = wallet.wallet_transactions.inbound.where.not(id: inbound.id).sole
@@ -273,6 +273,137 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
       expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant/).to_stdout
 
       expect(wallet.reload).to have_attributes(balance_cents: 500, consumed_amount_cents: 21)
+    end
+  end
+
+  context "when the wallet balance is 0 but an inbound has remaining credit" do
+    let(:wallet) do
+      create(
+        :wallet,
+        customer:,
+        organization:,
+        balance_cents: 0,
+        credits_balance: 0,
+        ongoing_balance_cents: 0,
+        credits_ongoing_balance: 0,
+        consumed_amount_cents: 20,
+        consumed_credits: 0.2
+      )
+    end
+
+    it "grants the missing cent without consuming the inbound" do
+      expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant/).to_stdout
+
+      grant = wallet.wallet_transactions.inbound.where.not(id: inbound.id).sole
+      correction = invoice.wallet_transactions.outbound.where.not(id: outbound.id).sole
+      expect(correction.fundings.pluck(:inbound_wallet_transaction_id, :consumed_amount_cents))
+        .to eq([[grant.id, 1]])
+      expect(inbound.reload.remaining_amount_cents).to eq(500)
+      expect(wallet.reload).to have_attributes(balance_cents: 0, consumed_amount_cents: 21) # 20 + 1
+    end
+  end
+
+  context "when the wallet is terminated with credit left" do
+    before { wallet.mark_as_terminated! }
+
+    it "grants the missing cent without consuming the leftover credit" do
+      expect { task.invoke }.to output(/#{invoice.id} #{invoice.number} grant/).to_stdout
+
+      grant = wallet.wallet_transactions.inbound.where.not(id: inbound.id).sole
+      correction = invoice.wallet_transactions.outbound.where.not(id: outbound.id).sole
+      expect(correction.fundings.pluck(:inbound_wallet_transaction_id, :consumed_amount_cents))
+        .to eq([[grant.id, 1]])
+      expect(inbound.reload.remaining_amount_cents).to eq(500)
+      expect(wallet.reload).to have_attributes(status: "terminated", balance_cents: 500, consumed_amount_cents: 21)
+      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+    end
+  end
+
+  context "when two invoices of the same wallet are corrected" do
+    let(:wallet) do
+      create(
+        :wallet,
+        customer:,
+        organization:,
+        balance_cents: 1,
+        credits_balance: 0.01,
+        ongoing_balance_cents: 1,
+        credits_ongoing_balance: 0.01,
+        consumed_amount_cents: 20,
+        consumed_credits: 0.2
+      )
+    end
+    let(:inbound) do
+      create(
+        :wallet_transaction,
+        wallet:,
+        organization:,
+        transaction_type: :inbound,
+        transaction_status: :granted,
+        amount: 0.41,
+        credit_amount: 0.41,
+        remaining_amount_cents: 1
+      )
+    end
+    let(:second_invoice) do
+      create(
+        :invoice,
+        customer:,
+        organization:,
+        status: :finalized,
+        sub_total_including_taxes_amount_cents: 21,
+        credit_notes_amount_cents: 0,
+        prepaid_credit_amount_cents: 20,
+        prepaid_granted_credit_amount_cents: 20,
+        total_amount_cents: 0
+      )
+    end
+
+    before do
+      second_outbound = create(
+        :wallet_transaction,
+        wallet:,
+        organization:,
+        invoice: second_invoice,
+        transaction_type: :outbound,
+        transaction_status: :invoiced,
+        amount: 0.2,
+        credit_amount: 0.2
+      )
+      create(
+        :wallet_transaction_consumption,
+        wallet:,
+        organization:,
+        inbound_wallet_transaction: inbound,
+        outbound_wallet_transaction: second_outbound,
+        consumed_amount_cents: 20
+      )
+    end
+
+    it "takes the existing cent for the first invoice and grants the second" do
+      expect { task.invoke }.to output(/Summary: .*existing_credit=1.*grant=1|Summary: .*grant=1.*existing_credit=1/).to_stdout
+
+      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      expect(second_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      expect(inbound.reload.remaining_amount_cents).to eq(0)
+      expect(wallet.reload).to have_attributes(balance_cents: 0, consumed_amount_cents: 22) # 20 + 1 + 1
+    end
+  end
+
+  context "when the customer syncs invoices to an accounting integration" do
+    before do
+      integration = create(:netsuite_integration, organization:)
+      integration.update!(sync_invoices: true)
+      create(:netsuite_customer, customer:, integration:, organization:)
+    end
+
+    it "flags the corrected invoice for a manual resync" do
+      expect { task.invoke }
+        .to output(
+          /#{invoice.id} #{invoice.number} existing_credit accounting_sync_needed\n.*Summary: existing_credit=1, accounting_sync_needed=1/m
+        ).to_stdout
+
+      expect(invoice.reload.prepaid_credit_amount_cents).to eq(21)
     end
   end
 
@@ -436,6 +567,17 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
         expect do
           expect { task.invoke }.to raise_error(SystemExit)
         end.to output(/Invalid ISSUED_BEFORE/).to_stderr
+          .and not_change(WalletTransaction, :count)
+      end
+    end
+
+    context "when it is not after ISSUED_AFTER" do
+      before { ENV["ISSUED_BEFORE"] = "2000-01-01" }
+
+      it "aborts without writing" do
+        expect do
+          expect { task.invoke }.to raise_error(SystemExit)
+        end.to output(/ISSUED_AFTER \(2000-01-01\) must be before ISSUED_BEFORE \(2000-01-01\)/).to_stderr
           .and not_change(WalletTransaction, :count)
       end
     end
@@ -695,6 +837,16 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
         expect(invoice.reload.prepaid_credit_amount_cents).to eq(20)
         expect(other_invoice.reload.prepaid_credit_amount_cents).to eq(21)
+      end
+    end
+
+    context "when an unexpected error is raised" do
+      before do
+        allow(Wallet).to receive(:find_by!).and_raise(NoMethodError)
+      end
+
+      it "stops the run" do
+        expect { task.invoke }.to raise_error(NoMethodError).and output.to_stdout
       end
     end
   end
