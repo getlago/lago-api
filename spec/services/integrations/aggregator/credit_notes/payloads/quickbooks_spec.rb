@@ -220,12 +220,6 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
       it { expect_failure("unsupported_currency") }
     end
 
-    context "with a refund" do
-      before { credit_note.update!(refund_amount_cents: 1_000, credit_amount_cents: 1_970) }
-
-      it { expect_failure("refund_not_supported") }
-    end
-
     context "when the total differs from the lines plus tax" do
       let(:total_amount_cents) { 2_971 }
 
@@ -247,6 +241,58 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
           {"Amount" => 12.34, "LinkedTxn" => [{"TxnId" => "2389", "TxnType" => "CreditMemo"}]}
         ]
       )
+    end
+  end
+
+  describe "split between a credit memo and a refund receipt" do
+    let(:account_mapping) do
+      create(:quickbooks_collection_mapping, integration:, mapping_type: :account, settings: {external_id: "35"})
+    end
+    let(:mappings) { [tax_mapping, subscription_mapping, coupon_mapping, api_mapping, account_mapping] }
+
+    def totals(document)
+      lines = document["line"].sum(BigDecimal("0")) { |line| BigDecimal(line["amount"].to_s) }
+      [lines, BigDecimal(document["txnTaxDetail"]["totalTax"].to_s)]
+    end
+
+    context "with a credit and a refund" do
+      # Refund tax: 270 * 1000 / 2970 = 90.9, rounded to 91; memo tax 270 - 91 = 179.
+      # Refund subtotal 1000 - 91 = 909: lines 2000, 1000, -300 times 909 / 2700 give 673.33, 336.67, -101,
+      # rounded to 673, 337, -101 to sum to 909; memo lines 1327, 663, -199 (sum 1791 + 179 = 1970).
+      before { credit_note.update!(credit_amount_cents: 1_970, refund_amount_cents: 1_000) }
+
+      it "gives each document its share of the lines and the tax, adding up to the credit note" do
+        credit_memo = payload.body
+        refund_receipt = payload.refund_receipt_body
+
+        expect(totals(credit_memo)).to eq([BigDecimal("17.91"), BigDecimal("1.79")])
+        expect(totals(refund_receipt)).to eq([BigDecimal("9.09"), BigDecimal("0.91")])
+        expect(credit_memo["line"].map { |line| line["amount"] }).to eq([13.27, 6.63, -1.99])
+        expect(refund_receipt["line"].map { |line| line["amount"] }).to eq([6.73, 3.37, -1.01])
+        expect(refund_receipt).to include(
+          "privateNote" => "Lago Credit Note Refund: #{credit_note.id}",
+          "requestId" => "#{credit_note.id}-refund",
+          "depositToAccountRef" => {"value" => "35"}
+        )
+      end
+    end
+
+    context "with a refund only" do
+      before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 2_970) }
+
+      it "puts everything on the refund receipt" do
+        expect(totals(payload.refund_receipt_body)).to eq([27, BigDecimal("2.7")])
+      end
+    end
+
+    context "without an account mapping" do
+      let(:mappings) { [tax_mapping, subscription_mapping, coupon_mapping, api_mapping] }
+
+      before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 2_970) }
+
+      it "refuses the refund receipt" do
+        expect { payload.refund_receipt_body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("invalid_mapping") }
+      end
     end
   end
 end
