@@ -182,12 +182,10 @@ RSpec.describe RecurringAggregationSnapshot do
     let(:metered_item) { instance_double(Fees::ChargeService::MeteredItem, billable_metric:, billing_segment: nil) }
     let(:billing_context) { Billing::Context.from(subscription: build_stubbed(:subscription, organization:)) }
 
-    before { organization.enable_feature_flag!(:persisted_recurring_values) }
-
     it { is_expected.to be(true) }
 
-    context "without the persisted_recurring_values feature flag" do
-      before { organization.disable_feature_flag!(:persisted_recurring_values) }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      before { organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots) }
 
       it { is_expected.to be(false) }
     end
@@ -210,8 +208,8 @@ RSpec.describe RecurringAggregationSnapshot do
 
       it { is_expected.to be(true) }
 
-      context "without the persisted_recurring_values feature flag" do
-        before { organization.disable_feature_flag!(:persisted_recurring_values) }
+      context "with the skip_recurring_aggregation_snapshots feature flag" do
+        before { organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots) }
 
         it { is_expected.to be(false) }
       end

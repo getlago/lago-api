@@ -1537,7 +1537,9 @@ RSpec.describe BillingOperations::ProcessService do
       let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
 
       before do
-        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)))
+        # The January close, which the February one starts from
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:,
+          to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), units: 3, events_count: 1)
         other_contract_snapshot
       end
 

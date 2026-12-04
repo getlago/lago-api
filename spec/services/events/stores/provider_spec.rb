@@ -340,7 +340,8 @@ RSpec.describe Events::Stores::Provider do
 
         context "when the organization does not read the snapshots" do
           let(:organization) do
-            create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_recurring_sum])
+            create(:organization, clickhouse_events_store: true,
+              feature_flags: %w[realtime_usage realtime_usage_recurring_sum skip_recurring_aggregation_snapshots])
           end
 
           it "reads events, as the buckets have no snapshot to add the window to" do

@@ -143,59 +143,56 @@ describe "Recurring aggregation snapshots", transaction: false do
   end
 
   shared_examples "bills the same with every snapshot flag" do
-    context "with both flags off" do
-      it "bills from the full history" do
+    it "bills what the full history bills, starting from the snapshots" do
+      expect(bill.slice(*billed.keys)).to eq(billed)
+      expect(written_snapshots).to match_array(expected_snapshots)
+      expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
+    end
+
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:feature_flags) { %w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots persisted_recurring_values] }
+
+      it "bills from the full history without writing snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
         expect(written_snapshots).to be_empty
         expect(read_periods).to eq(usage: [], invoice: [])
       end
     end
 
-    context "with snapshot writes only" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots] }
+    context "when opted out for the March invoice, then back in" do
+      let(:feature_flags) { %w[skip_recurring_aggregation_snapshots] }
 
-      it "writes the snapshots and bills from the full history" do
+      def bill_at(time)
+        super.tap { organization.update!(feature_flags: organization.feature_flags - %w[skip_recurring_aggregation_snapshots]) if time == march_billed_at }
+      end
+
+      it "bills what the full history bills, starting from the April snapshot" do
         expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(usage: [], invoice: [])
+        expect(written_snapshots).to match_array(expected_snapshots.reject { it[:to] == march_snapshot.to_date })
+        expect(read_periods).to eq(
+          invoice: invoice_reads.drop(march_buckets).map { (it == march_snapshot) ? nil : it },
+          usage: usage_reads.map { (it == march_snapshot) ? nil : it }
+        )
       end
     end
 
-    context "with snapshot writes and reads" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+    context "with the snapshots of the March invoice backfilled while opted out, then back in" do
+      let(:feature_flags) { %w[skip_recurring_aggregation_snapshots] }
 
-      it "bills what the full history bills, starting from the snapshots" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
-      end
-    end
-
-    context "with snapshot reads only" do
-      let(:feature_flags) { %w[persisted_recurring_values] }
-
-      it "finds no snapshot and bills from the full history" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to be_empty
-        expect(read_periods.values.flatten.uniq).to eq([nil])
-      end
-    end
-
-    context "with the snapshots of the March invoice backfilled, then writes and reads" do
       # Backfilled at the March invoice run, the snapshot has its watermark
       def bill_at(time)
         billed = super
         return billed unless time == march_billed_at
 
         travel_to(time) { RecurringAggregationSnapshots::BackfillService.call!(subscription:) }
-        organization.update!(feature_flags: %w[recurring_aggregation_snapshots persisted_recurring_values])
+        organization.update!(feature_flags: [])
         billed
       end
 
       it "bills what the full history bills, starting from the backfilled snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
         expect(written_snapshots).to match_array(expected_snapshots)
-        # The March invoice ran with reads off
+        # The March invoice ran opted out
         expect(read_periods).to eq(invoice: invoice_reads.drop(march_buckets), usage: usage_reads)
       end
     end

@@ -5,7 +5,8 @@ require "rails_helper"
 RSpec.describe RecurringAggregationSnapshots::ContractBackfillService do
   subject(:result) { described_class.call(contract:) }
 
-  let(:organization) { create(:organization) }
+  # The closes billed in setup write no snapshot: only the backfill does
+  let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
   let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
   let(:metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
