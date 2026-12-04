@@ -158,6 +158,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
     context "when a job started before the switch writes a snapshot after it" do
       let(:charge) { create(:standard_charge, organization:) }
+      let(:snapshots_enabled_before_second_deletion) { [] }
 
       before do
         charge
@@ -167,6 +168,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
           next "#{answers.shift}\n" if answers.any?
 
           create(:recurring_aggregation_snapshot, charge:)
+          snapshots_enabled_before_second_deletion << RecurringAggregationSnapshots.enabled?(Organization.find(organization.id))
           "#{second_deletion_answer}\n"
         end
       end
@@ -174,22 +176,37 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
       context "when user confirms the second deletion" do
         let(:second_deletion_answer) { "y" }
 
-        it "deletes the late snapshot" do
+        it "keeps snapshots off until the second deletion, then deletes the late snapshot and turns them back on" do
           task.invoke
 
-          expect(organization.reload.clickhouse_events_store).to be(true)
+          organization.reload
+          expect(snapshots_enabled_before_second_deletion).to eq([false])
+          expect(organization.clickhouse_events_store).to be(true)
           expect(RecurringAggregationSnapshot.where(organization:)).to be_empty
+          expect(RecurringAggregationSnapshots.enabled?(organization)).to be(true)
+        end
+
+        context "when the organization was already opted out" do
+          let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
+
+          it "keeps it opted out" do
+            task.invoke
+
+            expect(RecurringAggregationSnapshots.enabled?(organization.reload)).to be(false)
+          end
         end
       end
 
       context "when user declines the second deletion" do
         let(:second_deletion_answer) { "n" }
 
-        it "keeps the late snapshot and the store switch" do
+        it "keeps the late snapshot, the store switch and the opt-out" do
           task.invoke
 
-          expect(organization.reload.clickhouse_events_store).to be(true)
+          organization.reload
+          expect(organization.clickhouse_events_store).to be(true)
           expect(RecurringAggregationSnapshot.where(organization:).count).to eq(1)
+          expect(RecurringAggregationSnapshots.enabled?(organization)).to be(false)
         end
       end
     end

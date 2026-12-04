@@ -105,8 +105,11 @@ namespace :recipes do
       puts "      Confirming below acknowledges this check has been performed."
       puts ""
       TaskPrompt.confirm!("Do you want to proceed? (y/n): ")
+      already_opted_out = organization.feature_flag_enabled?(:skip_recurring_aggregation_snapshots)
       ActiveRecord::Base.transaction do
         organization.update!(clickhouse_events_store: true)
+        # Until the second deletion, ClickHouse billing must not read a snapshot a Postgres job wrote late
+        organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots)
         delete_recurring_aggregation_snapshots(organization)
       end
       ApiKeys::CacheService.expire_all_cache(organization)
@@ -114,10 +117,13 @@ namespace :recipes do
       puts ""
       puts "  Invoicing or backfill jobs started before the switch still read Postgres and can write"
       puts "  snapshots after the deletion. Wait until they have finished, then delete again."
+      puts "  Snapshots stay off for the organization until then."
       if TaskPrompt.confirm?("Delete the recurring aggregation snapshots again? (y/n): ")
         delete_recurring_aggregation_snapshots(organization)
+        organization.disable_feature_flag!(:skip_recurring_aggregation_snapshots) unless already_opted_out
       else
-        puts "  /!\\ Snapshots written by those jobs are kept and can double count events."
+        puts "  /!\\ skip_recurring_aggregation_snapshots stays on. Delete the organization's snapshots"
+        puts "      before removing it, or those written by the jobs can double count events."
       end
 
       puts "DONE."
