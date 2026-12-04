@@ -107,7 +107,7 @@ module BillingOperations
         reason: BillingOperation::REASONS.fetch(:contract_termination),
         billing_at: timestamp,
         cancelled_at: nil
-      ).pluck(:contract_rate_card_id, :action_type, :target_cycle_started_at)
+      ).pluck(:contract_rate_card_id, :action_type, :target_cycle_started_at).to_set
     end
   end
 end
