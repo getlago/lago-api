@@ -32,9 +32,9 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsJob do
       expect(UsageMonitoring::ProcessCatalogWalletAlertsService).to have_received(:call!).with(catalog_wallet:)
     end
 
-    context "when the balance changes while a run evaluates" do
+    context "with the uniqueness lock in Redis" do
       # Its own wallet: the locks of other examples stay in Redis
-      let(:changed_wallet) { create(:catalog_wallet) }
+      let(:locked_wallet) { create(:catalog_wallet) }
 
       around do |example|
         ActiveJob::Uniqueness.reset_manager!
@@ -42,17 +42,30 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsJob do
         ActiveJob::Uniqueness.test_mode!
       end
 
-      before do
-        allow(UsageMonitoring::ProcessCatalogWalletAlertsService).to receive(:call!) { described_class.perform_later(changed_wallet) }
+      context "when the balance changes while a run evaluates" do
+        before do
+          allow(UsageMonitoring::ProcessCatalogWalletAlertsService).to receive(:call!) { described_class.perform_later(locked_wallet) }
+        end
+
+        it "enqueues the run that change asks for" do
+          described_class.perform_later(locked_wallet)
+          job = ActiveJob::Base.deserialize(enqueued_jobs.last)
+
+          expect { job.perform_now }.to have_enqueued_job(described_class).with(locked_wallet)
+          expect(UsageMonitoring::ProcessCatalogWalletAlertsService).to have_received(:call!).with(catalog_wallet: locked_wallet)
+        end
       end
 
-      it "drops the run that change enqueues, as v1 does, and takes the next change once it is done" do
-        described_class.perform_later(changed_wallet)
-        job = ActiveJob::Base.deserialize(enqueued_jobs.last)
+      context "when a run fails" do
+        before { allow(UsageMonitoring::ProcessCatalogWalletAlertsService).to receive(:call!).and_raise(ActiveRecord::StatementInvalid) }
 
-        expect { job.perform_now }.not_to have_enqueued_job(described_class)
-        expect(UsageMonitoring::ProcessCatalogWalletAlertsService).to have_received(:call!).with(catalog_wallet: changed_wallet)
-        expect { described_class.perform_later(changed_wallet) }.to have_enqueued_job(described_class)
+        it "lets the next change enqueue a run" do
+          described_class.perform_later(locked_wallet)
+          job = ActiveJob::Base.deserialize(enqueued_jobs.last)
+
+          expect { job.perform_now }.to raise_error(ActiveRecord::StatementInvalid)
+          expect { described_class.perform_later(locked_wallet) }.to have_enqueued_job(described_class)
+        end
       end
     end
 
