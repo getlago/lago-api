@@ -80,8 +80,8 @@ namespace :recipes do
       Rails.logger.level = Logger::Severity::ERROR
 
       puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
-      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Both runs read the recurring snapshots, whatever"
-      puts "the persisted_recurring_values flag says."
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Both runs read the recurring snapshots, even"
+      puts "when the skip_recurring_aggregation_snapshots flag is on."
       puts "The stream and the events store collapse duplicates on different keys, so read the"
       puts "duplicate event count of each subscription before concluding on a mismatch."
       puts ""
