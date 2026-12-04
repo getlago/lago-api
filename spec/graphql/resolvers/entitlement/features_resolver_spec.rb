@@ -23,6 +23,7 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
               valueType
               config { selectOptions }
             }
+            privilegesCount
             createdAt
           }
           metadata { currentPage totalCount }
@@ -59,11 +60,13 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
     expect(feature_with_privilege_data["privileges"].count).to eq(1)
     expect(feature_with_privilege_data["privileges"].first["code"]).to eq(privilege.code)
     expect(feature_with_privilege_data["privileges"].first["valueType"]).to eq(privilege.value_type)
+    expect(feature_with_privilege_data["privilegesCount"]).to eq(1)
 
     # Check feature without privilege
     feature_without_privilege_data = result["data"]["features"]["collection"].find { |f| f["code"] == feature_without_privilege.code }
     expect(feature_without_privilege_data["code"]).to eq(feature_without_privilege.code)
     expect(feature_without_privilege_data["privileges"].count).to eq(0)
+    expect(feature_without_privilege_data["privilegesCount"]).to eq(0)
 
     expect(result["data"]["features"]["metadata"]["currentPage"]).to eq(1)
     expect(result["data"]["features"]["metadata"]["totalCount"]).to eq(2)
