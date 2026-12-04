@@ -68,6 +68,21 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
     end
   end
 
+  context "when organization opts out of recurring aggregation snapshots" do
+    let(:organization) do
+      create(:organization, feature_flags: %w[persisted_recurring_values skip_recurring_aggregation_snapshots])
+    end
+
+    before { stub_stdin(organization.id, "y", "") }
+
+    it "goes on to compare the events of both stores" do
+      expect { task.invoke }
+        .to output(/Step 1: Compare the number of events in Postgres and ClickHouse/).to_stdout
+        .and raise_error(SystemExit) # declined at the final confirmation
+      expect(organization.reload.clickhouse_events_store).to be(false)
+    end
+  end
+
   context "when Postgres and ClickHouse counts do not match" do
     before do
       create(:event,

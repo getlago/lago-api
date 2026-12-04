@@ -295,6 +295,17 @@ RSpec.describe Api::V2::Contracts::AlertsController do
       end
     end
 
+    context "with a recurring that is not a boolean" do
+      let(:create_params) { super().merge(thresholds: [{value: 5, recurring: "yes"}]) }
+
+      it "returns a validation error on its recurring rather than casting it" do
+        expect { subject }.not_to change(UsageMonitoring::ContractAlert, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "thresholds[0].recurring", meta: {}}])
+      end
+    end
+
     {["x", {value: 10}, {value: "abc"}] => "thresholds[0]", [{value: 10}, "x"] => "thresholds[1]"}.each do |thresholds, field|
       context "with thresholds #{thresholds.inspect}" do
         let(:create_params) { super().merge(thresholds:) }

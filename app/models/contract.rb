@@ -74,10 +74,9 @@ class Contract < ApplicationRecord
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }
 
-  # Pending contracts whose start has arrived, compared as an instant: the rule
-  # creation uses to choose pending or active. A start given as a date is the
-  # customer's local midnight, so it activates on the customer's day. No
-  # timezone expression, so the bound stays on index_contracts_on_started_at_pending.
+  # Pending activation candidates whose start has arrived. A date starts at the
+  # customer's local midnight. No timezone expression, so the bound stays on
+  # index_contracts_on_started_at_pending.
   scope :due_for_activation, ->(timestamp) { pending.where(started_at: ..timestamp) }
 
   # Active contracts whose planned end has arrived, compared as an instant like the start.
@@ -132,6 +131,10 @@ class Contract < ApplicationRecord
   # The contract's own settings follow Contracts::UpdateService instead.
   def editable?
     draft? || pending?
+  end
+
+  def activation_due?(at:)
+    pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
   # The currency fees bill in: the plan's when there is one, otherwise the
