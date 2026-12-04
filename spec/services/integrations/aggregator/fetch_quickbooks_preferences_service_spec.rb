@@ -53,9 +53,36 @@ RSpec.describe Integrations::Aggregator::FetchQuickbooksPreferencesService do
     it { expect_lookup_failure }
   end
 
-  context "when QuickBooks answers an error" do
-    let(:response_status) { 500 }
+  context "when QuickBooks answers a client error" do
+    let(:response_status) { 400 }
     let(:response_body) { {error: {message: "boom"}}.to_json }
+
+    it { expect_lookup_failure }
+  end
+
+  context "when Nango answers 503" do
+    let(:response_status) { 503 }
+    let(:response_body) { {error: {message: "Service Unavailable"}}.to_json }
+
+    it "raises a retryable error without the realm id" do
+      expect { result }.to raise_error(LagoHttpClient::HttpError) { |error| expect(error.message).not_to include(realm_id) }
+    end
+  end
+
+  context "when the request times out" do
+    before { stub_request(:get, proxy_url).to_timeout }
+
+    it { expect_lookup_failure }
+  end
+
+  context "when the body is not JSON" do
+    let(:response_body) { "not json" }
+
+    it { expect_lookup_failure }
+  end
+
+  context "when the body is a JSON array" do
+    let(:response_body) { [].to_json }
 
     it { expect_lookup_failure }
   end

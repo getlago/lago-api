@@ -16,6 +16,7 @@ module Integrations
       # NOTE: Intuit answers 429 with a ThrottlingFault (Error 3001, "message=ThrottleExceeded")
       QUICKBOOKS_RATE_LIMITED_PATTERN = /ThrottleExceeded|ThrottlingFault/
       QUICKBOOKS_QUERY_ACTION = "query-entities"
+      QUICKBOOKS_AUTO_APPLY_CREDIT_ON = "quickbooks_auto_apply_credit_on"
       # NOTE: Errors of a Nango read other than an HTTP status: an unparsable body or a connection failure
       LOOKUP_ERRORS = [
         JSON::ParserError,
@@ -289,18 +290,27 @@ module Integrations
 
       # QuickBooks spends every open credit (overpayments, credit memos) on the next invoice created while
       # "Automatically apply credits" is on, so its books would no longer match Lago: nothing is sent until it is
-      # turned off. The setting is read at most once every 10 minutes per integration.
+      # turned off. The setting is read at most once every 10 minutes per integration, and a read that is on is
+      # also reported once for the whole integration.
       def check_quickbooks_auto_apply_credit!
         auto_apply_credit = Rails.cache.fetch(
           "integrations/quickbooks/#{integration.id}/auto_apply_credit", expires_in: 10.minutes, skip_nil: true
         ) do
-          Integrations::Aggregator::FetchQuickbooksPreferencesService.call(integration:).auto_apply_credit
+          Integrations::Aggregator::FetchQuickbooksPreferencesService.call(integration:).auto_apply_credit.tap do |value|
+            if value
+              deliver_integration_error_webhook(
+                integration:,
+                code: QUICKBOOKS_AUTO_APPLY_CREDIT_ON,
+                message: "Turn off Automatically apply credits in QuickBooks (Account and settings, Advanced, Automation)"
+              )
+            end
+          end
         end
 
         code = if auto_apply_credit.nil?
           "quickbooks_preferences_lookup_failed"
         elsif auto_apply_credit
-          "quickbooks_auto_apply_credit_on"
+          QUICKBOOKS_AUTO_APPLY_CREDIT_ON
         end
         raise Integrations::Aggregator::BasePayload::Failure.new(nil, code:) if code
       end
