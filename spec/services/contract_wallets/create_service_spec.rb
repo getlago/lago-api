@@ -279,6 +279,7 @@ describe ContractWallets::CreateService do
       ["credit allocations that are a string", {credit_allocations: "monthly"}, {credit_allocations: ["value_is_invalid"]}],
       ["credit allocations that are an object", {credit_allocations: {code: "monthly"}}, {credit_allocations: ["value_is_invalid"]}],
       ["a credit allocation that is a string", {credit_allocations: ["monthly"]}, {"credit_allocations[0]": ["value_is_invalid"]}],
+      ["a credit allocation with an unknown trigger", {credit_allocations: [{code: "weekly", trigger: "weekly", credit_amount: "10", priority: 1}]}, {"credit_allocations[0].trigger": ["value_is_invalid"]}, {"credit_allocations[0].trigger": {allowed_values: %w[billing_cycle ongoing_balance]}}],
       ["a credit allocation that is a number", {credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", threshold_credits: "0", purchase_amount_cents: 0, invoice_requires_successful_payment: false, priority: 1}, 1]}, {"credit_allocations[1]": ["value_is_invalid"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
