@@ -160,32 +160,58 @@ describe V2::ContractWalletSerializer do
 
     it "embeds the kept credit allocations, newest first, with their grant counts" do
       expect(payload.except(:credit_allocations)).to eq(flat_payload)
-      expect(payload[:credit_allocations].map { it[:code] }).to eq(%w[refill monthly_gpu])
-      expect(payload[:credit_allocations].last).to eq(
-        lago_id: monthly_allocation.id,
-        lago_wallet_id: contract_wallet.id,
-        wallet_code: "ai_credits",
-        currency: "USD",
-        lago_contract_id: contract.id,
-        external_contract_id: "acme-pro",
-        contract_code: "acme-pro-2026",
-        external_customer_id: "acme",
-        code: "monthly_gpu",
-        trigger: "billing_cycle",
-        product_code: "gpu",
-        product_filter_code: nil,
-        credit_amount: "100.00",
-        threshold_credits: nil,
-        purchase_amount_cents: nil,
-        invoice_requires_successful_payment: nil,
-        billing_cycles: 3,
-        priority: 10,
-        granted_billing_cycles: 1,
-        remaining_billing_cycles: 2,
-        created_at: monthly_allocation.created_at.iso8601,
-        updated_at: monthly_allocation.updated_at.iso8601,
-        deleted_at: nil
-      )
+      expect(payload[:credit_allocations]).to eq([
+        {
+          lago_id: refill_allocation.id,
+          lago_wallet_id: contract_wallet.id,
+          wallet_code: "ai_credits",
+          currency: "USD",
+          lago_contract_id: contract.id,
+          external_contract_id: "acme-pro",
+          contract_code: "acme-pro-2026",
+          external_customer_id: "acme",
+          code: "refill",
+          trigger: "ongoing_balance",
+          product_code: nil,
+          product_filter_code: nil,
+          credit_amount: "50.00",
+          threshold_credits: "0.00",
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false,
+          billing_cycles: nil,
+          priority: 20,
+          granted_billing_cycles: nil,
+          remaining_billing_cycles: nil,
+          created_at: refill_allocation.created_at.iso8601,
+          updated_at: refill_allocation.updated_at.iso8601,
+          deleted_at: nil
+        },
+        {
+          lago_id: monthly_allocation.id,
+          lago_wallet_id: contract_wallet.id,
+          wallet_code: "ai_credits",
+          currency: "USD",
+          lago_contract_id: contract.id,
+          external_contract_id: "acme-pro",
+          contract_code: "acme-pro-2026",
+          external_customer_id: "acme",
+          code: "monthly_gpu",
+          trigger: "billing_cycle",
+          product_code: "gpu",
+          product_filter_code: nil,
+          credit_amount: "100.00",
+          threshold_credits: nil,
+          purchase_amount_cents: nil,
+          invoice_requires_successful_payment: nil,
+          billing_cycles: 3,
+          priority: 10,
+          granted_billing_cycles: 1,
+          remaining_billing_cycles: 2,
+          created_at: monthly_allocation.created_at.iso8601,
+          updated_at: monthly_allocation.updated_at.iso8601,
+          deleted_at: nil
+        }
+      ])
     end
 
     context "when the wallet has no credit allocations" do

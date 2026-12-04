@@ -11,7 +11,7 @@ module Utils
     SERIALIZED_INCLUDED_OBJECTS = {
       billing_entity: %i[taxes],
       catalog_plan: %i[taxes],
-      catalog_wallet: %i[taxes metadata],
+      catalog_wallet: %i[taxes metadata credit_allocations],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
       contract_rate_card: %i[rate_phases],
