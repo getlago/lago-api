@@ -8,8 +8,8 @@ module CreditNotes
       private
 
       def handle_missing_refund(organization_id, metadata, resource:)
-        # NOTE: Lago marks the refunds it creates with these keys, while lago_invoice_id
-        #       alone can be copied onto a refund made outside Lago.
+        # NOTE: Credit note refunds set lago_credit_note_id, and lago_refund_reason is reserved for
+        #       refunds made without a credit note. lago_invoice_id alone can be copied from outside Lago.
         return result unless OWNERSHIP_METADATA_KEYS.any? { metadata&.key?(it) }
 
         # NOTE: Only an invoice of this lago organization makes the refund ours
