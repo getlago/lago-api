@@ -46,21 +46,16 @@ module Integrations
             "Lago Credit Note: #{credit_note.id}"
           end
 
-          # The input of Nango's create-payment action for the offset: a zero-amount payment that applies the
-          # credit memo to the original invoice, QuickBooks' own way to use a credit.
+          # The input of Nango's create-payment action for the offset: the credit memo applied to the original invoice.
           def offset_payment_body(credit_memo_id:, invoice_id:)
-            amount = money(credit_note.offset_amount_cents)
-
-            {
-              "CustomerRef" => {"value" => integration_customer.external_customer_id},
-              "TotalAmt" => 0,
-              "TxnDate" => txn_date,
-              "PrivateNote" => offset_private_note,
-              "Line" => [
-                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => invoice_id, "TxnType" => "Invoice"}]},
-                {"Amount" => amount, "LinkedTxn" => [{"TxnId" => credit_memo_id, "TxnType" => "CreditMemo"}]}
-              ]
-            }
+            quickbooks_credit_application(
+              customer_id: integration_customer.external_customer_id,
+              txn_date:,
+              private_note: offset_private_note,
+              amount: money(credit_note.offset_amount_cents),
+              invoice_id:,
+              credit_memo_id:
+            )
           end
 
           def offset_private_note
