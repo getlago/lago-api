@@ -1384,6 +1384,34 @@ RSpec.describe Invoices::Payments::CreateService do
           end
         end
       end
+
+      context "when the invoice is a credit purchase" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100) }
+
+        context "when the organization skips the credit invoice auto-payment delay" do
+          let(:organization) { create(:organization, feature_flags: ["skip_credit_invoice_auto_payment_delay"]) }
+
+          it "enqueues the payment immediately" do
+            freeze_time do
+              expect { ApplicationRecord.transaction { create_service.call_async } }
+                .to have_enqueued_job(Invoices::Payments::CreateJob)
+                .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+                .at(:no_wait)
+            end
+          end
+        end
+
+        context "when the organization keeps the credit invoice auto-payment delay" do
+          it "enqueues the payment immediately" do
+            freeze_time do
+              expect { ApplicationRecord.transaction { create_service.call_async } }
+                .to have_enqueued_job(Invoices::Payments::CreateJob)
+                .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+                .at(:no_wait)
+            end
+          end
+        end
+      end
     end
 
     context "when another customer of the same organization has used a checkout URL" do
