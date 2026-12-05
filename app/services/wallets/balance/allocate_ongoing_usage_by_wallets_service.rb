@@ -106,11 +106,14 @@ module Wallets
       # against its own fee only, and gives the excess back as a credit note.
       def cover_by_period(metas, balances)
         covered = wallets.index_with(0)
-        uncovered = coverage_buckets.to_h
-        cover_targets(uncovered, metas, balances, covered) if target_first?
 
-        uncovered.each do |bucket, amount|
-          cover(bucket, amount, applicable_metas(metas, bucket.last), balances, covered)
+        coverage_buckets.group_by { |(period, _fee_key), _amount| period }.each_value do |period_buckets|
+          uncovered = period_buckets.to_h
+          cover_targets(uncovered, metas, balances, covered) if target_first?
+
+          uncovered.each do |bucket, amount|
+            cover(bucket, amount, applicable_metas(metas, bucket.last), balances, covered)
+          end
         end
       end
 

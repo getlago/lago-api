@@ -847,6 +847,29 @@ RSpec.describe Wallets::Balance::AllocateOngoingUsageByWalletsService do
           })
         end
       end
+
+      context "when last period's draft invoice is still in its grace period" do
+        let(:with_billable_metric_amounts) { true }
+        let(:other_charge) { create(:standard_charge, organization:) }
+        let(:wallets) { [wallet_x, wallet_y] }
+        let(:target) { "wallet-x" }
+        let(:usage) { 30 }
+        let(:draft_invoices_fees) do
+          [create(:charge_fee, charge: other_charge, subscription:, organization:, invoice:, amount_cents: 50, taxes_amount_cents: 0,
+            amount_currency: "EUR", properties: {"charges_from_datetime" => "2022-07-01T00:00:00Z", "charges_to_datetime" => "2022-07-31T23:59:59Z"})]
+        end
+        let(:current_usage_fees) do
+          [create(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents: usage, taxes_amount_cents: 0, amount_currency: "EUR",
+            grouped_by: {"target_wallet_code" => target}, properties: {"charges_from_datetime" => "2022-08-01T00:00:00Z", "charges_to_datetime" => "2022-08-31T23:59:59Z"})]
+        end
+
+        it "covers the older period before the targeted usage of the newer one" do
+          expect(result.billable_metric_amounts).to eq({
+            wallet_x => {subscription.id => {"2022-07-01T00:00:00Z" => {other_charge.billable_metric_id => 50}}},
+            wallet_y => {subscription.id => {"2022-08-01T00:00:00Z" => {"#{charge.billable_metric_id}/wallet-x" => 30}}}
+          })
+        end
+      end
     end
   end
 end
