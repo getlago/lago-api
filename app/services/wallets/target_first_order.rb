@@ -7,15 +7,16 @@ module Wallets
   module TargetFirstOrder
     def self.call(wallets, target_code)
       target = target(wallets, target_code)
-      return wallets unless target
 
-      [target, *wallets.reject { it.equal?(target) }]
+      if target
+        [target, *wallets.reject { it.equal?(target) }]
+      else
+        wallets
+      end
     end
 
     def self.target(wallets, target_code)
-      return if target_code.blank?
-
-      wallets.find { it.code == target_code }
+      wallets.find { it.code == target_code } if target_code.present?
     end
   end
 end

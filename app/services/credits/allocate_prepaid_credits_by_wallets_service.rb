@@ -33,7 +33,10 @@ module Credits
       wallets.each(&:reload)
       fee_transactions = wallets.index_with { [] }
 
-      allocate_to_targets(ordered_remaining_amounts, fee_transactions) if target_first?
+      if target_first?
+        allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
+        allocate_to_targets(ordered_remaining_amounts, fee_transactions)
+      end
       wallets.each { |wallet| allocate_to_wallet(wallet, ordered_remaining_amounts, fee_transactions[wallet]) }
 
       wallets.each do |wallet|
@@ -42,6 +45,14 @@ module Credits
         next if total_amount_cents <= 0
         result.wallet_transactions[wallet] = total_amount_cents
         result.billable_metric_amounts[wallet] = charge_amounts_by_subscription(wallet_fee_transactions)
+      end
+    end
+
+    def allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
+      expiring_wallet = wallets.find { it.id == expiring_wallet_id }
+
+      if expiring_wallet
+        allocate_to_wallet(expiring_wallet, ordered_remaining_amounts, fee_transactions[expiring_wallet])
       end
     end
 
@@ -189,7 +200,7 @@ module Credits
     def applicable_fee?(fee_key:, targets:, types:, wallet:)
       target_wallet_code = fee_key[2]
 
-      # If fee has target_wallet_code, only matching wallet can apply credits
+      # Without top_prio_wallet_stamping, only the wallet with the fee's target code can apply credits
       if target_wallet_code.present? && !target_first?
         return wallet.code == target_wallet_code
       end

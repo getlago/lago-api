@@ -31,8 +31,8 @@ describe "Targeted fees falling through to the next wallets", :premium, transact
     end
   end
 
-  def send_targeted_events(count)
-    travel_to(jan15 + 1.day) do
+  def send_targeted_events(count, day: 1)
+    travel_to(jan15 + day.days) do
       count.times do
         create_event({
           code: billable_metric.code,
@@ -59,12 +59,15 @@ describe "Targeted fees falling through to the next wallets", :premium, transact
 
   context "when the flag is switched off after having been on" do
     it "makes the target exclusive again" do
-      organization.disable_feature_flag!(:top_prio_wallet_stamping)
+      send_targeted_events(5)
+      expect(wallet_a.reload.balance_cents).to eq(500)
 
-      send_targeted_events(12)
+      organization.disable_feature_flag!(:top_prio_wallet_stamping)
+      send_targeted_events(7, day: 2)
 
       expect(wallet_a.reload.balance_cents).to eq(0)
       expect(wallet_b.reload.balance_cents).to eq(10_000)
+      expect(wallet_b.wallet_transactions.outbound).to be_empty
       expect(customer.invoices.sum(:total_amount_cents)).to eq(200)
     end
   end
