@@ -9,8 +9,8 @@ class CreateWalletStamps < ActiveRecord::Migration[8.1]
       t.datetime :effective_from, null: false
       t.datetime :created_at, null: false
 
-      t.index %i[customer_id effective_from created_at],
-        order: {effective_from: :desc, created_at: :desc},
+      t.index %i[customer_id effective_from created_at id],
+        order: {effective_from: :desc, created_at: :desc, id: :desc},
         name: :idx_wallet_stamps_customer_effective_from
     end
   end

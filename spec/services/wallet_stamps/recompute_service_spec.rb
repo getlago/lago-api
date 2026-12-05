@@ -31,6 +31,17 @@ RSpec.describe WalletStamps::RecomputeService do
     end
   end
 
+  context "when the flag is turned off after the organization was loaded" do
+    before { create_wallet("wallet_a") }
+
+    it "writes nothing" do
+      customer.organization
+      Organization.where(id: organization.id).update_all(feature_flags: []) # rubocop:disable Rails/SkipsModelValidations
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+  end
+
   context "with the flag on" do
     it "appends a row for the top wallet, effective in two minutes without sub-second part" do
       create_wallet("wallet_a")
@@ -46,6 +57,18 @@ RSpec.describe WalletStamps::RecomputeService do
       )
       expect(stamp.effective_from.usec).to eq(0)
       expect(result.wallet_stamp).to eq(stamp)
+    end
+
+    ["0", "-30", "2m", "", "abc"].each do |value|
+      it "falls back to 120 seconds when the delay is #{value.inspect}" do
+        create_wallet("wallet_a")
+        allow(ENV).to receive(:fetch).and_call_original
+        allow(ENV).to receive(:fetch).with("LAGO_WALLET_STAMP_DELAY_SECONDS", 120).and_return(value)
+
+        result
+
+        expect(stamps.sole.effective_from).to eq(effective_from)
+      end
     end
 
     it "reads the delay from the environment" do
@@ -85,6 +108,55 @@ RSpec.describe WalletStamps::RecomputeService do
 
       expect { result }.to change(stamps, :count).from(2).to(3)
       expect(stamps.find_by(effective_from:).wallet_code).to eq("wallet_b")
+    end
+
+    it "treats a row dated exactly now + delay as already valid" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from:, created_at: now - 1.minute)
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+
+    it "compares with the row valid at now + delay, not the one valid now, when a row falls between them" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: now + 1.minute, created_at: now - 1.minute)
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+
+    it "appends when the row between now and now + delay has another code than the top wallet" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: now - 1.hour)
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now + 1.minute, created_at: now - 1.minute)
+
+      expect { result }.to change(stamps, :count).by(1)
+      expect(stamps.last).to have_attributes(wallet_code: "wallet_b", effective_from:)
+    end
+
+    context "when a pending row is dated after now + delay" do
+      before do
+        create(:wallet_stamp, customer:, organization:, wallet_code: nil, effective_from: now - 1.hour, created_at: now - 2.hours)
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: effective_from + 1.hour, created_at: now - 1.minute)
+      end
+
+      it "makes the top wallet the one a reader gets once the pending row takes effect" do
+        create_wallet("wallet_b")
+
+        result
+
+        winner = WalletStamp.where(customer_id: customer.id, effective_from: ..(effective_from + 1.hour)).order(effective_from: :desc, created_at: :desc, id: :desc).first
+        expect(winner.wallet_code).to eq("wallet_b")
+        expect(stamps.count).to eq(4)
+      end
+
+      it "appends nothing more when the pending row already has the top wallet's code" do
+        create_wallet("wallet_a")
+
+        expect { result }.to change(stamps, :count).by(1)
+        expect(stamps.pluck(:wallet_code)).to eq([nil, "wallet_a", "wallet_a"])
+      end
     end
 
     it "does not need an active subscription" do
@@ -212,8 +284,8 @@ RSpec.describe WalletStamps::RecomputeService do
 
       it "resolves to the greater id when created_at is equal" do
         created_at = now - 30.minutes
-        create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at:)
         create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000001", customer:, organization:, wallet_code: "wallet_a", effective_from: current_valid_from, created_at:)
+        create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at:)
 
         expect { result }.not_to change(WalletStamp, :count)
       end
@@ -232,6 +304,7 @@ RSpec.describe WalletStamps::RecomputeService do
       it "leaves no row when the surrounding transaction rolls back" do
         ActiveRecord::Base.transaction(requires_new: true) do
           described_class.call(customer:)
+          expect(stamps.count).to eq(1)
           raise ActiveRecord::Rollback
         end
 

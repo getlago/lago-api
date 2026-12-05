@@ -39,9 +39,9 @@ module Customers
 
       hand_off_reservations(reservations)
 
-      customer.update!(awaiting_wallet_refresh: false)
-
       WalletStamps::RecomputeService.call!(customer:)
+
+      customer.update!(awaiting_wallet_refresh: false)
 
       deliver_streaming_events
 

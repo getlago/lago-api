@@ -10325,7 +10325,7 @@ CREATE UNIQUE INDEX idx_usage_thresholds_subscription_recurring ON public.usage_
 -- Name: idx_wallet_stamps_customer_effective_from; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_wallet_stamps_customer_effective_from ON public.wallet_stamps USING btree (customer_id, effective_from DESC, created_at DESC);
+CREATE INDEX idx_wallet_stamps_customer_effective_from ON public.wallet_stamps USING btree (customer_id, effective_from DESC, created_at DESC, id DESC);
 
 
 --

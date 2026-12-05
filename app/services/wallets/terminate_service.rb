@@ -18,7 +18,7 @@ module Wallets
             Wallets::RecurringTransactionRules::TerminateService.call(recurring_transaction_rule: recurring_transaction_rule)
           end
           wallet.customer.flag_wallets_for_refresh
-          WalletStamps::RecomputeService.call!(customer: wallet.customer)
+          WalletStamps::RecomputeService.call!(customer: wallet.customer) if wallet.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
           SendWebhookJob.perform_after_commit("wallet.terminated", wallet)
         end
       end

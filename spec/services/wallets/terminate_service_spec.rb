@@ -107,12 +107,21 @@ RSpec.describe Wallets::TerminateService do
 
           expect(codes).to be_empty
         end
+
+        it "does not call the recompute" do
+          allow(WalletStamps::RecomputeService).to receive(:call!)
+
+          terminate_service.call
+
+          expect(WalletStamps::RecomputeService).not_to have_received(:call!)
+        end
       end
 
       context "with the flag on" do
         before do
           Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
           customer.reload
+          wallet.reload
         end
 
         it "appends the row of the new top wallet without any refresh" do
