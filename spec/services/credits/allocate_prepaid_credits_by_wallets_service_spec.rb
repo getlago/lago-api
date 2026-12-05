@@ -524,5 +524,145 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
         expect(result.wallet_transactions).to eq({})
       end
     end
+
+    describe "with the top_prio_wallet_stamping flag" do
+      around { |test| lago_premium! { test.run } }
+
+      let(:flags) { ["top_prio_wallet_stamping"] }
+      let(:integrations) { ["events_targeting_wallets"] }
+      let(:organization) { create(:organization, premium_integrations: integrations, feature_flags: flags) }
+      let(:customer) { create(:customer, organization:) }
+      let(:charge) { create(:standard_charge, organization:, accepts_target_wallet: true) }
+      let(:billable_metric_id) { charge.billable_metric_id }
+      let(:first_types) { [] }
+      let(:target_types) { [] }
+      let(:target) { "wallet-t" }
+      let(:wallet_p) do
+        create(:wallet, :with_inbound_transaction, customer:, code: "wallet-p", balance_cents: 1000, credits_balance: 10.0, priority: 1, allowed_fee_types: first_types)
+      end
+      let(:wallet_t) do
+        create(:wallet, :with_inbound_transaction, customer:, code: "wallet-t", balance_cents: 1000, credits_balance: 10.0, priority: 2, allowed_fee_types: target_types)
+      end
+      let(:wallet_u) do
+        create(:wallet, :with_inbound_transaction, customer:, code: "wallet-u", balance_cents: 1000, credits_balance: 10.0, priority: 3)
+      end
+      let(:wallets) { [wallet_p, wallet_t, wallet_u] }
+      let(:amount_cents) { 600 }
+      let(:fee_amount_cents) { amount_cents }
+      let(:fee) do
+        create(:charge_fee, invoice:, subscription:, charge:, amount_cents: fee_amount_cents, precise_amount_cents: fee_amount_cents,
+          taxes_precise_amount_cents: 0, grouped_by: {"target_wallet_code" => target})
+      end
+
+      context "when the target wallet can pay the whole fee" do
+        it "pays from the target, not from the higher-priority wallet" do
+          expect(result.wallet_transactions).to eq({wallet_t => 600})
+        end
+      end
+
+      context "when the target wallet cannot pay the whole fee" do
+        let(:amount_cents) { 1500 }
+
+        it "falls through to the other wallets in priority order" do
+          expect(result.wallet_transactions).to eq({wallet_p => 500, wallet_t => 1000})
+        end
+      end
+
+      context "when no active wallet has the target code" do
+        let(:target) { "ghost" }
+
+        it "allocates the fee as an untargeted fee" do
+          expect(result.wallet_transactions).to eq({wallet_p => 600})
+        end
+      end
+
+      context "when the target wallet is terminated" do
+        before { wallet_t.update!(status: :terminated) }
+
+        it "allocates the fee as an untargeted fee" do
+          expect(result.wallet_transactions).to eq({wallet_p => 600})
+        end
+      end
+
+      context "when the target wallet is limited to another fee type" do
+        let(:target_types) { %w[subscription] }
+
+        it "still pays its targeted fee" do
+          expect(result.wallet_transactions).to eq({wallet_t => 600})
+        end
+      end
+
+      context "when a fall-through wallet is limited to another fee type" do
+        let(:amount_cents) { 1500 }
+        let(:first_types) { %w[subscription] }
+
+        it "does not pay" do
+          expect(result.wallet_transactions).to eq({wallet_t => 1000, wallet_u => 500})
+        end
+      end
+
+      context "when a fall-through wallet is limited to another billable metric" do
+        let(:amount_cents) { 1500 }
+
+        before { create(:wallet_target, wallet: wallet_p, organization:, billable_metric: create(:billable_metric, organization:)) }
+
+        it "does not pay" do
+          expect(result.wallet_transactions).to eq({wallet_t => 1000, wallet_u => 500})
+        end
+      end
+
+      context "when the fee exceeds every wallet" do
+        let(:amount_cents) { 3500 }
+
+        it "leaves what no wallet can pay due" do
+          expect(result.wallet_transactions).to eq({wallet_p => 1000, wallet_t => 1000, wallet_u => 1000})
+        end
+      end
+
+      context "with billable metric amounts" do
+        let(:amount_cents) { 1500 }
+
+        it "keeps the targeted key on whichever wallet paid" do
+          expect(result.billable_metric_amounts).to eq({
+            wallet_p => {subscription.id => {"#{billable_metric_id}/wallet-t" => 500}},
+            wallet_t => {subscription.id => {"#{billable_metric_id}/wallet-t" => 1000}}
+          })
+        end
+      end
+
+      context "when the invoice was issued for the expiration of a wallet" do
+        let(:fee) do
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: fee_amount_cents, precise_amount_cents: fee_amount_cents,
+            taxes_precise_amount_cents: 0)
+        end
+        let(:invoice) do
+          create(:invoice, customer:, currency: "EUR", invoice_type: :progressive_billing, taxes_amount_cents:,
+            total_amount_cents: amount_cents, progressive_billing_trigger: :wallet_expiration)
+        end
+
+        before { create(:applied_wallet_expiration, invoice:, wallet: wallet_u) }
+
+        it "still spends the expiring wallet before the others for an untargeted fee" do
+          expect(result.wallet_transactions).to eq({wallet_u => 600})
+        end
+      end
+
+      context "when the flag is off" do
+        let(:flags) { [] }
+        let(:amount_cents) { 1500 }
+
+        it "keeps the targeted fee on its wallet only" do
+          expect(result.wallet_transactions).to eq({wallet_t => 1000})
+        end
+      end
+
+      context "when events_targeting_wallets is off" do
+        before { organization.update!(premium_integrations: []) }
+
+        it "ignores the target code, flag or not" do
+          expect(result.wallet_transactions).to eq({wallet_p => 600})
+        end
+      end
+    end
   end
 end

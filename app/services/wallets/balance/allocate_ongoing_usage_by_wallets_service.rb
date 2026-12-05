@@ -46,7 +46,7 @@ module Wallets
         allocatable_pool(net_amounts).each do |fee_key, key_amount|
           currency = fee_key.last
           remaining = [key_amount, budgets[currency]].min
-          applicable = metas.select { |meta| applicable_fee?(fee_key:, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) }
+          applicable = applicable_metas(metas, fee_key)
 
           applicable.each_with_index do |meta, index|
             break if remaining <= 0
@@ -84,8 +84,7 @@ module Wallets
         covered = wallets.index_with(0)
 
         coverage_buckets.each do |bucket, amount|
-          applicable = metas.select { |meta| applicable_fee?(fee_key: bucket.last, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) }
-          cover(bucket, amount, applicable, balances, covered)
+          cover(bucket, amount, applicable_metas(metas, bucket.last), balances, covered)
         end
       end
 
@@ -279,6 +278,33 @@ module Wallets
         unrestricted_wallet = targets.empty? && types.empty?
 
         target_match || type_match || unrestricted_wallet
+      end
+
+      # With top_prio_wallet_stamping the target wallet comes first and pays its targeted fee whatever
+      # its limits, the others follow in order as for an untargeted fee; a code no wallet has makes the
+      # fee untargeted.
+      def applicable_metas(metas, fee_key)
+        target_code = fee_key[2]
+        return metas.select { |meta| applicable_fee?(fee_key:, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) } unless target_first? && target_code.present?
+
+        untargeted_key = fee_key.dup.tap { it[2] = nil }
+        by_wallet = metas.index_by { it[:wallet] }
+        ordered = Wallets::TargetFirstOrder.call(by_wallet.keys, target_code).map { by_wallet.fetch(it) }
+
+        ordered.select do |meta|
+          target_wallet?(meta[:wallet], fee_key) ||
+            applicable_fee?(fee_key: untargeted_key, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types])
+        end
+      end
+
+      def target_wallet?(wallet, fee_key)
+        wallet.code == fee_key[2] && wallet.balance_currency == fee_key.last
+      end
+
+      def target_first?
+        return @target_first if defined?(@target_first)
+
+        @target_first = customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
       end
 
       def threshold_wallet?(wallet)
