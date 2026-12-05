@@ -25,6 +25,12 @@ RSpec.describe WalletStamps::AppendService do
     )
   end
 
+  it "floors effective_from to the millisecond" do
+    result = described_class.call(customer:, wallet_code:, effective_from: Time.zone.parse("2026-12-05 10:02:00.123456"))
+
+    expect(result.wallet_stamp.reload.effective_from.strftime("%H:%M:%S.%6N")).to eq("10:02:00.123000")
+  end
+
   it "appends nothing when the row valid at effective_from has the same code" do
     create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: effective_from - 1.hour)
 

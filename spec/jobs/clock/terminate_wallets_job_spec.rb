@@ -40,6 +40,28 @@ describe Clock::TerminateWalletsJob, job: true do
     expect(to_keep_active_wallet.reload.status).to eq("active")
   end
 
+  context "when terminating one wallet fails" do
+    let(:other_expired_wallet) { create(:wallet, status: "active", expiration_at: Time.zone.now - 30.days) }
+
+    before do
+      other_expired_wallet
+      allow(Sentry).to receive(:capture_exception)
+      allow(Wallets::TerminateService).to receive(:call).and_wrap_original do |original, wallet:|
+        raise BaseLockService::FailedToAcquireLock if wallet.id == to_expire_wallet.id
+
+        original.call(wallet:)
+      end
+    end
+
+    it "reports it and still terminates the other expired wallets" do
+      described_class.perform_now
+
+      expect(Sentry).to have_received(:capture_exception).with(BaseLockService::FailedToAcquireLock, extra: {wallet_id: to_expire_wallet.id})
+      expect(other_expired_wallet.reload.status).to eq("terminated")
+      expect(to_expire_wallet.reload.status).to eq("active")
+    end
+  end
+
   context "when the wallet stopped invoicing its usage on expiration after its expiration was invoiced" do
     before { create(:applied_wallet_expiration, wallet: to_expire_wallet) }
 

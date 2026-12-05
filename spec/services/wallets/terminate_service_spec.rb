@@ -124,6 +124,18 @@ RSpec.describe Wallets::TerminateService do
           wallet.reload
         end
 
+        it "recomputes before flagging the customer, so the stamp lock is taken before the customer row" do
+          flagged_during_recompute = nil
+          allow(WalletStamps::RecomputeService).to receive(:call!) do
+            flagged_during_recompute = Customer.find(customer.id).awaiting_wallet_refresh
+          end
+
+          terminate_service.call
+
+          expect(flagged_during_recompute).to be(false)
+          expect(customer.reload).to be_awaiting_wallet_refresh
+        end
+
         it "appends the row of the new top wallet without any refresh" do
           expect { terminate_service.call }.to change { codes }.from([]).to(["wallet_b"])
         end

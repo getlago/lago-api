@@ -745,6 +745,14 @@ RSpec.describe Customers::RefreshWalletsService do
 
             expect(customer.reload).to be_awaiting_wallet_refresh
           end
+
+          it "flags a customer that was not flagged, so the sweep retries the stamp" do
+            customer.update!(awaiting_wallet_refresh: false)
+
+            expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
+
+            expect(customer.reload).to be_awaiting_wallet_refresh
+          end
         end
 
         it "appends one row for the top wallet" do

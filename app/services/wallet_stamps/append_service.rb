@@ -7,7 +7,7 @@ module WalletStamps
     def initialize(customer:, wallet_code:, effective_from:)
       @customer = customer
       @wallet_code = wallet_code
-      @effective_from = effective_from
+      @effective_from = effective_from.floor(3)
       super
     end
 

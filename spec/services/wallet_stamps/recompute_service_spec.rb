@@ -159,6 +159,28 @@ RSpec.describe WalletStamps::RecomputeService do
       end
     end
 
+    context "when several pending rows are dated after now + delay" do
+      before do
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_c", effective_from: effective_from + 30.seconds, created_at: now - 2.minutes)
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: effective_from + 60.seconds, created_at: now - 1.minute)
+        create_wallet("wallet_a")
+      end
+
+      it "gives a reader the top wallet at every pending date" do
+        result
+
+        [0, 30, 60, 90].each do |offset|
+          at = effective_from + offset.seconds
+          winner = WalletStamp.where(customer_id: customer.id, effective_from: ..at).order(effective_from: :desc, created_at: :desc, id: :desc).first
+          expect(winner.wallet_code).to eq("wallet_a"), "expected wallet_a at +#{offset}s, got #{winner.wallet_code}"
+        end
+      end
+
+      it "appends one row per pending date whose code differs" do
+        expect { result }.to change(stamps, :count).by(3)
+      end
+    end
+
     it "does not need an active subscription" do
       create_wallet("wallet_a")
 
@@ -282,7 +304,9 @@ RSpec.describe WalletStamps::RecomputeService do
         expect { result }.not_to change(WalletStamp, :count)
       end
 
-      it "resolves to the greater id when created_at is equal" do
+      it "resolves to the greater id when created_at is equal, whatever index the planner reads" do
+        ActiveRecord::Base.connection.execute("SET LOCAL enable_indexscan = off")
+        ActiveRecord::Base.connection.execute("SET LOCAL enable_bitmapscan = off")
         created_at = now - 30.minutes
         create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000001", customer:, organization:, wallet_code: "wallet_a", effective_from: current_valid_from, created_at:)
         create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at:)

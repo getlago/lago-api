@@ -39,7 +39,7 @@ module Customers
 
       hand_off_reservations(reservations)
 
-      WalletStamps::RecomputeService.call!(customer:)
+      recompute_wallet_stamps
 
       customer.update!(awaiting_wallet_refresh: false)
 
@@ -56,6 +56,13 @@ module Customers
     private
 
     attr_reader :customer, :include_generating_invoices, :refresh_claim
+
+    def recompute_wallet_stamps
+      WalletStamps::RecomputeService.call!(customer:)
+    rescue BaseLockService::FailedToAcquireLock
+      customer.flag_wallets_for_refresh
+      raise
+    end
 
     def capture_reservations
       gated_wallets = all_wallets.select { it.x402_enabled || it.code == Agents::Registration::WALLET_CODE }
