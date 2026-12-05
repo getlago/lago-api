@@ -695,6 +695,46 @@ RSpec.describe Customers::RefreshWalletsService do
         end
       end
     end
+
+    describe "wallet stamp history" do
+      let(:wallet) { customer.wallets.active.sole }
+
+      context "with the flag off" do
+        it "writes no row" do
+          expect { result }.not_to change(WalletStamp, :count)
+        end
+      end
+
+      context "with the flag on" do
+        before do
+          Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          customer.reload
+        end
+
+        it "calls the recompute once, after the wallets are refreshed" do
+          allow(WalletStamps::RecomputeService).to receive(:call!).and_call_original
+
+          result
+
+          expect(WalletStamps::RecomputeService).to have_received(:call!).with(customer:).once
+        end
+
+        it "appends one row for the top wallet" do
+          expect { result }.to change { WalletStamp.where(customer_id: customer.id).count }.from(0).to(1)
+
+          expect(WalletStamp.find_by(customer_id: customer.id)).to have_attributes(
+            organization_id: organization.id,
+            wallet_code: wallet.code
+          )
+        end
+
+        it "appends nothing on the next refresh when the top wallet is unchanged" do
+          described_class.call(customer:)
+
+          expect { described_class.call(customer:) }.not_to change(WalletStamp, :count)
+        end
+      end
+    end
   end
 
   describe "reservation counter", cache: :redis do

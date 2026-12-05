@@ -86,5 +86,66 @@ RSpec.describe Wallets::TerminateService do
         expect { terminate_service.call }.not_to change { customer.reload.awaiting_wallet_refresh }
       end
     end
+
+    describe "wallet stamp history" do
+      let(:wallet) { create(:wallet, customer:, organization:, code: "wallet_c", priority: 1, ongoing_balance_cents: 500) }
+      let(:wallet_b) { create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, ongoing_balance_cents: 500) }
+      let(:wallet_a) { create(:wallet, customer:, organization:, code: "wallet_a", priority: 3, ongoing_balance_cents: 0) }
+
+      def codes
+        WalletStamp.where(customer_id: customer.id).order(:created_at).pluck(:wallet_code)
+      end
+
+      before do
+        wallet_a
+        wallet_b
+      end
+
+      context "with the flag off" do
+        it "writes no row" do
+          terminate_service.call
+
+          expect(codes).to be_empty
+        end
+      end
+
+      context "with the flag on" do
+        before do
+          Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          customer.reload
+        end
+
+        it "appends the row of the new top wallet without any refresh" do
+          expect { terminate_service.call }.to change { codes }.from([]).to(["wallet_b"])
+        end
+
+        it "appends a nil row when the terminated wallet was the last one with credit" do
+          create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_c", effective_from: 1.hour.ago)
+          Wallet.where(id: wallet_b.id).update_all(ongoing_balance_cents: 0) # rubocop:disable Rails/SkipsModelValidations
+
+          expect { terminate_service.call }.to change { codes }.from(["wallet_c"]).to(["wallet_c", nil])
+        end
+
+        it "appends nothing when the new top wallet is already the stamped one" do
+          create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: 1.hour.ago)
+
+          expect { terminate_service.call }.not_to change { codes }
+        end
+
+        it "appends a nil row when the last active wallet is terminated" do
+          create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: 1.hour.ago)
+          wallet_a.mark_as_terminated!
+          wallet_b.mark_as_terminated!
+
+          expect { terminate_service.call }.to change { codes }.from(["wallet_b"]).to(["wallet_b", nil])
+        end
+
+        it "writes no row when the wallet is already terminated" do
+          wallet.mark_as_terminated!
+
+          expect { terminate_service.call }.not_to change { codes }
+        end
+      end
+    end
   end
 end

@@ -41,6 +41,8 @@ module Customers
 
       customer.update!(awaiting_wallet_refresh: false)
 
+      WalletStamps::RecomputeService.call!(customer:)
+
       deliver_streaming_events
 
       result.wallets = customer.wallets.active.reload

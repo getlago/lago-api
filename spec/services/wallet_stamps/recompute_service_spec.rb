@@ -1,0 +1,277 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe WalletStamps::RecomputeService do
+  subject(:result) { described_class.call(customer:) }
+
+  let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+  let(:customer) { create(:customer, organization:) }
+  let(:now) { Time.zone.parse("2026-12-05 10:00:00.789") }
+  let(:effective_from) { Time.zone.parse("2026-12-05 10:02:00") }
+
+  def create_wallet(code, **attrs)
+    create(:wallet, customer:, organization:, code:, ongoing_balance_cents: 100, priority: 5, **attrs)
+  end
+
+  def stamps
+    WalletStamp.where(customer_id: customer.id).order(:effective_from, :created_at)
+  end
+
+  around { |example| travel_to(now) { example.run } }
+
+  context "when the flag is off" do
+    let(:organization) { create(:organization) }
+
+    before { create_wallet("wallet_a") }
+
+    it "writes nothing" do
+      expect { result }.not_to change(WalletStamp, :count)
+      expect(result).to be_success
+    end
+  end
+
+  context "with the flag on" do
+    it "appends a row for the top wallet, effective in two minutes without sub-second part" do
+      create_wallet("wallet_a")
+
+      expect { result }.to change(stamps, :count).from(0).to(1)
+
+      stamp = stamps.sole
+      expect(stamp).to have_attributes(
+        organization_id: organization.id,
+        customer_id: customer.id,
+        wallet_code: "wallet_a",
+        effective_from:
+      )
+      expect(stamp.effective_from.usec).to eq(0)
+      expect(result.wallet_stamp).to eq(stamp)
+    end
+
+    it "reads the delay from the environment" do
+      create_wallet("wallet_a")
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with("LAGO_WALLET_STAMP_DELAY_SECONDS", 120).and_return("30")
+
+      result
+
+      expect(stamps.sole.effective_from).to eq(Time.zone.parse("2026-12-05 10:00:30"))
+    end
+
+    it "appends nothing when the row valid at now + delay already has the top wallet's code" do
+      create_wallet("wallet_a")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+
+    it "appends a nil row when the top wallet is gone and the row valid at now + delay has a code" do
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+
+      expect { result }.to change(stamps, :count).from(1).to(2)
+      expect(stamps.last).to have_attributes(wallet_code: nil, effective_from:)
+    end
+
+    it "appends nothing and writes no nil row when a missing row already means nil" do
+      create_wallet("wallet_a", ongoing_balance_cents: 0)
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+
+    it "ignores a row that only becomes valid after now + delay" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: effective_from + 1.hour)
+
+      expect { result }.to change(stamps, :count).from(2).to(3)
+      expect(stamps.find_by(effective_from:).wallet_code).to eq("wallet_b")
+    end
+
+    it "does not need an active subscription" do
+      create_wallet("wallet_a")
+
+      expect(customer.active_subscriptions).to be_empty
+      expect { result }.to change(stamps, :count).by(1)
+    end
+
+    it "stamps another customer's wallets separately" do
+      create_wallet("wallet_a")
+      other = create(:customer, organization:)
+      create(:wallet, customer: other, organization:, code: "wallet_x", ongoing_balance_cents: 100)
+
+      result
+
+      expect(stamps.pluck(:wallet_code)).to eq(["wallet_a"])
+      expect(WalletStamp.where(customer_id: other.id)).to be_empty
+    end
+
+    describe "top wallet" do
+      it "is the first wallet in application order" do
+        create_wallet("wallet_late", priority: 7)
+        create_wallet("wallet_first", priority: 2)
+        create_wallet("wallet_mid", priority: 4)
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_first")
+      end
+
+      it "skips a wallet without credit even when it is first in order" do
+        create_wallet("wallet_empty", priority: 1, ongoing_balance_cents: 0)
+        create_wallet("wallet_b")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_b")
+      end
+
+      it "skips a wallet whose ongoing balance is negative" do
+        create_wallet("wallet_negative", priority: 1, ongoing_balance_cents: -10)
+        create_wallet("wallet_b")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_b")
+      end
+
+      it "skips a wallet limited to fee types even when it is first in order with credit" do
+        create_wallet("wallet_limited", priority: 1, allowed_fee_types: ["subscription"])
+        create_wallet("wallet_a")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_a")
+      end
+
+      it "skips a wallet limited to billable metrics" do
+        limited = create_wallet("wallet_targeted", priority: 1)
+        create(:wallet_target, wallet: limited, organization:, billable_metric: create(:billable_metric, organization:))
+        create_wallet("wallet_a")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_a")
+      end
+
+      it "skips a wallet without a code" do
+        create_wallet(nil, priority: 1)
+        create_wallet("wallet_a")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_a")
+      end
+
+      it "skips a terminated wallet" do
+        create_wallet("wallet_gone", priority: 1, status: :terminated, terminated_at: 1.day.ago)
+        create_wallet("wallet_a")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_a")
+      end
+
+      it "skips a wallet reserved for its expiration invoice" do
+        reserved = create_wallet("wallet_expired", priority: 1, expiration_at: 1.hour.ago)
+        create(:applied_wallet_expiration, wallet: reserved)
+        create_wallet("wallet_a")
+
+        result
+
+        expect(stamps.sole.wallet_code).to eq("wallet_a")
+      end
+
+      it "is nil when every wallet is limited, codeless or empty" do
+        create_wallet("wallet_limited", priority: 1, allowed_fee_types: ["charge"])
+        create_wallet(nil, priority: 2)
+        create_wallet("wallet_empty", priority: 3, ongoing_balance_cents: 0)
+
+        expect { result }.not_to change(WalletStamp, :count)
+      end
+
+      it "reads the persisted wallet, not a loaded association" do
+        wallet = create_wallet("wallet_a")
+        customer.wallets.load
+        Wallet.where(id: wallet.id).update_all(ongoing_balance_cents: 0) # rubocop:disable Rails/SkipsModelValidations
+
+        expect { result }.not_to change(WalletStamp, :count)
+      end
+    end
+
+    describe "rows with the same effective_from" do
+      let(:current_valid_from) { now - 1.hour }
+
+      before { create_wallet("wallet_b") }
+
+      it "resolves to the later created_at" do
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at: now - 30.minutes)
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: current_valid_from, created_at: now - 50.minutes)
+
+        expect { result }.not_to change(WalletStamp, :count)
+      end
+
+      it "resolves to the greater id when created_at is equal" do
+        created_at = now - 30.minutes
+        create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at:)
+        create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000001", customer:, organization:, wallet_code: "wallet_a", effective_from: current_valid_from, created_at:)
+
+        expect { result }.not_to change(WalletStamp, :count)
+      end
+
+      it "appends when the winner differs from the top wallet" do
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: current_valid_from, created_at: now - 50.minutes)
+        create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: current_valid_from, created_at: now - 30.minutes)
+
+        expect { result }.to change(stamps, :count).from(2).to(3)
+      end
+    end
+
+    describe "transaction" do
+      before { create_wallet("wallet_a") }
+
+      it "leaves no row when the surrounding transaction rolls back" do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          described_class.call(customer:)
+          raise ActiveRecord::Rollback
+        end
+
+        expect(stamps).to be_empty
+      end
+    end
+
+    describe "concurrency", transaction: false do
+      let(:locked) { Queue.new }
+      let(:release) { Queue.new }
+      let!(:wallet_a) { create_wallet("wallet_a", priority: 1) }
+
+      before { create_wallet("wallet_b", priority: 2) }
+
+      after { release << -> {} }
+
+      it "waits for the lock and stamps the wallet state committed under it" do
+        holder = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            Customers::LockService.call!(customer:, scope: :wallet_stamp) do
+              locked << true
+              release.pop.call
+            end
+          end
+        end
+        locked.pop
+
+        recomputer = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call!(customer: Customer.find(customer.id))
+          end
+        end
+        expect(recomputer.join(0.5)).to be_nil
+
+        release << -> { Wallet.where(id: wallet_a.id).update_all(ongoing_balance_cents: 0) } # rubocop:disable Rails/SkipsModelValidations
+        holder.join
+        recomputer.value
+
+        expect(stamps.pluck(:wallet_code)).to eq(["wallet_b"])
+      end
+    end
+  end
+end
