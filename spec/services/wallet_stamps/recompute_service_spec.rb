@@ -137,6 +137,17 @@ RSpec.describe WalletStamps::RecomputeService do
       expect { result }.not_to change(WalletStamp, :count)
     end
 
+    it "appends when the row dated exactly now + delay has another code than the top wallet" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_b", effective_from: now - 1.hour, created_at: now - 2.hours)
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from:, created_at: now - 1.minute)
+
+      expect { result }.to change(stamps, :count).from(2).to(3)
+
+      valid_at_effective_from = stamps.where(effective_from: ..effective_from).reorder(effective_from: :desc, created_at: :desc, id: :desc).first
+      expect(valid_at_effective_from.wallet_code).to eq("wallet_b")
+    end
+
     it "compares with the row valid at now + delay, not the one valid now, when a row falls between them" do
       create_wallet("wallet_b")
       create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)

@@ -2,7 +2,10 @@
 
 module Customers
   class TerminateRelationsJob < ApplicationJob
-    retry_on BaseLockService::FailedToAcquireLock, wait: :polynomially_longer, attempts: 5
+    retry_on BaseService::LockAcquisitionFailure,
+      BaseLockService::FailedToAcquireLock,
+      attempts: MAX_LOCK_RETRY_ATTEMPTS,
+      wait: random_lock_retry_delay
 
     def perform(customer_id:)
       customer = Customer.with_discarded.find_by(id: customer_id)

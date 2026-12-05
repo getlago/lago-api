@@ -72,6 +72,30 @@ RSpec.describe WalletStamps::AppendService do
     expect { result }.not_to change(WalletStamp, :count)
   end
 
+  describe "rows with the same effective_from" do
+    let(:valid_from) { effective_from - 1.hour }
+
+    before do
+      ActiveRecord::Base.connection.execute("SET LOCAL enable_indexscan = off")
+      ActiveRecord::Base.connection.execute("SET LOCAL enable_bitmapscan = off")
+    end
+
+    it "compares with the greater id when created_at is equal" do
+      created_at = effective_from - 2.hours
+      create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000001", customer:, organization:, wallet_code: "wallet_a", effective_from: valid_from, created_at:)
+      create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: valid_from, created_at:)
+
+      expect { described_class.call(customer:, wallet_code: "wallet_b", effective_from:) }.not_to change(WalletStamp, :count)
+    end
+
+    it "compares with the later created_at, whatever the ids" do
+      create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000002", customer:, organization:, wallet_code: "wallet_b", effective_from: valid_from, created_at: effective_from - 3.hours)
+      create(:wallet_stamp, id: "00000000-0000-4000-8000-000000000001", customer:, organization:, wallet_code: "wallet_a", effective_from: valid_from, created_at: effective_from - 2.hours)
+
+      expect { described_class.call(customer:, wallet_code: "wallet_b", effective_from:) }.to change(WalletStamp, :count).by(1)
+    end
+  end
+
   it "takes the customer's wallet_stamp lock" do
     allow(Customers::LockService).to receive(:call!).and_call_original
 
