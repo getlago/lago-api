@@ -674,7 +674,7 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
               taxes_precise_amount_cents: 0)
           end
 
-          it "pays each targeted fee from its own target, then the untargeted fee from the expiring wallet" do
+          it "pays each targeted fee from its own target, then the untargeted fee from the expiring wallet, the priority wallet paying the last 50" do
             expect(result.wallet_transactions).to eq({wallet_t => 200, wallet_u => 100, wallet_p => 50})
           end
         end

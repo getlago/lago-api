@@ -33,10 +33,7 @@ module Credits
       wallets.each(&:reload)
       fee_transactions = wallets.index_with { [] }
 
-      if target_first?
-        allocate_to_targets(ordered_remaining_amounts, fee_transactions)
-        allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
-      end
+      allocate_to_targets(ordered_remaining_amounts, fee_transactions) if target_first?
       wallets.each { |wallet| allocate_to_wallet(wallet, ordered_remaining_amounts, fee_transactions[wallet]) }
 
       wallets.each do |wallet|
@@ -45,14 +42,6 @@ module Credits
         next if total_amount_cents <= 0
         result.wallet_transactions[wallet] = total_amount_cents
         result.billable_metric_amounts[wallet] = charge_amounts_by_subscription(wallet_fee_transactions)
-      end
-    end
-
-    def allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
-      expiring_wallet = wallets.find { it.id == expiring_wallet_id }
-
-      if expiring_wallet
-        allocate_to_wallet(expiring_wallet, ordered_remaining_amounts, fee_transactions[expiring_wallet])
       end
     end
 
@@ -231,7 +220,7 @@ module Credits
       wallet.id != expiring_wallet_id && wallet.reserved_for_expiration_invoice?
     end
 
-    # The invoice issued when a wallet expires spends that wallet before the customer's other wallets.
+    # The invoice issued when a wallet expires spends that wallet first, after targeted fees paid by their targets under the flag.
     def expiring_wallet_first(wallets)
       wallets.partition { it.id == expiring_wallet_id }.flatten
     end
