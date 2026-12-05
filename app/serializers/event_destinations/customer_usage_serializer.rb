@@ -48,8 +48,8 @@ module EventDestinations
     #
     # One entry per charge and wallet, and the entries add up exactly to the charge totals. Each part
     # of a charge's usage is split in proportion to what each wallet absorbed for it: its usage of the
-    # billable metric, with usage whose events targeted a wallet kept apart, since only that wallet
-    # pays for it. A wallet whose share rounds to nothing gets no entry. Charges are taken in a fixed
+    # billable metric, with usage whose events targeted a wallet kept apart, since it is not pooled with the rest of the metric.
+    # A wallet whose share rounds to nothing gets no entry. Charges are taken in a fixed
     # order, so rounding lands on the same wallets on every record.
     def charges_usage
       usage_fees = model.fees.select(&:non_zero?)

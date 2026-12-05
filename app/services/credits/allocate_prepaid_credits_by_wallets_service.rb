@@ -29,42 +29,63 @@ module Credits
 
     def calculate_wallet_transactions
       ordered_remaining_amounts = calculate_amounts_for_fees_by_type_and_bm
-      remaining_invoice_amount = invoice.total_amount_cents
+      @remaining_invoice_amount = invoice.total_amount_cents
+      wallets.each(&:reload)
+      fee_transactions = wallets.index_with { [] }
+
+      allocate_to_targets(ordered_remaining_amounts, fee_transactions) if target_first?
+      wallets.each { |wallet| allocate_to_wallet(wallet, ordered_remaining_amounts, fee_transactions[wallet]) }
 
       wallets.each do |wallet|
-        wallet.reload
-        wallet_fee_transactions = []
-        wallet_targets_array = wallet.wallet_targets.map do |wt|
-          if wt&.billable_metric_id
-            ["charge", wt.billable_metric_id]
-          end
-        end
-        wallet_types_array = wallet.allowed_fee_types
-
-        ordered_remaining_amounts.each do |fee_key, remaining_amount|
-          next if remaining_amount <= 0
-
-          next unless applicable_fee?(fee_key:, targets: wallet_targets_array, types: wallet_types_array, wallet:)
-
-          used_amount = wallet_fee_transactions.sum { |t| t[:amount_cents] }
-          remaining_wallet_balance = wallet.balance_cents - used_amount
-          next if remaining_wallet_balance <= 0
-
-          transaction_amount = [remaining_amount, remaining_wallet_balance, remaining_invoice_amount].min
-          next if transaction_amount <= 0
-
-          ordered_remaining_amounts[fee_key] -= transaction_amount
-          remaining_invoice_amount -= transaction_amount
-          wallet_fee_transactions << {
-            fee_key: fee_key,
-            amount_cents: transaction_amount
-          }
-        end
+        wallet_fee_transactions = fee_transactions[wallet]
         total_amount_cents = wallet_fee_transactions.sum { |t| t[:amount_cents] }
         next if total_amount_cents <= 0
         result.wallet_transactions[wallet] = total_amount_cents
         result.billable_metric_amounts[wallet] = charge_amounts_by_subscription(wallet_fee_transactions)
       end
+    end
+
+    def allocate_to_targets(ordered_remaining_amounts, fee_transactions)
+      ordered_remaining_amounts.each_key do |fee_key|
+        target = Wallets::TargetFirstOrder.target(wallets, fee_key[2])
+        next unless target
+
+        allocate_fee(target, fee_key, ordered_remaining_amounts, fee_transactions[target])
+      end
+    end
+
+    def allocate_to_wallet(wallet, ordered_remaining_amounts, wallet_fee_transactions)
+      wallet_targets_array = wallet.wallet_targets.map do |wt|
+        if wt&.billable_metric_id
+          ["charge", wt.billable_metric_id]
+        end
+      end
+      wallet_types_array = wallet.allowed_fee_types
+
+      ordered_remaining_amounts.each_key do |fee_key|
+        next unless applicable_fee?(fee_key:, targets: wallet_targets_array, types: wallet_types_array, wallet:)
+
+        allocate_fee(wallet, fee_key, ordered_remaining_amounts, wallet_fee_transactions)
+      end
+    end
+
+    def allocate_fee(wallet, fee_key, ordered_remaining_amounts, wallet_fee_transactions)
+      remaining_amount = ordered_remaining_amounts[fee_key]
+      return if remaining_amount <= 0
+
+      used_amount = wallet_fee_transactions.sum { |t| t[:amount_cents] }
+      remaining_wallet_balance = wallet.balance_cents - used_amount
+      return if remaining_wallet_balance <= 0
+
+      transaction_amount = [remaining_amount, remaining_wallet_balance, @remaining_invoice_amount].min
+      return if transaction_amount <= 0
+
+      ordered_remaining_amounts[fee_key] -= transaction_amount
+      @remaining_invoice_amount -= transaction_amount
+      wallet_fee_transactions << {
+        fee_key: fee_key,
+        amount_cents: transaction_amount
+      }
     end
 
     # What the wallet paid for charge usage, excluding taxes, per subscription and billable metric,
@@ -168,8 +189,8 @@ module Credits
     def applicable_fee?(fee_key:, targets:, types:, wallet:)
       target_wallet_code = fee_key[2]
 
-      # If fee has target_wallet_code, only matching wallet can apply credits
-      if target_wallet_code.present?
+      # Without top_prio_wallet_stamping, only the wallet with the fee's target code can apply credits
+      if target_wallet_code.present? && !target_first?
         return wallet.code == target_wallet_code
       end
 
@@ -179,6 +200,12 @@ module Credits
       unrestricted_wallet = targets.empty? && types.empty?
 
       target_match || type_match || unrestricted_wallet
+    end
+
+    def target_first?
+      return @target_first if defined?(@target_first)
+
+      @target_first = invoice.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
     end
 
     def wallets
@@ -193,7 +220,7 @@ module Credits
       wallet.id != expiring_wallet_id && wallet.reserved_for_expiration_invoice?
     end
 
-    # The invoice issued when a wallet expires spends that wallet before the customer's other wallets.
+    # The invoice issued when a wallet expires spends that wallet first, after targeted fees paid by their targets under the flag.
     def expiring_wallet_first(wallets)
       wallets.partition { it.id == expiring_wallet_id }.flatten
     end

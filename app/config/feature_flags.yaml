@@ -113,3 +113,7 @@ entitlement_events:
 omit_large_invoice_webhook_fees:
   description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]
+
+top_prio_wallet_stamping:
+  description: "Treat a targeted fee's wallet as a preference: the target wallet pays first, then the other wallets in priority order"
+  owners: ["@annvelents"]

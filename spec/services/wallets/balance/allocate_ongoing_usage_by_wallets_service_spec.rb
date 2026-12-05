@@ -696,5 +696,180 @@ RSpec.describe Wallets::Balance::AllocateOngoingUsageByWalletsService do
         expect(result.wallet_allocations).to eq({wallet_b => 0, wallet_a => 0})
       end
     end
+
+    describe "with the top_prio_wallet_stamping flag" do
+      around { |test| lago_premium! { test.run } }
+
+      let(:flags) { ["top_prio_wallet_stamping"] }
+      let(:integrations) { ["events_targeting_wallets"] }
+      let(:organization) { create(:organization, premium_integrations: integrations, feature_flags: flags) }
+      let(:customer) { create(:customer, organization:) }
+      let(:charge) { create(:standard_charge, organization:, accepts_target_wallet: true) }
+      let(:wallet_types) { [] }
+      let(:wallet_x) { create(:wallet, customer:, organization:, code: "wallet-x", balance_cents: 50, priority: 1, allowed_fee_types: wallet_types) }
+      let(:wallet_y) { create(:wallet, customer:, organization:, code: "wallet-y", balance_cents: 150, priority: 2) }
+      let(:wallet_z) { create(:wallet, customer:, organization:, code: "wallet-z", balance_cents: 100, priority: 3) }
+      let(:wallets) { [wallet_x, wallet_y, wallet_z] }
+      let(:target) { "wallet-y" }
+      let(:usage) { 80 }
+      let(:current_usage_fees) do
+        [create(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents: usage,
+          taxes_amount_cents: 0, amount_currency: "EUR", grouped_by: {"target_wallet_code" => target})]
+      end
+
+      context "when the target wallet can pay the whole fee" do
+        it "pays from the target, whatever its priority" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 80, wallet_z => 0})
+        end
+      end
+
+      context "when the target wallet cannot pay the whole fee" do
+        let(:usage) { 200 }
+
+        it "falls through to the other wallets in priority order" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 150, wallet_z => 0})
+        end
+      end
+
+      context "when no wallet has the target code" do
+        let(:target) { "ghost" }
+
+        it "allocates the fee as an untargeted fee" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 30, wallet_z => 0})
+        end
+      end
+
+      context "when the target wallet is limited to another fee type" do
+        let(:wallet_y) { create(:wallet, customer:, organization:, code: "wallet-y", balance_cents: 150, priority: 2, allowed_fee_types: %w[subscription]) }
+
+        it "still pays its targeted fee" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 80, wallet_z => 0})
+        end
+      end
+
+      context "when a fall-through wallet is limited to another fee type" do
+        let(:usage) { 200 }
+        let(:wallet_types) { %w[subscription] }
+
+        it "does not pay" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 150, wallet_z => 50})
+        end
+      end
+
+      context "when a fall-through wallet is limited to another billable metric" do
+        let(:usage) { 200 }
+
+        before { create(:wallet_target, wallet: wallet_x, organization:, billable_metric: create(:billable_metric, organization:)) }
+
+        it "does not pay" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 150, wallet_z => 50})
+        end
+      end
+
+      context "when every wallet is drained" do
+        let(:usage) { 500 }
+
+        it "puts the overflow on the last wallet of the target-first order" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 150, wallet_z => 300})
+        end
+      end
+
+      context "when every wallet is drained and the target has the lowest priority" do
+        let(:target) { "wallet-z" }
+        let(:usage) { 500 }
+
+        it "puts the overflow on the last wallet of the target-first order, not on the target" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 350, wallet_z => 100})
+        end
+      end
+
+      context "when only the target wallet applies to the fee" do
+        let(:wallet_types) { %w[subscription] }
+        let(:wallet_z) { create(:wallet, customer:, organization:, code: "wallet-z", balance_cents: 100, priority: 3, allowed_fee_types: %w[subscription]) }
+        let(:usage) { 500 }
+
+        it "puts the overflow on the target, as without the flag" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 500, wallet_z => 0})
+        end
+      end
+
+      context "when the target wallet has an active threshold-based recurring rule" do
+        let(:usage) { 200 }
+
+        before { create(:recurring_transaction_rule, wallet: wallet_y, organization:, trigger: :threshold) }
+
+        it "absorbs everything, as it does today" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 200, wallet_z => 0})
+        end
+      end
+
+      context "when a wallet after the target has an active threshold-based recurring rule" do
+        let(:usage) { 200 }
+
+        before { create(:recurring_transaction_rule, wallet: wallet_x, organization:, trigger: :threshold) }
+
+        it "absorbs what the target cannot pay" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 150, wallet_z => 0})
+        end
+      end
+
+      context "when the flag is off" do
+        let(:flags) { [] }
+        let(:usage) { 200 }
+
+        it "keeps the targeted fee on its wallet, which goes negative" do
+          expect(result.wallet_allocations).to eq({wallet_x => 0, wallet_y => 200, wallet_z => 0})
+        end
+      end
+
+      context "when events_targeting_wallets is off" do
+        before do
+          current_usage_fees
+          organization.update!(premium_integrations: [])
+        end
+
+        it "ignores the target code, flag or not" do
+          expect(result.wallet_allocations).to eq({wallet_x => 50, wallet_y => 30, wallet_z => 0})
+        end
+      end
+
+      context "with billable metric amounts" do
+        let(:with_billable_metric_amounts) { true }
+        let(:usage) { 200 }
+        let(:billable_metric_id) { charge.billable_metric_id }
+        let(:period) { "2022-08-01T00:00:00Z" }
+
+        it "keeps the targeted key on whichever wallet paid" do
+          expect(result.billable_metric_amounts).to eq({
+            wallet_x => {subscription.id => {period => {"#{billable_metric_id}/wallet-y" => 50}}},
+            wallet_y => {subscription.id => {period => {"#{billable_metric_id}/wallet-y" => 150}}},
+            wallet_z => {}
+          })
+        end
+      end
+
+      context "when last period's draft invoice is still in its grace period" do
+        let(:with_billable_metric_amounts) { true }
+        let(:other_charge) { create(:standard_charge, organization:) }
+        let(:wallets) { [wallet_x, wallet_y] }
+        let(:target) { "wallet-x" }
+        let(:usage) { 30 }
+        let(:draft_invoices_fees) do
+          [create(:charge_fee, charge: other_charge, subscription:, organization:, invoice:, amount_cents: 50, taxes_amount_cents: 0,
+            amount_currency: "EUR", properties: {"charges_from_datetime" => "2022-07-01T00:00:00Z", "charges_to_datetime" => "2022-07-31T23:59:59Z"})]
+        end
+        let(:current_usage_fees) do
+          [create(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents: usage, taxes_amount_cents: 0, amount_currency: "EUR",
+            grouped_by: {"target_wallet_code" => target}, properties: {"charges_from_datetime" => "2022-08-01T00:00:00Z", "charges_to_datetime" => "2022-08-31T23:59:59Z"})]
+        end
+
+        it "covers the older period before the targeted usage of the newer one" do
+          expect(result.billable_metric_amounts).to eq({
+            wallet_x => {subscription.id => {"2022-07-01T00:00:00Z" => {other_charge.billable_metric_id => 50}}},
+            wallet_y => {subscription.id => {"2022-08-01T00:00:00Z" => {"#{charge.billable_metric_id}/wallet-x" => 30}}}
+          })
+        end
+      end
+    end
   end
 end
