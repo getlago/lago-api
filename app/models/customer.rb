@@ -105,6 +105,7 @@ class Customer < ApplicationRecord
   has_many :order_forms
   has_many :orders
   has_many :wallets
+  has_many :wallet_stamps
   has_many :wallet_transactions, through: :wallets
   has_many :catalog_wallets
   has_many :payment_provider_customers,

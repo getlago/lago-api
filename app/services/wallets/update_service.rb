@@ -204,6 +204,7 @@ module Wallets
 
     def needs_refresh?
       return true if @wallet_targets_changed
+      return true if wallet.saved_change_to_expiration_at? && wallet.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
       (wallet.saved_changes.keys & Wallet::REFRESH_RELEVANT_ATTRIBUTES).any?
     end

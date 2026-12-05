@@ -215,6 +215,17 @@ RSpec.describe Wallets::UpdateService do
         include_examples "does not flag refresh"
       end
 
+      context "when only expiration_at changes with top_prio_wallet_stamping on" do
+        let(:params) { {id: wallet.id, expiration_at: (Time.current + 1.year).iso8601} }
+
+        before do
+          Organization.where(id: wallet.organization_id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          wallet.reload
+        end
+
+        include_examples "flags refresh"
+      end
+
       context "when only paid_top_up_* change" do
         let(:params) do
           {

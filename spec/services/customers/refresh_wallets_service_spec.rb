@@ -682,6 +682,22 @@ RSpec.describe Customers::RefreshWalletsService do
         expect(wallet_a.ongoing_usage_balance_cents).to eq(30)
       end
 
+      context "with top_prio_wallet_stamping on" do
+        before do
+          Organization.where(id: cascade_org.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          Wallet.where(id: wallet_b.id).update_all(code: "wallet_b") # rubocop:disable Rails/SkipsModelValidations
+          Wallet.where(id: wallet_a.id).update_all(code: "wallet_a") # rubocop:disable Rails/SkipsModelValidations
+          cascade_customer.reload
+        end
+
+        it "stamps the next wallet when the first one ends the refresh at zero" do
+          result
+
+          expect(wallet_b.reload.ongoing_balance_cents).to eq(0)
+          expect(WalletStamp.where(customer_id: cascade_customer.id).pluck(:wallet_code)).to eq(["wallet_a"])
+        end
+      end
+
       context "when the priority wallet has an active threshold-based recurring rule" do
         before { create(:recurring_transaction_rule, wallet: wallet_b, organization: cascade_org, trigger: :threshold) }
 
@@ -692,6 +708,66 @@ RSpec.describe Customers::RefreshWalletsService do
           expect(wallet_b.ongoing_usage_balance_cents).to eq(80)
           expect(wallet_a.reload.ongoing_balance_cents).to eq(150)
           expect(wallet_a.ongoing_usage_balance_cents).to eq(0)
+        end
+      end
+    end
+
+    describe "wallet stamp history" do
+      let(:wallet) { customer.wallets.active.sole }
+
+      context "with the flag off" do
+        it "writes no row" do
+          expect { result }.not_to change(WalletStamp, :count)
+        end
+      end
+
+      context "with the flag on" do
+        before do
+          Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          customer.reload
+        end
+
+        it "calls the recompute once, after the wallets are refreshed" do
+          allow(WalletStamps::RecomputeService).to receive(:call!).and_call_original
+
+          result
+
+          expect(WalletStamps::RecomputeService).to have_received(:call!).with(customer:).once
+        end
+
+        context "when the recompute cannot take the lock" do
+          before do
+            allow(WalletStamps::RecomputeService).to receive(:call!).and_raise(BaseLockService::FailedToAcquireLock)
+          end
+
+          it "leaves the customer flagged for refresh" do
+            expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
+
+            expect(customer.reload).to be_awaiting_wallet_refresh
+          end
+
+          it "flags a customer that was not flagged, so the sweep retries the stamp" do
+            customer.update!(awaiting_wallet_refresh: false)
+
+            expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
+
+            expect(customer.reload).to be_awaiting_wallet_refresh
+          end
+        end
+
+        it "appends one row for the top wallet" do
+          expect { result }.to change { WalletStamp.where(customer_id: customer.id).count }.from(0).to(1)
+
+          expect(WalletStamp.find_by(customer_id: customer.id)).to have_attributes(
+            organization_id: organization.id,
+            wallet_code: wallet.code
+          )
+        end
+
+        it "appends nothing on the next refresh when the top wallet is unchanged" do
+          described_class.call(customer:)
+
+          expect { described_class.call(customer:) }.not_to change(WalletStamp, :count)
         end
       end
     end

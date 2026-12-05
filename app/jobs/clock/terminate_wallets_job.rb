@@ -10,9 +10,18 @@ module Clock
         if wallet.invoice_usage_on_expiration? || wallet.reserved_for_expiration_invoice?
           Wallets::ExpireWithInvoicingJob.perform_later(wallet)
         else
-          Wallets::TerminateService.call(wallet:)
+          terminate(wallet)
         end
       end
+    end
+
+    private
+
+    def terminate(wallet)
+      Wallets::TerminateService.call(wallet:)
+    rescue BaseLockService::FailedToAcquireLock => e
+      Rails.logger.warn("Could not terminate expired wallet #{wallet.id}: #{e.class}")
+      Sentry.capture_exception(e, extra: {wallet_id: wallet.id})
     end
   end
 end

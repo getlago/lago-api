@@ -123,6 +123,7 @@ ALTER TABLE IF EXISTS ONLY public.recurring_aggregation_snapshots DROP CONSTRAIN
 ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS fk_rails_bea841d31b;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_subscription_activities DROP CONSTRAINT IF EXISTS fk_rails_bda048a8d9;
 ALTER TABLE IF EXISTS ONLY public.x402_settlements DROP CONSTRAINT IF EXISTS fk_rails_bcc60b1259;
+ALTER TABLE IF EXISTS ONLY public.wallet_stamps DROP CONSTRAINT IF EXISTS fk_rails_bcb70d6be3;
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions DROP CONSTRAINT IF EXISTS fk_rails_bcb5aecd6c;
 ALTER TABLE IF EXISTS ONLY public.rate_phases DROP CONSTRAINT IF EXISTS fk_rails_bc33c71114;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_credit_allocations DROP CONSTRAINT IF EXISTS fk_rails_bb77e50ed5;
@@ -182,6 +183,7 @@ ALTER TABLE IF EXISTS ONLY public.contracts_invoice_custom_sections DROP CONSTRA
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions DROP CONSTRAINT IF EXISTS fk_rails_9ea6759859;
 ALTER TABLE IF EXISTS ONLY public.products DROP CONSTRAINT IF EXISTS fk_rails_9e90c6f4aa;
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_9e3f99b7a2;
+ALTER TABLE IF EXISTS ONLY public.wallet_stamps DROP CONSTRAINT IF EXISTS fk_rails_9d89200291;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_alerts DROP CONSTRAINT IF EXISTS fk_rails_9d8812945e;
 ALTER TABLE IF EXISTS ONLY public.applied_add_ons DROP CONSTRAINT IF EXISTS fk_rails_9c8e276cc0;
 ALTER TABLE IF EXISTS ONLY public.plans_taxes DROP CONSTRAINT IF EXISTS fk_rails_9c704027e2;
@@ -563,6 +565,7 @@ DROP INDEX IF EXISTS public.index_wallet_transaction_consumptions_on_organizatio
 DROP INDEX IF EXISTS public.index_wallet_targets_on_wallet_id;
 DROP INDEX IF EXISTS public.index_wallet_targets_on_organization_id;
 DROP INDEX IF EXISTS public.index_wallet_targets_on_billable_metric_id;
+DROP INDEX IF EXISTS public.index_wallet_stamps_on_organization_id;
 DROP INDEX IF EXISTS public.index_versions_on_item_type_and_item_id;
 DROP INDEX IF EXISTS public.index_users_on_lower_email;
 DROP INDEX IF EXISTS public.index_users_on_email;
@@ -1228,6 +1231,7 @@ DROP INDEX IF EXISTS public.index_active_charge_filter_values;
 DROP INDEX IF EXISTS public.index_activation_rules_pending_with_expiry;
 DROP INDEX IF EXISTS public.idx_wallet_tx_consumptions_inbound_outbound;
 DROP INDEX IF EXISTS public.idx_wallet_transactions_available_inbound;
+DROP INDEX IF EXISTS public.idx_wallet_stamps_customer_effective_from;
 DROP INDEX IF EXISTS public.idx_usage_thresholds_subscription_recurring;
 DROP INDEX IF EXISTS public.idx_usage_thresholds_plan_recurring;
 DROP INDEX IF EXISTS public.idx_usage_thresholds_on_amount_subscription_recurring;
@@ -1358,6 +1362,7 @@ ALTER TABLE IF EXISTS ONLY public.wallet_transactions DROP CONSTRAINT IF EXISTS 
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions_invoice_custom_sections DROP CONSTRAINT IF EXISTS wallet_transactions_invoice_custom_sections_pkey;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS wallet_transaction_consumptions_pkey;
 ALTER TABLE IF EXISTS ONLY public.wallet_targets DROP CONSTRAINT IF EXISTS wallet_targets_pkey;
+ALTER TABLE IF EXISTS ONLY public.wallet_stamps DROP CONSTRAINT IF EXISTS wallet_stamps_pkey;
 ALTER TABLE IF EXISTS ONLY public.versions DROP CONSTRAINT IF EXISTS versions_pkey;
 ALTER TABLE IF EXISTS ONLY public.users DROP CONSTRAINT IF EXISTS users_pkey;
 ALTER TABLE IF EXISTS ONLY public.user_devices DROP CONSTRAINT IF EXISTS user_devices_pkey;
@@ -1535,6 +1540,7 @@ DROP TABLE IF EXISTS public.webhook_endpoint_signing_keys;
 DROP TABLE IF EXISTS public.wallets_invoice_custom_sections;
 DROP TABLE IF EXISTS public.wallet_transactions_invoice_custom_sections;
 DROP TABLE IF EXISTS public.wallet_targets;
+DROP TABLE IF EXISTS public.wallet_stamps;
 DROP SEQUENCE IF EXISTS public.versions_id_seq;
 DROP TABLE IF EXISTS public.versions;
 DROP TABLE IF EXISTS public.users;
@@ -7822,6 +7828,20 @@ ALTER SEQUENCE public.versions_id_seq OWNED BY public.versions.id;
 
 
 --
+-- Name: wallet_stamps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.wallet_stamps (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    customer_id uuid NOT NULL,
+    wallet_code character varying,
+    effective_from timestamp(6) without time zone NOT NULL,
+    created_at timestamp(6) without time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+--
 -- Name: wallet_targets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -9345,6 +9365,14 @@ ALTER TABLE ONLY public.versions
 
 
 --
+-- Name: wallet_stamps wallet_stamps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.wallet_stamps
+    ADD CONSTRAINT wallet_stamps_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: wallet_targets wallet_targets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10292,6 +10320,13 @@ CREATE UNIQUE INDEX idx_usage_thresholds_plan_recurring ON public.usage_threshol
 --
 
 CREATE UNIQUE INDEX idx_usage_thresholds_subscription_recurring ON public.usage_thresholds USING btree (subscription_id, recurring) WHERE ((recurring IS TRUE) AND (deleted_at IS NULL) AND (subscription_id IS NOT NULL));
+
+
+--
+-- Name: idx_wallet_stamps_customer_effective_from; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_wallet_stamps_customer_effective_from ON public.wallet_stamps USING btree (customer_id, effective_from DESC, created_at DESC, id DESC);
 
 
 --
@@ -14954,6 +14989,13 @@ CREATE INDEX index_versions_on_item_type_and_item_id ON public.versions USING bt
 
 
 --
+-- Name: index_wallet_stamps_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_wallet_stamps_on_organization_id ON public.wallet_stamps USING btree (organization_id);
+
+
+--
 -- Name: index_wallet_targets_on_billable_metric_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17894,6 +17936,14 @@ ALTER TABLE ONLY public.usage_monitoring_alerts
 
 
 --
+-- Name: wallet_stamps fk_rails_9d89200291; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.wallet_stamps
+    ADD CONSTRAINT fk_rails_9d89200291 FOREIGN KEY (customer_id) REFERENCES public.customers(id);
+
+
+--
 -- Name: wallet_transactions_invoice_custom_sections fk_rails_9e3f99b7a2; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18363,6 +18413,14 @@ ALTER TABLE ONLY public.rate_phases
 
 ALTER TABLE ONLY public.wallet_transactions
     ADD CONSTRAINT fk_rails_bcb5aecd6c FOREIGN KEY (billing_entity_id) REFERENCES public.billing_entities(id);
+
+
+--
+-- Name: wallet_stamps fk_rails_bcb70d6be3; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.wallet_stamps
+    ADD CONSTRAINT fk_rails_bcb70d6be3 FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -19284,6 +19342,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261205153000'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
