@@ -34,8 +34,8 @@ module Credits
       fee_transactions = wallets.index_with { [] }
 
       if target_first?
-        allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
         allocate_to_targets(ordered_remaining_amounts, fee_transactions)
+        allocate_to_expiring_wallet(ordered_remaining_amounts, fee_transactions)
       end
       wallets.each { |wallet| allocate_to_wallet(wallet, ordered_remaining_amounts, fee_transactions[wallet]) }
 

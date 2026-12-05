@@ -653,8 +653,29 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
           end
           let(:amount_cents) { 1500 }
 
-          it "spends the expiring wallet first, then the target, then the rest" do
-            expect(result.wallet_transactions).to eq({wallet_u => 1000, wallet_t => 500})
+          it "lets the target pay first, then the expiring wallet on what remains" do
+            expect(result.wallet_transactions).to eq({wallet_t => 1000, wallet_u => 500})
+          end
+        end
+
+        context "with fees targeted at the expiring wallet and at another wallet, and an untargeted fee" do
+          let(:amount_cents) { 350 }
+          let(:fee_amount_cents) { 200 }
+          let(:fee) do
+            create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 200, precise_amount_cents: 200,
+              taxes_precise_amount_cents: 0, grouped_by: {"target_wallet_code" => "wallet-t"})
+          end
+
+          before do
+            wallet_u.update!(balance_cents: 100, credits_balance: 1.0)
+            create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 50, precise_amount_cents: 50,
+              taxes_precise_amount_cents: 0, grouped_by: {"target_wallet_code" => "wallet-u"})
+            create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 100, precise_amount_cents: 100,
+              taxes_precise_amount_cents: 0)
+          end
+
+          it "pays each targeted fee from its own target, then the untargeted fee from the expiring wallet" do
+            expect(result.wallet_transactions).to eq({wallet_t => 200, wallet_u => 100, wallet_p => 50})
           end
         end
       end
