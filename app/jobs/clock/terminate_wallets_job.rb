@@ -19,7 +19,8 @@ module Clock
 
     def terminate(wallet)
       Wallets::TerminateService.call(wallet:)
-    rescue => e
+    rescue BaseLockService::FailedToAcquireLock => e
+      Rails.logger.warn("Could not terminate expired wallet #{wallet.id}: #{e.class}")
       Sentry.capture_exception(e, extra: {wallet_id: wallet.id})
     end
   end

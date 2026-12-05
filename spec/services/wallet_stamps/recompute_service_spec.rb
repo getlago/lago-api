@@ -101,6 +101,25 @@ RSpec.describe WalletStamps::RecomputeService do
       expect { result }.not_to change(WalletStamp, :count)
     end
 
+    it "reads the stamps once when the latest row is not after now + delay and has the top wallet's code" do
+      create_wallet("wallet_a")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+
+      queries = capture_sql { result }.grep(/FROM "wallet_stamps"/)
+
+      expect(queries.count).to eq(1)
+    end
+
+    it "does not read the pending dates when the latest row is not after now + delay" do
+      create_wallet("wallet_b")
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)
+
+      queries = capture_sql { result }.grep(/SELECT DISTINCT.*FROM "wallet_stamps"/)
+
+      expect(queries).to be_empty
+      expect(stamps.last).to have_attributes(wallet_code: "wallet_b", effective_from:)
+    end
+
     it "ignores a row that only becomes valid after now + delay" do
       create_wallet("wallet_b")
       create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: now - 1.hour)

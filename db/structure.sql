@@ -565,6 +565,7 @@ DROP INDEX IF EXISTS public.index_wallet_transaction_consumptions_on_organizatio
 DROP INDEX IF EXISTS public.index_wallet_targets_on_wallet_id;
 DROP INDEX IF EXISTS public.index_wallet_targets_on_organization_id;
 DROP INDEX IF EXISTS public.index_wallet_targets_on_billable_metric_id;
+DROP INDEX IF EXISTS public.index_wallet_stamps_on_organization_id;
 DROP INDEX IF EXISTS public.index_versions_on_item_type_and_item_id;
 DROP INDEX IF EXISTS public.index_users_on_lower_email;
 DROP INDEX IF EXISTS public.index_users_on_email;
@@ -7836,7 +7837,7 @@ CREATE TABLE public.wallet_stamps (
     customer_id uuid NOT NULL,
     wallet_code character varying,
     effective_from timestamp(6) without time zone NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL
+    created_at timestamp(6) without time zone DEFAULT clock_timestamp() NOT NULL
 );
 
 
@@ -14988,6 +14989,13 @@ CREATE INDEX index_versions_on_item_type_and_item_id ON public.versions USING bt
 
 
 --
+-- Name: index_wallet_stamps_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_wallet_stamps_on_organization_id ON public.wallet_stamps USING btree (organization_id);
+
+
+--
 -- Name: index_wallet_targets_on_billable_metric_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19334,6 +19342,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261205180000'),
 ('20261205153000'),
 ('20261201145956'),
 ('20261130102733'),

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class WalletStamp < ApplicationRecord
+  self.record_timestamps = false
+
   belongs_to :organization
   belongs_to :customer
 
@@ -23,7 +25,8 @@ end
 #
 # Indexes
 #
-#  idx_wallet_stamps_customer_effective_from  (customer_id,effective_from DESC,created_at DESC)
+#  idx_wallet_stamps_customer_effective_from  (customer_id,effective_from DESC,created_at DESC,id DESC)
+#  index_wallet_stamps_on_organization_id     (organization_id)
 #
 # Foreign Keys
 #

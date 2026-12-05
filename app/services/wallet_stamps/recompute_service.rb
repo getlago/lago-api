@@ -20,11 +20,17 @@ module WalletStamps
         wallet_code = top_wallet_code
         effective_from = (Time.current + delay).change(usec: 0)
 
-        result.wallet_stamp = append(wallet_code, effective_from)
+        latest = latest_stamp
 
-        pending_effective_froms(after: effective_from).each do |pending_effective_from|
-          appended = append(wallet_code, pending_effective_from)
-          result.wallet_stamp ||= appended
+        if latest.nil? || latest.effective_from <= effective_from
+          result.wallet_stamp = append(wallet_code, effective_from) unless latest&.wallet_code == wallet_code
+        else
+          result.wallet_stamp = append(wallet_code, effective_from)
+
+          pending_effective_froms(after: effective_from).each do |pending_effective_from|
+            appended = append(wallet_code, pending_effective_from)
+            result.wallet_stamp ||= appended
+          end
         end
       end
 
@@ -53,6 +59,14 @@ module WalletStamps
       wallets = customer.wallets.active.includes(:wallet_targets).in_application_order.reject(&:reserved_for_expiration_invoice?)
 
       wallets.find { it.code.present? && !it.limited_fee_types? && it.wallet_targets.empty? && it.ongoing_balance_cents.positive? }&.code
+    end
+
+    def latest_stamp
+      WalletStamp
+        .where(customer_id: customer.id)
+        .order(effective_from: :desc, created_at: :desc, id: :desc)
+        .select(:effective_from, :wallet_code)
+        .first
     end
 
     def pending_effective_froms(after:)

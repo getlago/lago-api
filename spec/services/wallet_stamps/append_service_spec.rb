@@ -25,6 +25,22 @@ RSpec.describe WalletStamps::AppendService do
     )
   end
 
+  it "stamps created_at with the database clock, not the application clock" do
+    real_now = Time.now.utc
+
+    stamp = travel_to(real_now - 1.day) { described_class.call(customer:, wallet_code:, effective_from:).wallet_stamp }
+
+    expect(stamp.created_at).to be_within(1.minute).of(real_now)
+    expect(stamp.reload.created_at).to be_within(1.minute).of(real_now)
+  end
+
+  it "orders two rows appended in a row by their creation" do
+    first = described_class.call!(customer:, wallet_code: "wallet_a", effective_from:).wallet_stamp
+    second = described_class.call!(customer:, wallet_code: "wallet_b", effective_from:).wallet_stamp
+
+    expect(second.created_at).to be > first.created_at
+  end
+
   it "floors effective_from to the millisecond" do
     result = described_class.call(customer:, wallet_code:, effective_from: Time.zone.parse("2026-12-05 10:02:00.123456"))
 
