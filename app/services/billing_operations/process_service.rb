@@ -14,6 +14,7 @@ module BillingOperations
       result.invoices = []
       result.has_more_operations = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
+        settle_due_grants if customer.organization.catalog_wallets_enabled?
         operations = due_operations.to_a
         made_progress = false
         operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
@@ -39,6 +40,20 @@ module BillingOperations
     private
 
     attr_reader :customer, :timestamp
+
+    def settle_due_grants
+      due_catalog_wallets.each do |catalog_wallet|
+        settle_result = CatalogWallets::SettleDueGrantsService.call(catalog_wallet:, timestamp:)
+        @first_error ||= settle_result.error if settle_result.failure?
+      end
+    end
+
+    def due_catalog_wallets
+      due_wallet_ids = CatalogWalletCreditAllocation.due_for_grant(timestamp)
+        .where(organization_id: customer.organization_id).select(:catalog_wallet_id)
+
+      customer.catalog_wallets.where(organization_id: customer.organization_id, id: due_wallet_ids).order(:id)
+    end
 
     def due_operations
       operations = processable_operations.earliest_per_contract_rate_card
