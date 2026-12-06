@@ -8,7 +8,8 @@ module BillingOperations
 
     unique :until_executing, on_conflict: :log, lock_ttl: 30.minutes
 
-    retry_on BaseLockService::FailedToAcquireLock, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
+    retry_on BaseLockService::FailedToAcquireLock, BaseService::LockAcquisitionFailure,
+      attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
     retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
     def perform(customer_id)
