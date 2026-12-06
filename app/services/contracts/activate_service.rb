@@ -33,6 +33,7 @@ module Contracts
 
           contract.update!(status: :active)
           schedule_initial_billing
+          grant_credit_allocations if contract.organization.catalog_wallets_enabled?
           SendWebhookJob.perform_after_commit("contract.started", contract)
           Utils::ActivityLog.produce_after_commit(contract, "contract.started")
         end
@@ -89,6 +90,16 @@ module Contracts
       # The request saves one operation per card; the schedule job saves the later
       # due cycles, the current one included, then queues processing.
       BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id) if created_operation
+    end
+
+    def grant_credit_allocations
+      contract.billing_cycle_credit_allocations.find_each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:)
+      end
+
+      contract.billing_cycle_credit_allocations.due_for_grant(timestamp).distinct.pluck(:catalog_wallet_id).each do |catalog_wallet_id|
+        CatalogWallets::SettleDueGrantsJob.perform_after_commit(catalog_wallet_id)
+      end
     end
 
     def cards_for_activation
