@@ -942,11 +942,11 @@ describe Api::V2::ContractWalletsController do
       before { credit_allocation }
 
       it "updates the wallet and leaves its credit allocations unchanged" do
-        expect { subject }.not_to change { contract_wallet.credit_allocations.map(&:attributes) }
+        expect { subject }.not_to change { contract_wallet.credit_allocations.reload.map(&:attributes) }
 
         expect(response).to have_http_status(:success)
         expect(json[:contract_wallet]).to include(lago_id: contract_wallet.id, priority: 20)
-        expect(contract_wallet.credit_allocations.map(&:code)).to eq(["monthly_credits"])
+        expect(contract_wallet.credit_allocations.reload.map(&:code)).to eq(["monthly_credits"])
       end
     end
 
