@@ -112,6 +112,12 @@ class Contract < ApplicationRecord
     [ended_at, terminated_at].compact.min
   end
 
+  def billing_cycle_credit_allocations
+    CatalogWalletCreditAllocation.billing_cycle
+      .joins(:catalog_wallet).merge(CatalogWallet.kept)
+      .where(organization_id:, catalog_wallets: {contract_id: id})
+  end
+
   # Terminated, with every obligation processed and no invoice left whose fees can be computed again
   # (a generating one, or a draft that refreshes before it is finalized).
   def billing_finished?
