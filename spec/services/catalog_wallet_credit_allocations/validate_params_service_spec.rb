@@ -258,7 +258,7 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
     end
   end
 
-  context "with integers and a boolean sent as strings" do
+  context "with values sent as strings" do
     let(:params) { ongoing_balance_params.merge(priority: "5", purchase_amount_cents: "100", invoice_requires_successful_payment: "true") }
 
     it "casts them" do
