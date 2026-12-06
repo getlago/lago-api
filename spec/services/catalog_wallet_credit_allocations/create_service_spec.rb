@@ -133,7 +133,7 @@ describe CatalogWalletCreditAllocations::CreateService do
       expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
 
       expect(result).not_to be_success
-      expect(result.error.messages.keys).to eq([:priority])
+      expect(result.error.messages).to eq({priority: ["value_is_invalid"]})
     end
   end
 
@@ -144,7 +144,7 @@ describe CatalogWalletCreditAllocations::CreateService do
       expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
 
       expect(result).not_to be_success
-      expect(result.error.messages.keys).to eq([:billing_cycles])
+      expect(result.error.messages).to eq({billing_cycles: ["value_is_out_of_range"]})
     end
   end
 
@@ -168,7 +168,11 @@ describe CatalogWalletCreditAllocations::CreateService do
 
     it "fails on the request field names" do
       expect(result).not_to be_success
-      expect(result.error.messages.keys).to contain_exactly(:credit_amount, :threshold_credits, :product_code)
+      expect(result.error.messages).to eq(
+        credit_amount: ["value_is_out_of_range"],
+        threshold_credits: ["value_is_out_of_range"],
+        product_code: ["value_must_be_blank"]
+      )
     end
   end
 
@@ -214,7 +218,7 @@ describe CatalogWalletCreditAllocations::CreateService do
 
     it "fails on product_filter_code" do
       expect(result).not_to be_success
-      expect(result.error.messages.keys).to eq([:product_filter_code])
+      expect(result.error.messages).to eq({product_filter_code: ["value_must_be_blank"]})
     end
   end
 
