@@ -6,6 +6,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:billing_cycles) { nil }
+  let(:instant_rate_card) { false }
   let(:customer) { organization.customers.find_by!(external_id: "grants-customer") }
 
   around do |example|
@@ -38,6 +39,31 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
     end
     api_call do
       post_with_token(organization, "/api/v2/plans/grants-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "grants-card"}})
+    end
+
+    if instant_rate_card
+      create_metric({
+        name: "Grants instant usage", code: "grants-instant-usage", aggregation_type: "sum_agg", field_name: "quantity"
+      })
+      api_call do
+        post_with_token(organization, "/api/v2/products", {product: {
+          name: "Grants instant usage", code: "grants-instant-product", product_type: "metered",
+          billable_metric_code: "grants-instant-usage"
+        }})
+      end
+      api_call do
+        post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
+          name: "grants-instant-card", code: "grants-instant-card", product_code: "grants-instant-product",
+          currency: "USD", proration: false, billing_timing: "advance", display_on_invoice: true,
+          rates: [{code: "r1", effective_from: january.iso8601, rate_model: "standard",
+                   billing_interval_unit: "month", rate_properties: {amount: "1"}}]
+        }})
+      end
+      api_call do
+        post_with_token(organization, "/api/v2/plans/grants-plan/applied_rate_cards", {
+          applied_rate_card: {rate_card_code: "grants-instant-card"}
+        })
+      end
     end
 
     api_call do
@@ -166,6 +192,30 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
         issuing_date: Date.new(2027, 2, 1),
         fees_amount_cents: 5 * 100
       )
+    end
+  end
+
+  context "with an instant contract invoice on the first of March" do
+    let(:instant_rate_card) { true }
+
+    it "settles the March grant before the instant invoice" do
+      travel_to(Time.zone.parse("2027-03-01 00:05")) do
+        create_event({
+          code: "grants-instant-usage", transaction_id: SecureRandom.uuid, external_contract_id: "grants-contract",
+          properties: {quantity: 3}
+        })
+      end
+
+      invoice = Invoice.where(customer:).sole
+      expect(invoice).to have_attributes(invoice_type: "contract", issuing_date: Date.new(2027, 3, 1))
+      expect(invoice.fees.sole).to have_attributes(
+        pay_in_advance: true,
+        units: 3,
+        amount_cents: 3 * 100
+      )
+      expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 3)
+      expect(granted_cycles).to eq([january, Time.zone.parse("2027-02-01"), Time.zone.parse("2027-03-01")])
+      expect(wallet_json[:balance_cents]).to eq(3 * 10_000)
     end
   end
 end
