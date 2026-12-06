@@ -747,6 +747,167 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
     end
   end
 
+  context "with a contract wallet credit allocation" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:) }
+
+    before { credit_allocation }
+
+    it "replans the card without dating the credit allocation" do
+      expect(result).to be_success
+      expect(card.reload.next_billing_at).to eq(effective_from)
+      expect(credit_allocation.reload.next_grant_at).to be_nil
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:old_rate) { nil }
+
+      it "sets the first cycle start after the new rate" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
+      end
+
+      context "when the card was priced before the rate change" do
+        let(:old_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 1)) }
+
+        it "sets the next cycle start after now" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
+        end
+      end
+
+      context "when the card's only rate was removed while a grant is due" do
+        let(:rate) { create(:rate_card_rate, organization:, rate_card:, effective_from:, deleted_at: Time.current) }
+        let(:credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:,
+            next_grant_at: Time.utc(2026, 11, 1))
+        end
+
+        it "clears the grant date" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "when recomputing the credit allocation fails" do
+        let(:old_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 1)) }
+        let(:failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_schedule") }
+
+        before do
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!)
+            .and_raise(failure.error)
+        end
+
+        it "returns the recompute failure" do
+          expect(result).to be_failure
+          expect(result.error).to eq(failure.error)
+          expect(credit_allocation.reload.next_grant_at).to be_nil
+          expect(card.reload.next_billing_at).to eq(clock)
+        end
+      end
+
+      context "with a credit allocation of another slice" do
+        let(:other_product) { create(:product, :fixed, organization:) }
+        let(:other_rate_card) { create(:rate_card, organization:, product: other_product, billing_timing:, currency: "USD") }
+        let(:other_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: other_product)
+        end
+
+        before do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2026, 11, 1))
+          create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card, billing_scope:,
+            effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1),
+            units: 1, next_billing_at: Time.utc(2026, 12, 1))
+          other_credit_allocation
+        end
+
+        it "leaves the credit allocations of another slice unchanged" do
+          expect(result).to be_success
+          expect(other_credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "with another customer's contract on the same rate card" do
+        let(:other_customer) { create(:customer, organization:, timezone: "UTC") }
+        let(:other_contract) { create(:contract, organization:, customer: other_customer, started_at: Time.utc(2026, 11, 1)) }
+        let(:other_catalog_wallet) do
+          create(:catalog_wallet, organization:, customer: other_customer, contract: other_contract)
+        end
+        let(:other_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: other_catalog_wallet, product:)
+        end
+
+        before do
+          create(:contract_rate_card, organization:, contract: other_contract, rate_card:, billing_scope:,
+            effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1),
+            units: 1, next_billing_at: Time.utc(2026, 12, 1))
+          other_credit_allocation
+        end
+
+        it "leaves another customer's contract unchanged" do
+          expect(result).to be_success
+          expect(other_credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "when the card prices a product filter" do
+        let(:rate_card) { create(:rate_card, :with_filter, organization:, product:, billing_timing:, currency: "USD") }
+        let(:filter_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: nil,
+            product_filter: rate_card.product_filter)
+        end
+
+        before do
+          filter_credit_allocation
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_call_original
+        end
+
+        it "recomputes only the credit allocations of the filter" do
+          expect(result).to be_success
+          expect(filter_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
+          expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
+            .to have_received(:call!).once.with(credit_allocation: filter_credit_allocation, floor: Time.current)
+          expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
+            .not_to have_received(:call!).with(hash_including(credit_allocation:))
+        end
+      end
+
+      context "with several credit allocations on the card's slice" do
+        let(:later_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, product:, next_grant_at: Time.utc(2026, 11, 20),
+            id: "00000000-0000-0000-0000-000000000002",
+            catalog_wallet: create(:catalog_wallet, organization:, customer:, contract:))
+        end
+        let(:tied_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, product:, next_grant_at: Time.utc(2026, 11, 20),
+            id: "00000000-0000-0000-0000-000000000001",
+            catalog_wallet: create(:catalog_wallet, organization:, customer:, contract:))
+        end
+        let(:earlier_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, product:, next_grant_at: Time.utc(2026, 11, 1),
+            catalog_wallet: create(:catalog_wallet, organization:, customer:, contract:))
+        end
+
+        before do
+          later_credit_allocation
+          tied_credit_allocation
+          earlier_credit_allocation
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_call_original
+        end
+
+        it "recomputes the credit allocations by next grant date, then id" do
+          expect(result).to be_success
+          [earlier_credit_allocation, tied_credit_allocation, later_credit_allocation, credit_allocation].each do |expected|
+            expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
+              .to have_received(:call!).with(credit_allocation: expected, floor: Time.current).ordered
+          end
+        end
+      end
+    end
+  end
+
   context "when the customer is missing" do
     subject(:result) { described_class.call(customer: nil, rate_card_rate_id: rate.id) }
 
