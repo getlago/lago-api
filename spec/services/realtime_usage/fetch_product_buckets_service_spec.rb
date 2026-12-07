@@ -34,7 +34,7 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
     create(
       :clickhouse_product_usage_bucket,
       contract:, product: bucket_product, bucket:, units:, events_count:,
-      aggregation_type: "sum", last_event_at: bucket,
+      aggregation_type: "sum", last_event_at: attributes.delete(:last_event_at) || bucket,
       **attributes
     )
   end
@@ -49,8 +49,9 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
 
   describe "#call" do
     it "sums the buckets of the segment's window, keyed by the segment" do
-      create_bucket(bucket: started_at, units: "10.0", events_count: 2)
-      create_bucket(bucket: Time.zone.parse("2027-02-28 23:45"), units: "5.5", events_count: 1)
+      create_bucket(bucket: started_at, units: "10.0", events_count: 2, last_event_at: started_at + 10.minutes)
+      create_bucket(bucket: Time.zone.parse("2027-02-28 23:45"), units: "5.5", events_count: 1,
+        last_event_at: Time.zone.parse("2027-02-28 23:50"))
       create_bucket(bucket: started_at - 15.minutes, units: "99.0", events_count: 9)
       create_bucket(bucket: Time.zone.parse("2027-03-01"), units: "99.0", events_count: 9)
 
@@ -59,6 +60,39 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
       expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
       expect(totals.value).to eq(BigDecimal("15.5")) # 10.0 + 5.5, the buckets either side of the window left out
       expect(totals.events_count).to eq(3)
+      # The latest event of the window, which the provider checks against the priced instant.
+      expect(fetch.usage_buckets.last_event_at_for(charge_id: key_of(billing_segment), charge_filter_id: ""))
+        .to eq(Time.zone.parse("2027-02-28 23:50"))
+    end
+
+    context "with a segment without rows next to one with rows" do
+      let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
+      let(:other_segment) do
+        segment_for(create(:contract_rate_card, organization:, contract:, effective_date:, billing_anchor_date: effective_date,
+          rate_card: create(:rate_card, organization:, product: other_product, currency: "EUR")))
+      end
+      let(:billing_segments) { [billing_segment, other_segment] }
+
+      it "serves both, the empty one a zero, as the check of an empty read is for the whole read" do
+        create_bucket(bucket: started_at)
+
+        expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment), key_of(other_segment))
+        expect(totals_for(other_segment).value).to be_zero
+      end
+    end
+
+    context "with a customer on a local timezone" do
+      # The segment opens on the customer's midnight, 05:00 UTC in New York.
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:started_at) { Time.zone.parse("2027-02-01 05:00") }
+      let(:ended_at) { BillingSegment.inclusive_end(Time.zone.parse("2027-03-01 05:00")) }
+
+      it "reads the buckets from the local midnight" do
+        create_bucket(bucket: Time.zone.parse("2027-02-01 04:45"), units: "99.0") # January, locally
+        create_bucket(bucket: Time.zone.parse("2027-02-01 05:00"), units: "10.0")
+
+        expect(totals_for(billing_segment).value).to eq(BigDecimal("10.0"))
+      end
     end
 
     it "bills only the rows matching no filter on a card without one" do
@@ -297,8 +331,40 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
         expect(fetch.usage_buckets).to be_nil
       end
 
+      it "refuses a segment when the product was edited after it opened" do
+        travel_to(started_at + 1.hour) { product.touch }
+
+        expect(fetch.usage_buckets).to be_nil
+      end
+
+      it "refuses a segment when a product filter value was edited after it opened" do
+        product_filter = create(:product_filter, :with_values, organization:, product:)
+        travel_to(started_at + 1.hour) { product_filter.values.first.touch }
+
+        expect(fetch.usage_buckets).to be_nil
+      end
+
+      it "refuses a segment when a metric filter was edited after it opened" do
+        metric_filter = create(:billable_metric_filter, billable_metric:)
+        travel_to(started_at + 1.hour) { metric_filter.touch }
+
+        expect(fetch.usage_buckets).to be_nil
+      end
+
       it "refuses a segment when the change lands just before it, within the replication lag" do
         travel_to(started_at - 5.minutes) { billable_metric.update!(field_name: "other_field") }
+
+        expect(fetch.usage_buckets).to be_nil
+      end
+
+      it "serves a segment when the change lands exactly at the margin" do
+        travel_to(started_at - described_class::DIMENSION_CHANGE_MARGIN) { billable_metric.update!(field_name: "other_field") }
+
+        expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+      end
+
+      it "refuses a segment when the change lands one second inside the margin" do
+        travel_to(started_at - described_class::DIMENSION_CHANGE_MARGIN + 1.second) { billable_metric.update!(field_name: "other_field") }
 
         expect(fetch.usage_buckets).to be_nil
       end
