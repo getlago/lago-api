@@ -158,6 +158,21 @@ class Contract < ApplicationRecord
     update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations
   end
 
+  # As Customer#flag_wallets_for_refresh, the clock refreshes a flagged contract unless the caller enqueues.
+  # The event path passes only_when_unflagged: true so a burst of events does not rewrite a flagged row.
+  def flag_wallets_for_refresh(only_when_unflagged: false, enqueue: false)
+    return false unless wallets.not_terminated.exists?
+
+    scope = Contract.where(id:)
+    scope = scope.where(awaiting_wallet_refresh: false) if only_when_unflagged
+    # A refresh flag the job clears with the real change, so updated_at and the PaperTrail history stay.
+    changed = scope.update_all(awaiting_wallet_refresh: true) # rubocop:disable Rails/SkipsModelValidations, Lago/UpdateAllUpdatedAt
+    return false if changed.zero?
+
+    CatalogWallets::RefreshJob.perform_after_commit(self) if enqueue
+    true
+  end
+
   def applicable_billing_entity
     billing_entity || customer&.billing_entity
   end

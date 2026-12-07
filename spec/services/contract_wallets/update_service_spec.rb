@@ -200,6 +200,59 @@ describe ContractWallets::UpdateService do
     end
   end
 
+  describe "wallet refresh" do
+    context "when the priority changes" do
+      let(:params) { {priority: 20} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when tax codes are sent with it" do
+        let(:params) { {priority: 20, tax_codes: ["vat_20"]} }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(contract_wallet.reload.priority).to eq(20)
+        end
+      end
+    end
+
+    context "when the scope is sent" do
+      let(:params) { {applies_to: {include: [{type: "product", code: "api_calls"}]}} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    context "when only the name changes" do
+      let(:params) { {name: "Credits"} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the priority is sent unchanged" do
+      let(:params) { {priority: 10} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+  end
+
   describe "immutable fields" do
     [
       ["another currency", {currency: "EUR"}, :currency],

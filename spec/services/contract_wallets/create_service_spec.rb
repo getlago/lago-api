@@ -65,6 +65,12 @@ describe ContractWallets::CreateService do
     expect(statements).to include(a_string_matching(/FROM "contracts".*FOR NO KEY UPDATE/))
   end
 
+  it "flags the contract for a wallet refresh without enqueueing it" do
+    expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+    expect(contract.reload.awaiting_wallet_refresh).to be(true)
+  end
+
   context "with only the required fields" do
     let(:params) { {code: "ai_credits", currency: "USD"} }
 

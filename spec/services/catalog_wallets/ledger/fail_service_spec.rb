@@ -5,13 +5,11 @@ require "rails_helper"
 describe CatalogWallets::Ledger::FailService do
   subject(:result) { described_class.call(wallet_transaction:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:wallet) { create(:catalog_wallet, organization:, balance_cents: 5_000) }
   let(:wallet_transaction) do
     create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000)
   end
-
-  before { allow(CatalogWallets::ThresholdTopUpService).to receive(:call).and_call_original }
 
   it "fails the entry" do
     freeze_time do
@@ -22,8 +20,12 @@ describe CatalogWallets::Ledger::FailService do
 
   it "leaves the balance as it is" do
     expect { result }.not_to change { wallet.reload.balance_cents }.from(5_000)
+  end
 
-    expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+  it "neither flags the contract nor enqueues its refresh" do
+    expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+    expect(wallet.contract.reload.awaiting_wallet_refresh).to be(false)
   end
 
   context "when the entry already failed" do

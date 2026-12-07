@@ -564,6 +564,133 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#flag_wallets_for_refresh", versioning: true do
+    subject(:flag) { contract.flag_wallets_for_refresh(**options) }
+
+    let(:contract) { create(:contract, awaiting_wallet_refresh:, updated_at: 1.day.ago) }
+    let(:awaiting_wallet_refresh) { false }
+    let(:options) { {} }
+    let(:wallets_attributes) { [{}] }
+
+    before do
+      wallets_attributes.each do |attributes|
+        create(:catalog_wallet, organization: contract.organization, customer: contract.customer, contract:, **attributes)
+      end
+    end
+
+    context "with a live wallet" do
+      it "returns true" do
+        expect(flag).to be(true)
+      end
+
+      it "flags the contract without enqueueing a refresh" do
+        expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      it "keeps updated_at and adds no version" do
+        expect { flag }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+      end
+
+      context "when the caller enqueues the refresh" do
+        let(:options) { {enqueue: true} }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { flag }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+
+      context "when only an unflagged contract is to be flagged" do
+        let(:options) { {only_when_unflagged: true} }
+
+        it "returns true" do
+          expect(flag).to be(true)
+        end
+
+        it "flags the contract" do
+          flag
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+
+      context "when the contract is already flagged" do
+        let(:awaiting_wallet_refresh) { true }
+
+        it "returns true" do
+          expect(flag).to be(true)
+        end
+
+        context "when the caller enqueues the refresh" do
+          let(:options) { {enqueue: true} }
+
+          it "enqueues its refresh again" do
+            expect { flag }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+          end
+        end
+
+        context "when only an unflagged contract is to be flagged" do
+          let(:options) { {only_when_unflagged: true, enqueue: true} }
+
+          it "returns false" do
+            expect(flag).to be(false)
+          end
+
+          it "does not enqueue a refresh" do
+            expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+    end
+
+    context "with only a terminated wallet" do
+      let(:wallets_attributes) { [{terminated_at: Time.current}] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "neither flags the contract nor enqueues a refresh" do
+        expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "with only a deleted wallet" do
+      let(:wallets_attributes) { [{deleted_at: Time.current}] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "neither flags the contract nor enqueues a refresh" do
+        expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "without a wallet" do
+      let(:wallets_attributes) { [] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "neither flags the contract nor enqueues a refresh" do
+        expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+  end
+
   describe "Scopes" do
     describe ".awaiting_wallet_refresh" do
       let(:flagged) { create(:contract, awaiting_wallet_refresh: true) }

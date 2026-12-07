@@ -43,9 +43,12 @@ module ContractWallets
         # Taxes, scope and metadata are part of the wallet's body, so their edit dates it too.
         contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
         contract_wallet.save!
+        # Read before the taxes and scope reload the wallet, which drops its saved changes.
+        refresh = contract_wallet.saved_change_to_priority? || params.key?(:applies_to)
 
         replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
         replace_taxes_and_scope!(contract_wallet)
+        contract.flag_wallets_for_refresh(enqueue: true) if refresh
       end
 
       result.contract_wallet = contract_wallet
