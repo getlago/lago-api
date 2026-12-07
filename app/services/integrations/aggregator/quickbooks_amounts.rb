@@ -32,6 +32,17 @@ module Integrations
         }
       end
 
+      # True once an invoice linked in QuickBooks used a credit of the credit note. With no credit memo then, the
+      # credit went on the invoice's "Credit notes" line: a memo created now would count the credit twice.
+      def credit_used_on_quickbooks_invoice?(credit_note)
+        IntegrationResource.exists?(
+          integration:,
+          syncable_type: "Invoice",
+          resource_type: "invoice",
+          syncable_id: Credit.where(credit_note:).select(:invoice_id)
+        )
+      end
+
       def failure(code)
         Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
       end

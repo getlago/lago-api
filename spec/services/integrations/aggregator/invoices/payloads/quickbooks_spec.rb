@@ -892,6 +892,19 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       end
     end
 
+    context "when an earlier invoice in QuickBooks used a credit of the credit note on its line" do
+      before do
+        earlier_invoice = create(:invoice, customer:, organization:)
+        create(:credit_note_credit, invoice: earlier_invoice, credit_note:, organization:)
+        create(:integration_resource, integration:, syncable: earlier_invoice, resource_type: :invoice)
+      end
+
+      it "keeps this credit on the credit notes line too, since the credit note gets no memo" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credit_memos_pending?).to be(false)
+      end
+    end
+
     context "when only another integration has a memo for the credit note" do
       before do
         other = create(:quickbooks_integration, organization: create(:organization))

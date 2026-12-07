@@ -600,6 +600,31 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
         end
       end
 
+      context "when an invoice in QuickBooks already used a credit of the credit note" do
+        before do
+          later_invoice = create(:invoice, customer:, organization:)
+          create(:credit_note_credit, invoice: later_invoice, credit_note:, organization:)
+          create(:integration_resource, integration:, syncable: later_invoice, resource_type: :invoice)
+        end
+
+        it "sends credit_already_used and creates no memo, since the credit is on that invoice's line" do
+          expect { service_call }.not_to change(IntegrationResource, :count)
+
+          expect_error_webhook(
+            "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+          )
+          expect_not_created
+        end
+
+        context "when the memo of this credit note already exists" do
+          let(:records) { [{"Id" => "2376", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}] }
+
+          it "still links it" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+          end
+        end
+      end
+
       context "when another QuickBooks credit memo holds the number" do
         let(:records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
 
@@ -905,6 +930,24 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
 
         context "when it is split between a credit and a refund" do
           before { credit_note.update!(credit_amount_cents: 6_000, refund_amount_cents: 4_000, balance_amount_cents: 6_000) }
+
+          context "when an invoice in QuickBooks already used a credit of the credit note" do
+            before do
+              later_invoice = create(:invoice, customer:, organization:)
+              create(:credit_note_credit, invoice: later_invoice, credit_note:, organization:)
+              create(:integration_resource, integration:, syncable: later_invoice, resource_type: :invoice)
+            end
+
+            it "skips the credit memo but still books the refund receipt" do
+              service_call
+
+              expect_error_webhook(
+                "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+              )
+              expect_not_created
+              expect(resources).to eq([["refund_receipt", "2388"]])
+            end
+          end
 
           it "books the credit memo and the refund receipt, each linked" do
             expect(service_call.external_id).to eq("2376")

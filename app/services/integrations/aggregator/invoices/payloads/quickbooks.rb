@@ -169,11 +169,13 @@ module Integrations
           end
 
           # A memo comes only from a sync that ran when the credit note was created, with the customer already
-          # linked to QuickBooks and credit note sync on, and that is still retrying.
+          # linked to QuickBooks and credit note sync on, and that is still retrying. A credit note whose credit is
+          # already on the line of a QuickBooks invoice never gets a memo.
           def credit_memo_expected?(credit_note)
             integration.sync_credit_notes &&
               credit_note.created_at >= integration_customer.created_at &&
-              credit_note.created_at > CREDIT_MEMO_WAIT.ago
+              credit_note.created_at > CREDIT_MEMO_WAIT.ago &&
+              !credit_used_on_quickbooks_invoice?(credit_note)
           end
 
           def applied_credit_cents

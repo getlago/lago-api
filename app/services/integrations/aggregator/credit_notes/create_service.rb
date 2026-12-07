@@ -125,10 +125,20 @@ module Integrations
             raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: "invoice_missing") unless invoice_id
           end
 
+          # An invoice synced before the memo existed sent the credit on its Credit notes line: a memo created now
+          # would count it twice. The refund receipt is its own document and is still sent.
+          credit_used = quickbooks_payload.credit_used_on_quickbooks_invoice?(credit_note)
           credit_memo_id = quickbooks_document_id(
-            "CreditMemo", "credit memo", quickbooks_payload.private_note, body, action_name
+            "CreditMemo", "credit memo", quickbooks_payload.private_note, body, action_name, create: !credit_used
           )
-          return false unless credit_memo_id
+          unless credit_memo_id
+            return false unless credit_used
+
+            quickbooks_failure(
+              "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+            )
+            return true
+          end
 
           result.external_id = credit_memo_id
           return false if invoice_id && !apply_quickbooks_offset(quickbooks_payload, invoice_id)
@@ -149,7 +159,7 @@ module Integrations
 
         # A document already holding the number is looked up first: the one marked with the Lago note is linked,
         # any other is a conflict. Otherwise the action creates it with its tax in one call.
-        def quickbooks_document_id(entity, label, private_note, body, document_action_name)
+        def quickbooks_document_id(entity, label, private_note, body, document_action_name, create: true)
           code = label.tr(" ", "_")
 
           throttle!(:quickbooks)
@@ -164,6 +174,8 @@ module Integrations
           if records.any?
             return quickbooks_failure("number_conflict", "Another QuickBooks #{label} already holds the number #{credit_note.number}")
           end
+
+          return unless create
 
           throttle!(:quickbooks)
           response = JSON.parse(trigger_action(body, action_name: document_action_name).body)
