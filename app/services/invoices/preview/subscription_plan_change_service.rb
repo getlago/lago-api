@@ -25,8 +25,7 @@ module Invoices
           )
         end
 
-        connections_result = BillingObjectConnections::BuildForResourceService.call(resource: new_subscription, params:)
-        return result.fail_with_error!(connections_result.error) unless connections_result.success?
+        return result unless build_billing_connections
 
         result.subscriptions = [
           terminated_current_subscription,
@@ -85,6 +84,34 @@ module Invoices
           params[:payment_term] && PaymentTerm.from_h(params[:payment_term]).to_h
         else
           current_subscription.payment_term
+        end
+      end
+
+      def build_billing_connections
+        if params.key?(:connections)
+          resolve_connections
+        else
+          carry_over_connections
+        end
+      end
+
+      def resolve_connections
+        resolve_result = BillingObjectConnections::BuildForResourceService.call(resource: new_subscription, params:)
+        return true if resolve_result.success?
+
+        result.fail_with_error!(resolve_result.error)
+        false
+      end
+
+      def carry_over_connections
+        current_subscription.billing_object_connections.each do |connection|
+          new_subscription.billing_object_connections.new(
+            organization_id: connection.organization_id,
+            category: connection.category,
+            behavior: connection.behavior,
+            payment_provider_customer: connection.payment_provider_customer,
+            integration_customer: connection.integration_customer
+          )
         end
       end
 
