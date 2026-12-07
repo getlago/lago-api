@@ -15,6 +15,7 @@ class CatalogWallet < ApplicationRecord
   scope :in_spending_order, -> {
     order(arel_table[:tax_application].not_eq(TAX_APPLICATIONS[:tax_on_purchase]), :priority, :created_at, :id)
   }
+  scope :not_terminated, -> { where(terminated_at: nil) }
 
   validates :code, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}, if: :will_save_change_to_code?
   validate :validate_currency_matches_contract, if: -> { currency_changed? || contract_id_changed? }
