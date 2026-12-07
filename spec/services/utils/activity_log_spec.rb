@@ -191,7 +191,9 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         let(:plan_rate_card) { create(:plan_rate_card, organization:) }
         let(:contract_rate_card) { create(:contract_rate_card, organization:) }
         let(:plan_wallet) { create(:plan_wallet, organization:) }
-        let(:contract_wallet) { create(:catalog_wallet, organization:, balance_cents: 43_000, ongoing_balance_cents: 41_500) }
+        let(:contract_wallet) do
+          create(:catalog_wallet, organization:, balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at: Time.current)
+        end
 
         it "serializes a rate without assuming a customer association" do
           activity_log.produce(rate_card_rate, "rate_card_rate.created")

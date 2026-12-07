@@ -124,8 +124,8 @@ describe V2::ContractWalletSerializer do
   context "when the ongoing balance was never synced" do
     let(:last_ongoing_balance_sync_at) { nil }
 
-    it "renders a null sync timestamp" do
-      expect(payload).to eq(flat_payload.merge(last_ongoing_balance_sync_at: nil))
+    it "renders the balance as the ongoing balance and a null sync timestamp" do
+      expect(payload).to eq(flat_payload.merge(ongoing_balance_cents: 43_000, credits_ongoing_balance: "430.00", last_ongoing_balance_sync_at: nil))
     end
   end
 
