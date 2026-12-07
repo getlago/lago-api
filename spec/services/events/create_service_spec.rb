@@ -252,6 +252,18 @@ RSpec.describe Events::CreateService do
           expect(messages.size).to eq(1)
         end
       end
+
+      context "with a timestamp a float cannot hold exactly" do
+        let(:timestamp) { "1796246128.874" }
+
+        it "sends the millisecond of the event" do
+          create_service.call
+
+          expect(karafka_producer).to have_received(:produce_many_async) do |messages|
+            expect(JSON.parse(messages.sole[:payload])["timestamp"]).to eq("1796246128.874")
+          end
+        end
+      end
     end
 
     context "with an expression configured on the billable metric" do

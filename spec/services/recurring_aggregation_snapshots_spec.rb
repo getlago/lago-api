@@ -13,13 +13,39 @@ RSpec.describe RecurringAggregationSnapshots do
       expect(described_class.read_enabled?(organization)).to be(true)
     end
 
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      it "is off even with the persisted_recurring_values feature flag" do
+        organization.feature_flags = %w[persisted_recurring_values skip_recurring_aggregation_snapshots]
+        expect(described_class.read_enabled?(organization)).to be(false)
+      end
+    end
+
     context "when the read is forced" do
-      it "returns the forced value whatever the flag says" do
+      it "returns the forced value whatever the flags say" do
         expect(described_class.with_forced_read(true) { described_class.read_enabled?(organization) }).to be(true)
 
         organization.feature_flags = ["persisted_recurring_values"]
         expect(described_class.with_forced_read(false) { described_class.read_enabled?(organization) }).to be(false)
         expect(described_class.read_enabled?(organization)).to be(true)
+
+        organization.feature_flags = ["skip_recurring_aggregation_snapshots"]
+        expect(described_class.with_forced_read(true) { described_class.read_enabled?(organization) }).to be(true)
+      end
+    end
+  end
+
+  describe ".write_enabled?" do
+    it "follows the recurring_aggregation_snapshots feature flag" do
+      expect(described_class.write_enabled?(organization)).to be(false)
+
+      organization.feature_flags = ["recurring_aggregation_snapshots"]
+      expect(described_class.write_enabled?(organization)).to be(true)
+    end
+
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      it "is off even with the recurring_aggregation_snapshots feature flag" do
+        organization.feature_flags = %w[recurring_aggregation_snapshots skip_recurring_aggregation_snapshots]
+        expect(described_class.write_enabled?(organization)).to be(false)
       end
     end
   end

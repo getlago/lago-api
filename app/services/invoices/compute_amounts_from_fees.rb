@@ -61,7 +61,9 @@ module Invoices
     end
 
     def fee_taxes(fee)
-      provider_taxes.find { |item| item.item_id == fee.id }
+      @fee_taxes_by_id ||= Integrations::Aggregator::Taxes::TaxResult.index_first_by(provider_taxes, key: :item_id)
+
+      @fee_taxes_by_id[fee.id]
     end
 
     def should_apply_fee_taxes?

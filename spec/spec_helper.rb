@@ -91,6 +91,8 @@ RSpec.configure do |config|
   config.include ScenariosHelper
   config.include LicenseHelper
   config.include PdfHelper
+  config.include InvoiceEmailHelper, type: :mailer
+  config.include InvoiceEmailHelper, file_path: %r{/spec/scenarios/}
   config.include StripeHelper
   config.include GocardlessHelper
   config.include AdyenHelper
@@ -145,6 +147,7 @@ RSpec.configure do |config|
 
   config.example_status_persistence_file_path = "tmp/rspec_examples.txt"
   config.filter_run_when_matching :focus
+  config.filter_run_excluding billing_scale: true
 
   # Filter lines from Rails gems in backtraces.
   config.filter_rails_from_backtrace!

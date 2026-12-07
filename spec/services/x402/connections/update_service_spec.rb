@@ -382,6 +382,28 @@ describe X402::Connections::UpdateService do
       end
     end
 
+    context "when the organization becomes a sandbox during the CDP checks" do
+      let(:organization) { create(:organization, feature_flags: ["x402_mainnet"]) }
+      let(:connection) do
+        create(:x402_connection, :saved_before_switch, organization:, cdp_api_key_id:, cdp_api_key_secret:)
+      end
+      let(:params) { {networks: ["eip155:8453"]} }
+
+      before do
+        stub_request(:get, cdp_account_url(:evm, evm_address))
+          .to_return { |_request|
+            # Another instance, as a link committed meanwhile leaves the service's instance stale.
+            Organization.find(organization.id).update!(environment: "sandbox", production_organization: create(:organization))
+            {status: 200, body: {address: evm_address}.to_json}
+          }
+      end
+
+      it "refuses the mainnet networks and keeps the saved ones" do
+        expect(result.error.messages).to eq(networks: ["environment_not_enabled"])
+        expect(connection.reload.networks).to eq(["eip155:84532"])
+      end
+    end
+
     context "without a connection" do
       let(:connection) { nil }
 

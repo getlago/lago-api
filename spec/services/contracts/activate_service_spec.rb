@@ -349,6 +349,30 @@ RSpec.describe Contracts::ActivateService do
 
       expect(current_card.reload).to have_attributes(effective_date: Date.new(2026, 9, 30), billing_anchor_date: Date.new(2026, 9, 20))
     end
+
+    context "when the stale cards are priced" do
+      let(:stale_cards) { [inherited_card, anchored_card] }
+
+      before do
+        stale_cards.each do |card|
+          create(:rate_card_rate, organization:, rate_card: card.rate_card, effective_from: started_at)
+          create(:contract_rate_card_term, organization:, contract_rate_card: card, effective_date: card.effective_date)
+        end
+        allow(Billing::RateCards::Schedule).to receive(:new).and_call_original
+        allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_call_original
+      end
+
+      it "reseeds the initial terms and initializes each schedule only once" do
+        expect(result).to be_success
+
+        expect(Billing::RateCards::Schedule).to have_received(:new).exactly(2).times
+        stale_cards.each do |card|
+          expect(ContractRateCards::ResetBillingClockService).to have_received(:call!)
+            .with(hash_including(contract_rate_card: card)).once
+          expect(card.terms.sole.effective_date).to eq(started_at.to_date)
+        end
+      end
+    end
   end
 
   context "with a card whose cadence changed while the contract was pending" do
