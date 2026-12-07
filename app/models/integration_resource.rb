@@ -3,7 +3,7 @@
 class IntegrationResource < ApplicationRecord
   include PaperTrailTraceable
 
-  RESOURCE_TYPES = %i[invoice sales_order_deprecated payment credit_note subscription].freeze
+  RESOURCE_TYPES = %i[invoice sales_order_deprecated payment credit_note subscription refund_receipt].freeze
 
   enum :resource_type, RESOURCE_TYPES
 

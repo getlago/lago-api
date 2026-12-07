@@ -17,6 +17,32 @@ module Integrations
         number.length > MAX_DOCUMENT_NUMBER_LENGTH
       end
 
+      # A zero-amount payment that applies a credit memo to an invoice, QuickBooks' own way to use a credit. Its
+      # private note is how a retry finds it, since create-payment takes no request id.
+      def quickbooks_credit_application(customer_id:, txn_date:, private_note:, amount:, invoice_id:, credit_memo_id:)
+        {
+          "CustomerRef" => {"value" => customer_id},
+          "TotalAmt" => 0,
+          "TxnDate" => txn_date,
+          "PrivateNote" => private_note,
+          "Line" => [
+            {"Amount" => amount, "LinkedTxn" => [{"TxnId" => invoice_id, "TxnType" => "Invoice"}]},
+            {"Amount" => amount, "LinkedTxn" => [{"TxnId" => credit_memo_id, "TxnType" => "CreditMemo"}]}
+          ]
+        }
+      end
+
+      # True once an invoice linked in QuickBooks used a credit of the credit note. With no credit memo then, the
+      # credit went on the invoice's "Credit notes" line: a memo created now would count the credit twice.
+      def credit_used_on_quickbooks_invoice?(credit_note)
+        IntegrationResource.exists?(
+          integration:,
+          syncable_type: "Invoice",
+          resource_type: "invoice",
+          syncable_id: Credit.where(credit_note:).select(:invoice_id)
+        )
+      end
+
       def failure(code)
         Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
       end

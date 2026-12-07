@@ -34,8 +34,8 @@ module Integrations
           return result unless integration.sync_credit_notes
           return result unless credit_note.finalized?
           return result if invoice.product_catalog?
-          return result if payload.integration_credit_note
           return sync_to_quickbooks if provider == "quickbooks"
+          return result if payload.integration_credit_note
 
           throttle!(:anrok, :netsuite, :xero)
 
@@ -100,39 +100,89 @@ module Integrations
           )
         end
 
-        # A credit memo already holding the number is looked up first: the one marked with the Lago note is linked,
-        # any other is a conflict. Otherwise quickbooks-create-credit-memo creates it with its tax in one call.
+        # The credit and the offset go to one credit memo, the refund to one refund receipt. Each document is linked
+        # once synced, so a retry only sends what is missing.
         def sync_to_quickbooks
           quickbooks_payload = payload
-          body = quickbooks_payload.body
+          resource_types = credit_note.quickbooks_resource_types
+          sync_credit_memo = resource_types.include?("credit_note") && !quickbooks_payload.integration_credit_note
+          sync_refund_receipt = resource_types.include?("refund_receipt") && !quickbooks_payload.integration_refund_receipt
+          return result unless sync_credit_memo || sync_refund_receipt
+
+          credit_memo_body = quickbooks_payload.body if sync_credit_memo
+          refund_receipt_body = quickbooks_payload.refund_receipt_body if sync_refund_receipt
           check_quickbooks_auto_apply_credit!
 
+          return result if sync_credit_memo && !sync_quickbooks_credit_memo(quickbooks_payload, credit_memo_body)
+
+          sync_quickbooks_refund_receipt(quickbooks_payload, refund_receipt_body) if sync_refund_receipt
+          result
+        end
+
+        def sync_quickbooks_credit_memo(quickbooks_payload, body)
           if credit_note.offset_amount_cents.positive?
             invoice_id = quickbooks_invoice_id
             raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: "invoice_missing") unless invoice_id
           end
 
-          throttle!(:quickbooks)
-          records = quickbooks_query_records(
-            "SELECT Id, PrivateNote FROM CreditMemo WHERE DocNumber = #{quickbooks_quote(credit_note.number)}"
+          # An invoice synced before the memo existed sent the credit on its Credit notes line: a memo created now
+          # would count it twice. The refund receipt is its own document and is still sent.
+          credit_used = quickbooks_payload.credit_used_on_quickbooks_invoice?(credit_note)
+          credit_memo_id = quickbooks_document_id(
+            "CreditMemo", "credit memo", quickbooks_payload.private_note, body, action_name, create: !credit_used
           )
-          return quickbooks_failure("credit_memo_lookup_failed", "QuickBooks credit memo lookup failed") unless records
+          unless credit_memo_id
+            return false unless credit_used
 
-          records = records.grep(Hash)
-          own = records.find { |record| record["PrivateNote"] == quickbooks_payload.private_note }
-          if own.nil? && records.any?
-            return quickbooks_failure(
-              "number_conflict", "Another QuickBooks credit memo already holds the number #{credit_note.number}"
+            quickbooks_failure(
+              "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
             )
+            return true
           end
 
-          result.external_id = own ? own["Id"].to_s : create_quickbooks_credit_memo(body)
-          return result unless result.external_id
-          return result if invoice_id && !apply_quickbooks_offset(quickbooks_payload, invoice_id)
+          result.external_id = credit_memo_id
+          return false if invoice_id && !apply_quickbooks_offset(quickbooks_payload, invoice_id)
 
-          create_integration_resource
+          create_integration_resource(:credit_note, credit_memo_id)
+          true
+        end
 
-          result
+        def sync_quickbooks_refund_receipt(quickbooks_payload, body)
+          refund_receipt_id = quickbooks_document_id(
+            "RefundReceipt", "refund receipt", quickbooks_payload.refund_private_note, body, "quickbooks-create-refund-receipt"
+          )
+          return unless refund_receipt_id
+
+          result.external_id ||= refund_receipt_id
+          create_integration_resource(:refund_receipt, refund_receipt_id)
+        end
+
+        # A document already holding the number is looked up first: the one marked with the Lago note is linked,
+        # any other is a conflict. Otherwise the action creates it with its tax in one call.
+        def quickbooks_document_id(entity, label, private_note, body, document_action_name, create: true)
+          code = label.tr(" ", "_")
+
+          throttle!(:quickbooks)
+          records = quickbooks_query_records(
+            "SELECT Id, PrivateNote FROM #{entity} WHERE DocNumber = #{quickbooks_quote(credit_note.number)}"
+          )
+          return quickbooks_failure("#{code}_lookup_failed", "QuickBooks #{label} lookup failed") unless records
+
+          records = records.grep(Hash)
+          own = records.find { |record| record["PrivateNote"] == private_note }
+          return own["Id"].to_s if own
+          if records.any?
+            return quickbooks_failure("number_conflict", "Another QuickBooks #{label} already holds the number #{credit_note.number}")
+          end
+
+          return unless create
+
+          throttle!(:quickbooks)
+          response = JSON.parse(trigger_action(body, action_name: document_action_name).body)
+          id = response["id"] if response.is_a?(Hash)
+          return id.to_s if id.present?
+
+          quickbooks_failure("#{code}_id_missing", "QuickBooks returned no #{label} id")
         end
 
         # The link is recorded only once the offset is applied, so a retry finds the memo by its note, then the
@@ -148,37 +198,26 @@ module Integrations
           return true if response.is_a?(Hash) && response["id"].present?
 
           quickbooks_failure("offset_payment_id_missing", "QuickBooks returned no offset payment id")
-          false
         end
 
         def quickbooks_invoice_id
           IntegrationResource.find_by(integration:, syncable: invoice, resource_type: "invoice")&.external_id
         end
 
-        def create_quickbooks_credit_memo(body)
-          throttle!(:quickbooks)
-
-          response = JSON.parse(trigger_action(body).body)
-          id = response["id"] if response.is_a?(Hash)
-          return id.to_s if id.present?
-
-          quickbooks_failure("credit_memo_id_missing", "QuickBooks returned no credit memo id")
+        # Sends the error webhook. Returns nil, so callers stop.
+        def quickbooks_failure(code, message)
+          deliver_error_webhook(customer:, code:, message:)
           nil
         end
 
-        def quickbooks_failure(code, message)
-          deliver_error_webhook(customer:, code:, message:)
-          result
-        end
-
-        def create_integration_resource
+        def create_integration_resource(resource_type = :credit_note, external_id = result.external_id)
           IntegrationResource.create!(
             organization_id: integration.organization_id,
             integration:,
-            external_id: result.external_id,
+            external_id:,
             syncable_id: credit_note.id,
             syncable_type: "CreditNote",
-            resource_type: :credit_note
+            resource_type:
           )
         end
 
