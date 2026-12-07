@@ -286,6 +286,36 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
       let(:query_records) { [] }
       let(:query_response) { instance_double(Net::HTTPOK, body: {records: query_records}.to_json) }
+      let(:auto_apply_credit) { false }
+
+      before do
+        allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call).and_return(
+          Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = auto_apply_credit }
+        )
+      end
+
+      context "when QuickBooks applies open credits by itself" do
+        let(:auto_apply_credit) { true }
+
+        before { allow(lago_client).to receive(:post_with_response) }
+
+        it "raises quickbooks_auto_apply_credit_on so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_auto_apply_credit_on") }
+          expect(lago_client).not_to have_received(:post_with_response)
+          expect(IntegrationResource.where(syncable: payment)).to be_empty
+        end
+      end
+
+      context "when the QuickBooks preferences cannot be read" do
+        let(:auto_apply_credit) { nil }
+
+        before { allow(lago_client).to receive(:post_with_response) }
+
+        it "raises quickbooks_preferences_lookup_failed so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_preferences_lookup_failed") }
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
 
       context "when QuickBooks creates the payment" do
         let(:response) do

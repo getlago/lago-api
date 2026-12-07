@@ -23,6 +23,12 @@ module Integrations
           end
         end
 
+        # Failures that pass once QuickBooks or the Lago data catch up, so the job retries them: the invoice is
+        # synced, the lookup answers, or "Automatically apply credits" is turned off. There is no manual payment sync.
+        RETRIED_QUICKBOOKS_FAILURES = %w[
+          invoice_missing payment_lookup_failed quickbooks_auto_apply_credit_on quickbooks_preferences_lookup_failed
+        ].freeze
+
         def call
           return result unless integration
           return result unless integration.sync_payments
@@ -36,7 +42,8 @@ module Integrations
           throttle!(:netsuite, :xero, :quickbooks)
 
           input = payload.body
-          result.external_id = existing_quickbooks_payment_id(input) if provider == "quickbooks"
+          check_quickbooks_auto_apply_credit! if provider == "quickbooks"
+          result.external_id = existing_quickbooks_payment_id(input, lookup_failure_code: "payment_lookup_failed") if provider == "quickbooks"
           send_payment(input) unless result.external_id
 
           return result unless result.external_id
@@ -64,7 +71,7 @@ module Integrations
 
           raise e
         rescue Integrations::Aggregator::BasePayload::Failure => e
-          raise if provider != "quickbooks" || %w[invoice_missing payment_lookup_failed].include?(e.code)
+          raise if provider != "quickbooks" || RETRIED_QUICKBOOKS_FAILURES.include?(e.code)
 
           deliver_error_webhook(customer:, code: e.code, message: e.code.humanize)
           result
@@ -99,18 +106,6 @@ module Integrations
           else
             process_string_result(body)
           end
-        end
-
-        # create-payment takes no request id, so a payment that a lost response already created is found by its
-        # Lago note among the customer's QuickBooks payments of that date.
-        def existing_quickbooks_payment_id(input)
-          records = quickbooks_query_records(
-            "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = #{quickbooks_quote(input.dig("CustomerRef", "value"))} " \
-            "AND TxnDate = #{quickbooks_quote(input["TxnDate"])}"
-          )
-          raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: "payment_lookup_failed") unless records
-
-          records.grep(Hash).find { |record| record["PrivateNote"] == input["PrivateNote"] }&.dig("Id")&.to_s
         end
 
         # A payment request pays all its invoices with one payment.
