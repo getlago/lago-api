@@ -7,16 +7,11 @@ describe "Credit purchase waiting for its taxes", :premium do
   include_context "with webhook tracking"
 
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
-  let(:billing_entity) { organization.default_billing_entity }
-  let(:customer) do
-    create(:customer, organization:, billing_entity:, external_id: "acme", currency: "EUR", payment_provider: :stripe, payment_provider_code: stripe_provider.code)
-  end
+  let(:customer) { organization.customers.find_by!(external_id: "acme") }
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
+  let(:wallet) { contract.wallets.find_by!(code: "credits") }
   let(:tax_application) { "tax_on_purchase" }
-  let(:wallet) do
-    create(:catalog_wallet, organization:, customer:, contract:, code: "credits", currency: "EUR", tax_application:, balance_cents: 5_000)
-  end
-  let(:wallet_tax) { create(:tax, organization:, rate: 20) }
+  let(:wallet_tax_codes) { ["vat_20"] }
   let(:wallet_transaction) do
     create(
       :catalog_wallet_transaction,
@@ -27,29 +22,23 @@ describe "Credit purchase waiting for its taxes", :premium do
       credit_amount_cents: 10_000
     )
   end
-
-  let(:stripe_provider) { create(:stripe_provider, organization:) }
-  let(:stripe_customer_id) { "cus_123456789" }
-  let(:stripe_payment_method_id) { "pm_123456" }
   let(:payment_intents_url) { "https://api.stripe.com/v1/payment_intents" }
 
   before do
-    create(:catalog_wallet_applied_tax, catalog_wallet: wallet, tax: wallet_tax, organization:) if wallet_tax
+    create_or_update_customer({external_id: "acme", currency: "EUR"})
+    setup_stripe_for(customer:)
+    create_tax({name: "VAT", code: "vat_20", rate: 20})
 
-    stripe_customer = create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: stripe_customer_id)
-    create(:payment_method, payment_provider_customer: stripe_customer, provider_method_id: stripe_payment_method_id, is_default: true)
+    api_call do
+      post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/wallets", {contract_wallet: {
+        code: "credits", name: "Credits", currency: "EUR", tax_application:, tax_codes: wallet_tax_codes
+      }})
+    end
 
-    stub_request(:get, "https://api.stripe.com/v1/customers/#{stripe_customer_id}").and_return(
-      status: 200,
-      body: get_stripe_fixtures("customer_retrieve_response.json") { it["invoice_settings"]["default_payment_method"] = stripe_payment_method_id }
-    )
-    stub_request(:get, "https://api.stripe.com/v1/customers/#{stripe_customer_id}/payment_methods/#{stripe_payment_method_id}").and_return(
-      status: 200,
-      body: get_stripe_fixtures("retrieve_payment_method_response.json") do |method|
-        method["id"] = stripe_payment_method_id
-        method["customer"] = stripe_customer_id
-      end
-    )
+    stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+\z})
+      .and_return(status: 200, body: get_stripe_fixtures("customer_retrieve_response.json"))
+    stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+/payment_methods/[^/]+\z})
+      .and_return(status: 200, body: get_stripe_fixtures("retrieve_payment_method_response.json"))
     # The charge stays processing: what follows a payment outcome is out of this flow.
     stub_request(:post, payment_intents_url).and_return do |request|
       amount = Rack::Utils.parse_nested_query(request.body)["amount"].to_i
@@ -61,9 +50,8 @@ describe "Credit purchase waiting for its taxes", :premium do
     Invoices::CreateCreditPurchaseService.call!(wallet_transaction:).invoice
   end
 
-  def invoice_api_status(invoice)
-    get_with_token(organization, "/api/v1/invoices/#{invoice.id}")
-    response.status
+  def request_invoice(invoice)
+    api_call(perform_jobs: false, raise_on_error: false) { get_with_token(organization, "/api/v1/invoices/#{invoice.id}") }
   end
 
   def fetch_wallet
@@ -87,9 +75,12 @@ describe "Credit purchase waiting for its taxes", :premium do
       invoice = customer.invoices.sole
 
       expect(invoice).to have_attributes(status: "open", payment_status: "pending", total_amount_cents:)
-      expect(invoice_api_status(invoice)).to eq(404) # an open invoice is not served until it is paid
       expect(invoice.payments.sole).to have_attributes(amount_cents: total_amount_cents, payable_payment_status: "processing")
-      expect(fetch_wallet).to include(balance_cents: 5_000) # no credit until the payment succeeds
+
+      request_invoice(invoice)
+      expect(response).to have_http_status(:not_found) # an open invoice is not served until it is paid
+
+      expect(fetch_wallet).to include(balance_cents: 0) # no credit until the payment succeeds
       expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
       expect(webhook_types).not_to include("invoice.created", "customer.tax_provider_error")
     end
@@ -97,6 +88,7 @@ describe "Credit purchase waiting for its taxes", :premium do
 
   context "when Lago computes the taxes" do
     it "requests the payment of the taxed total at build" do
+      # Stage 1: the top-up builds its purchase, taxed with the wallet's tax
       invoice = build_purchase
 
       expect(invoice).to have_attributes(
@@ -107,6 +99,7 @@ describe "Credit purchase waiting for its taxes", :premium do
       )
       expect(enqueued_jobs(only: [Invoices::ProviderTaxes::PullTaxesAndApplyJob])).to be_empty
 
+      # Stage 2: the payment requested at build charges the total
       perform_all_enqueued_jobs
 
       expect(payment_intent_request(9_600)).to have_been_made.once
@@ -172,6 +165,7 @@ describe "Credit purchase waiting for its taxes", :premium do
     end
 
     it "requests the payment only once the provider taxes land" do
+      # Stage 1: the top-up builds its purchase, untaxed until the provider answers
       invoice = build_purchase
 
       expect(invoice).to have_attributes(
@@ -182,6 +176,7 @@ describe "Credit purchase waiting for its taxes", :premium do
       )
       expect(enqueued_jobs(only: [Invoices::Payments::CreateJob])).to be_empty
 
+      # Stage 2: the tax job pulls the provider's taxes, then requests the payment
       perform_all_enqueued_jobs
 
       expect(anrok_client).to have_received(:post_with_response).once do |payload, _headers|
@@ -221,13 +216,15 @@ describe "Credit purchase waiting for its taxes", :premium do
     shared_examples "a purchase closed on a tax failure" do |error_code, error_message|
       it "closes the purchase, fails its credits and requests no payment" do
         invoice = build_purchase
-
         perform_until_closed
 
         expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed", total_amount_cents: 8_000)
         expect(invoice.error_details.tax_error.sole.details).to eq("tax_error" => error_code, "tax_error_message" => error_message)
-        expect(invoice_api_status(invoice)).to eq(404) # a closed invoice is never served
-        expect(fetch_wallet).to include(balance_cents: 5_000)
+
+        request_invoice(invoice)
+        expect(response).to have_http_status(:not_found) # a closed invoice is never served
+
+        expect(fetch_wallet).to include(balance_cents: 0)
         expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "failed")
         expect(a_request(:post, payment_intents_url)).not_to have_been_made
         expect(webhooks_sent.select { it[:webhook_type] == "customer.tax_provider_error" }.sole).to include(
@@ -259,12 +256,18 @@ describe "Credit purchase waiting for its taxes", :premium do
         allow(anrok_client).to receive(:post_with_response).and_raise(Net::ReadTimeout)
       end
 
-      # The last attempt closes the purchase, then re-raises for the dead jobs.
+      # The last attempt closes the purchase, then raises for the dead jobs; the close's webhook is sent after.
       def perform_until_closed
+        perform_all_enqueued_jobs
+      rescue Integrations::Aggregator::TimeoutError
+        perform_all_enqueued_jobs
+      end
+
+      it "tries the provider 6 times, then sends the job to the dead jobs" do
+        build_purchase
+
         expect { perform_all_enqueued_jobs }.to raise_error(Integrations::Aggregator::TimeoutError)
         expect(anrok_client).to have_received(:post_with_response).exactly(6).times
-
-        perform_all_enqueued_jobs
       end
 
       it_behaves_like "a purchase closed on a tax failure",
@@ -274,32 +277,35 @@ describe "Credit purchase waiting for its taxes", :premium do
   end
 
   context "when the customer's VIES check is pending" do
-    let(:billing_entity) { create(:billing_entity, organization:, country: "FR", eu_tax_management: true) }
-    let(:vat_number) { "IT12345678901" }
-    let(:customer) do
-      create(
-        :customer,
-        organization:,
-        billing_entity:,
-        external_id: "acme",
-        currency: "EUR",
-        country: "IT",
-        tax_identification_number: vat_number,
-        payment_provider: :stripe,
-        payment_provider_code: stripe_provider.code
-      )
+    let(:organization) do
+      create(:organization, country: "FR", feature_flags: %w[product_catalog catalog_wallets], billing_entities: [create(:billing_entity, country: "FR")])
     end
+    let(:vat_number) { "IT12345678901" }
     # The customer's taxes apply when the wallet has none.
-    let(:wallet_tax) { nil }
-    let(:italian_tax) { create(:tax, organization:, code: "lago_eu_it_standard", rate: 22) }
+    let(:wallet_tax_codes) { [] }
 
     before do
-      create(:tax, organization:, code: "lago_eu_reverse_charge", rate: 0)
-      create(:customer_applied_tax, customer:, tax: italian_tax, organization:)
-      create(:pending_vies_check, customer:)
+      # The customer's address and tax id are synced to its Stripe customer.
+      stub_request(:post, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+\z})
+        .and_return(status: 200, body: get_stripe_fixtures("customer_retrieve_response.json"))
+
+      update_billing_entity(customer.billing_entity, {eu_tax_management: true})
+      create_or_update_customer({
+        external_id: "acme", country: "IT", address_line1: "123 Via Marconi", city: "Roma", zipcode: "00146"
+      })
+
+      # The VIES check fails without draining the delayed retry it schedules, which would fail again forever.
+      mock_vies_check_unavailable(vat_number, fault: "GLOBAL_MAX_CONCURRENT_REQ")
+      create_or_update_customer({external_id: "acme", tax_identification_number: vat_number}, perform_jobs: false)
+      perform_enqueued_jobs(only: Customers::ViesCheckJob)
+      perform_all_enqueued_jobs(except: [Customers::ViesCheckJob])
+      queue_adapter.enqueued_jobs.reject! { |job| job[:job] == Customers::ViesCheckJob }
     end
 
     it "requests the payment once the check sets the customer's taxes" do
+      expect(customer.taxes.sole.code).to eq("lago_eu_it_standard")
+
+      # Stage 1: the top-up builds its purchase, untaxed while the check is pending
       invoice = build_purchase
       perform_all_enqueued_jobs
 
@@ -307,12 +313,13 @@ describe "Credit purchase waiting for its taxes", :premium do
         status: "open",
         tax_status: "pending",
         taxes_amount_cents: 0,
-        total_amount_cents: 8_000 # the price, until the check ends: not the 22% Italian VAT
+        total_amount_cents: 8_000 # the price, until the check ends: not the Italian VAT
       )
       expect(a_request(:post, payment_intents_url)).not_to have_been_made
 
+      # Stage 2: VIES answers, the customer's taxes change, then the purchase is taxed and its payment requested
       mock_vies_check(vat_number)
-      Customers::ViesCheckJob.perform_now(customer)
+      Customers::ViesCheckJob.perform_now(customer.reload)
       perform_all_enqueued_jobs
 
       expect(invoice.reload).to have_attributes(
