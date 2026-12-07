@@ -12,9 +12,11 @@ describe V2::ContractWalletSerializer do
   let(:contract_wallet) do
     create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", name: "AI credits",
       invoice_display_name: "Prepaid credits", currency: "USD", tax_application: "tax_on_purchase", priority: 10,
-      top_up_min_amount_cents: 1000, top_up_max_amount_cents: 50_000, balance_cents: 43_000, ongoing_balance_cents: 41_500,
+      top_up_min_amount_cents: 1000, top_up_max_amount_cents: 50_000, balance_cents:, ongoing_balance_cents:,
       last_ongoing_balance_sync_at:, terminated_at:, deleted_at:)
   end
+  let(:balance_cents) { 43_000 }
+  let(:ongoing_balance_cents) { 41_500 }
   let(:last_ongoing_balance_sync_at) { Time.zone.parse("2026-09-30 08:30:00") }
   let(:terminated_at) { nil }
   let(:deleted_at) { nil }
@@ -37,6 +39,8 @@ describe V2::ContractWalletSerializer do
       top_up_max_amount_cents: 50_000,
       balance_cents: 43_000,
       ongoing_balance_cents: 41_500,
+      credits_balance: "430.00",
+      credits_ongoing_balance: "415.00",
       last_ongoing_balance_sync_at: "2026-09-30T08:30:00Z",
       terminated_at: nil,
       created_at: contract_wallet.created_at.iso8601,
@@ -47,6 +51,57 @@ describe V2::ContractWalletSerializer do
 
   it "serializes the wallet, open to every fee, with its stored balances" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when the wallet is empty" do
+    let(:balance_cents) { 0 }
+    let(:ongoing_balance_cents) { 0 }
+
+    it "renders zero credits with the currency's decimals" do
+      expect(payload).to eq(flat_payload.merge(balance_cents: 0, ongoing_balance_cents: 0, credits_balance: "0.00", credits_ongoing_balance: "0.00"))
+    end
+  end
+
+  context "when the ongoing balance is negative" do
+    let(:ongoing_balance_cents) { -1250 }
+
+    it "renders the ongoing credits with a minus sign" do
+      expect(payload).to eq(flat_payload.merge(ongoing_balance_cents: -1250, credits_ongoing_balance: "-12.50"))
+    end
+  end
+
+  context "when the balance exceeds a thousand credits" do
+    let(:balance_cents) { 123_456_789 }
+
+    it "renders the credits without a thousands separator" do
+      expect(payload).to eq(flat_payload.merge(balance_cents: 123_456_789, credits_balance: "1234567.89"))
+    end
+  end
+
+  context "when the currency has no decimals" do
+    let(:contract_wallet) do
+      create(:catalog_wallet, organization:, customer: yen_customer, contract: yen_contract, code: "ai_credits", currency: "JPY",
+        balance_cents: 430, ongoing_balance_cents: 415)
+    end
+    let(:yen_customer) { create(:customer, organization:, external_id: "tanaka", currency: "JPY") }
+    let(:yen_contract) { create(:contract, organization:, customer: yen_customer, external_id: "tanaka-pro", code: "tanaka-pro-2026") }
+
+    it "renders whole credits" do
+      expect(payload).to include(currency: "JPY", balance_cents: 430, ongoing_balance_cents: 415, credits_balance: "430", credits_ongoing_balance: "415")
+    end
+  end
+
+  context "when the currency has three decimals" do
+    let(:contract_wallet) do
+      create(:catalog_wallet, organization:, customer: dinar_customer, contract: dinar_contract, code: "ai_credits", currency: "KWD",
+        balance_cents: 430_000, ongoing_balance_cents: 415_000)
+    end
+    let(:dinar_customer) { create(:customer, organization:, external_id: "alsabah", currency: "KWD") }
+    let(:dinar_contract) { create(:contract, organization:, customer: dinar_customer, external_id: "alsabah-pro", code: "alsabah-pro-2026") }
+
+    it "renders credits with three decimals" do
+      expect(payload).to include(currency: "KWD", balance_cents: 430_000, ongoing_balance_cents: 415_000, credits_balance: "430.000", credits_ongoing_balance: "415.000")
+    end
   end
 
   context "when the ongoing balance was never synced" do
