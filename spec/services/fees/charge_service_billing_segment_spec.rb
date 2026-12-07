@@ -51,6 +51,11 @@ RSpec.describe Fees::ChargeService do
     expect(result.fees.sole.properties).to eq(metered_item.filtered_for_charge_boundaries.as_json)
   end
 
+  it "saves the fee with the context's organization and billing entity instead of loading them again" do
+    expect(result.fees.sole.association(:organization).target).to equal(billing_context.organization)
+    expect(result.fees.sole.association(:billing_entity).target).to equal(billing_context.applicable_billing_entity)
+  end
+
   context "with an advance rate card shown on the invoice" do
     let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "USD") }
 

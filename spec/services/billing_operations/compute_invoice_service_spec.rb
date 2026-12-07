@@ -54,10 +54,9 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       .to eq([[1_000, cents_per_fee, tax ? [[tax.code, cents_per_fee]] : []]] * segment_count)
   end
 
-  def expect_batched_applied_tax_read(queries)
-    reads = queries.grep(/SELECT .* FROM "fees_taxes"/)
-    expect(reads.grep(/SELECT 1 AS one/)).to be_empty
-    expect(reads.size).to eq(1)
+  # The computed fees keep the applied taxes they were saved with, so totals do not read them again.
+  def expect_no_applied_tax_read(queries)
+    expect(queries.grep(/SELECT .* FROM "fees_taxes"/)).to be_empty
   end
 
   def tax_source_reads(queries)
@@ -67,8 +66,28 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
   it "invoices fees with no taxes when no source applies" do
     queries = ActiveRecord::Base.uncached { capture_sql { result } }
 
-    expect_batched_applied_tax_read(queries)
+    expect_no_applied_tax_read(queries)
     expect_invoice_taxes(tax: nil, cents_per_fee: 0)
+  end
+
+  it "keeps the computed fee instances on the invoice" do
+    computed_fees = result.outputs.values.flatten
+
+    expect(computed_fees).not_to be_empty
+    expect(result.invoice.fees.map(&:object_id)).to match_array(computed_fees.map(&:object_id))
+  end
+
+  context "when the invoice already has another fee" do
+    let(:other_fee) { create(:fee, invoice:, organization:, billing_entity:, amount_cents: 500) }
+
+    before { other_fee }
+
+    it "keeps it with the computed fees" do
+      computed_fees = result.outputs.values.flatten
+
+      expect(result.invoice.fees.map(&:id)).to match_array(computed_fees.map(&:id) + [other_fee.id])
+      expect(result.invoice.fees_amount_cents).to eq(1_500) # $10 computed fee + $5 other fee
+    end
   end
 
   context "with different invoice and customer billing entities" do
@@ -84,7 +103,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         # 9 = 2 rate-card + 1 plan + 1 customer + 2 billing-entity link reads,
         # plus 2 tax-record reads by the preloaders and 1 invoice tax lookup.
         expect(tax_source_reads(queries).size).to be <= 9
-        expect_batched_applied_tax_read(queries)
+        expect_no_applied_tax_read(queries)
         expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
       end
     end

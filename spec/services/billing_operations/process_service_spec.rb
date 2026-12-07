@@ -809,6 +809,14 @@ RSpec.describe BillingOperations::ProcessService do
         expect(other_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       end
 
+      it "validates the completed operations against the customer it bills instead of loading it again" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.invoices.sole.billing_operations.count).to eq(2)
+        # Finalizing the invoice reads its customer once; completing each operation reads none.
+        expect(queries.grep(/FROM "customers" WHERE "customers"."id" = \$1 LIMIT/).size).to eq(1)
+      end
+
       shared_examples "separate invoice groups" do
         it "links each operation to its own invoice" do
           expect(result).to be_success
