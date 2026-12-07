@@ -107,10 +107,8 @@ module RealtimeUsage
     def unsupported_reason(charge)
       billable_metric = charge.billable_metric
 
-      return "unsupported_charge_model" unless SUPPORTED_CHARGE_MODELS.include?(charge.charge_model)
-      return "unsupported_aggregation_type" unless SUPPORTED_AGGREGATION_TYPES.include?(billable_metric.aggregation_type)
-      return "pay_in_advance" if charge.pay_in_advance?
-      return "prorated" if charge.prorated?
+      reason = pricing_unsupported_reason(charge)
+      return reason if reason
       # Within the supported aggregation types, only sum_agg can be recurring. The metric's
       # organization is the one usage callers preload.
       return "recurring_metric" if billable_metric.recurring? && !recurring_sum_enabled?(billable_metric.organization)
@@ -125,18 +123,24 @@ module RealtimeUsage
     # The product buckets hold no snapshot to complete a recurring sum with, so a recurring metric
     # always reads its events. The model and the timing come from the segment's card.
     def billing_segment_unsupported_reason(metered_item)
-      return "unsupported_charge_model" unless SUPPORTED_CHARGE_MODELS.include?(metered_item.charge_model)
-      return "unsupported_aggregation_type" unless SUPPORTED_AGGREGATION_TYPES.include?(metered_item.billable_metric.aggregation_type)
-      return "pay_in_advance" if metered_item.pay_in_advance?
-      return "prorated" if metered_item.prorated?
-
-      "recurring_metric" if metered_item.billable_metric.recurring?
+      pricing_unsupported_reason(metered_item) || ("recurring_metric" if metered_item.billable_metric.recurring?)
     end
 
     # Buckets written before a charge accepted a target wallet hold no wallet code, so their usage
     # would be debited from the wrong wallet. Nothing records that switch, so any edit counts.
     def wallet_charge_changed_since?(charge, datetime)
       charge.accepts_target_wallet && charge.updated_at > datetime
+    end
+
+    private
+
+    # Shared by a charge and a billing segment's metered item, which both answer these.
+    def pricing_unsupported_reason(pricing)
+      return "unsupported_charge_model" unless SUPPORTED_CHARGE_MODELS.include?(pricing.charge_model)
+      return "unsupported_aggregation_type" unless SUPPORTED_AGGREGATION_TYPES.include?(pricing.billable_metric.aggregation_type)
+      return "pay_in_advance" if pricing.pay_in_advance?
+
+      "prorated" if pricing.prorated?
     end
   end
 end
