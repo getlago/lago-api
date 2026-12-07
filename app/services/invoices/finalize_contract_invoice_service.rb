@@ -14,6 +14,7 @@ module Invoices
       return result unless finalizable?
 
       ActiveRecord::Base.transaction do
+        issue_on_finalization_day
         invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
         Invoices::TransitionToFinalStatusService.call!(invoice:)
         invoice.save!
@@ -30,6 +31,15 @@ module Invoices
 
     def finalizable?
       invoice.contract? && invoice.generating?
+    end
+
+    # A backdated or catch-up invoice is issued when it is finalized, not on the day of the period it bills.
+    def issue_on_finalization_day
+      finalization_date = Time.current.in_time_zone(invoice.customer.applicable_timezone).to_date
+      return unless finalization_date > invoice.expected_finalization_date
+
+      invoice.issuing_date = finalization_date
+      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(finalization_date)
     end
 
     def publish
