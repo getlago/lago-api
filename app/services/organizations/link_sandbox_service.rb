@@ -2,9 +2,10 @@
 
 module Organizations
   # Turns an existing organization into the sandbox of a production organization, then mirrors production's settings
-  # and members onto it. Refuses every link that would leave the target with a live payment provider, or with something
-  # production does not mirror: its own SSO, settings the copy would remove, a looser login, pending invites, members
-  # production lacks or gives other roles, or custom roles that production does not define the same way.
+  # and members onto it and turns off e-invoicing on its billing entities, which a sandbox cannot use. Refuses every
+  # link that would leave the target with a live payment provider, or with something production does not mirror: its
+  # own SSO, settings the copy would remove, a looser login, pending invites, members production lacks or gives other
+  # roles, or custom roles that production does not define the same way.
   class LinkSandboxService < BaseService
     Result = BaseResult[:organization, :sandbox_organization, :settings_changes]
 
@@ -68,6 +69,9 @@ module Organizations
     def link
       sandbox_organization.update!(environment: "sandbox", production_organization:)
       production_organization.reload_sandbox_organization
+      # A sandbox gets no e-invoice XML, and its billing entities cannot turn e-invoicing back on.
+      sandbox_organization.billing_entities.where(einvoicing: true)
+        .update_all(einvoicing: false, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
 
       # Settings first: copying custom roles needs the sandbox's custom_roles integration.
       result.settings_changes = SyncSandboxSettingsService.call!(organization: production_organization, actor:).changes
@@ -106,6 +110,8 @@ module Organizations
         "sandbox_has_extra_premium_integrations"
       elsif (target.feature_flags.select { FeatureFlag.valid?(it) } - production.feature_flags).any?
         "sandbox_has_extra_feature_flags"
+      elsif target.x402_connections.any?(&:mainnet?)
+        "sandbox_has_mainnet_x402_connection"
       elsif ((production.authentication_methods & AuthenticationMethods::FREE_AUTHENTICATION_METHODS) - target.authentication_methods).any?
         "sandbox_has_stricter_authentication"
       elsif target.invites.pending.exists?

@@ -229,6 +229,51 @@ RSpec.describe Contracts::MaterializeRateCardsService do
       expect(next_billing_at).to eq(Time.utc(2026, 2, 1))
     end
 
+    context "when leaving clock calculation to activation" do
+      subject(:result) { described_class.call(contract:, reset_billing_clock: false) }
+
+      let(:other_rate_card) { create(:rate_card, organization:, product: rate_card.product) }
+
+      before do
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card: other_rate_card, units: 3)
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2025, 1, 1))
+      end
+
+      it "keeps the raw contract start on each priced card rather than projecting the first close" do
+        expect(result).to be_success
+
+        cards = contract.reload.applied_rate_cards.index_by(&:rate_card_id)
+        expect(result.contract_rate_cards).to match_array(cards.values)
+        expected_units = {rate_card.id => 5, other_rate_card.id => 3}
+        expect(cards.keys).to match_array(expected_units.keys)
+        expected_units.each do |rate_card_id, units|
+          card = cards.fetch(rate_card_id)
+          expect(card).to have_attributes(contract:, organization:, next_billing_at: started_at)
+          expect(card.terms.sole).to have_attributes(units:, effective_date: Date.new(2026, 1, 15))
+        end
+      end
+    end
+
+    context "when the plan has 51 priced cards" do
+      let(:other_rate_cards) { create_list(:rate_card, 50, organization:, product: rate_card.product) }
+
+      before do
+        other_rate_cards.each do |other_rate_card|
+          create(:plan_rate_card, organization:, catalog_plan:, rate_card: other_rate_card)
+          create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2025, 1, 1))
+        end
+      end
+
+      it "projects the first close on every card, including those after the first batch" do
+        expect(result).to be_success
+
+        cards = contract.reload.applied_rate_cards.index_by(&:rate_card_id)
+        expect(result.contract_rate_cards).to match_array(cards.values)
+        expected_clocks = [rate_card, *other_rate_cards].map(&:id).index_with(Time.utc(2026, 2, 1))
+        expect(cards.transform_values(&:next_billing_at)).to eq(expected_clocks)
+      end
+    end
+
     context "when a fixed rate card bills in advance" do
       let(:product) { create(:product, :fixed, organization:) }
       let(:rate_card) { create(:rate_card, :advance, organization:, product:) }

@@ -33,11 +33,13 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
         plan_entitlement: contract_plan_entitlement,
         sub_entitlement: contract_entitlement,
         privilege_params:,
-        path:
+        path:,
+        partial:
       )
     end
 
     let(:path) { nil }
+    let(:partial) { true }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, catalog_plan:) }
     let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
@@ -119,6 +121,228 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
       end
     end
 
+    context "with partial: false" do
+      let(:partial) { false }
+
+      def removal_rows(contract = self.contract)
+        contract.entitlement_removals.reload.map { [it.organization_id, it.entitlement_feature_id, it.entitlement_privilege_id] }
+      end
+
+      def call_again
+        described_class.call(
+          contract:,
+          feature: seats.reload,
+          plan_entitlement: catalog_plan.entitlements.includes(values: :privilege).find_by(feature: seats),
+          sub_entitlement: contract.entitlements.includes(values: :privilege).find_by(feature: seats),
+          privilege_params:,
+          partial: false
+        )
+      end
+
+      context "when the catalog plan grants the feature" do
+        before do
+          create(:entitlement_value, entitlement: catalog_plan_entitlement, privilege: seats_max, value: 10)
+          create(:entitlement_value, entitlement: catalog_plan_entitlement, privilege: seats_reset, value: true)
+        end
+
+        context "with a plan privilege left out" do
+          let(:privilege_params) { {seats_max.code => 60} }
+
+          it "writes one removal for it, even when called again" do
+            expect(result).to be_success
+            expect(contract_values).to eq("max" => 60)
+            expect(removal_rows).to eq([[organization.id, nil, seats_reset.id]])
+            expect(contract.entitlement_removals.sole.contract_id).to eq(contract.id)
+
+            expect(call_again).to be_success
+            expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract:).count).to eq(1)
+            expect(contract_values).to eq("max" => 60)
+          end
+        end
+
+        context "when a privilege sent was removed on the contract" do
+          let(:privilege_params) { {seats_max.code => 60} }
+          let(:removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_max) }
+
+          before { removal }
+
+          it "discards its removal and writes one for the privilege left out" do
+            expect(result).to be_success
+            expect(contract_values).to eq("max" => 60)
+            expect(contract.entitlements.sole.values.sole.value).to eq("60")
+            expect(removal.reload).to be_discarded
+            expect(removal_rows).to eq([[organization.id, nil, seats_reset.id]])
+          end
+        end
+
+        context "with a plan privilege overridden by the contract left out" do
+          let(:privilege_params) { {seats_reset.code => false} }
+          let(:override) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+          let(:override_value) { create(:entitlement_value, entitlement: override, privilege: seats_max, value: 60) }
+
+          before { override_value }
+
+          it "discards the override and writes one removal" do
+            expect(result).to be_success
+            expect(override_value.reload).to be_discarded
+            expect(removal_rows).to eq([[organization.id, nil, seats_max.id]])
+            expect(contract_values).to eq("reset" => false)
+          end
+        end
+
+        context "with the sent privileges overridden or not" do
+          let(:privilege_params) { {seats_max.code => 60, seats_reset.code => false} }
+          let(:override) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+
+          before { create(:entitlement_value, entitlement: override, privilege: seats_max, value: 60) }
+
+          it "keeps or sets their values without removal" do
+            expect(result).to be_success
+            expect(contract_values).to eq("max" => 60, "reset" => false)
+            expect(removal_rows).to be_empty
+          end
+        end
+
+        context "when the last override of the contract row is left out" do
+          let(:privilege_params) { {seats_reset.code => true} }
+          let(:override) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+
+          before { create(:entitlement_value, entitlement: override, privilege: seats_max, value: 60) }
+
+          it "discards the empty contract row" do
+            expect(result).to be_success
+            expect(override.reload).to be_discarded
+            expect(removal_rows).to eq([[organization.id, nil, seats_max.id]])
+            expect(contract_values).to eq("reset" => true)
+          end
+        end
+
+        context "with a privilege discarded before the call" do
+          let(:privilege_params) { {seats_max.code => 60} }
+
+          before do
+            Entitlement::EntitlementValue.where(privilege: seats_reset).find_each(&:discard!)
+            seats_reset.discard!
+          end
+
+          it "writes no removal for it" do
+            expect(result).to be_success
+            expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract:)).to be_empty
+            expect(contract_values).to eq("max" => 60)
+          end
+        end
+
+        context "when ContractFeaturePrivilegeRemoveService removes the same privilege on another contract" do
+          let(:privilege_params) { {seats_reset.code => true} }
+          let(:other_contract) { create(:contract, organization:, catalog_plan:) }
+
+          before do
+            [contract, other_contract].each do |owner|
+              entitlement = create(:entitlement, :contract, organization:, contract: owner, feature: seats)
+              create(:entitlement_value, entitlement:, privilege: seats_max, value: 60)
+            end
+          end
+
+          it "writes the same rows" do
+            expect(result).to be_success
+            expect(
+              Entitlement::ContractFeaturePrivilegeRemoveService.call(contract: other_contract, feature_code: "seats", privilege_code: "max")
+            ).to be_success
+
+            expect(removal_rows).to eq([[organization.id, nil, seats_max.id]])
+            expect(removal_rows(other_contract)).to eq(removal_rows)
+            [contract, other_contract].each do |owner|
+              expect(Entitlement::Entitlement.where(contract: owner)).to be_empty
+              owner_values = Entitlement::EntitlementValue.with_discarded
+                .where(entitlement: Entitlement::Entitlement.with_discarded.where(contract: owner))
+              expect(owner_values.map { [it.entitlement_privilege_id, it.discarded?] }).to eq([[seats_max.id, true]])
+            end
+          end
+        end
+      end
+
+      context "when the input equals the plan values and the contract overrides another privilege" do
+        let(:privilege_params) { {seats_max.code => 10} }
+        let(:override) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+
+        before do
+          create(:entitlement_value, entitlement: catalog_plan_entitlement, privilege: seats_max, value: 10)
+          create(:entitlement_value, entitlement: override, privilege: seats_reset, value: true)
+        end
+
+        it "restores the plan default" do
+          expect(result).to be_success
+          expect(Entitlement::Entitlement.where(contract:)).to be_empty
+          expect(Entitlement::EntitlementValue.where(entitlement: override)).to be_empty
+          expect(removal_rows).to be_empty
+          expect(contract_values).to eq("max" => 10)
+        end
+
+        context "with a removal of the other privilege" do
+          before { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_reset) }
+
+          it "discards the removal with the overrides" do
+            expect(result).to be_success
+            expect(Entitlement::Entitlement.where(contract:)).to be_empty
+            expect(removal_rows).to be_empty
+          end
+        end
+
+        context "when merging" do
+          let(:partial) { true }
+
+          it "keeps the other override" do
+            expect(result).to be_success
+            expect(contract_values).to eq("max" => 10, "reset" => true)
+          end
+        end
+      end
+
+      context "when only the contract grants the feature" do
+        let(:override) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+        let(:override_value) { create(:entitlement_value, entitlement: override, privilege: seats_reset, value: true) }
+
+        before { override_value }
+
+        context "with a contract-only value left out" do
+          let(:privilege_params) { {seats_max.code => 60} }
+
+          it "discards the value without removal" do
+            expect(result).to be_success
+            expect(override_value.reload.deleted_at).to be_present
+            expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.where(contract:)).to be_empty
+            expect(contract_values).to eq("max" => 60)
+          end
+        end
+
+        context "with no privilege" do
+          let(:privilege_params) { {} }
+
+          it "keeps the contract row without values" do
+            expect(result).to be_success
+            expect(contract.entitlements.reload.sole).to eq(override)
+            expect(Entitlement::EntitlementValue.where(entitlement: override)).to be_empty
+            expect(removal_rows).to be_empty
+          end
+        end
+      end
+    end
+
+    context "when merging with a plan privilege left out" do
+      let(:privilege_params) { {seats_max.code => 60} }
+
+      before do
+        create(:entitlement_value, entitlement: catalog_plan_entitlement, privilege: seats_max, value: 10)
+        create(:entitlement_value, entitlement: catalog_plan_entitlement, privilege: seats_reset, value: true)
+      end
+
+      it "keeps its value without removal" do
+        expect(result).to be_success
+        expect(contract_values).to eq("max" => 60, "reset" => true)
+        expect(contract.entitlement_removals.reload).to be_empty
+      end
+    end
+
     context "with the path of the entry" do
       let(:path) { :"entitlements.seats" }
 
@@ -150,9 +374,9 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
       context "with a value that the entitlement value refuses" do
         let(:privilege_params) { {seats_max.code => nil} }
 
-        it "fails on the path of the privilege with the keys of v1" do
+        it "fails on the path of the privilege with the key of the privilege value" do
           expect { result }.to raise_error(BaseService::ValidationFailure) do |error|
-            expect(error.messages).to eq("privilege.value": ["value_is_mandatory"])
+            expect(error.messages).to eq(max_privilege_value: ["value_is_mandatory"])
             expect(error.codes).to eq("entitlements.seats.max": ["value_is_mandatory"])
           end
           expect(contract.entitlements.reload).to be_empty

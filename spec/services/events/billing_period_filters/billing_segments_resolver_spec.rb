@@ -165,6 +165,15 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
           segments[2].target_key => {nil => second_event.created_at}
         )
       end
+
+      it "matches each event combination once per product" do
+        allow(Events::BillingPeriodFilters::EventMatchingService).to receive(:call).and_call_original
+
+        filter_targets
+
+        # first product: 2 cards, 1 combination; second product: 1 card, 1 combination
+        expect(Events::BillingPeriodFilters::EventMatchingService).to have_received(:call).twice
+      end
     end
 
     context "when matching a product filter priced by a rate card" do
@@ -297,6 +306,15 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
 
         expect(targets).to eq(billing_segment.target_key => {nil => historical_event.created_at})
         expect(unsaved_recurring_segment).not_to respond_to(:persisted?)
+      end
+
+      it "matches the history once for several segments of the product" do
+        allow(Events::BillingPeriodFilters::EventMatchingService).to receive(:call).and_call_original
+
+        targets = described_class.new(billing_segments: [unsaved_recurring_segment, billing_segment.dup]).filter_targets
+
+        expect(targets).to eq(billing_segment.target_key => {nil => historical_event.created_at})
+        expect(Events::BillingPeriodFilters::EventMatchingService).to have_received(:call).once
       end
     end
 

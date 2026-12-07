@@ -12,7 +12,8 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       filters:,
       bypass_aggregation:,
       initial_value:,
-      initial_period:
+      initial_period:,
+      initial_snapshots:
     )
   end
 
@@ -60,6 +61,7 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
   let(:charges_duration) { 31 }
   let(:initial_value) { nil }
   let(:initial_period) { closed_period(initial_value.first&.to_datetime || from_datetime - 1.second) unless initial_value.nil? }
+  let(:initial_snapshots) { nil }
 
   let(:events_values) do
     [
@@ -75,6 +77,10 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
 
   def closed_period(to_datetime)
     RecurringAggregationSnapshots::FetchService::Period.new(to_datetime:, watermark: to_datetime)
+  end
+
+  def stale_snapshots
+    -> { RecurringAggregationSnapshots::FetchService::Result.new.tap { it.stale = true } }
   end
 
   def snapshot(units:, grouped_by: {}, presentation_breakdowns: [], to_datetime: from_datetime - 1.second)
@@ -212,6 +218,40 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       expect(result.variation).to eq(0)
       expect(result.total_aggregated_units).to eq(1000)
       expect(result.recurring_updated_at).to eq(from_datetime)
+    end
+
+    context "when the snapshot is stale" do
+      let(:initial_snapshots) { stale_snapshots }
+      let(:presentation_by) { ["region"] }
+      let(:events_values) do
+        [
+          {timestamp: from_datetime - 40.days, value: 7, region: "eu"},
+          {timestamp: from_datetime - 10.days, value: 5, region: "us"}
+        ]
+      end
+
+      it "reads the level from the events rather than the persisted recurring value" do
+        result = aggregator.aggregate
+
+        # 7 + 5 from the history, not the 1000 cached before the change that made the snapshot stale
+        expect(result.total_aggregated_units).to eq(12)
+        expect(result.recurring_units).to eq(12)
+        expect(result.breakdowns).to match_array(
+          [{groups: {"region" => "eu"}, value: 7.to_d}, {groups: {"region" => "us"}, value: 5.to_d}]
+        )
+      end
+
+      context "with events of an earlier subscription on the same external id" do
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription:, customer:,
+            timestamp: subscription.started_at - 1.day, properties: {value: 100, region: "eu"})
+        end
+
+        it "reads the history from the subscription start" do
+          # 7 + 5, the 100 dated before the subscription started is not its own
+          expect(aggregator.aggregate.total_aggregated_units).to eq(12)
+        end
+      end
     end
 
     context "with a snapshot of the previous period" do
@@ -1143,6 +1183,32 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
               ]
             )
           end
+        end
+      end
+
+      context "when the snapshots are stale" do
+        let(:initial_snapshots) { stale_snapshots }
+        let(:presentation_by) { ["region"] }
+        let(:events_values) do
+          [
+            {timestamp: from_datetime - 40.days, value: 7, agent_name: "aragorn", region: "eu"},
+            {timestamp: from_datetime - 10.days, value: 5, agent_name: "frodo", region: "us"}
+          ]
+        end
+
+        it "reads each group's level from the events rather than the persisted recurring values" do
+          result = aggregator.aggregate
+
+          # from the history, not the 1000 cached per group before the change that made the snapshots stale
+          expect(result.aggregations.map { [it.grouped_by, it.total_aggregated_units, it.recurring_units] }).to match_array(
+            [[{"agent_name" => "aragorn"}, 7, 7], [{"agent_name" => "frodo"}, 5, 5]]
+          )
+          expect(result.breakdowns).to match_array(
+            [
+              {groups: {"agent_name" => "aragorn", "region" => "eu"}, value: 7.to_d},
+              {groups: {"agent_name" => "frodo", "region" => "us"}, value: 5.to_d}
+            ]
+          )
         end
       end
 

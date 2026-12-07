@@ -234,6 +234,32 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
       it "creates entitlement without values" do
         expect { result }.to change { plan.entitlements.count }.by(1).and(not_change(Entitlement::EntitlementValue, :count))
       end
+
+      context "when the plan already grants the feature with values" do
+        let(:entitlement) { create(:entitlement, organization:, plan:, feature:) }
+        let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: 10) }
+
+        before { entitlement_value }
+
+        it "keeps its values" do
+          expect(result).to be_success
+          expect(entitlement.values.reload).to eq([entitlement_value])
+          expect(entitlement_value.reload.value).to eq("10")
+        end
+
+        context "with replace_values" do
+          subject(:result) do
+            described_class.call(organization:, plan:, entitlements_params:, partial: false, replace_values: true)
+          end
+
+          it "discards its values" do
+            expect(result).to be_success
+            expect(entitlement.values.reload).to be_empty
+            expect(Entitlement::EntitlementValue.with_discarded.find(entitlement_value.id)).to be_discarded
+            expect(plan.entitlements.reload).to eq([entitlement])
+          end
+        end
+      end
     end
 
     context "when value is boolean" do
