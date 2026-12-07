@@ -303,7 +303,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
         expect(response["details"]).to eq(
-          "error" => "anrok:  - TBD"
+          "error" => "anrok:  - HTTP 429 - URI: https://api.nango.dev/action/trigger.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}"
         )
       end
     end

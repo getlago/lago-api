@@ -222,7 +222,7 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
 
               expect(response).to have_http_status(:too_many_requests)
               expect(json[:code]).to eq("too_many_provider_requests")
-              expect(json[:error_details]).to eq(provider_name: "anrok", message: "TBD")
+              expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: https://api.nango.dev/action/trigger.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
             end
           end
         end
