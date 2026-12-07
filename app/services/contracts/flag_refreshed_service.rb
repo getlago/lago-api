@@ -14,7 +14,13 @@ module Contracts
       return result unless organization&.product_catalog_enabled?
 
       contract = organization.contracts.active.find_by(external_id: external_contract_id)
-      UsageMonitoring::TrackContractActivityService.call!(contract:) if contract
+      return result unless contract
+
+      if organization.catalog_wallets_enabled?
+        contract.flag_wallets_for_refresh(only_when_unflagged: true)
+      end
+
+      UsageMonitoring::TrackContractActivityService.call!(contract:)
 
       result
     end
