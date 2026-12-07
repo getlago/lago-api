@@ -467,12 +467,15 @@ RSpec.describe Resolvers::ContractUsagesResolver do
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
     it "serves the usage from the buckets" do
+      allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
+
       result = execute_graphql(
         current_user: membership.user, current_organization: organization,
         permissions: required_permission, query:, variables: {contractId: contract.id}
       )
 
       expect(result["data"]["contractUsages"]["collection"].sole).to include("units" => 5.0, "amountCents" => "1000")
+      expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "graphql", path: "buckets"}, anything)
     end
   end
 end

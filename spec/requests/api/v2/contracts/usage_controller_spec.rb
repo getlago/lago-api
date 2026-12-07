@@ -484,11 +484,14 @@ RSpec.describe Api::V2::Contracts::UsageController do
       after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
       it "serves each segment from the buckets or from its events" do
+        allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
+
         subject
 
         expect(response).to have_http_status(:success)
         expect(rate_card_entries[metered_rate_card.code]).to include(units: "5.0", events_count: 5, amount_cents: 1000) # bucket, 5 at 2 EUR
         expect(rate_card_entries[other_rate_card.code]).to include(units: "1.0", events_count: 1, amount_cents: 300) # event, 1 at 3 EUR
+        expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "rest", path: "mixed"}, anything)
       end
     end
   end

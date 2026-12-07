@@ -29,7 +29,7 @@ module Resolvers
       return not_found_error(resource: "contract") unless contract
 
       result = ::Contracts::CurrentUsageService.call(
-        contract:, apply_taxes: true, untaxed_on_provider_failure: true, use_usage_buckets: true
+        contract:, apply_taxes: true, untaxed_on_provider_failure: true, use_usage_buckets: true, latency_caller: "graphql"
       )
 
       if result.success?
