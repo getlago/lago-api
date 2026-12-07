@@ -13,6 +13,7 @@ module Events
     def call
       create_enriched_events
       track_subscription_activity
+      flag_contract_wallets_for_refresh
       track_contract_activity
       customer&.flag_wallets_for_refresh
       # TODO: update also event-processor to process targeted wallets
@@ -104,8 +105,22 @@ module Events
     def track_contract_activity
       return unless organization.product_catalog_enabled?
 
-      contract = organization.contracts.active.find_by(external_id: event.external_subscription_id)
-      UsageMonitoring::TrackContractActivityService.call!(contract:) if contract
+      UsageMonitoring::TrackContractActivityService.call!(contract: active_contract) if active_contract
+    end
+
+    def flag_contract_wallets_for_refresh
+      if organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
+        # As v1, the clock refreshes the flagged contract, so a busy contract refreshes once per interval.
+        active_contract&.flag_wallets_for_refresh(only_when_unflagged: true)
+      end
+    end
+
+    def active_contract
+      if defined?(@active_contract)
+        @active_contract
+      else
+        @active_contract = organization.contracts.active.find_by(external_id: event.external_subscription_id)
+      end
     end
 
     def check_targeted_wallets
