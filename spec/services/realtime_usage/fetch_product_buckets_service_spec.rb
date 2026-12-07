@@ -332,21 +332,21 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
       end
 
       it "refuses a segment when the product was edited after it opened" do
-        travel_to(started_at + 1.hour) { product.touch }
+        travel_to(started_at + 1.hour) { product.touch } # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
 
       it "refuses a segment when a product filter value was edited after it opened" do
         product_filter = create(:product_filter, :with_values, organization:, product:)
-        travel_to(started_at + 1.hour) { product_filter.values.first.touch }
+        travel_to(started_at + 1.hour) { product_filter.values.first.touch } # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
 
       it "refuses a segment when a metric filter was edited after it opened" do
         metric_filter = create(:billable_metric_filter, billable_metric:)
-        travel_to(started_at + 1.hour) { metric_filter.touch }
+        travel_to(started_at + 1.hour) { metric_filter.touch } # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
