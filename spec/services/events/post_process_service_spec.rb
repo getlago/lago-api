@@ -278,6 +278,128 @@ RSpec.describe Events::PostProcessService do
       end
     end
 
+    context "when the event targets a contract with a wallet" do
+      let(:organization) { create(:organization, feature_flags:) }
+      let(:feature_flags) { %w[product_catalog catalog_wallets] }
+      let(:external_subscription_id) { contract.external_id }
+      let(:charge) { nil }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:wallet_terminated_at) { nil }
+
+      before { create(:catalog_wallet, organization:, customer:, contract:, terminated_at: wallet_terminated_at) }
+
+      it "flags the contract for the clock without enqueueing a refresh" do
+        expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when another organization has an active contract with the same external id" do
+        let(:other_organization) { create(:organization, feature_flags:) }
+        let(:other_customer) { create(:customer, organization: other_organization) }
+        let(:other_contract) { create(:contract, organization: other_organization, customer: other_customer, external_id: contract.external_id) }
+
+        before { create(:catalog_wallet, organization: other_organization, customer: other_customer, contract: other_contract) }
+
+        it "flags the event's contract only" do
+          process_service.call
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(other_contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the contract is already flagged" do
+        let(:contract) { create(:contract, organization:, customer:, awaiting_wallet_refresh: true) }
+
+        it "writes only an unflagged row" do
+          statements = capture_sql { process_service.call }
+
+          expect(statements.grep(/UPDATE "contracts"/).sole).to end_with('AND "contracts"."awaiting_wallet_refresh" = $3')
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+
+      context "when the catalog_wallets flag is off" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        it "does not flag the contract" do
+          expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the product_catalog flag is off" do
+        let(:feature_flags) { %w[catalog_wallets] }
+
+        it "does not flag the contract" do
+          expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the contract's only wallet is terminated" do
+        let(:wallet_terminated_at) { 1.day.ago }
+
+        it "does not flag the contract" do
+          expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the only contract on the external id is pending" do
+        let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+        it "does not flag the contract" do
+          expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the only contract on the external id is terminated" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:) }
+
+        it "does not flag the contract" do
+          expect { process_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the contract_alerts flag is on" do
+        let(:feature_flags) { %w[product_catalog catalog_wallets contract_alerts] }
+
+        before { allow(UsageMonitoring::TrackContractActivityService).to receive(:call!) }
+
+        it "tracks the contract activity once and flags the contract" do
+          process_service.call
+
+          expect(UsageMonitoring::TrackContractActivityService).to have_received(:call!).with(contract:).once
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+
+        it "looks the contract up once" do
+          statements = capture_sql { process_service.call }
+
+          expect(statements.grep(/FROM "contracts" WHERE .*"contracts"\."external_id"/).size).to eq(1)
+        end
+
+        context "when the only contract on the external id is pending" do
+          let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+          it "looks the contract up once" do
+            statements = capture_sql { process_service.call }
+
+            expect(statements.grep(/FROM "contracts" WHERE .*"contracts"\."external_id"/).size).to eq(1)
+          end
+        end
+      end
+    end
+
     describe "#check_targeted_wallets", :premium do
       let(:charge) { create(:standard_charge, plan:, billable_metric:, organization:) }
       let(:accepts_target_wallet) { false }
