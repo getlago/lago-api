@@ -190,6 +190,48 @@ RSpec.describe Api::V2::ActivityLogsController, clickhouse: true do
         end
       end
 
+      context "with an invalid from_date" do
+        let(:params) { {from_date: "nope", to_date: Time.current.iso8601} }
+
+        it "returns the v2 validation error body" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "invalid_date", field: "from_date", meta: {}}]
+          )
+        end
+      end
+
+      context "with an empty from_date" do
+        let(:params) { {from_date: "", to_date: Time.current.iso8601} }
+
+        it "returns the v2 validation error body" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "invalid_date", field: "from_date", meta: {}}]
+          )
+        end
+      end
+
+      context "with an invalid to_date" do
+        let(:params) { {from_date: 1.day.ago.iso8601, to_date: "nope"} }
+
+        it "returns the v2 validation error body" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "invalid_date", field: "to_date", meta: {}}]
+          )
+        end
+      end
+
       context "with an invalid cursor parameter" do
         let(:params) { {after: "not-a-cursor!"} }
 
