@@ -6,7 +6,7 @@ module Organizations
 
     ORGANIZATION_ATTRIBUTES = %i[
       name document_numbering premium_integrations feature_flags slug self_serve environment production_organization_id
-      activation_status
+      activation_status clickhouse_events_store
     ].freeze
 
     def initialize(params)

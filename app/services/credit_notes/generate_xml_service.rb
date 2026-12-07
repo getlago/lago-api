@@ -59,6 +59,8 @@ module CreditNotes
     end
 
     def should_generate_xml?
+      # The admin context skips the e-invoicing eligibility check, which refuses sandboxes
+      return false if credit_note.organization.sandbox?
       return true if context == "admin"
 
       credit_note.xml_file.blank? && e_invoicing_enabled?

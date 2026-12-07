@@ -376,6 +376,29 @@ RSpec.describe BillableMetrics::ProratedAggregations::SumService, transaction: f
       # 4 base events + 1 boundary event, counted once (a double-count would report 6).
       expect(result.count).to eq(5)
     end
+
+    context "when the period starts inside a millisecond" do
+      let(:from_datetime) { Time.zone.parse("2023-05-01 00:00:00.977438") }
+      let(:boundary_event) do
+        create(
+          :event,
+          organization_id: organization.id,
+          code: billable_metric.code,
+          customer:,
+          subscription:,
+          timestamp: Time.zone.parse("2023-05-01 00:00:00.977"),
+          properties: {total_count: 10}
+        )
+      end
+
+      it "counts the start millisecond event in the current window only" do
+        result = sum_service.aggregate(options:)
+
+        expect(result.count).to eq(5)
+        expect(result.full_units_number).to eq(2 * 2.5 + 2 * 12 + 10) # old events + latest events + start millisecond event
+        expect(result.aggregation).to eq((5 + 2 * 12 * 6.fdiv(31) + 10).ceil(5)) # old events and start millisecond event over the full period, latest events over 6 of 31 days
+      end
+    end
   end
 
   context "with presentation group keys" do
