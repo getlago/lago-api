@@ -394,6 +394,18 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         it "raises so the job retries the lookup, and creates nothing" do
           expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("payment_lookup_failed") }
           expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+      context "when the invoice is not in QuickBooks yet" do
+        let(:integration_invoice) { nil }
+
+        it "stops without calling QuickBooks, an error webhook or a retry" do
+          allow(lago_client).to receive(:post_with_response)
+
+          expect(service_call).to be_success
+          expect(lago_client).not_to have_received(:post_with_response)
+          expect(SendWebhookJob).not_to have_been_enqueued
         end
       end
 
@@ -447,8 +459,9 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         context "when an invoice of the request is not synced yet" do
           before { IntegrationResource.find_by(syncable: second_invoice).destroy! }
 
-          it "raises so the job retries" do
-            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("invoice_missing") }
+          it "stops without calling QuickBooks: the sync of that invoice sends the payment" do
+            expect(service_call).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
           end
         end
 
