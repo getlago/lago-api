@@ -996,6 +996,64 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
+    context "when transient provider errors are left to the caller" do
+      subject(:result) do
+        described_class.call(contract:, timestamp:, apply_taxes:, filters:, rescue_tax_provider_errors: false)
+      end
+
+      context "when the provider does not answer in time" do
+        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+
+        it "raises the transient error" do
+          expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+      end
+
+      context "when the provider's request limit is reached" do
+        before do
+          stub_request(:post, endpoint).to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+        end
+
+        it "raises the request limit error" do
+          expect { result }.to raise_error(Integrations::Aggregator::RequestLimitError)
+        end
+      end
+
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "raises the throttling error" do
+          expect { result }.to raise_error(BaseService::ThrottlingError)
+        end
+      end
+
+      context "when untaxed usage is also accepted on a provider failure" do
+        subject(:result) do
+          described_class.call(contract:, timestamp:, apply_taxes:, filters:, rescue_tax_provider_errors: false, untaxed_on_provider_failure: true)
+        end
+
+        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+
+        it "raises the transient error" do
+          expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+      end
+
+      context "when the provider cannot resolve the taxes" do
+        before do
+          stub_request(:post, endpoint)
+            .to_return(body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
+        end
+
+        it "returns a failure of the provider" do
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error).to have_attributes(third_party: "anrok", error_message: "taxDateTooFarInFuture: Service failure")
+        end
+      end
+    end
+
     context "when untaxed usage is accepted on a provider failure" do
       subject(:result) { described_class.call(contract:, timestamp:, apply_taxes:, untaxed_on_provider_failure: true, filters:) }
 

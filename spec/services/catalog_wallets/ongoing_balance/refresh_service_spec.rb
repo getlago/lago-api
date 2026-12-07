@@ -101,6 +101,15 @@ describe CatalogWallets::OngoingBalance::RefreshService do
       expect(result.error).to be_a(BaseService::ThirdPartyFailure)
       expect(ongoing_columns(wallet, other_wallet)).to eq([[1_000, 1.day.ago], [2_000, 2.days.ago]])
     end
+
+    context "when the provider fails with a transient error" do
+      before { stub_request(:post, "https://api.nango.dev/action/trigger").to_raise(Net::ReadTimeout) }
+
+      it "raises it for the job to retry and writes nothing" do
+        expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        expect(ongoing_columns(wallet, other_wallet)).to eq([[1_000, 1.day.ago], [2_000, 2.days.ago]])
+      end
+    end
   end
 
   context "when the estimate fails" do

@@ -49,8 +49,10 @@ describe CatalogWallets::OngoingBalance::BuildFeeInputsService do
 
     result
 
-    expect(Contracts::CurrentUsageService).to have_received(:call)
-      .with(contract:, timestamp:, apply_taxes: true, use_usage_buckets: true, reuse_tax_rates: true, arrears_only: true)
+    expect(Contracts::CurrentUsageService).to have_received(:call).with(
+      contract:, timestamp:, apply_taxes: true, use_usage_buckets: true, reuse_tax_rates: true, arrears_only: true,
+      rescue_tax_provider_errors: false
+    )
   end
 
   context "when the open window cannot be priced" do
