@@ -83,8 +83,6 @@ module Invoices
       else
         invoice.fees_amount_cents = fee.amount_cents
         invoice.sub_total_excluding_taxes_amount_cents = fee.amount_cents
-        invoice.sub_total_including_taxes_amount_cents = fee.amount_cents
-        invoice.total_amount_cents = fee.amount_cents
       end
     end
 

@@ -51,8 +51,8 @@ describe Invoices::CreateCreditPurchaseService do
         fees_amount_cents: 8_000,
         taxes_amount_cents: 0,
         sub_total_excluding_taxes_amount_cents: 8_000,
-        sub_total_including_taxes_amount_cents: 8_000,
-        total_amount_cents: 8_000 # the price, until the provider answers
+        sub_total_including_taxes_amount_cents: 0,
+        total_amount_cents: 0 # unknown until the provider answers
       )
       expect(result.invoice.applied_taxes).to be_empty
       expect(result.fee.applied_taxes).to be_empty
@@ -77,8 +77,8 @@ describe Invoices::CreateCreditPurchaseService do
         fees_amount_cents: 8_000,
         taxes_amount_cents: 0,
         sub_total_excluding_taxes_amount_cents: 8_000,
-        sub_total_including_taxes_amount_cents: 8_000,
-        total_amount_cents: 8_000 # the price, until the check ends
+        sub_total_including_taxes_amount_cents: 0,
+        total_amount_cents: 0 # unknown until the check ends
       )
       expect(result.invoice.applied_taxes).to be_empty
       expect(result.fee.applied_taxes).to be_empty
