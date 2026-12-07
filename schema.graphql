@@ -4684,7 +4684,7 @@ input CreateRateCardRateInput {
   """
   clientMutationId: String
   code: String!
-  effectiveFrom: ISO8601DateTime!
+  effectiveFrom: ISO8601DateTime
   minAmountCents: BigInt
   rateCardId: ID!
   rateModel: RateCardRateModelEnum!
@@ -14999,7 +14999,7 @@ input RateCardRateInput {
   billingIntervalCount: Int
   billingIntervalUnit: RateCardRateBillingIntervalUnitEnum!
   code: String!
-  effectiveFrom: ISO8601DateTime!
+  effectiveFrom: ISO8601DateTime
   minAmountCents: BigInt
   rateModel: RateCardRateModelEnum!
   rateProperties: RatePropertiesInput!

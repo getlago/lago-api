@@ -108,5 +108,45 @@ RSpec.describe Mutations::RateCards::Create do
       expect(result_data["ratesCount"]).to eq(1)
       expect(result_data["activeRate"]["id"]).to be_present
     end
+
+    context "with a first rate dated in the past or without a date" do
+      let(:mutation) do
+        <<-GQL
+          mutation($input: CreateRateCardInput!) {
+            createRateCard(input: $input) { id ratesCount activeRate { effectiveFrom } }
+          }
+        GQL
+      end
+
+      around { |example| travel_to(Time.utc(2026, 12, 7, 12)) { example.run } }
+
+      it "creates the first rate at the minimum date when effectiveFrom is omitted" do
+        input[:rates][0].delete(:effectiveFrom)
+
+        result_data = execution["data"]["createRateCard"]
+
+        expect(result_data["ratesCount"]).to eq(1)
+        expect(result_data["activeRate"]["effectiveFrom"]).to eq("1970-01-01T00:00:00Z")
+      end
+
+      it "keeps a past effectiveFrom of the first rate" do
+        input[:rates][0][:effectiveFrom] = "2026-01-01T00:00:00Z"
+
+        expect(execution["data"]["createRateCard"]["activeRate"]["effectiveFrom"]).to eq("2026-01-01T00:00:00Z")
+      end
+
+      it "refuses a second rate dated in the past and creates no card" do
+        input[:rates] << {
+          code: "later_price",
+          effectiveFrom: "2026-12-01T00:00:00Z",
+          rateModel: "standard",
+          rateProperties: {amount: "12"},
+          billingIntervalUnit: "month"
+        }
+
+        expect { execution }.not_to change(RateCard, :count)
+        expect_unprocessable_entity(execution, details: {"rates[1].effectiveFrom": ["must_not_be_before_today"]})
+      end
+    end
   end
 end
