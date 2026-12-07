@@ -328,6 +328,96 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
+        context "when the invoice bills a contract with a catalog wallet" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+          let(:invoice_status) { :draft }
+          let(:invoice_total_amount_cents) { 0 }
+          let(:invoice) do
+            create(
+              :invoice,
+              :with_tax_error,
+              :with_subscriptions,
+              status: invoice_status,
+              customer:,
+              billing_entity:,
+              organization:,
+              subscriptions: [subscription],
+              currency: "EUR",
+              tax_status: "pending",
+              total_amount_cents: invoice_total_amount_cents,
+              issuing_date: Time.zone.at(timestamp).to_date
+            )
+          end
+          let(:contract) { create(:contract, organization:, customer:) }
+          let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card) }
+          let(:usage_product_fee) do
+            create(
+              :product_fee,
+              invoice:,
+              subscription:,
+              contract:,
+              contract_rate_card:,
+              rate_card_rate: usage_rate,
+              amount_cents: 1_000,
+              precise_amount_cents: 1_000
+            )
+          end
+          let(:wallet_attributes) { {} }
+
+          before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+          it "flags the contract for the clock without enqueueing a refresh" do
+            expect { pull_taxes_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload).to have_attributes(status: "draft", total_amount_cents: 3_350) # 2_000 + 1_000 fees + 350 provider taxes
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+            expect(customer.reload.awaiting_wallet_refresh).to be(false)
+          end
+
+          context "when catalog wallets are disabled" do
+            let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+            it "does not flag the contract" do
+              expect { pull_taxes_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+              expect(invoice.reload.total_amount_cents).to eq(3_350)
+              expect(contract.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+
+          context "when the contract only has a terminated wallet" do
+            let(:wallet_attributes) { {terminated_at: Time.current} }
+
+            it "does not flag the contract" do
+              expect { pull_taxes_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+              expect(contract.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+
+          context "when the taxes keep the draft total" do
+            let(:invoice_total_amount_cents) { 3_350 }
+
+            it "does not flag the contract" do
+              expect { pull_taxes_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+              expect(invoice.reload.total_amount_cents).to eq(3_350)
+              expect(contract.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+
+          context "when the invoice is not a draft" do
+            let(:invoice_status) { :pending }
+
+            it "finalizes the invoice without flagging the contract" do
+              expect { pull_taxes_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+              expect(invoice.reload).to be_finalized
+              expect(contract.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+        end
+
         context "when the invoice is a draft" do
           before { invoice.update!(status: :draft) }
 

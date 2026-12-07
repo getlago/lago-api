@@ -78,7 +78,7 @@ module Invoices
           invoice.save!
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
           Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          invoice.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
 
           result.invoice = invoice
