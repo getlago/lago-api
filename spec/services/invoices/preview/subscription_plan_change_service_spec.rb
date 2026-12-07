@@ -249,6 +249,50 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
       context "when no connections are sent" do
         let(:params) { {} }
 
+        it "carries over the connections of the current subscription" do
+          expect { result }.not_to change(BillingObjectConnection, :count)
+
+          expect(result).to be_success
+          expect(result.subscriptions.second.billing_object_connections).to contain_exactly(
+            have_attributes(
+              organization_id: organization.id,
+              category: "payment",
+              behavior: "specific",
+              payment_provider_customer: stripe,
+              integration_customer: nil,
+              new_record?: true
+            )
+          )
+          expect(result.subscriptions.second.effective_payment_connection).to eq(stripe)
+        end
+
+        context "when the current subscription skips a category" do
+          before do
+            create(:billing_object_connection, owner: current_subscription, organization:, category: :tax, behavior: :skip)
+          end
+
+          it "carries over the skip" do
+            expect(result).to be_success
+            expect(result.subscriptions.second.billing_object_connections).to contain_exactly(
+              have_attributes(category: "payment", behavior: "specific", payment_provider_customer: stripe),
+              have_attributes(category: "tax", behavior: "skip", integration_customer: nil)
+            )
+          end
+        end
+
+        context "when the current subscription has no overrides" do
+          before { current_subscription.billing_object_connections.delete_all }
+
+          it "builds no connections on the new subscription" do
+            expect(result).to be_success
+            expect(result.subscriptions.second.billing_object_connections).to be_empty
+          end
+        end
+      end
+
+      context "when empty connections are sent" do
+        let(:params) { {connections: {}} }
+
         it "does not carry over the connections of the current subscription" do
           expect(result).to be_success
           expect(result.subscriptions.second.billing_object_connections).to be_empty
