@@ -66,6 +66,8 @@ RSpec.describe Contracts::PublishService do
       )
     end
 
+    around { |example| travel_to(Time.zone.parse("2026-12-07T10:00:00Z")) { example.run } }
+
     before do
       contract_rate_card
       create(:rate_card_rate, organization:, rate_card:, effective_from: started_at, billing_interval_count: 1, billing_interval_unit: "month")
@@ -77,18 +79,21 @@ RSpec.describe Contracts::PublishService do
       expect(SendWebhookJob).to have_been_enqueued.with("contract.published", contract)
       expect(SendWebhookJob).to have_been_enqueued.with("contract.started", contract)
       expect(contract.reload).to be_active
-      expect(contract_rate_card.billing_operations.sole).to have_attributes(
-        action_type: "renew_fixed_advance", reason: "contract_activation",
-        billing_at: started_at, target_cycle_started_at: started_at
-      )
+      # Monthly advance cycles from Sep 30: the Nov 30 cycle contains Dec 7, so it is already due.
+      expect(contract_rate_card.billing_operations.order(:billing_at).map { it.slice(:action_type, :reason, :billing_at, :target_cycle_started_at).symbolize_keys }).to eq([
+        {action_type: "renew_fixed_advance", reason: "contract_activation", billing_at: started_at, target_cycle_started_at: started_at},
+        {action_type: "renew_fixed_advance", reason: "periodic_continuation", billing_at: Time.utc(2026, 10, 30), target_cycle_started_at: Time.utc(2026, 10, 30)},
+        {action_type: "renew_fixed_advance", reason: "periodic_continuation", billing_at: Time.utc(2026, 11, 30), target_cycle_started_at: Time.utc(2026, 11, 30)}
+      ])
     end
 
     it "activates it once when the publication is retried" do
       described_class.call(contract:)
 
-      expect { described_class.call(contract: Contract.find(contract.id)) }.not_to have_enqueued_job(SendWebhookJob)
+      expect { described_class.call(contract: Contract.find(contract.id)) }
+        .to not_have_enqueued_job(SendWebhookJob)
+        .and not_change(BillingOperation, :count).from(3) # Sep 30, Oct 30 and Nov 30 cycles.
       expect(contract.reload).to be_active
-      expect(BillingOperation.count).to eq(1)
       expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published").once
     end
 

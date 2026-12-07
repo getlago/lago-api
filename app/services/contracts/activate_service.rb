@@ -66,20 +66,26 @@ module Contracts
 
     # A clock was set from the schedule its card had when seeded; phases and
     # rates edited while the contract was pending can change the cadence since.
-    # A card never billed yet waits for its first billing date, so a late
-    # activation still bills the periods elapsed since the start.
+    # A late activation saves every obligation already due, the current advance
+    # cycle included, so processing bills them without waiting for the clock.
     def schedule_initial_billing
       start_day = contract.default_rate_card_lifecycle[:effective_date]
       created_operation = false
       cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         reseed_stale_rate_card(card) if card.effective_date != start_day
-        planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
+        reset = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:)
+        planned_operation = reset.planned_operation
         if planned_operation && planned_operation.billing_at <= timestamp
-          BillingOperations::CreateService.call!(
+          initial_operation = BillingOperations::CreateService.call!(
             contract_rate_card: card,
             action_type: card.periodic_billing_action,
             reason: BillingOperation::REASONS.fetch(:contract_activation),
             planned_operation:
+          ).operation
+          # Only after the initial operation: without it, the catch-up would replan
+          # from the start and duplicate a pending operation saved before.
+          BillingOperations::Schedule::DueOperationsService.call!(
+            contract_rate_card: card, schedule: reset.schedule, timestamp:, previous_operation: initial_operation
           )
           created_operation = true
         end

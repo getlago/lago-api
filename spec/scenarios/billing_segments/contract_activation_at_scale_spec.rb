@@ -123,6 +123,40 @@ describe "Activate a multi-card contract through API v2" do
 
   include_examples "contract activation"
 
+  context "when the contract is created three months after its start" do
+    let(:activated_at) { started_at + 3.months + 5.minutes }
+
+    it "saves every due obligation in the request with one schedule and clock reset per card" do
+      expect_catalog_size
+      travel_to(activated_at)
+
+      expect_planning_work("backdated create", cards: card_count, catalog_batches: activation_batches + 1, new_cards: card_count) { create_contract }
+      expect(json[:contract][:status]).to eq("active")
+
+      advance_ids = catalog_rates.select { |rate| rate.rate_card.advance? }.map(&:rate_card_id)
+      advance_card_ids = contract.applied_rate_cards.where(rate_card_id: advance_ids).ids
+      # Billing days are midnights in New York: 05:00 UTC, 04:00 UTC from March 14 (DST).
+      # Advance cards bill each cycle at its start: the first-phase week (Jan 1), then monthly
+      # cycles from its end (Jan 8, Feb 8, Mar 8); Apr 8 is after the request.
+      advance_billing = [started_at, first_week_end, Time.utc(2027, 2, 8, 5), Time.utc(2027, 3, 8, 5)]
+      # Arrears cards bill each closed month at its end (Feb 1, Mar 1, Apr 1 at 04:00 UTC,
+      # before the 05:05 UTC request); the April cycle is still open.
+      arrears_billing = [first_month_end, Time.utc(2027, 3, 1, 5), Time.utc(2027, 4, 1, 4)]
+      reasons = ->(count) { ["contract_activation"] + ["periodic_continuation"] * (count - 1) }
+
+      # 26 advance cards * 4 + 25 arrears cards * 3 = 179 operations, all from the one create request.
+      expect(operations.count).to eq(advance_count * advance_billing.size + arrears_count * arrears_billing.size)
+      saved = operations.order(:billing_at).pluck(:contract_rate_card_id, :billing_at, :reason)
+        .group_by(&:first).transform_values { |rows| rows.map { |row| row.drop(1) } }
+      expect(saved).to eq(contract.applied_rate_cards.ids.index_with do |card_id|
+        billing = advance_card_ids.include?(card_id) ? advance_billing : arrears_billing
+        billing.zip(reasons.call(billing.size))
+      end)
+      expect(BillingOperations::ProcessJob).to have_been_enqueued.with(customer.id).once
+      expect(customer.invoices).to be_empty
+    end
+  end
+
   context "with full-scale fixtures", :billing_scale do
     let(:card_count) { 300 }
     let(:price_count) { 300 }
