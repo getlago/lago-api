@@ -12,6 +12,11 @@ module PaymentProviders
         payment_provider_type: "adyen"
       )
 
+      # An update names its provider: an unknown id must not fall back to the code lookup or create a provider.
+      if args[:id].present? && payment_provider_result.payment_provider&.id != args[:id]
+        return result.not_found_failure!(resource: "adyen_provider")
+      end
+
       adyen_provider = if payment_provider_result.success?
         payment_provider_result.payment_provider
       else
@@ -21,7 +26,6 @@ module PaymentProviders
         )
       end
 
-      # api_key = adyen_provider.api_key
       old_code = adyen_provider.code
 
       adyen_provider.api_key = args[:api_key] if args.key?(:api_key) && !Types::ObfuscatedStringType.obfuscated?(args[:api_key])

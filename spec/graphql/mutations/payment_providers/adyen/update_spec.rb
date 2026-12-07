@@ -69,4 +69,97 @@ RSpec.describe Mutations::PaymentProviders::Adyen::Update do
       expect(result_data["successRedirectUrl"]).to eq(nil)
     end
   end
+
+  context "when credentials are sent" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: [required_permission, "organization:integrations:view"],
+        query: credentials_mutation,
+        variables: {input:}
+      )
+    end
+
+    let(:adyen_provider) do
+      create(
+        :adyen_provider,
+        organization: membership.organization,
+        api_key: "api_key_789",
+        hmac_key: "hmac_key_123",
+        merchant_account: "OldMerchant",
+        live_prefix: "old-prefix"
+      )
+    end
+    let(:credentials_mutation) do
+      <<-GQL
+        mutation($input: UpdateAdyenPaymentProviderInput!) {
+          updateAdyenPaymentProvider(input: $input) {
+            id
+            merchantAccount
+            livePrefix
+          }
+        }
+      GQL
+    end
+    let(:input) do
+      {
+        id: adyen_provider.id,
+        apiKey: "new_api_key",
+        merchantAccount: "NewMerchant",
+        livePrefix: "new-prefix",
+        hmacKey: "new_hmac_key"
+      }
+    end
+
+    it "saves them on the same provider" do
+      expect { result }.not_to change(PaymentProviders::AdyenProvider, :count)
+
+      expect(result["data"]["updateAdyenPaymentProvider"]).to eq(
+        "id" => adyen_provider.id,
+        "merchantAccount" => "NewMerchant",
+        "livePrefix" => "new-prefix"
+      )
+      expect(adyen_provider.reload).to have_attributes(
+        api_key: "new_api_key",
+        hmac_key: "new_hmac_key",
+        merchant_account: "NewMerchant",
+        live_prefix: "new-prefix"
+      )
+    end
+
+    context "when the keys are the masked values" do
+      let(:input) do
+        {
+          id: adyen_provider.id,
+          apiKey: "#{Types::ObfuscatedStringType::PREFIX}789",
+          hmacKey: "#{Types::ObfuscatedStringType::PREFIX}123"
+        }
+      end
+
+      it "keeps the stored keys" do
+        expect(result["data"]["updateAdyenPaymentProvider"]["id"]).to eq(adyen_provider.id)
+        expect(adyen_provider.reload).to have_attributes(
+          api_key: "api_key_789",
+          hmac_key: "hmac_key_123",
+          merchant_account: "OldMerchant",
+          live_prefix: "old-prefix"
+        )
+      end
+    end
+
+    context "when hmac key is nil" do
+      let(:input) { {id: adyen_provider.id, hmacKey: nil} }
+
+      it "clears only the hmac key" do
+        expect(result["data"]["updateAdyenPaymentProvider"]["id"]).to eq(adyen_provider.id)
+        expect(adyen_provider.reload).to have_attributes(
+          api_key: "api_key_789",
+          hmac_key: nil,
+          merchant_account: "OldMerchant",
+          live_prefix: "old-prefix"
+        )
+      end
+    end
+  end
 end

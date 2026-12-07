@@ -164,6 +164,12 @@ module Integrations
         LagoHttpClient::Client.new(endpoint_url, retries_on: [OpenSSL::SSL::SSLError])
       end
 
+      # For Nango calls made inside a GraphQL request: short timeouts, and max_retries: 0 turns off
+      # Net::HTTP's own retry of an idempotent GET after a read timeout.
+      def request_http_client
+        LagoHttpClient::Client.new(endpoint_url, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0)
+      end
+
       def endpoint_url
         "#{BASE_URL}#{action_path}"
       end
