@@ -224,16 +224,20 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
 
       context "when the multi_connection flag is enabled" do
-        before do
-          organization.enable_feature_flag!(:multi_connection)
-          create(:stripe_customer, customer:, organization:, is_default: true)
-        end
+        let!(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+        let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
 
-        it "snapshots no connection, as contracts have no connection routing" do
-          result = invoice_service.call
+        before { organization.enable_feature_flag!(:multi_connection) }
 
-          expect(result).to be_success
-          expect(result.invoice.invoice_connections).to be_empty
+        it "snapshots the customer connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id),
+            have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+          ])
         end
       end
 
