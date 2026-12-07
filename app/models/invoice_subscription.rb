@@ -76,6 +76,25 @@ class InvoiceSubscription < ApplicationRecord
     base_query.exists?
   end
 
+  # Periodic and terminating invoices for the same period share from_datetime but can differ
+  # on to_datetime (e.g. cancelled minutes before the billing tick). matching? alone misses that.
+  def self.period_already_invoiced?(subscription, boundaries)
+    base_query = InvoiceSubscription
+      .where(subscription_id: subscription.id)
+      .where(from_datetime: boundaries.from_datetime)
+      .where(invoicing_reason: %w[subscription_periodic subscription_terminating])
+
+    if subscription.plan.charges_billed_in_monthly_split_intervals?
+      base_query = base_query.where(charges_from_datetime: boundaries.charges_from_datetime)
+    end
+
+    if subscription.plan.fixed_charges_billed_in_monthly_split_intervals?
+      base_query = base_query.where(fixed_charges_from_datetime: boundaries.fixed_charges_from_datetime)
+    end
+
+    base_query.exists?
+  end
+
   def fees
     @fees ||= Fee.where(
       subscription_id: subscription.id,
