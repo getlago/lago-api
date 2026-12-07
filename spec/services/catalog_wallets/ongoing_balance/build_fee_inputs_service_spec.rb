@@ -55,8 +55,20 @@ describe CatalogWallets::OngoingBalance::BuildFeeInputsService do
 
     result
 
-    expect(Contracts::CurrentUsageService).to have_received(:call)
-      .with(contract:, timestamp:, apply_taxes: true, reuse_tax_rates: true, arrears_only: true)
+    expect(Contracts::CurrentUsageService).to have_received(:call).with(
+      contract:, timestamp:, apply_taxes: true, reuse_tax_rates: true, arrears_only: true, raise_transient_provider_errors: false
+    )
+  end
+
+  context "when transient provider errors are raised to the caller" do
+    subject(:result) { described_class.call(contract:, timestamp:, raise_transient_provider_errors: true) }
+
+    before { allow(Contracts::CurrentUsageService).to receive(:call).and_call_original }
+
+    it "passes the option to the usage pricing" do
+      expect(result).to be_success
+      expect(Contracts::CurrentUsageService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+    end
   end
 
   context "when the open window cannot be priced" do

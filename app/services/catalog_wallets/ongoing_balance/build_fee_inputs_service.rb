@@ -7,14 +7,17 @@ module CatalogWallets
     class BuildFeeInputsService < BaseService
       Result = BaseResult[:fee_inputs]
 
-      def initialize(contract:, timestamp: Time.current)
+      def initialize(contract:, timestamp: Time.current, raise_transient_provider_errors: false)
         @contract = contract
         @timestamp = timestamp
+        @raise_transient_provider_errors = raise_transient_provider_errors
         super
       end
 
       def call
-        usage = Contracts::CurrentUsageService.call(contract:, timestamp:, apply_taxes: true, reuse_tax_rates: true, arrears_only: true)
+        usage = Contracts::CurrentUsageService.call(
+          contract:, timestamp:, apply_taxes: true, reuse_tax_rates: true, arrears_only: true, raise_transient_provider_errors:
+        )
         return result.fail_with_error!(usage.error) if usage.failure?
 
         result.fee_inputs = open_window_inputs(usage.rate_card_usages) + draft_inputs
@@ -23,7 +26,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :contract, :timestamp
+      attr_reader :contract, :timestamp, :raise_transient_provider_errors
 
       def open_window_inputs(rate_card_usages)
         rate_card_usages.flat_map do |usage|

@@ -6,11 +6,12 @@ module CatalogWallets
     class RetaxService < BaseService
       Result = BaseResult[:tax_by_fee, :invoice_caps]
 
-      def initialize(contract:, fee_inputs:, coverage_by_fee:, timestamp: Time.current)
+      def initialize(contract:, fee_inputs:, coverage_by_fee:, timestamp: Time.current, raise_transient_provider_errors: false)
         @contract = contract
         @fee_inputs = fee_inputs
         @coverage_by_fee = coverage_by_fee
         @timestamp = timestamp
+        @raise_transient_provider_errors = raise_transient_provider_errors
         super
       end
 
@@ -21,7 +22,8 @@ module CatalogWallets
           covered_fees.group_by(&:invoice).each do |invoice, fees|
             copies = fees.index_with { |fee| uncovered_copy(fee) }
             taxes_result = Contracts::ApplyUsageTaxesService.call(
-              contract:, fees: copies.values, issuing_date: issuing_date(invoice), reuse_tax_rates: true
+              contract:, fees: copies.values, issuing_date: issuing_date(invoice), reuse_tax_rates: true,
+              raise_transient_provider_errors:
             )
             return result.fail_with_error!(taxes_result.error) if taxes_result.failure?
 
@@ -37,7 +39,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :contract, :fee_inputs, :coverage_by_fee, :timestamp
+      attr_reader :contract, :fee_inputs, :coverage_by_fee, :timestamp, :raise_transient_provider_errors
 
       delegate :customer, to: :contract
 

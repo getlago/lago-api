@@ -343,6 +343,21 @@ describe CatalogWallets::OngoingBalance::EstimateService do
       expect(estimates).to eq("P" => 40, "K" => 60 + 10) # ongoing 0 and 230: min(20% of 60, 10), never pro-rata 6.
     end
 
+    it "lets the re-tax turn transient provider errors into a failure" do
+      result
+
+      expect(CatalogWallets::OngoingBalance::RetaxService).to have_received(:call).with(hash_including(raise_transient_provider_errors: false))
+    end
+
+    context "when transient provider errors are raised to the caller" do
+      subject(:result) { described_class.call(contract:, fee_inputs:, timestamp:, raise_transient_provider_errors: true) }
+
+      it "passes the option to the re-tax" do
+        expect(estimates).to eq("P" => 40, "K" => 60 + 10)
+        expect(CatalogWallets::OngoingBalance::RetaxService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+      end
+    end
+
     context "when the provider cannot tax what P left" do
       before do
         stub_request(:post, endpoint)

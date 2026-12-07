@@ -10,7 +10,7 @@ module Contracts
     Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable]
 
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
-      reuse_tax_rates: false, arrears_only: false)
+      reuse_tax_rates: false, arrears_only: false, raise_transient_provider_errors: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -19,6 +19,7 @@ module Contracts
       @search_term = search_term
       @reuse_tax_rates = reuse_tax_rates
       @arrears_only = arrears_only
+      @raise_transient_provider_errors = raise_transient_provider_errors
       super
     end
 
@@ -60,7 +61,8 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :reuse_tax_rates, :arrears_only
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :reuse_tax_rates, :arrears_only,
+      :raise_transient_provider_errors
 
     delegate :customer, to: :contract
 
@@ -207,7 +209,8 @@ module Contracts
 
     def apply_taxes_to(fees)
       taxes_result = Contracts::ApplyUsageTaxesService.call(
-        contract:, fees:, issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date, reuse_tax_rates:
+        contract:, fees:, issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date, reuse_tax_rates:,
+        raise_transient_provider_errors:
       )
 
       # The provider fails before any fee is taxed, so the fees are left untaxed as they are.

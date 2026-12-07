@@ -7,21 +7,22 @@ module CatalogWallets
     class RefreshService < BaseService
       Result = BaseResult[:wallets]
 
-      def initialize(contract:, timestamp: Time.current)
+      def initialize(contract:, timestamp: Time.current, raise_transient_provider_errors: false)
         @contract = contract
         @timestamp = timestamp
+        @raise_transient_provider_errors = raise_transient_provider_errors
         super
       end
 
       def call
         result.wallets = []
-        return result unless contract.active? || contract.terminated?
+        return result unless Contract::WALLET_REFRESH_STATUSES.include?(contract.status)
         return result unless live_wallets.exists?
 
-        inputs = BuildFeeInputsService.call(contract:, timestamp:)
+        inputs = BuildFeeInputsService.call(contract:, timestamp:, raise_transient_provider_errors:)
         return result.fail_with_error!(inputs.error) if inputs.failure?
 
-        estimate = EstimateService.call(contract:, fee_inputs: inputs.fee_inputs, timestamp:)
+        estimate = EstimateService.call(contract:, fee_inputs: inputs.fee_inputs, timestamp:, raise_transient_provider_errors:)
         return result.fail_with_error!(estimate.error) if estimate.failure?
 
         result.wallets = write(estimate.estimates)
@@ -30,7 +31,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :contract, :timestamp
+      attr_reader :contract, :timestamp, :raise_transient_provider_errors
 
       def live_wallets
         CatalogWallet.where(organization_id: contract.organization_id, contract_id: contract.id).not_terminated

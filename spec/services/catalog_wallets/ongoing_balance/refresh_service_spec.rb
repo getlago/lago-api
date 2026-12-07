@@ -82,6 +82,27 @@ describe CatalogWallets::OngoingBalance::RefreshService do
     end
   end
 
+  context "when spying on the pricing steps" do
+    before { allow(CatalogWallets::OngoingBalance::EstimateService).to receive(:call).and_call_original }
+
+    it "lets the pricing steps turn transient provider errors into a failure" do
+      result
+
+      expect(CatalogWallets::OngoingBalance::BuildFeeInputsService).to have_received(:call).with(hash_including(raise_transient_provider_errors: false))
+      expect(CatalogWallets::OngoingBalance::EstimateService).to have_received(:call).with(hash_including(raise_transient_provider_errors: false))
+    end
+
+    context "when transient provider errors are raised to the caller" do
+      subject(:result) { described_class.call(contract:, timestamp:, raise_transient_provider_errors: true) }
+
+      it "passes the option to both pricing steps" do
+        expect(result).to be_success
+        expect(CatalogWallets::OngoingBalance::BuildFeeInputsService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+        expect(CatalogWallets::OngoingBalance::EstimateService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+      end
+    end
+  end
+
   context "when the provider cannot tax the open window" do
     let(:wallet) { create_wallet(24_000, ongoing_balance_cents: 1_000, last_ongoing_balance_sync_at: 1.day.ago) }
     let(:other_wallet) { create_wallet(5_000, ongoing_balance_cents: 2_000, last_ongoing_balance_sync_at: 2.days.ago) }

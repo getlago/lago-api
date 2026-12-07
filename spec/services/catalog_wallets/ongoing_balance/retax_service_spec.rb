@@ -209,6 +209,25 @@ describe CatalogWallets::OngoingBalance::RetaxService do
         expect(fees.values).to all(have_attributes(amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 10, taxes_precise_amount_cents: 10))
         expect(fees.values.flat_map(&:applied_taxes)).to be_empty
       end
+
+      context "when spying on the usage tax step" do
+        before { allow(Contracts::ApplyUsageTaxesService).to receive(:call).and_call_original }
+
+        it "lets the tax step turn transient provider errors into a failure" do
+          result
+
+          expect(Contracts::ApplyUsageTaxesService).to have_received(:call).with(hash_including(raise_transient_provider_errors: false))
+        end
+
+        context "when transient provider errors are raised to the caller" do
+          subject(:result) { described_class.call(contract:, fee_inputs:, coverage_by_fee:, timestamp:, raise_transient_provider_errors: true) }
+
+          it "passes the option to the tax step" do
+            expect(result).to be_success
+            expect(Contracts::ApplyUsageTaxesService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+          end
+        end
+      end
     end
 
     context "with a draft invoice fee next to an open-window fee" do

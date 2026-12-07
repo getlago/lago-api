@@ -140,5 +140,40 @@ describe Contracts::ApplyUsageTaxesService do
         expect(fee).to have_attributes(taxes_amount_cents: 0)
       end
     end
+
+    context "when transient provider errors are raised to the caller" do
+      subject(:result) { described_class.call(contract:, fees:, issuing_date:, raise_transient_provider_errors: true) }
+
+      context "when the provider fails with a transient error" do
+        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+
+        it "raises the transient error" do
+          expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+      end
+
+      context "when the provider's request limit is reached" do
+        before do
+          stub_request(:post, endpoint).to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+        end
+
+        it "returns a too many provider requests failure" do
+          expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+          expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(Integrations::Aggregator::RequestLimitError))
+        end
+      end
+
+      context "when the provider cannot resolve the taxes" do
+        before do
+          stub_request(:post, endpoint)
+            .to_return(body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
+        end
+
+        it "returns a failure of the provider" do
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error).to have_attributes(third_party: "anrok", error_message: "taxDateTooFarInFuture: Service failure")
+        end
+      end
+    end
   end
 end

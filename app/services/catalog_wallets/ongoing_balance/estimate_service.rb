@@ -10,10 +10,11 @@ module CatalogWallets
       TAX_ON_PURCHASE = CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
       TAX_ON_CONSUMPTION = CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption]
 
-      def initialize(contract:, fee_inputs:, timestamp: Time.current)
+      def initialize(contract:, fee_inputs:, timestamp: Time.current, raise_transient_provider_errors: false)
         @contract = contract
         @fee_inputs = fee_inputs
         @timestamp = timestamp
+        @raise_transient_provider_errors = raise_transient_provider_errors
         super
       end
 
@@ -22,7 +23,9 @@ module CatalogWallets
         coverage_by_fee = coverage(before)
 
         if wallets.any?(&:tax_on_consumption?)
-          retax = RetaxService.call(contract:, fee_inputs:, coverage_by_fee:, timestamp:) if coverage_by_fee.values.any?(&:positive?)
+          if coverage_by_fee.values.any?(&:positive?)
+            retax = RetaxService.call(contract:, fee_inputs:, coverage_by_fee:, timestamp:, raise_transient_provider_errors:)
+          end
           return result.fail_with_error!(retax.error) if retax&.failure?
 
           after = run_stage(
@@ -41,7 +44,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :contract, :fee_inputs, :timestamp
+      attr_reader :contract, :fee_inputs, :timestamp, :raise_transient_provider_errors
 
       def wallets
         @wallets ||= CatalogWallet

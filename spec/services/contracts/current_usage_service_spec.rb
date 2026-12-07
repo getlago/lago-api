@@ -844,6 +844,25 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
+    context "when spying on the usage tax step" do
+      before { allow(Contracts::ApplyUsageTaxesService).to receive(:call).and_call_original }
+
+      it "lets the tax step turn transient provider errors into a failure" do
+        result
+
+        expect(Contracts::ApplyUsageTaxesService).to have_received(:call).with(hash_including(raise_transient_provider_errors: false))
+      end
+
+      context "when transient provider errors are raised to the caller" do
+        subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, raise_transient_provider_errors: true) }
+
+        it "passes the option to the tax step" do
+          expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217)
+          expect(Contracts::ApplyUsageTaxesService).to have_received(:call).with(hash_including(raise_transient_provider_errors: true))
+        end
+      end
+    end
+
     context "with multiple pricing slices" do
       let(:timestamp) { Time.zone.parse("2027-02-20") }
 

@@ -5,11 +5,12 @@ module Contracts
   class ApplyUsageTaxesService < BaseService
     Result = BaseResult
 
-    def initialize(contract:, fees:, issuing_date:, reuse_tax_rates: false)
+    def initialize(contract:, fees:, issuing_date:, reuse_tax_rates: false, raise_transient_provider_errors: false)
       @contract = contract
       @fees = fees
       @issuing_date = issuing_date
       @reuse_tax_rates = reuse_tax_rates
+      @raise_transient_provider_errors = raise_transient_provider_errors
       super
     end
 
@@ -31,14 +32,18 @@ module Contracts
       result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:)
     rescue Integrations::Aggregator::RequestLimitError => error
       result.too_many_provider_requests_failure!(provider_name: tax_provider, error:)
-    # The tax jobs retry on these transient errors, which a request cannot wait for.
+    # Transient errors a request cannot wait for, but a background caller may retry.
     rescue *Integrations::Aggregator::BaseService.retryable_errors => error
-      result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message)
+      if raise_transient_provider_errors
+        raise
+      else
+        result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message)
+      end
     end
 
     private
 
-    attr_reader :contract, :fees, :issuing_date, :reuse_tax_rates
+    attr_reader :contract, :fees, :issuing_date, :reuse_tax_rates, :raise_transient_provider_errors
 
     delegate :customer, to: :contract
 
