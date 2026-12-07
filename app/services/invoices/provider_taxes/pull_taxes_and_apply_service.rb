@@ -62,7 +62,7 @@ module Invoices
 
           invoice.save!
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          invoice.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
 
           result.invoice = invoice

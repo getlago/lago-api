@@ -27,7 +27,9 @@ module Invoices
 
         invoice.mark_as_deleted!
         # A non-zero draft is reserved in the wallet ongoing balance until it leaves draft
-        invoice.customer.flag_wallets_for_refresh unless invoice.total_amount_cents.zero?
+        unless invoice.total_amount_cents.zero?
+          invoice.flag_wallets_for_refresh
+        end
       end
 
       return result unless result.success?
