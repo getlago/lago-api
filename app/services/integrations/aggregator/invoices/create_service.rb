@@ -116,8 +116,22 @@ module Integrations
           return result if result.failure?
 
           create_integration_resource
+          queue_quickbooks_payments
 
           result
+        end
+
+        # A payment that succeeded before the invoice was linked was not sent: it is sent now. A payment request
+        # payment is sent once the last of its invoices is linked.
+        def queue_quickbooks_payments
+          return unless integration.sync_payments
+
+          synced_payment_ids = IntegrationResource.where(integration:, syncable_type: "Payment", resource_type: "payment")
+            .select(:syncable_id)
+          payments = Payment.where(payable: invoice).or(Payment.where(payable: invoice.payment_requests))
+          payments.succeeded.where.not(id: synced_payment_ids).find_each do |payment|
+            Integrations::Aggregator::Payments::CreateJob.perform_later(payment:)
+          end
         end
 
         # Returns the QuickBooks invoice marked with the note of this Lago invoice, nil when no invoice holds the
