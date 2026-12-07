@@ -145,7 +145,11 @@ module Billing
     end
 
     def connection_snapshot
-      record.connection_snapshot if subscription?
+      if subscription?
+        record.connection_snapshot
+      else
+        customer.connection_snapshot
+      end
     end
 
     private
