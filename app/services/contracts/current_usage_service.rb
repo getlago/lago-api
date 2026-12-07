@@ -10,10 +10,24 @@ module Contracts
     Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable,
       :bucket_served_segment_keys]
 
+    # The item a metered segment is priced with: its usage stops at the timestamp, or at the
+    # segment's end when it closed before.
+    def self.metered_item(billing_segment, timestamp:, product_filter: nil)
+      Fees::ChargeService::MeteredItem.from_billing_segment(
+        billing_segment:, product_filter:, max_timestamp: [timestamp, billing_segment.ended_at].min
+      )
+    end
+
+    def self.metered_and_started?(billing_segment, timestamp:)
+      billing_segment.contract_rate_card.rate_card.product.metered? && billing_segment.started_at <= timestamp
+    end
+
     # `use_usage_buckets` serves the metered segments from the product usage buckets when the
     # organization has them, as Invoices::CustomerUsageService does for a subscription.
+    # `report_bucket_served_segments` lists the segments it served, which only the parity
+    # comparison reads: finding them may cost a bucket read no fee needed.
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
-      use_usage_buckets: false)
+      use_usage_buckets: false, report_bucket_served_segments: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -21,6 +35,7 @@ module Contracts
       @filters = Filters.new(**(filters || {}))
       @search_term = search_term
       @use_usage_buckets = use_usage_buckets
+      @report_bucket_served_segments = report_bucket_served_segments
       super
     end
 
@@ -49,7 +64,7 @@ module Contracts
         usages = segmented
           .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
           .sort_by { |usage| usage_order(usage) }
-        result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider
+        result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider && report_bucket_served_segments
         usages
       else
         []
@@ -67,7 +82,8 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
+      :report_bucket_served_segments
 
     delegate :customer, to: :contract
 
@@ -199,7 +215,7 @@ module Contracts
         organization: contract.organization,
         billing_context:,
         serve_current_usage_from_buckets: true,
-        billing_segments: billing_segments.select { |segment| metered_and_started?(segment) }
+        billing_segments: billing_segments.select { |segment| self.class.metered_and_started?(segment, timestamp:) }
       )
     end
 
@@ -207,19 +223,11 @@ module Contracts
     # memoized, so the answer cannot drift from what the fees were computed with.
     def bucket_served_segment_keys(provider)
       provider.billing_segments.filter_map do |segment|
-        item = Fees::ChargeService::MeteredItem.from_billing_segment(
-          billing_segment: segment,
-          product_filter: segment.contract_rate_card.rate_card.product_filter,
-          max_timestamp: [timestamp, segment.ended_at].min
-        )
+        item = self.class.metered_item(segment, timestamp:, product_filter: segment.contract_rate_card.rate_card.product_filter)
         next unless provider.serves_billing_segment_from_buckets?(metered_item: item, boundaries: item.aggregation_boundaries)
 
         RealtimeUsage::FetchProductBucketsService.segment_key(segment)
       end.to_set
-    end
-
-    def metered_and_started?(billing_segment)
-      billing_segment.contract_rate_card.rate_card.product.metered? && billing_segment.started_at <= timestamp
     end
 
     # Oldest window first; on the same start, the one closing first.
@@ -233,9 +241,7 @@ module Contracts
 
         Fees::ChargeService.call!(
           invoice: nil,
-          metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
-            billing_segment:, max_timestamp: [timestamp, billing_segment.ended_at].min
-          ),
+          metered_item: self.class.metered_item(billing_segment, timestamp:),
           billing_context:,
           provider:,
           options: Fees::ChargeService::Options.new(context: :current_usage)

@@ -1268,11 +1268,12 @@ RSpec.describe Contracts::CurrentUsageService do
   end
 
   context "with the usage buckets", clickhouse: {clean_before: true} do
-    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, use_usage_buckets:) }
+    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, use_usage_buckets:, report_bucket_served_segments:) }
 
     include_context "with realtime usage availability"
 
     let(:use_usage_buckets) { true }
+    let(:report_bucket_served_segments) { true }
     let(:organization) do
       create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
     end
@@ -1297,6 +1298,15 @@ RSpec.describe Contracts::CurrentUsageService do
       segment = result.rate_card_usages.sole.segments.sole.billing_segment
 
       expect(result.bucket_served_segment_keys).to contain_exactly(RealtimeUsage::FetchProductBucketsService.segment_key(segment))
+    end
+
+    context "when the served segments are not asked for" do
+      let(:report_bucket_served_segments) { false }
+
+      it "prices from the buckets without listing them" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 5, amount_cents: 1000)
+        expect(result.bucket_served_segment_keys).to be_empty
+      end
     end
 
     context "when the caller does not ask for them" do

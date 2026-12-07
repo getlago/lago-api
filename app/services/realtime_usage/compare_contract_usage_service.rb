@@ -69,7 +69,7 @@ module RealtimeUsage
 
       # A bucket read failing under the forced gate raises rather than falling back to the events,
       # so a usage the buckets did not serve never reaches the comparison.
-      bucket_usage = RealtimeUsage.with_forced_gate { compute_usage(use_usage_buckets: true) }
+      bucket_usage = RealtimeUsage.with_forced_gate { compute_usage(use_usage_buckets: true, report_bucket_served_segments: true) }
       served_keys = bucket_usage.bucket_served_segment_keys
       result.eligible_segments_count = metered_segments(bucket_usage).count { RealtimeUsage.supported_billing_segment?(metered_item(it)) }
       result.served_segments_count = served_keys.size
@@ -85,24 +85,20 @@ module RealtimeUsage
       result.differences = result.rows.select(&:different?)
     end
 
-    def compute_usage(use_usage_buckets:)
-      Contracts::CurrentUsageService.call!(contract:, timestamp:, apply_taxes: false, use_usage_buckets:)
+    def compute_usage(use_usage_buckets:, report_bucket_served_segments: false)
+      Contracts::CurrentUsageService.call!(contract:, timestamp:, apply_taxes: false, use_usage_buckets:, report_bucket_served_segments:)
     end
 
     # The segments Contracts::CurrentUsageService reads usage for.
     def metered_segments(usage)
       usage.rate_card_usages.flat_map(&:segments).map(&:billing_segment).select do |segment|
-        segment.contract_rate_card.rate_card.product.metered? && segment.started_at <= timestamp
+        Contracts::CurrentUsageService.metered_and_started?(segment, timestamp:)
       end
     end
 
     # The pricing bucket Fees::ChargeService reads for the segment: the card's own filter.
     def metered_item(segment)
-      Fees::ChargeService::MeteredItem.from_billing_segment(
-        billing_segment: segment,
-        product_filter: segment.contract_rate_card.rate_card.product_filter,
-        max_timestamp: [timestamp, segment.ended_at].min
-      )
+      Contracts::CurrentUsageService.metered_item(segment, timestamp:, product_filter: segment.contract_rate_card.rate_card.product_filter)
     end
 
     def totals(usage, served_keys)
