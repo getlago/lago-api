@@ -10,6 +10,11 @@ module Integrations
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
 
+          # A credit note's own sync runs once, when it is created, and retries for about 4 hours (10 polynomial
+          # attempts of Integrations::Aggregator::CreditNotes::CreateJob). Past this wait, a memo still missing
+          # failed for good and is not waited for.
+          CREDIT_MEMO_WAIT = 4.hours
+
           # The input of the Nango quickbooks-create-invoice action, which creates the invoice with its tax in one
           # call: every line with its tax flag, the invoice tax on the tax mapping and the Lago marker.
           # requestId lets the action make the create idempotent on the provider side, keyed on the Lago invoice id.
@@ -51,13 +56,13 @@ module Integrations
 
           # The credit note credits this invoice uses, each with the id of its credit memo. They are applied to the
           # QuickBooks invoice from their memos instead of a "Credit notes" line, so QuickBooks reduces the books
-          # once. A nil id is a memo not synced yet. When the integration does not sync credit notes, no memo will
-          # ever come: a credit without one stays on the "Credit notes" line.
+          # once. A nil id is a memo still expected from the credit note's own sync. A credit whose memo is neither
+          # synced nor expected stays on the "Credit notes" line.
           def credits_to_apply
             @credits_to_apply ||= credit_note_credits.filter_map do |credit|
               credit_memo_id = IntegrationResource
                 .find_by(integration:, syncable: credit.credit_note, resource_type: "credit_note")&.external_id
-              [credit, credit_memo_id] if credit_memo_id || integration.sync_credit_notes
+              [credit, credit_memo_id] if credit_memo_id || credit_memo_expected?(credit.credit_note)
             end
           end
 
@@ -161,6 +166,14 @@ module Integrations
           # after tax and are not taxable sales. Credit note credits are applied from their credit memos instead.
           def credit_note_credits
             @credit_note_credits ||= invoice.credits.credit_note_kind.includes(:credit_note).order(:created_at).to_a
+          end
+
+          # A memo comes only from a sync that ran when the credit note was created, with the customer already
+          # linked to QuickBooks and credit note sync on, and that is still retrying.
+          def credit_memo_expected?(credit_note)
+            integration.sync_credit_notes &&
+              credit_note.created_at >= integration_customer.created_at &&
+              credit_note.created_at > CREDIT_MEMO_WAIT.ago
           end
 
           def applied_credit_cents
