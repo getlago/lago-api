@@ -747,6 +747,58 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
+        context "with a payment that succeeded before the invoice was synced" do
+          let(:payment) { manual_payment(:succeeded) }
+          let(:synced_payment) { manual_payment(:succeeded) }
+          let(:failed_payment) { manual_payment(:failed) }
+
+          before do
+            integration.update!(sync_payments: true)
+            create(:integration_resource, integration:, syncable: synced_payment, resource_type: :payment)
+            failed_payment
+          end
+
+          def manual_payment(status)
+            create(:payment, payable: invoice, payment_type: :manual, payment_provider: nil, payment_provider_customer: nil, reference: "Wire", payable_payment_status: status)
+          end
+
+          it "sends the payment once the invoice is linked" do
+            expect(Integrations::Aggregator::Payments::CreateService.call(payment:)).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+
+            expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob).with(payment:).exactly(:once)
+            expect(Integrations::Aggregator::Payments::CreateJob).not_to have_been_enqueued.with(payment: synced_payment)
+            expect(Integrations::Aggregator::Payments::CreateJob).not_to have_been_enqueued.with(payment: failed_payment)
+          end
+
+          context "with a payment request paying this invoice and another one" do
+            let(:payment_request) { create(:payment_request, customer:, organization:) }
+            let(:other_invoice) { create(:invoice, customer:, organization:) }
+            let(:request_payment) do
+              create(:payment, payable: payment_request, payment_provider: nil, payment_provider_customer: nil, payable_payment_status: :succeeded)
+            end
+
+            before do
+              [invoice, other_invoice].each { |paid_invoice| create(:payment_request_applied_invoice, payment_request:, invoice: paid_invoice) }
+              request_payment
+            end
+
+            it "queues the payment, which waits for the sync of the other invoice" do
+              expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob).with(payment: request_payment)
+              expect(Integrations::Aggregator::Payments::CreateService.call(payment: request_payment)).to be_success
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+            end
+          end
+
+          context "when payments are not synced" do
+            before { integration.update!(sync_payments: false) }
+
+            it "queues nothing" do
+              expect { service_call }.not_to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
+            end
+          end
+        end
+
         context "with the body sent to Nango" do
           let(:sent_inputs) { [] }
 

@@ -29,6 +29,8 @@ module Integrations
           return result unless paid_invoices.all?(&:finalized?)
           return result if paid_invoices.any?(&:product_catalog?)
           return result if invoice.is_a?(PaymentRequest) && provider != "quickbooks"
+          # The QuickBooks invoice sync queues the payment once it links the last invoice the payment pays.
+          return result if provider == "quickbooks" && !invoices_synced?
           return result if payload.integration_payment
 
           throttle!(:netsuite, :xero, :quickbooks)
@@ -114,6 +116,11 @@ module Integrations
         # A payment request pays all its invoices with one payment.
         def paid_invoices
           invoice.is_a?(PaymentRequest) ? invoice.invoices : [invoice]
+        end
+
+        def invoices_synced?
+          synced = IntegrationResource.where(integration:, syncable_type: "Invoice", syncable_id: paid_invoices.map(&:id), resource_type: "invoice")
+          synced.distinct.count(:syncable_id) == paid_invoices.size
         end
 
         def payload
