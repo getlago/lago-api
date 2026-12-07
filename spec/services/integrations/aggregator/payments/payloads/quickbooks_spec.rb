@@ -131,6 +131,31 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
         end
       end
 
+      context "when an invoice was paid by hand while the request was pending" do
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 7_500, amount_currency: "USD") }
+
+        before do
+          create(:payment, payable: other_invoice, amount_cents: 3_000, amount_currency: "USD", payable_payment_status: :succeeded)
+        end
+
+        it "gives it no line and leaves its part unapplied" do
+          expect(body["TotalAmt"]).to eq(75)
+          expect(body["Line"]).to eq(
+            [{"Amount" => 45, "LinkedTxn" => [{"TxnId" => integration_invoice.external_id, "TxnType" => "Invoice"}]}]
+          )
+        end
+      end
+
+      context "when direct payments exceed an invoice total" do
+        before do
+          create(:payment, payable: other_invoice, amount_cents: 3_500, amount_currency: "USD", payable_payment_status: :succeeded)
+        end
+
+        it "gives it no line rather than a negative one" do
+          expect(body["Line"].map { |line| line["Amount"] }).to eq([45])
+        end
+      end
+
       context "when the payment is below what the invoices still owe" do
         let(:payment) { create(:payment, payable: payment_request, amount_cents: 6_000, amount_currency: "USD") }
 

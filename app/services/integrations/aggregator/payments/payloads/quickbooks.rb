@@ -29,12 +29,14 @@ module Integrations
           # Each invoice with the amount paid on it. A payment request keeps no split, so each invoice gets what it
           # still owed. A payment above the shares (a manual payment or a credit note landed while the request was
           # pending) leaves the rest unapplied on the customer in QuickBooks. A payment below them can't be split.
+          # An invoice that owes nothing more (paid by hand or offset while the request was pending) gets no line:
+          # QuickBooks refuses a negative amount.
           def invoice_shares
             return [[invoice, payment.amount_cents]] unless invoice.is_a?(PaymentRequest)
 
-            shares = invoice.invoices.order(:issuing_date, :created_at).map do |paid_invoice|
-              [paid_invoice, owed_amount_cents(paid_invoice)]
-            end
+            shares = invoice.invoices.order(:issuing_date, :created_at)
+              .map { |paid_invoice| [paid_invoice, owed_amount_cents(paid_invoice)] }
+              .select { |_paid_invoice, amount_cents| amount_cents.positive? }
             raise Failure.new(nil, code: "payment_split_mismatch") if shares.sum(&:last) > payment.amount_cents
 
             shares
