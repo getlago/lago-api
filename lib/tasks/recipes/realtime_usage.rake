@@ -193,21 +193,22 @@ namespace :recipes do
       abort "The organization is not on the product events pipeline, it has no product buckets." unless organization.product_events_pipeline?
 
       # A terminated contract has usage only until it ends: it is compared when named.
-      ids = TaskPrompt.ask_for_ids("Contract IDs (blank for every active contract): ")
-      contracts = ids.any? ? organization.contracts.where(id: ids) : organization.contracts.active
-      abort "No contract to compare." if contracts.none?
+      ids = TaskPrompt.ask_for_ids("Contract IDs (blank to sample the active contracts): ")
+      scope = ids.any? ? organization.contracts : organization.contracts.active
+      contracts = TaskPrompt.ask_for_sampled_contracts(scope, contract_ids: ids, label: "contracts")
+      abort "No contract to compare." if contracts.empty?
 
       default_path = Rails.root.join("tmp", "contract_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
       csv_path = TaskPrompt.ask("CSV output path [#{default_path}]: ")
       csv_path = default_path if csv_path.empty?
 
       puts ""
-      puts "Comparing #{contracts.count} contract(s)"
+      puts "Comparing #{contracts.size} contract(s)"
 
       compared = failed = mismatching = eligible_segments = served_segments = 0
       CSV.open(csv_path, "w") do |csv|
         csv << CONTRACT_USAGE_CSV_HEADERS
-        contracts.find_each do |contract|
+        contracts.each do |contract|
           comparison = RealtimeUsage::CompareContractUsageService.call(contract:)
           unless comparison.success?
             failed += 1
