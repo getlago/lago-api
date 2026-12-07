@@ -7,7 +7,8 @@ module Contracts
     Filters = BaseFilters[:rate_card_code, :product_code, :product_filter_code, :product_type,
       :product_ids, :product_category_ids, :without_product_category, :product_filter_ids, :without_product_filter]
 
-    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable]
+    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable,
+      :bucket_served_segment_keys]
 
     # `use_usage_buckets` serves the metered segments from the product usage buckets when the
     # organization has them, as Invoices::CustomerUsageService does for a subscription.
@@ -36,6 +37,7 @@ module Contracts
 
       # Only a contract that took effect has usage: a draft, a pending or a canceled one never billed,
       # even once its planned start date has passed.
+      result.bucket_served_segment_keys = Set.new
       result.rate_card_usages = if (contract.active? || contract.terminated?) && !past_contract_end?
         cards = selected_cards
         preload_schedule_inputs(cards)
@@ -44,9 +46,11 @@ module Contracts
 
         segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
         provider = usage_provider(segmented.flat_map(&:last))
-        segmented
+        usages = segmented
           .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
           .sort_by { |usage| usage_order(usage) }
+        result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider
+        usages
       else
         []
       end
@@ -197,6 +201,21 @@ module Contracts
         serve_current_usage_from_buckets: true,
         billing_segments: billing_segments.select { |segment| metered_and_started?(segment) }
       )
+    end
+
+    # The segments this run priced from the buckets, from the provider that priced them: its read is
+    # memoized, so the answer cannot drift from what the fees were computed with.
+    def bucket_served_segment_keys(provider)
+      provider.billing_segments.filter_map do |segment|
+        item = Fees::ChargeService::MeteredItem.from_billing_segment(
+          billing_segment: segment,
+          product_filter: segment.contract_rate_card.rate_card.product_filter,
+          max_timestamp: [timestamp, segment.ended_at].min
+        )
+        next unless provider.serves_billing_segment_from_buckets?(metered_item: item, boundaries: item.aggregation_boundaries)
+
+        RealtimeUsage::FetchProductBucketsService.segment_key(segment)
+      end.to_set
     end
 
     def metered_and_started?(billing_segment)

@@ -21,7 +21,7 @@ module Events
         @billing_segments = billing_segments
       end
 
-      attr_reader :billing_context
+      attr_reader :billing_context, :billing_segments
 
       # `aggregated_filter_ids` are the filters of the charge the caller will aggregate, when it
       # knows them (see ChargeFiltersScan).
@@ -113,6 +113,8 @@ module Events
 
       # Billing segment counterpart of `serves_whole_charge_from_buckets?`, for the parity comparison.
       def serves_billing_segment_from_buckets?(metered_item:, boundaries:)
+        return false if metered_item.presentation_group_keys_values.present?
+
         served_from_product_buckets?(metered_item:, boundaries:, filters: {})
       end
 
@@ -129,7 +131,7 @@ module Events
       private
 
       attr_reader :organization, :serve_current_usage_from_buckets, :boundaries, :usage_filters, :charges,
-        :incremental_charge_cache, :billing_segments
+        :incremental_charge_cache
 
       # As for a charge, the read is asked last. A segment the read refused, or holding an event
       # after the instant priced (sent with a future timestamp), reads its events.

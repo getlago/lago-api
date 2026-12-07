@@ -1293,6 +1293,12 @@ RSpec.describe Contracts::CurrentUsageService do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 5, amount_cents: 1000) # 5 units at 2 EUR
     end
 
+    it "reports the segments it priced from the buckets" do
+      segment = result.rate_card_usages.sole.segments.sole.billing_segment
+
+      expect(result.bucket_served_segment_keys).to contain_exactly(RealtimeUsage::FetchProductBucketsService.segment_key(segment))
+    end
+
     context "when the caller does not ask for them" do
       let(:use_usage_buckets) { false }
 
@@ -1353,6 +1359,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "reads the events, as the pipeline dropped the earlier ones" do
         expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
+        expect(result.bucket_served_segment_keys).to be_empty
       end
     end
 

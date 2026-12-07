@@ -6,8 +6,8 @@ module RealtimeUsage
   # runs share one timestamp and the values are compared exactly: a tolerance would hide the
   # precision bugs this exists to find.
   #
-  # Only the segments the provider serves from the buckets are compared: any other one reads the
-  # events on both runs and would compare them with themselves.
+  # Only the segments the bucket run actually served are compared, as its own provider reports
+  # them: any other one reads the events on both runs and would compare them with themselves.
   class CompareContractUsageService < BaseService
     Result = BaseResult[:rows, :differences, :eligible_segments_count, :served_segments_count, :rechecked]
 
@@ -35,9 +35,11 @@ module RealtimeUsage
       end
     end
 
-    def initialize(contract:, timestamp: Time.current)
+    # Without a timestamp, each pass prices the current instant: a recheck at the first one would
+    # see the events landed since as future events, and drop the busiest segments.
+    def initialize(contract:, timestamp: nil)
       @contract = contract
-      @timestamp = timestamp
+      @fixed_timestamp = timestamp
 
       super
     end
@@ -58,19 +60,18 @@ module RealtimeUsage
 
     private
 
-    attr_reader :contract, :timestamp
+    attr_reader :contract, :fixed_timestamp, :timestamp
 
     def compare
+      @timestamp = fixed_timestamp || Time.current
       result.rows = []
       result.differences = []
 
       # A bucket read failing under the forced gate raises rather than falling back to the events,
       # so a usage the buckets did not serve never reaches the comparison.
       bucket_usage = RealtimeUsage.with_forced_gate { compute_usage(use_usage_buckets: true) }
-      segments = metered_segments(bucket_usage)
-      eligible = segments.select { RealtimeUsage.supported_billing_segment?(metered_item(it)) }
-      served_keys = RealtimeUsage.with_forced_gate { served_segment_keys(segments) }
-      result.eligible_segments_count = eligible.size
+      served_keys = bucket_usage.bucket_served_segment_keys
+      result.eligible_segments_count = metered_segments(bucket_usage).count { RealtimeUsage.supported_billing_segment?(metered_item(it)) }
       result.served_segments_count = served_keys.size
       return if served_keys.empty?
 
@@ -95,24 +96,6 @@ module RealtimeUsage
       end
     end
 
-    # Asks the provider itself, exactly as the usage computation asks it, rather than deducing it
-    # from the fees: a segment the provider declined must never be read as a comparison.
-    def served_segment_keys(segments)
-      provider = Events::Stores::Provider.new(
-        organization: contract.organization,
-        billing_context: Billing::Context.from(contract:),
-        serve_current_usage_from_buckets: true,
-        billing_segments: segments
-      )
-
-      segments.filter_map do |segment|
-        item = metered_item(segment)
-        next unless provider.serves_billing_segment_from_buckets?(metered_item: item, boundaries: item.aggregation_boundaries)
-
-        FetchProductBucketsService.segment_key(segment)
-      end.to_set
-    end
-
     # The pricing bucket Fees::ChargeService reads for the segment: the card's own filter.
     def metered_item(segment)
       Fees::ChargeService::MeteredItem.from_billing_segment(
@@ -130,7 +113,12 @@ module RealtimeUsage
 
         usage_segment.fees.each do |fee|
           key = [segment.contract_rate_card_id, segment.started_at, segment.contract_rate_card.rate_card.product_filter_id, fee.grouped_by.presence || {}]
-          acc[key] = Totals.new(units: fee.units, amount_cents: fee.amount_cents, events_count: fee.events_count.to_i)
+          totals = acc[key] || EMPTY_TOTALS
+          acc[key] = Totals.new(
+            units: totals.units + fee.units,
+            amount_cents: totals.amount_cents + fee.amount_cents,
+            events_count: totals.events_count + fee.events_count.to_i
+          )
         end
       end
     end

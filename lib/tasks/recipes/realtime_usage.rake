@@ -189,11 +189,12 @@ namespace :recipes do
 
       abort "A premium license is required to read the usage buckets." unless License.premium?
       abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
+      abort "The organization still reads the Postgres events store, the buckets cannot be compared." unless organization.clickhouse_events_store?
       abort "The organization is not on the product events pipeline, it has no product buckets." unless organization.product_events_pipeline?
 
-      ids = TaskPrompt.ask_for_ids("Contract IDs (blank for every active or terminated contract): ")
-      contracts = organization.contracts.where(status: %i[active terminated])
-      contracts = contracts.where(id: ids) if ids.any?
+      # A terminated contract has usage only until it ends: it is compared when named.
+      ids = TaskPrompt.ask_for_ids("Contract IDs (blank for every active contract): ")
+      contracts = ids.any? ? organization.contracts.where(id: ids) : organization.contracts.active
       abort "No contract to compare." if contracts.none?
 
       default_path = Rails.root.join("tmp", "contract_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
