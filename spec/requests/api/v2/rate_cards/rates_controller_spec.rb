@@ -118,6 +118,21 @@ RSpec.describe Api::V2::RateCards::RatesController do
       end
     end
 
+    context "when the conversion rate is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:create_params) { super().merge(applied_pricing_unit_conversion_rate: "abc") }
+
+      it "returns value_is_invalid instead of saving zero" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "value_is_invalid", field: "applied_pricing_unit_conversion_rate", meta: {}}]
+        )
+      end
+    end
+
     context "when the rate card does not exist" do
       subject { post_with_token(organization, "/api/v2/rate_cards/unknown/rates", {rate: create_params}) }
 
@@ -180,6 +195,27 @@ RSpec.describe Api::V2::RateCards::RatesController do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate)
           .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
         expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "when the conversion rate is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:rate) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.from_now.beginning_of_day, applied_pricing_unit_conversion_rate: 2)
+      end
+      let(:update_params) { {applied_pricing_unit_conversion_rate: "abc", min_amount_cents: 500} }
+
+      it "returns value_is_invalid and keeps the rate unchanged" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "value_is_invalid", field: "applied_pricing_unit_conversion_rate", meta: {}}]
+        )
+        rate.reload
+        expect(rate.applied_pricing_unit_conversion_rate).to eq(2)
+        expect(rate.min_amount_cents).to eq(0)
       end
     end
 

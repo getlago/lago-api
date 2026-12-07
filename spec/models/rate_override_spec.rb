@@ -41,6 +41,24 @@ RSpec.describe RateOverride do
 
   describe "validations" do
     it { is_expected.to validate_numericality_of(:min_amount_cents).is_greater_than_or_equal_to(0) }
+    it { is_expected.to validate_numericality_of(:pricing_unit_conversion_rate).allow_nil }
+
+    describe "pricing_unit_conversion_rate" do
+      it "rejects text that is not a number instead of casting it to zero" do
+        override = build(:rate_override, pricing_unit_conversion_rate: "abc")
+
+        expect(override).not_to be_valid
+        expect(override.errors.where(:pricing_unit_conversion_rate, :not_a_number)).to be_present
+      end
+
+      it "accepts a decimal string" do
+        expect(build(:rate_override, pricing_unit_conversion_rate: "0.125")).to be_valid
+      end
+
+      it "allows nil (card without a pricing unit)" do
+        expect(build(:rate_override, pricing_unit_conversion_rate: nil)).to be_valid
+      end
+    end
 
     describe "billing_interval_count" do
       it "allows nil (inherits the card's active rate)" do

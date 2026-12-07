@@ -331,6 +331,28 @@ RSpec.describe RateCardRates::CreateService do
     end
   end
 
+  context "when the conversion rate is not a number" do
+    let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+    let(:params) { super().merge(applied_pricing_unit_conversion_rate: "abc") }
+
+    it "returns value_is_invalid and creates no rate" do
+      expect { result }.not_to change(RateCardRate, :count)
+
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq(applied_pricing_unit_conversion_rate: ["value_is_invalid"])
+    end
+  end
+
+  context "when the conversion rate is a decimal string" do
+    let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+    let(:params) { super().merge(applied_pricing_unit_conversion_rate: "2.5") }
+
+    it "stores the exact decimal" do
+      expect(result).to be_success
+      expect(result.rate_card_rate.reload.applied_pricing_unit_conversion_rate).to eq(BigDecimal("2.5"))
+    end
+  end
+
   context "when rate_card is nil" do
     let(:rate_card) { nil }
 

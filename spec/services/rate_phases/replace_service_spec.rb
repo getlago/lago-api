@@ -147,6 +147,37 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
         expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "plan_rate_card.updated", any_args)
       end
     end
+
+    context "when the override's pricing unit conversion rate is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:phases_params) do
+        [
+          {
+            code: "trial",
+            position: 1,
+            name: "trial",
+            billing_interval_cycle_count: 3,
+            rate_override: {rate_model: "standard", rate_properties: {"amount" => "0"}, pricing_unit_conversion_rate: "abc"}
+          },
+          {code: "standard", position: 2, billing_interval_cycle_count: nil}
+        ]
+      end
+      let(:previous_override) { create(:rate_override, organization:, pricing_unit_conversion_rate: "0.5") }
+      let!(:previous_phase) do
+        create(:rate_phase, organization:, plan_rate_card:, position: 1, name: "before", rate_override_id: previous_override.id)
+      end
+
+      it "fails under the path of its phase and keeps the previous sequence" do
+        expect { result }.to not_change(RatePhase, :count).and not_change(RateOverride, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({"rate_phases[0].rate_override.pricing_unit_conversion_rate": ["value_is_invalid"]})
+        expect(plan_rate_card.rate_phases.reload).to eq([previous_phase])
+        expect(previous_phase.reload.name).to eq("before")
+        expect(previous_override.reload).not_to be_discarded
+        expect(previous_override.pricing_unit_conversion_rate).to eq(BigDecimal("0.5"))
+      end
+    end
   end
 
   context "when the model refuses a phase given out of order" do

@@ -274,6 +274,29 @@ RSpec.describe RateCardRates::UpdateService do
         expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
         expect(result.rate_card_rate.applied_pricing_unit_conversion_rate).to eq(3)
       end
+
+      context "when the conversion rate is not a number" do
+        let(:params) { {applied_pricing_unit_conversion_rate: "abc"} }
+
+        it "returns value_is_invalid and keeps the stored rate" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(applied_pricing_unit_conversion_rate: ["value_is_invalid"])
+          expect(rate_card_rate.reload.applied_pricing_unit_conversion_rate).to eq(2)
+        end
+
+        it "does not replan the cards using the rate" do
+          expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        end
+      end
+
+      context "when the conversion rate is a decimal string" do
+        let(:params) { {applied_pricing_unit_conversion_rate: "2.5"} }
+
+        it "stores the exact decimal" do
+          expect(result).to be_success
+          expect(rate_card_rate.reload.applied_pricing_unit_conversion_rate).to eq(BigDecimal("2.5"))
+        end
+      end
     end
 
     context "when updating a frozen field" do

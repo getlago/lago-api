@@ -55,6 +55,8 @@ class RateCardRate < ApplicationRecord
   validates :rate_model, presence: true
   validates :min_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :billing_interval_count, numericality: {greater_than_or_equal_to: 1}
+  # Without it the decimal column casts text such as "abc" to 0.0.
+  validates :applied_pricing_unit_conversion_rate, numericality: true, allow_nil: true
 
   validate :validate_effective_from_parseable
   validate :validate_effective_from_is_appended

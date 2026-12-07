@@ -139,6 +139,36 @@ RSpec.describe RateOverrides::CreateService do
       expect(result).to be_success
       expect(result.rate_override.pricing_unit_conversion_rate).to eq(2.5)
     end
+
+    context "with a blank conversion rate" do
+      let(:params) { super().merge(pricing_unit_conversion_rate: "") }
+
+      it "requires a pricing_unit_conversion_rate" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({pricing_unit_conversion_rate: ["value_is_mandatory"]})
+      end
+    end
+
+    context "with a decimal conversion rate" do
+      let(:params) { super().merge(pricing_unit_conversion_rate: "0.125") }
+
+      it "saves the exact decimal" do
+        expect(result).to be_success
+        expect(result.rate_override.reload.pricing_unit_conversion_rate).to eq(BigDecimal("0.125"))
+      end
+    end
+
+    context "with a conversion rate that is not a number" do
+      let(:params) { super().merge(pricing_unit_conversion_rate: "abc") }
+
+      it "returns a validation failure and creates no override" do
+        expect { result }.not_to change(RateOverride, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({pricing_unit_conversion_rate: ["value_is_invalid"]})
+      end
+    end
   end
 
   context "when the rate model is incompatible with the card" do

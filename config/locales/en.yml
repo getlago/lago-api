@@ -106,6 +106,12 @@ en:
         plan_wallet:
           not_a_number: value_is_invalid
           not_an_integer: value_is_invalid
+        rate_card_rate:
+          not_a_number: value_is_invalid
+          not_an_integer: value_is_invalid
+        rate_override:
+          not_a_number: value_is_invalid
+          not_an_integer: value_is_invalid
         webhook_endpoint:
           attributes:
             event_types:
