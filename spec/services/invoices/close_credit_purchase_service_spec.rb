@@ -224,7 +224,7 @@ describe Invoices::CloseCreditPurchaseService do
     end
   end
 
-  context "when the row locks are recorded" do
+  context "when the locks are recorded" do
     subject(:lock_statements) do
       statements = []
       collect = ->(*, payload) { statements << payload[:sql] if lock_patterns.any? { payload[:sql].match?(it) } }
@@ -234,19 +234,22 @@ describe Invoices::CloseCreditPurchaseService do
 
     let(:lock_patterns) do
       [
+        /pg_try_advisory_xact_lock/,
         /FROM "catalog_wallets".*FOR NO KEY UPDATE/,
         /FROM "catalog_wallet_transactions".*FOR NO KEY UPDATE/,
         /FROM "invoices".*FOR UPDATE/
       ]
     end
 
-    # The ledger locks the wallet and the entry again under the invoice lock, so the first lock of each counts.
-    it "locks the wallet, the entry, then the invoice" do
-      wallet_index, entry_index, invoice_index = lock_patterns.map do |pattern|
+    # The ledger takes the customer lock and locks the wallet and the entry again under the invoice lock,
+    # so the first lock of each counts.
+    it "takes the customer's wallet lock, then locks the wallet, the entry and the invoice" do
+      customer_lock_index, wallet_index, entry_index, invoice_index = lock_patterns.map do |pattern|
         lock_statements.index { it.match?(pattern) }
       end
 
-      expect([wallet_index, entry_index, invoice_index]).to all(be_an(Integer))
+      expect([customer_lock_index, wallet_index, entry_index, invoice_index]).to all(be_an(Integer))
+      expect(customer_lock_index).to be < wallet_index
       expect(wallet_index).to be < entry_index
       expect(entry_index).to be < invoice_index
     end
