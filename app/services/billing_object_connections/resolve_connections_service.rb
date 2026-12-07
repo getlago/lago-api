@@ -1,6 +1,14 @@
 # frozen_string_literal: true
 
 module BillingObjectConnections
+  # Resolves params[:connections] into a set of hashes representing billing object connections.
+  #
+  # For each connection in params[:connections], it returns a hash in the form
+  #   { behavior:, code:, connection: }
+  # where connection is looked up on the customer based on the provided behavior and code.
+  #
+  # If the provided code doesn't match any of the customer's connections within the corresponding
+  # category, the service raises a connection_not_found validation error.
   class ResolveConnectionsService < BaseService
     Result = BaseResult[:connections]
 
