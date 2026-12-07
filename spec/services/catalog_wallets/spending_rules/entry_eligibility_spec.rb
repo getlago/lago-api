@@ -181,4 +181,47 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
       it { is_expected.to be(true) }
     end
   end
+
+  describe ".covers?" do
+    subject(:covers) { described_class.covers?(wallet, fee_input) }
+
+    it "lets an unrestricted wallet of the fee's contract cover it without any entry" do
+      expect(covers).to be(true)
+    end
+
+    context "when the fee belongs to another contract" do
+      let(:fee_contract) { build_stubbed(:contract, organization:, customer:) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the fee is in another currency" do
+      let(:amount_currency) { "USD" }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the fee is a credit purchase fee" do
+      let(:fee_type) { :credit_purchase }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the wallet's only selector does not match the fee" do
+      let(:selectors) { [build(:catalog_wallet_selector, organization:, selector_type: "fee_type", fee_type: "fixed")] }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with a contract terminated on 15 April" do
+      let(:contract) do
+        build_stubbed(:contract, :terminated, organization:, customer:, terminated_at: Time.zone.parse("2026-04-15 00:00:00"))
+      end
+      let(:window_started_at) { Time.zone.parse("2026-04-15 00:00:00") }
+
+      it "does not cover a window starting at the termination" do
+        expect(covers).to be(false)
+      end
+    end
+  end
 end
