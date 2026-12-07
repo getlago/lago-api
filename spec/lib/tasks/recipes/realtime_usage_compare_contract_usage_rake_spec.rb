@@ -77,6 +77,40 @@ RSpec.describe "recipes:realtime_usage:compare_contract_usage", :premium do # ru
     end
   end
 
+  context "when the comparison fails" do
+    let(:comparison) do
+      RealtimeUsage::CompareContractUsageService::Result.new.tap do
+        it.service_failure!(code: "usage_buckets_read_failure", message: "ClickHouse is unreachable")
+      end
+    end
+
+    it "counts the failure and writes no row" do
+      expect { task.invoke }.to output(/Contract #{contract.id}: FAILED.*contracts compared: +0 \(1 failed\)/m).to_stdout
+      expect(CSV.read(csv_path)).to eq([CONTRACT_USAGE_CSV_HEADERS])
+    end
+  end
+
+  context "when no contract is named" do
+    before do
+      create(:contract, organization:, status: :terminated)
+      allow($stdin).to receive(:gets).and_return(*[organization.id, "y", "", "", csv_path].map { "#{it}\n" })
+    end
+
+    it "samples the active contracts" do
+      expect { task.invoke }.to output(/Comparing 1 contract\(s\)/).to_stdout
+      expect(RealtimeUsage::CompareContractUsageService).to have_received(:call).once.with(contract:)
+    end
+  end
+
+  context "when the organization is not on the product events pipeline" do
+    before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "aborts without comparing" do
+      expect { task.invoke }.to raise_error(SystemExit).and output(/not on the product events pipeline/).to_stderr
+      expect(RealtimeUsage::CompareContractUsageService).not_to have_received(:call)
+    end
+  end
+
   context "when nothing was served" do
     let(:served_segments_count) { 0 }
 

@@ -58,7 +58,56 @@ RSpec.describe RealtimeUsage::CompareContractUsageService, clickhouse: {clean_be
 
     it "reports the difference after comparing once more" do
       expect(comparison.rechecked).to be(true)
-      expect(comparison.differences.sole).to have_attributes(bucket_units: 5, events_units: 3)
+      expect(comparison.differences.sole).to have_attributes(
+        bucket_units: 5, events_units: 3, bucket_amount_cents: 1000, events_amount_cents: 600, # 5 and 3 units at 2 EUR
+        bucket_events_count: 5, events_events_count: 3
+      )
+    end
+
+    context "when the missing events land before the recheck" do
+      before do
+        calls = 0
+        allow(Contracts::CurrentUsageService).to receive(:call!).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do
+            calls += 1
+            next unless calls == 2
+
+            2.times do |index|
+              create(:clickhouse_product_events_enriched, organization:, external_contract_id: contract.external_id,
+                code: billable_metric.code, timestamp: Time.zone.parse("2027-02-05 00:03") + index.minutes, properties: {}, value: "1")
+            end
+          end
+        end
+      end
+
+      it "reports nothing, as the second pass sees them" do
+        expect(comparison.rechecked).to be(true)
+        expect(comparison.differences).to be_empty
+        expect(comparison.rows.sole).to have_attributes(bucket_units: 5, events_units: 5)
+      end
+    end
+  end
+
+  context "with a second card of the contract the buckets do not serve" do
+    let(:other_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+    let(:advance_contract_rate_card) do
+      other_product = create(:product, :metered, organization:, billable_metric: other_metric)
+      advance_rate_card = create(:rate_card, organization:, product: other_product, billing_timing: :advance, currency: "EUR")
+      create(:rate_card_rate, organization:, rate_card: advance_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+        rate_properties: {"amount" => "2"})
+      create(:contract_rate_card, organization:, contract:, rate_card: advance_rate_card,
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    end
+
+    before do
+      advance_contract_rate_card
+      create(:clickhouse_product_events_enriched, organization:, external_contract_id: contract.external_id,
+        code: other_metric.code, timestamp: Time.zone.parse("2027-02-05"), properties: {}, value: "1")
+    end
+
+    it "compares only the served one" do
+      expect(comparison).to have_attributes(eligible_segments_count: 1, served_segments_count: 1)
+      expect(comparison.rows.map(&:contract_rate_card_id)).to eq([contract_rate_card.id])
     end
   end
 
