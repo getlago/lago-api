@@ -81,6 +81,7 @@ class Payment < ApplicationRecord
   end
 
   def should_sync_payment?
+    return quickbooks_payment_request_syncable? if payable.is_a?(PaymentRequest)
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
@@ -130,6 +131,15 @@ class Payment < ApplicationRecord
     return if amount_cents <= payable.total_due_amount_cents
 
     errors.add(:amount_cents, :greater_than)
+  end
+
+  # A payment request pays several invoices with one payment. Only QuickBooks books it, as one payment
+  # with a line per invoice.
+  def quickbooks_payment_request_syncable?
+    integration = customer.integration_customers.accounting_kind.first&.integration
+
+    succeeded? && integration.is_a?(Integrations::QuickbooksIntegration) && integration.sync_payments &&
+      payable.invoices.all? { |invoice| invoice.finalized? && !invoice.product_catalog? }
   end
 
   def validate_payment_request_succeeded

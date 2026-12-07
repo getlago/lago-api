@@ -254,6 +254,29 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
       end
     end
 
+    context "with a payment on a payment request for a NetSuite customer" do
+      let(:payment_request) { create(:payment_request, customer:, organization:) }
+      let(:payment) { create(:payment, payable: payment_request) }
+
+      before do
+        create(:payment_request_applied_invoice, payment_request:, invoice:)
+        allow(lago_client).to receive(:post_with_response)
+      end
+
+      it "sends nothing" do
+        expect(service_call).to be_success
+        expect(lago_client).not_to have_received(:post_with_response)
+      end
+    end
+
+    context "when the NetSuite invoice is not synced yet" do
+      let(:integration_invoice) { nil }
+
+      it "raises so the job retries" do
+        expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure)
+      end
+    end
+
     context "with a QuickBooks integration" do
       let(:integration) { create(:quickbooks_integration, organization:) }
       let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
@@ -311,6 +334,73 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
           expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
           expect(SendWebhookJob).not_to have_been_enqueued
           expect(IntegrationResource.where(syncable: payment)).to be_empty
+        end
+      end
+
+      context "with a payment on a payment request" do
+        let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000, amount_currency: "EUR") }
+        let(:first_invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 400) }
+        let(:second_invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 600) }
+        let(:response) do
+          body = File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/quickbooks_create_payment_response.json"))
+          instance_double(Net::HTTPOK, body:)
+        end
+
+        before do
+          [first_invoice, second_invoice].each do |paid_invoice|
+            create(:payment_request_applied_invoice, payment_request:, invoice: paid_invoice)
+            create(:integration_resource, syncable: paid_invoice, integration:, external_id: "qb-#{paid_invoice.total_amount_cents}")
+          end
+          allow(lago_client).to receive(:post_with_response).and_return(response)
+        end
+
+        it "sends one payment with a line per invoice and stores its QuickBooks id" do
+          service_call
+
+          expect(lago_client).to have_received(:post_with_response).with(
+            hash_including(action_name: "create-payment", input: hash_including("Line" => [
+              {"Amount" => 4, "LinkedTxn" => [{"TxnId" => "qb-400", "TxnType" => "Invoice"}]},
+              {"Amount" => 6, "LinkedTxn" => [{"TxnId" => "qb-600", "TxnType" => "Invoice"}]}
+            ])),
+            anything
+          ).once
+          expect(IntegrationResource.find_by(syncable: payment, resource_type: "payment").external_id).to eq("2367")
+        end
+
+        context "when an invoice of the request is not synced yet" do
+          before { IntegrationResource.find_by(syncable: second_invoice).destroy! }
+
+          it "stops without calling QuickBooks: the sync of that invoice sends the payment" do
+            expect(service_call).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+          end
+        end
+
+        context "when an invoice of the request is a draft" do
+          let(:second_invoice) { create(:invoice, customer:, organization:, status: :draft, total_amount_cents: 600) }
+
+          it "sends nothing" do
+            expect(service_call).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+          end
+        end
+      end
+
+      context "when a payment request's payment is below what its invoices still owe" do
+        let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 1_000) }
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 1_000) }
+        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, total_amount_cents: 1_400) }
+
+        before do
+          create(:payment_request_applied_invoice, payment_request:, invoice:)
+          allow(lago_client).to receive(:post_with_response)
+        end
+
+        it "sends the error webhook and books nothing" do
+          expect { service_call }.to have_enqueued_job(SendWebhookJob)
+            .with("customer.accounting_provider_error", customer, hash_including(provider_error: hash_including(error_code: "payment_split_mismatch")))
+          expect(lago_client).not_to have_received(:post_with_response)
         end
       end
     end

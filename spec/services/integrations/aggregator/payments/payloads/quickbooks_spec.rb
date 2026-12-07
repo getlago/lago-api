@@ -87,5 +87,82 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Quickbooks do
         expect(body["DepositToAccountRef"]).to eq("value" => "35")
       end
     end
+
+    context "with a payment on a payment request" do
+      let(:other_invoice) { create(:invoice, customer:, organization:, total_amount_cents: 3_000) }
+      let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 7_000) }
+      let(:payment_request) { create(:payment_request, customer:, organization:, amount_cents: 7_500, amount_currency: "USD") }
+      let(:payment) { create(:payment, payable: payment_request, amount_cents: 7_500, amount_currency: "USD") }
+      let(:other_integration_invoice) { create(:integration_resource, syncable: other_invoice, integration:) }
+
+      before do
+        create(:payment_request_applied_invoice, payment_request:, invoice:)
+        create(:payment_request_applied_invoice, payment_request:, invoice: other_invoice)
+        create(:payment, payable: invoice, amount_cents: 2_000, amount_currency: "USD", payable_payment_status: :succeeded)
+        create(:payment, payable: invoice, amount_cents: 1_000, amount_currency: "USD", payable_payment_status: :failed)
+        create(:credit_note, invoice:, customer:, status: :finalized, offset_amount_cents: 500)
+        other_integration_invoice
+      end
+
+      it "pays each invoice its total less its credit note offsets and succeeded direct payments" do
+        # 7_000 total - 500 credit note offset - 2_000 succeeded direct payment = 4_500 (the failed 1_000 payment
+        # is ignored), and 3_000 for the other invoice: 7_500 in all.
+        expect(body["TotalAmt"]).to eq(75)
+        expect(body["Line"]).to contain_exactly(
+          {"Amount" => 45, "LinkedTxn" => [{"TxnId" => integration_invoice.external_id, "TxnType" => "Invoice"}]},
+          {"Amount" => 30, "LinkedTxn" => [{"TxnId" => other_integration_invoice.external_id, "TxnType" => "Invoice"}]}
+        )
+      end
+
+      context "when an invoice of the request is not synced" do
+        let(:other_integration_invoice) { nil }
+
+        it "waits for it" do
+          expect { body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("invoice_missing") }
+        end
+      end
+
+      context "when the payment is above what the invoices still owe" do
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 9_000, amount_currency: "USD") }
+
+        it "pays each invoice its share and leaves the rest unapplied" do
+          expect(body["TotalAmt"]).to eq(90)
+          expect(body["Line"].sum { |line| line["Amount"] }).to eq(75)
+        end
+      end
+
+      context "when an invoice was paid by hand while the request was pending" do
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 7_500, amount_currency: "USD") }
+
+        before do
+          create(:payment, payable: other_invoice, amount_cents: 3_000, amount_currency: "USD", payable_payment_status: :succeeded)
+        end
+
+        it "gives it no line and leaves its part unapplied" do
+          expect(body["TotalAmt"]).to eq(75)
+          expect(body["Line"]).to eq(
+            [{"Amount" => 45, "LinkedTxn" => [{"TxnId" => integration_invoice.external_id, "TxnType" => "Invoice"}]}]
+          )
+        end
+      end
+
+      context "when direct payments exceed an invoice total" do
+        before do
+          create(:payment, payable: other_invoice, amount_cents: 3_500, amount_currency: "USD", payable_payment_status: :succeeded)
+        end
+
+        it "gives it no line rather than a negative one" do
+          expect(body["Line"].map { |line| line["Amount"] }).to eq([45])
+        end
+      end
+
+      context "when the payment is below what the invoices still owe" do
+        let(:payment) { create(:payment, payable: payment_request, amount_cents: 6_000, amount_currency: "USD") }
+
+        it "refuses the split" do
+          expect { body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("payment_split_mismatch") }
+        end
+      end
+    end
   end
 end

@@ -771,6 +771,25 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             expect(Integrations::Aggregator::Payments::CreateJob).not_to have_been_enqueued.with(payment: failed_payment)
           end
 
+          context "with a payment request paying this invoice and another one" do
+            let(:payment_request) { create(:payment_request, customer:, organization:) }
+            let(:other_invoice) { create(:invoice, customer:, organization:) }
+            let(:request_payment) do
+              create(:payment, payable: payment_request, payment_provider: nil, payment_provider_customer: nil, payable_payment_status: :succeeded)
+            end
+
+            before do
+              [invoice, other_invoice].each { |paid_invoice| create(:payment_request_applied_invoice, payment_request:, invoice: paid_invoice) }
+              request_payment
+            end
+
+            it "queues the payment, which waits for the sync of the other invoice" do
+              expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob).with(payment: request_payment)
+              expect(Integrations::Aggregator::Payments::CreateService.call(payment: request_payment)).to be_success
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+            end
+          end
+
           context "when payments are not synced" do
             before { integration.update!(sync_payments: false) }
 
