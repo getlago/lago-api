@@ -80,9 +80,19 @@ module Clockwork
           .perform_later
       end
 
+      every(wallet_refresh_interval.to_i.seconds, "schedule:refresh_contract_wallets_ongoing_balance") do
+        Clock::RefreshContractWalletsOngoingBalanceJob
+          .set(sentry: {"slug" => "lago_refresh_contract_wallets_ongoing_balance", "cron" => "#{wallet_refresh_interval} interval"})
+          .perform_later
+      end
+
       if Utils::DedicatedWorkerConfig.any?
         every(Utils::DedicatedWorkerConfig.refresh_interval, "schedule:refresh_dedicated_org_wallets") do
           Clock::RefreshDedicatedOrgWalletsOngoingBalanceJob.perform_later
+        end
+
+        every(Utils::DedicatedWorkerConfig.refresh_interval, "schedule:refresh_dedicated_org_contract_wallets") do
+          Clock::RefreshDedicatedOrgContractWalletsOngoingBalanceJob.perform_later
         end
       end
     end

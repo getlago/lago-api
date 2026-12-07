@@ -170,6 +170,17 @@ describe CatalogWallets::RefreshJob do
           expect(customer.error_details.tax_error.count).to eq(0)
         end
       end
+
+      context "when an address change deletes the tax error", :premium do
+        it "lets the clock refresh the contract again" do
+          perform
+          expect { Clock::RefreshContractWalletsOngoingBalanceJob.perform_now }.not_to have_enqueued_job(described_class)
+
+          customer.error_details.tax_error.delete_all
+
+          expect { Clock::RefreshContractWalletsOngoingBalanceJob.perform_now }.to have_enqueued_job(described_class).with(contract)
+        end
+      end
     end
 
     context "when the tax provider answers customerAddressCouldNotResolve through the real tax step" do
