@@ -131,6 +131,8 @@ module Integrations
 
           create_integration_resource
           queue_quickbooks_payments
+          # NOTE: The invoice was voided while it was being created, so the void found nothing to void.
+          Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if Invoice.voided.exists?(id: invoice.id)
 
           result
         end

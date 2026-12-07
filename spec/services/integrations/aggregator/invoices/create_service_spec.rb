@@ -751,6 +751,24 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
+        it "enqueues no void" do
+          expect { service_call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
+        context "when the invoice is voided while QuickBooks creates it" do
+          before do
+            allow(lago_client).to receive(:post_with_response).with(create_request, headers) do
+              Invoice.where(id: invoice.id).update_all(status: Invoice.statuses[:voided]) # rubocop:disable Rails/SkipsModelValidations
+              nango_response(fixture("quickbooks_create_invoice_response.json"))
+            end
+          end
+
+          it "records the link, then voids it in QuickBooks" do
+            expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+          end
+        end
+
         context "with a payment that succeeded before the invoice was synced" do
           let(:payment) { manual_payment(:succeeded) }
           let(:synced_payment) { manual_payment(:succeeded) }

@@ -79,6 +79,16 @@ RSpec.describe Invoices::VoidService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice:)
         end
 
+        it "enqueues the accounting void when the invoice is synced" do
+          create(:integration_resource, syncable: invoice, resource_type: :invoice)
+
+          expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+        end
+
+        it "enqueues no accounting void when the invoice is not synced" do
+          expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
         it "marks the invoice's payment overdue as false" do
           expect { void_service.call }.to change(invoice, :payment_overdue).from(true).to(false)
         end

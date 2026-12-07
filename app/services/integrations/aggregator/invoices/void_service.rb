@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+module Integrations
+  module Aggregator
+    module Invoices
+      # NOTE: Voids the QuickBooks invoice of a voided Lago invoice. QuickBooks keeps the invoice and its number with
+      #       zero amounts, and turns a linked payment into unapplied credit. Other providers are not voided.
+      #       quickbooks-void-invoice returns an invoice already voided as is, so a retry voids it once.
+      class VoidService < BaseService
+        Result = BaseResult[:external_id]
+
+        QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice void failed"
+
+        def action_name
+          "quickbooks-void-invoice"
+        end
+
+        def call
+          return result unless integration && provider == "quickbooks"
+          return result unless integration.sync_invoices
+          return result unless invoice.voided?
+
+          # NOTE: An invoice not in QuickBooks yet is voided by its create, once it records the link.
+          external_id = invoice.integration_resources.find_by(integration:, resource_type: :invoice)&.external_id
+          return result unless external_id
+
+          throttle!(:quickbooks)
+          trigger_action({id: external_id})
+
+          result.external_id = external_id
+          result
+        rescue LagoHttpClient::HttpError => e
+          log_nango_failure(QUICKBOOKS_FAILURE_LOG, e, status: e.error_code)
+          raise_if_quickbooks_rate_limited!(e)
+          raise if e.error_code.to_i >= 500
+
+          fault_messages = quickbooks_fault_messages(e)
+          code = fault_messages ? QUICKBOOKS_FAULT_CODE : code(e)
+          message = fault_messages&.join(". ").presence || message(e)
+
+          deliver_error_webhook(customer:, code:, message:)
+          result.non_retryable_failure!(code:, message:)
+        end
+      end
+    end
+  end
+end
