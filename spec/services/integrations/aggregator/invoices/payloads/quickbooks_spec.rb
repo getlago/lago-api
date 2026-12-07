@@ -824,7 +824,11 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     let(:credit_notes_amount_cents) { 1_500 }
     let(:prepaid_credit_amount_cents) { 0 }
     let(:fees) { [subscription_fee] }
-    let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+    let(:integration_customer) { create(:quickbooks_customer, customer:, integration:, created_at: 1.day.ago) }
+    let(:credit_note_created_at) { 1.hour.ago }
+    let(:credit_note) do
+      create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:, created_at: credit_note_created_at)
+    end
     let!(:credit) do
       create(:credit_note_credit, invoice:, credit_note:, amount_cents: 1_500, amount_currency: currency, organization:)
     end
@@ -858,6 +862,33 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       it "waits for it" do
         expect(payload.credits_to_apply).to eq([[credit, nil]])
         expect(payload.credit_memos_pending?).to be(true)
+      end
+    end
+
+    context "when the credit note was created before the customer was linked to QuickBooks" do
+      let(:credit_note_created_at) { 2.days.ago }
+
+      it "keeps the credit on the credit notes line, since its sync never ran" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+      end
+
+      context "when its credit memo was synced since" do
+        before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376") }
+
+        it "applies it from the memo" do
+          expect(payload.credits_to_apply).to eq([[credit, "2376"]])
+        end
+      end
+    end
+
+    context "when the credit note sync stopped retrying without a memo" do
+      let(:credit_note_created_at) { (described_class::CREDIT_MEMO_WAIT + 1.minute).ago }
+
+      it "keeps the credit on the credit notes line, since its sync failed for good" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+        expect(payload.credit_memos_pending?).to be(false)
       end
     end
 

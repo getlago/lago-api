@@ -1014,6 +1014,43 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           end
         end
 
+        context "when the credit note was created before the customer was linked to QuickBooks" do
+          let(:credit_memo_resource) { nil }
+          let(:credit_note) do
+            create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:, created_at: integration_customer.created_at - 1.day)
+          end
+
+          before { create(:quickbooks_collection_mapping, integration:, mapping_type: :credit_note, settings: {external_id: "QB-CN"}) }
+
+          it "sends the invoice without waiting, with the credit on a credit notes line" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => include(hash_including("amount" => -15, "description" => "Credit notes")))),
+              headers
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when the credit note sync stopped retrying without a memo" do
+          let(:credit_memo_resource) { nil }
+
+          before { create(:quickbooks_collection_mapping, integration:, mapping_type: :credit_note, settings: {external_id: "QB-CN"}) }
+
+          it "sends the invoice once the wait is over, with the credit on a credit notes line" do
+            travel_to(credit_note.created_at + Integrations::Aggregator::Invoices::Payloads::Quickbooks::CREDIT_MEMO_WAIT + 1.minute) do
+              expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+            end
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => include(hash_including("amount" => -15, "description" => "Credit notes")))),
+              headers
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
         context "when the credit application lookup returns no records" do
           before do
             allow(lago_client).to receive(:post_with_response)
