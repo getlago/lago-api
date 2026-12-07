@@ -32,8 +32,11 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
       contract_rate_card: build_stubbed(:contract_rate_card, organization:, rate_card: api_calls_card)
     )
   end
+  let(:window_started_at) { Time.zone.parse("2026-03-01 00:00:00") }
   let(:window_ended_at) { Time.zone.parse("2026-04-01 00:00:00") }
-  let(:fee_input) { CatalogWallets::SpendingRules::FeeInput.new(fee:, window_ended_at:, ranking_amount: BigDecimal("0")) }
+  let(:fee_input) do
+    CatalogWallets::SpendingRules::FeeInput.new(fee:, window_started_at:, window_ended_at:, ranking_amount: BigDecimal("0"))
+  end
 
   it "lets a settled inbound top-up pay a product fee of its contract" do
     expect(eligible).to be(true)
@@ -209,15 +212,22 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
           terminated_at: Time.zone.parse("2026-04-15 00:00:00")
         )
       end
+      let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
 
-      context "when the fee's window ends at the termination" do
-        let(:window_ended_at) { Time.zone.parse("2026-04-15 00:00:00") }
+      context "when the fee's window started before the termination and ends after it" do
+        let(:window_started_at) { Time.zone.parse("2026-04-01 00:00:00") }
 
         it { is_expected.to be(true) }
       end
 
-      context "when the fee's window ends after the termination" do
-        let(:window_ended_at) { Time.zone.parse("2026-04-15 00:01:00") }
+      context "when the fee's window started one minute before the termination" do
+        let(:window_started_at) { Time.zone.parse("2026-04-14 23:59:00") }
+
+        it { is_expected.to be(true) }
+      end
+
+      context "when the fee's window starts at the termination" do
+        let(:window_started_at) { Time.zone.parse("2026-04-15 00:00:00") }
 
         it { is_expected.to be(false) }
       end
@@ -234,17 +244,18 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
           terminated_at: Time.zone.parse("2026-04-15 00:00:00")
         )
       end
+      let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
 
-      context "when the fee's window ends at the termination" do
-        let(:window_ended_at) { Time.zone.parse("2026-04-15 00:00:00") }
+      context "when the fee's window starts between the planned end and the termination" do
+        let(:window_started_at) { Time.zone.parse("2026-04-12 00:00:00") }
 
         it "stops at the planned end" do
           expect(eligible).to be(false)
         end
       end
 
-      context "when the fee's window ends at the planned end" do
-        let(:window_ended_at) { Time.zone.parse("2026-04-10 00:00:00") }
+      context "when the fee's window started before the planned end" do
+        let(:window_started_at) { Time.zone.parse("2026-04-01 00:00:00") }
 
         it { is_expected.to be(true) }
       end
@@ -252,7 +263,8 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
 
     context "with an active contract ending on 15 April" do
       let(:contract) { build_stubbed(:contract, organization:, customer:, ended_at: Time.zone.parse("2026-04-15 00:00:00")) }
-      let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
+      let(:window_started_at) { Time.zone.parse("2026-05-01 00:00:00") }
+      let(:window_ended_at) { Time.zone.parse("2026-06-01 00:00:00") }
 
       it { is_expected.to be(true) }
     end

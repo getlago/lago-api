@@ -55,6 +55,7 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     input_order.map do |label|
       CatalogWallets::SpendingRules::FeeInput.new(
         fee: ordered_fees.fetch(label),
+        window_started_at: rows[label][:window_ended_at] - 1.month,
         window_ended_at: rows[label][:window_ended_at],
         ranking_amount: BigDecimal(rows[label][:amount])
       )
