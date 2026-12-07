@@ -13,9 +13,17 @@ module CatalogWallets
 
       def call
         result.wallets = []
-        return result unless Contract::WALLET_REFRESH_STATUSES.include?(contract.status)
-        return result unless live_wallets.exists?
+        # Unlike v1, cleared before anything is read: a change landing during the run flags the contract again.
+        contract.update_awaiting_wallet_refresh!(false)
+        refresh if Contract::WALLET_REFRESH_STATUSES.include?(contract.status) && live_wallets.exists?
+        result
+      end
 
+      private
+
+      attr_reader :contract, :timestamp
+
+      def refresh
         wallets_read = wallets_state
         inputs = BuildFeeInputsService.call(contract:, timestamp:)
         return result.fail_with_error!(inputs.error) if inputs.failure?
@@ -23,13 +31,10 @@ module CatalogWallets
         estimate = EstimateService.call(contract:, fee_inputs: inputs.fee_inputs, timestamp:)
         return result.fail_with_error!(estimate.error) if estimate.failure?
 
-        result.wallets = write(estimate.estimates, wallets_read)
-        result
+        up_to_date = write(estimate.estimates, wallets_read)
+      ensure
+        contract.update_awaiting_wallet_refresh!(true) unless up_to_date
       end
-
-      private
-
-      attr_reader :contract, :timestamp
 
       def live_wallets
         CatalogWallet.where(organization_id: contract.organization_id, contract_id: contract.id).not_terminated
@@ -47,10 +52,10 @@ module CatalogWallets
           # The :catalog_wallet lock comes before the wallet rows, as the ledger takes them.
           wallets = live_wallets.order(:id).lock("FOR NO KEY UPDATE").to_a
           # A ledger move or an edit during the estimate may be missing from it or counted twice (a debited draft),
-          # and moves every wallet's share, so the refresh it triggers writes them instead.
-          next [] if wallets_state != wallets_read
+          # and moves every wallet's share, so the next refresh writes them instead.
+          next false if wallets_state != wallets_read
           # A refresh that started later has already written, from newer usage.
-          next [] if wallets.any? { |wallet| wallet.last_ongoing_balance_sync_at&.after?(timestamp) }
+          next true if wallets.any? { |wallet| wallet.last_ongoing_balance_sync_at&.after?(timestamp) }
 
           changed = wallets.select do |wallet|
             previous = wallet.current_ongoing_balance_cents
@@ -60,7 +65,8 @@ module CatalogWallets
 
           after_commit { changed.each { |wallet| CatalogWallets::ThresholdTopUpService.call(wallet:) } }
 
-          wallets
+          result.wallets = wallets
+          true
         end.value
       end
     end
