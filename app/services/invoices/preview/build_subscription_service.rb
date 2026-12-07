@@ -20,7 +20,9 @@ module Invoices
         return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
 
         subscription = build_subscription
-        build_billing_object_connections(subscription)
+
+        connections_result = BillingObjectConnections::BuildForResourceService.call(resource: subscription, params:)
+        return result.fail_with_error!(connections_result.error) unless connections_result.success?
 
         result.subscriptions = [subscription]
         result
@@ -31,6 +33,14 @@ module Invoices
       attr_reader :customer, :params, :billing_entity
 
       delegate :organization, to: :customer
+
+      def valid_connections?
+        validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
+        return true if validator.valid?
+
+        result.validation_failure!(errors: {connections: validator.error_codes})
+        false
+      end
 
       def build_subscription
         Subscription.new(
@@ -45,18 +55,6 @@ module Invoices
           created_at: params[:subscription_at].presence || Time.current,
           updated_at: Time.current
         )
-      end
-
-      def build_billing_object_connections(subscription)
-        BillingObjectConnections::BuildForResourceService.call(resource: subscription, params:)
-      end
-
-      def valid_connections?
-        validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
-        return true if validator.valid?
-
-        result.validation_failure!(errors: {connections: validator.error_codes})
-        false
       end
 
       def effective_billing_entity
