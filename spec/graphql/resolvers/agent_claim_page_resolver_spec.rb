@@ -15,7 +15,7 @@ RSpec.describe Resolvers::AgentClaimPageResolver do
   end
   let(:result) { execute_graphql(query:, variables: {storefrontId: storefront.id}) }
 
-  let_it_be(:organization) { create(:organization, name: "Acme Inc", premium_integrations: %w[agent_storefront], feature_flags: %w[agent_storefront]) }
+  let_it_be(:organization) { create(:organization, name: "Acme Inc", premium_integrations: %w[agent_storefront]) }
   let_it_be(:storefront) { create(:agent_storefront_integration, organization:, name: "Agentic Flow A") }
 
   context "with a premium license", :premium do

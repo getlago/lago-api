@@ -30,6 +30,34 @@ module TaskPrompt
     ask(prompt).split(/[\s,]+/).reject(&:empty?)
   end
 
+  # nil when the answer is `none` alone
+  def self.ask_for_ids_or_none(prompt)
+    ids = ask_for_ids(prompt)
+    if ids.size == 1 && ids.first.casecmp?("none")
+      nil
+    else
+      ids
+    end
+  end
+
+  # Asks the subscription, then the contract IDs. Each comes back nil when skipped (`none`, or left blank while the
+  # other prompt lists IDs), empty for the whole scope (blank), or as the listed IDs.
+  def self.ask_for_owner_ids(verb:, blank_hint:)
+    subscription_ids = ask_for_ids_or_none(
+      "Subscription IDs to #{verb} (comma or space separated; blank #{blank_hint} unless contract IDs are listed next; " \
+      "none skips subscriptions): "
+    )
+    contract_ids = ask_for_ids_or_none(
+      "Contract IDs to #{verb} (comma or space separated; blank #{blank_hint} unless subscription IDs were listed; " \
+      "none skips contracts): "
+    )
+    listed = subscription_ids&.any? || contract_ids&.any?
+    subscription_ids = nil if listed && subscription_ids&.empty?
+    contract_ids = nil if listed && contract_ids&.empty?
+
+    [subscription_ids, contract_ids]
+  end
+
   def self.ask_for_subscription_ids
     ask_for_ids("Subscription IDs to refill (comma or space separated, leave blank to fill a whole organization): ")
   end
@@ -57,14 +85,56 @@ module TaskPrompt
       return [] if eligible_count.zero?
     end
 
-    sample_size = ask("Number of active subscriptions to sample [50]: ")
-    sample_size = sample_size.empty? ? 50 : Integer(sample_size, exception: false)
-    abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
+    sample_size = ask_for_sample_size("Number of active subscriptions to sample [50]: ")
 
     eligible_subscriptions
       .order(Arel.sql("RANDOM()"))
       .limit(sample_size)
       .to_a
+  end
+
+  # Contracts are asked only when `contracts` holds some, so organizations without them keep the subscription
+  # prompts alone. Both ID prompts come first (see ask_for_owner_ids), then the sample sizes of the blank ones.
+  def self.ask_for_sampled_subscriptions_and_contracts(organization, verb:, subscription_scope:, subscription_scope_label:,
+    contracts:, contracts_label:)
+    subscription_ids, contract_ids = if contracts.exists?
+      ask_for_owner_ids(verb:, blank_hint: "samples the organization")
+    else
+      [ask_for_ids("Subscription IDs to #{verb} (comma or space separated, leave blank to sample the organization): "), nil]
+    end
+
+    sampled_subscriptions = if subscription_ids.nil?
+      []
+    else
+      ask_for_sampled_subscriptions(organization, scope: subscription_scope, scope_label: subscription_scope_label, subscription_ids:)
+    end
+    sampled_contracts = contract_ids.nil? ? [] : ask_for_sampled_contracts(contracts, contract_ids:, label: contracts_label)
+
+    [sampled_subscriptions, sampled_contracts]
+  end
+
+  # The listed contracts among `contracts`, or a random sample of them. `label` names them in the output.
+  def self.ask_for_sampled_contracts(contracts, contract_ids:, label:)
+    if contract_ids.any?
+      listed = contracts.where(id: contract_ids).to_a
+      missing_ids = contract_ids - listed.map(&:id)
+      puts "Not found among the organization's #{label}, skipped: #{missing_ids.join(", ")}" if missing_ids.any?
+
+      return listed
+    end
+
+    puts "Organization has #{contracts.count} #{label}."
+    sample_size = ask_for_sample_size("Number of contracts to sample [50]: ")
+
+    contracts.order(Arel.sql("RANDOM()")).limit(sample_size).to_a
+  end
+
+  def self.ask_for_sample_size(prompt)
+    input = ask(prompt)
+    sample_size = input.empty? ? 50 : Integer(input, exception: false)
+    abort "Invalid sample size: expected a positive integer." unless sample_size&.positive?
+
+    sample_size
   end
 
   def self.ask_for_timestamp_range

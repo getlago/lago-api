@@ -7,6 +7,24 @@ RSpec.describe ContractRateCard do
 
   it_behaves_like "paper_trail traceable"
 
+  context "when the billing clock moves", versioning: true do
+    let(:contract_rate_card) { create(:contract_rate_card, next_billing_at: Time.utc(2026, 11, 1)) }
+
+    it "records no version for the clock alone" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1)) }
+        .not_to change { contract_rate_card.versions.count }
+    end
+
+    it "records an edit made with it, and its snapshot keeps the clock" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1), billing_anchor_date: Date.new(2026, 11, 15)) }
+        .to change { contract_rate_card.versions.count }.by(1)
+
+      version = contract_rate_card.versions.last
+      expect(version.changeset.keys).to include("billing_anchor_date")
+      expect(version.reify.next_billing_at).to eq(Time.utc(2026, 11, 1))
+    end
+  end
+
   describe "enums" do
     it do
       expect(contract_rate_card).to define_enum_for(:billing_scope)
@@ -153,6 +171,21 @@ RSpec.describe ContractRateCard do
     end
 
     describe "active uniqueness per (contract, rate_card)" do
+      let(:card) { create(:contract_rate_card) }
+      let(:next_billing_at) { Time.utc(2027, 2, 1) }
+      let(:effective_date) { Date.new(2027, 1, 1) }
+
+      it "does not check an unchanged kept identity when updating the clock and effective date" do
+        card
+
+        queries = ActiveRecord::Base.uncached do
+          capture_sql { card.update!(next_billing_at:, effective_date:) }
+        end
+
+        expect(queries.grep(/SELECT 1 AS one FROM "contract_rate_cards"/)).to be_empty
+        expect(card.reload).to have_attributes(next_billing_at:, effective_date:)
+      end
+
       it "rejects a second active row for the same contract and rate card" do
         existing = create(:contract_rate_card)
         duplicate = build(
@@ -175,6 +208,40 @@ RSpec.describe ContractRateCard do
         )
         replacement.valid?
         expect(replacement.errors.where(:rate_card_id, :taken)).not_to be_present
+      end
+
+      context "when reassigning the rate card" do
+        let(:other_card) { create(:contract_rate_card, organization: card.organization, contract: card.contract) }
+
+        it "rejects the duplicated identity" do
+          expect(other_card.update(rate_card: card.rate_card)).to be(false)
+          expect(other_card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+      end
+
+      context "when reassigning the contract" do
+        let(:other_card) { create(:contract_rate_card, organization: card.organization, rate_card: card.rate_card) }
+
+        it "rejects the duplicated identity" do
+          expect(other_card.update(contract: card.contract)).to be(false)
+          expect(other_card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+      end
+
+      context "with a discarded row and a kept replacement" do
+        let(:card) { create(:contract_rate_card, deleted_at: Time.current) }
+
+        before { create(:contract_rate_card, organization: card.organization, contract: card.contract, rate_card: card.rate_card) }
+
+        it "rejects restoration" do
+          expect(card.update(deleted_at: nil)).to be(false)
+          expect(card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+
+        it "still checks a discarded row's identity on unrelated updates" do
+          expect(card.update(next_billing_at:)).to be(false)
+          expect(card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
       end
     end
   end

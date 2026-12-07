@@ -94,6 +94,18 @@ describe X402::Connection do
 
           it { expect(connection.errors).to be_empty }
         end
+
+        context "with a sandbox holding the mainnet flag" do
+          let(:organization) { create(:organization, :sandbox, feature_flags: ["x402_mainnet"]) }
+
+          it { expect(connection.errors.messages[:networks]).to eq(["environment_not_enabled"]) }
+        end
+      end
+
+      context "with a sandbox holding the mainnet flag" do
+        let(:organization) { create(:organization, :sandbox, feature_flags: ["x402_mainnet"]) }
+
+        it { expect(connection.errors).to be_empty }
       end
 
       context "with the mainnet flag" do
@@ -371,6 +383,18 @@ describe X402::Connection do
         let(:networks) { ["eip155:8453"] }
 
         it { expect(connection.environment_enabled?).to be(true) }
+      end
+    end
+
+    context "with a sandbox holding the mainnet flag" do
+      let(:organization) { create(:organization, :sandbox, feature_flags: ["x402_mainnet"]) }
+
+      it { expect(connection.environment_enabled?).to be(true) }
+
+      context "with mainnet networks" do
+        let(:networks) { ["eip155:8453"] }
+
+        it { expect(connection.environment_enabled?).to be(false) }
       end
     end
   end

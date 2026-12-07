@@ -15,10 +15,12 @@ RSpec.describe BillingEntities::CreateService do
     }
   end
 
-  it "produces an activity log" do
-    billing_entity = result.billing_entity
+  context "with multi entities", :premium do
+    let(:organization) { create(:organization, premium_integrations: ["multi_entities_pro"]) }
 
-    expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(billing_entity)
+    it "produces an activity log" do
+      expect(Utils::ActivityLog).to have_produced("billing_entities.created").after_commit.with(result.billing_entity)
+    end
   end
 
   context "when lago freemium" do
@@ -302,6 +304,20 @@ RSpec.describe BillingEntities::CreateService do
         it "returns an error" do
           expect(result).to be_failure
           expect(result.error).to be_a(BaseService::ValidationFailure)
+        end
+      end
+
+      context "when the organization is a sandbox" do
+        let(:organization) do
+          create(:organization, :sandbox, premium_integrations: ["multi_entities_enterprise"])
+        end
+        let(:params) { super().merge(country: "fr", einvoicing: true) }
+
+        it "refuses e-invoicing" do
+          expect(result).to be_failure
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:einvoicing]).to eq(["unavailable_in_sandbox"])
+          expect(organization.billing_entities.where(code: "billing-entity")).not_to exist
         end
       end
 

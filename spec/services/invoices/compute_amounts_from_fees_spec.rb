@@ -371,6 +371,80 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
       expect(invoice.total_amount_cents).to eq(272)
     end
 
+    context "with multiple invoice fees" do
+      subject(:result) { described_class.call(invoice:, provider_taxes:) }
+
+      let(:fee2) { create(:fee, invoice:, amount_cents: 200, precise_amount_cents: 200) }
+      let(:provider_taxes) { [fee_taxes] }
+
+      it "fails when a taxable fee is missing from the response" do
+        expect { result }.to raise_error(BaseService::FailedResult) do |error|
+          expect(error.result.error.code).to eq("fee_missing_from_tax_response")
+        end
+        expect(fee2.applied_taxes).to be_empty
+      end
+
+      context "when the unreported fee has no amount" do
+        let(:fee2) do
+          create(:fee, invoice:, amount_cents: 0, precise_amount_cents: 0,
+            taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+        end
+
+        it "leaves the unreported fee untaxed" do
+          expect(result).to be_success
+          expect(fee2.reload.applied_taxes).to be_empty
+          expect(fee2.taxes_amount_cents).to eq(0)
+          expect(invoice.taxes_amount_cents).to eq(121)
+        end
+      end
+
+      context "when the response reorders fees and includes extra entries" do
+        let(:second_fee_tax) { fee_taxes.tax_breakdown.first.with(tax_amount: 100) }
+        let(:extra_tax) { second_fee_tax.with(tax_amount: 10) }
+        let(:provider_taxes) do
+          [
+            fee_taxes.with(item_id: SecureRandom.uuid, tax_breakdown: [extra_tax]),
+            fee_taxes.with(item_id: fee2.id, tax_breakdown: [second_fee_tax]),
+            fee_taxes,
+            fee_taxes.with(tax_breakdown: [extra_tax])
+          ]
+        end
+
+        it "applies only the first matching response to each fee" do
+          expect(result).to be_success
+          expect(fee1.reload.applied_taxes.order(:tax_name).pluck(:amount_cents)).to eq([76, 45])
+          expect(fee2.reload.applied_taxes.sole.amount_cents).to eq(100)
+          expect(invoice.taxes_amount_cents).to eq(76 + 45 + 100)
+          expect(invoice.total_amount_cents).to eq(151 + 200 + 76 + 45 + 100)
+        end
+
+        it "reads provider item IDs at most once per response entry" do
+          tax_result_class = Integrations::Aggregator::Taxes::TaxResult
+          item_id_reads = 0
+          trace = TracePoint.new(:call, :c_call) do |event|
+            item_id_reads += 1 if event.defined_class == tax_result_class && event.method_id == :item_id
+          end
+
+          expect(trace.enable { result }).to be_success
+          expect(item_id_reads).to be <= provider_taxes.size
+        end
+      end
+    end
+
+    context "with an unsaved invoice and fee" do
+      let(:draft_fee) { build(:fee, amount_cents: 151, precise_amount_cents: 151) }
+      let(:draft_invoice) { build(:invoice, organization:, customer:, fees: [draft_fee]) }
+      let(:provider_taxes) { [fee_taxes.with(item_id: nil)] }
+
+      it "matches a nil provider item ID without persisting the fee" do
+        result = described_class.call(invoice: draft_invoice, provider_taxes:)
+
+        expect(result).to be_success
+        expect(draft_fee).to have_attributes(id: nil, taxes_amount_cents: 121)
+        expect(draft_invoice.taxes_amount_cents).to eq(121)
+      end
+    end
+
     context "with allocated provider taxes" do
       subject(:compute_provider_amounts) { described_class.new(invoice:, provider_taxes:).call }
 

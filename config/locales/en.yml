@@ -90,6 +90,7 @@ en:
         taken: value_already_exist
         too_long: value_is_too_long
         too_short: value_is_too_short
+        unavailable_in_sandbox: unavailable_in_sandbox
         unsupported_value: unsupported_value
         url_invalid: url_is_invalid
         value_already_exist: value_already_exist

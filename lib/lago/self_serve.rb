@@ -54,6 +54,10 @@ module Lago
         disable_signup: ENV["LAGO_DISABLE_SIGNUP"],
         require_payment_method: ENV[REQUIRE_PAYMENT_METHOD_ENV_VAR],
         billing_accounts_key: ENV["LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY"],
+        clickhouse_enabled: ENV["LAGO_CLICKHOUSE_ENABLED"],
+        kafka_bootstrap_servers: ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"],
+        kafka_raw_events_topic: ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"],
+        kafka_product_raw_events_topic: ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"],
         local: Rails.env.local?
       )
         unless accepted_value?(value)
@@ -73,6 +77,14 @@ module Lago
         end
 
         validate_require_payment_method!(require_payment_method, enabled: enabled?(value:), key: billing_accounts_key)
+        if enabled?(value:) && !local
+          validate_event_pipeline!(
+            clickhouse_enabled,
+            "LAGO_KAFKA_BOOTSTRAP_SERVERS" => kafka_bootstrap_servers,
+            "LAGO_KAFKA_RAW_EVENTS_TOPIC" => kafka_raw_events_topic,
+            "LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC" => kafka_product_raw_events_topic
+          )
+        end
       end
 
       private
@@ -96,6 +108,20 @@ module Lago
         if billing_accounts_key(value: key).nil?
           raise ArgumentError, "#{REQUIRE_PAYMENT_METHOD_ENV_VAR} needs LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY to be set"
         end
+      end
+
+      # Every self-serve organization uses the ClickHouse event store, which only Kafka feeds, and billing v2, whose
+      # events go to the product topic: without them, the API accepts events and stores them nowhere, or where billing
+      # v2 does not read them. Development and test may run without them.
+      def validate_event_pipeline!(clickhouse_enabled, kafka_settings)
+        # Only "true" passes: the event store reads any non-empty value as on, so a spelling that a boolean reads as
+        # off ("false", "0") or a blank one would let the deploy boot with the two disagreeing.
+        unless true_value?(clickhouse_enabled)
+          raise ArgumentError, "LAGO_CLICKHOUSE_ENABLED must be true when #{ENV_VAR} is true; got #{clickhouse_enabled.inspect}"
+        end
+
+        missing = kafka_settings.select { |_name, value| value.to_s.strip.empty? }.keys
+        raise ArgumentError, "#{missing.join(", ")} must be set when #{ENV_VAR} is true" if missing.any?
       end
 
       # Development and test fall back to a local front and accept http.
