@@ -38,6 +38,27 @@ describe CatalogWallets::RefreshJob do
     end
   end
 
+  describe "uniqueness" do
+    around do |example|
+      ActiveJob::Uniqueness.reset_manager!
+      example.run
+      described_class.unlock!
+      ActiveJob::Uniqueness.test_mode!
+    end
+
+    it "enqueues a ledger move's refresh while the contract's refresh holds its lock" do
+      described_class.perform_later(contract)
+
+      expect { described_class.perform_later(contract, wallet_ids: ["wallet-id"]) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+    end
+
+    it "drops a second refresh of the contract" do
+      described_class.perform_later(contract)
+
+      expect { described_class.perform_later(contract) }.not_to change { enqueued_jobs.count } # rubocop:disable RSpec/ExpectChange
+    end
+  end
+
   describe "#perform" do
     subject(:perform) { described_class.perform_now(contract) }
 
@@ -75,6 +96,17 @@ describe CatalogWallets::RefreshJob do
         expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
         expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
       end
+
+      context "when a ledger move asks for its wallet" do
+        subject(:perform) { described_class.perform_now(contract, wallet_ids: [wallet.id]) }
+
+        it "refreshes the contract's wallets" do
+          perform
+
+          expect(CatalogWallets::OngoingBalance::RefreshService).to have_received(:call!).with(contract:)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to eq(Time.current)
+        end
+      end
     end
 
     context "when the customer has a tax error" do
@@ -88,6 +120,16 @@ describe CatalogWallets::RefreshJob do
 
         expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
         expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when a ledger move asks for its wallet" do
+        subject(:perform) { described_class.perform_now(contract, wallet_ids: [wallet.id]) }
+
+        it "does not refresh the wallets" do
+          perform
+
+          expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
+        end
       end
     end
 
@@ -279,6 +321,18 @@ describe CatalogWallets::RefreshJob do
           expect(contract.reload.awaiting_wallet_refresh).to be(true)
           expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
         end
+
+        context "when a ledger move's refresh runs on a contract another refresh unflagged" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "leaves the contract flagged for the clock" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(contract, wallet_ids: [wallet.id]) }.to raise_error(Integrations::Aggregator::TimeoutError)
+            end
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
       end
 
       context "when the provider throttles the request" do
@@ -294,6 +348,54 @@ describe CatalogWallets::RefreshJob do
           expect(contract.reload.awaiting_wallet_refresh).to be(true)
           expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
         end
+
+        context "when a ledger move's refresh runs on a contract another refresh unflagged" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "leaves the contract flagged for the clock" do
+            assert_performed_jobs(10, only: [described_class]) do
+              expect { described_class.perform_later(contract, wallet_ids: [wallet.id]) }.not_to raise_error
+            end
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+    end
+
+    context "when a second ledger move lands while the first one's refresh ends" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:awaiting_wallet_refresh) { false }
+      let(:first_top_up) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 1_000) }
+      let(:second_top_up) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 1_000) }
+
+      around do |example|
+        ActiveJob::Uniqueness.reset_manager!
+        example.run
+        described_class.unlock!
+        ActiveJob::Uniqueness.test_mode!
+      end
+
+      before do
+        second_top_up
+        # The refresh checks the threshold once its balances are committed, so the move lands after them.
+        allow(CatalogWallets::ThresholdTopUpService).to receive(:call) do
+          CatalogWallets::Ledger::SettleService.call!(wallet_transaction: second_top_up) if second_top_up.reload.pending?
+        end
+        CatalogWallets::Ledger::SettleService.call!(wallet_transaction: first_top_up)
+        perform_enqueued_jobs(only: described_class)
+      end
+
+      it "leaves the contract flagged, as the second refresh is dropped by the first one's lock" do
+        expect(wallet.reload).to have_attributes(balance_cents: 26_000, ongoing_balance_cents: 25_000 - 15_000)
+        expect(described_class).not_to have_been_enqueued
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      it "includes the second move in the clock's refresh" do
+        described_class.perform_now(contract.reload)
+
+        expect(wallet.reload.ongoing_balance_cents).to eq(26_000 - 15_000) # both top-ups, less one event on the 150 EUR card
       end
     end
 

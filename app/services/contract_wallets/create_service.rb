@@ -45,6 +45,7 @@ module ContractWallets
         replace_metadata!(contract_wallet, params[:metadata]) unless params[:metadata].nil?
         replace_taxes_and_scope!(contract_wallet)
         create_credit_allocations!(catalog_wallet: contract_wallet)
+        contract.flag_wallets_for_refresh
 
         result.contract_wallet = contract_wallet
       end
