@@ -52,7 +52,7 @@ module Invoices
 
         if old_total_amount_cents != invoice.total_amount_cents
           flag_lifetime_usage_for_refresh unless product_catalog_invoice
-          invoice.customer.flag_wallets_for_refresh
+          invoice.flag_wallets_for_refresh
         end
 
         preserve_subscription_fee_creation_date unless product_catalog_invoice
