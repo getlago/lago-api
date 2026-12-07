@@ -80,7 +80,8 @@ module Fees
     end
 
     def product_taxes
-      rate_card_taxes = fee.rate_card_rate.rate_card.taxes
+      # Read as a list, so the check and the taxes applied share one query.
+      rate_card_taxes = fee.rate_card_rate.rate_card.taxes.to_a
 
       if rate_card_taxes.any?
         rate_card_taxes
