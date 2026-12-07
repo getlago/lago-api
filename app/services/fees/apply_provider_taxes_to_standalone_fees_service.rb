@@ -29,9 +29,7 @@ module Fees
 
     attr_reader :customer, :fees, :currency
 
-    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity) do
-      def credit_purchase? = false
-    end
+    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity)
 
     # NOTE: Fees of a charge split by filters share one item_id when they are not persisted,
     #       since it falls back to the billable metric. item_key stays unique either way.
