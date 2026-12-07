@@ -99,7 +99,7 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
         "customerRef" => {"value" => integration_customer.external_customer_id},
         "txnDate" => "2026-12-03",
         "docNumber" => "LAGO-0001-CN001",
-        "customerMemo" => {"value" => "Lago credit note LAGO-0001-CN001"},
+        "customerMemo" => {"value" => "Credit note LAGO-0001-CN001"},
         "currencyRef" => {"value" => "USD"},
         "privateNote" => "Lago Credit Note: #{credit_note.id}",
         "requestId" => credit_note.id,
@@ -214,7 +214,7 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
 
       it "leaves the number to QuickBooks and keeps the Lago number in the customer memo" do
         expect(payload.body).not_to have_key("docNumber")
-        expect(payload.body["customerMemo"]).to eq("value" => "Lago credit note LAGO-ABCDEFGHIJK-CN001")
+        expect(payload.body["customerMemo"]).to eq("value" => "Credit note LAGO-ABCDEFGHIJK-CN001")
       end
     end
 

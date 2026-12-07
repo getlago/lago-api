@@ -77,7 +77,7 @@ module Integrations
               "customerRef" => {"value" => integration_customer.external_customer_id},
               "txnDate" => txn_date,
               "docNumber" => (credit_note.number unless document_number_too_long?(credit_note.number)),
-              "customerMemo" => {"value" => "Lago credit note #{credit_note.number}"},
+              "customerMemo" => {"value" => "Credit note #{credit_note.number}"},
               "currencyRef" => {"value" => credit_note.currency},
               "line" => document_lines.map do |line|
                 {
