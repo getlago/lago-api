@@ -54,6 +54,8 @@ module Invoices
           flag_lifetime_usage_for_refresh unless product_catalog_invoice
           invoice.customer.flag_wallets_for_refresh
         end
+        # Whatever the total: the same total can be split differently between the contract's wallets.
+        Invoices::FlagContractWalletsForRefreshService.call(invoice:) if product_catalog_invoice
 
         preserve_subscription_fee_creation_date unless product_catalog_invoice
 
