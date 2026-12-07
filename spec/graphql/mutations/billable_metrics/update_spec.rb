@@ -59,4 +59,27 @@ RSpec.describe Mutations::BillableMetrics::Update do
     expect(result_data["recurring"]).to eq(false)
     expect(result_data["filters"].count).to eq(1)
   end
+
+  context "when the billable metric is attached to a product" do
+    before { create(:product, organization:, billable_metric:) }
+
+    it "keeps the aggregation type and updates the other fields" do
+      result = execute_query(
+        query: mutation,
+        input: {
+          id: billable_metric.id,
+          name: "New Metric",
+          code: billable_metric.code,
+          description: "New metric description",
+          aggregationType: "count_agg"
+        }
+      )
+
+      result_data = result["data"]["updateBillableMetric"]
+
+      expect(result_data["name"]).to eq("New Metric")
+      expect(result_data["aggregationType"]).to eq("weighted_sum_agg")
+      expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "weighted_sum_agg")
+    end
+  end
 end

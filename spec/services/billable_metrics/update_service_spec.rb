@@ -245,6 +245,111 @@ RSpec.describe BillableMetrics::UpdateService do
       end
     end
 
+    context "when billable metric is attached to a product" do
+      let(:product) { create(:product, organization:, billable_metric:) }
+      let(:params) { {name: "New Metric", aggregation_type: "sum_agg", field_name: "amount"} }
+
+      before { product }
+
+      context "when locked changes are rejected" do
+        subject(:result) { described_class.call(billable_metric:, params:, reject_locked_changes: true) }
+
+        it "refuses the aggregation type change without updating the metric" do
+          expect { result }.not_to change { billable_metric.reload.attributes }
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+        end
+
+        context "when the aggregation type is sent back unchanged" do
+          let(:params) { {name: "New Metric", description: "New description", aggregation_type: "count_agg"} }
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(
+              name: "New Metric",
+              description: "New description",
+              aggregation_type: "count_agg"
+            )
+          end
+        end
+
+        context "when the only product is discarded" do
+          before { product.discard! }
+
+          it "still refuses the aggregation type change" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+          end
+        end
+
+        context "when the product is used by a plan and a contract" do
+          let(:rate_card) { create(:rate_card, organization:, product:) }
+
+          before do
+            create(:plan_rate_card, organization:, rate_card:)
+            create(:contract_rate_card, organization:, rate_card:)
+          end
+
+          it "refuses the aggregation type change" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+          end
+        end
+
+        context "when the metric is also attached to a plan" do
+          let(:params) { {code: "new_code", aggregation_type: "sum_agg", field_name: "amount"} }
+
+          before { create(:standard_charge, billable_metric:, plan: create(:plan, organization:)) }
+
+          it "refuses each changed locked field as attached to the plan" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages).to eq(
+              code: ["attached_to_plan"],
+              aggregation_type: ["attached_to_plan"],
+              field_name: ["attached_to_plan"]
+            )
+          end
+        end
+      end
+
+      context "when locked changes are ignored" do
+        subject(:result) { described_class.call(billable_metric:, params:) }
+
+        let(:params) do
+          {
+            name: "New Metric",
+            code: "new_code",
+            description: "New description",
+            aggregation_type: "sum_agg",
+            field_name: "amount"
+          }
+        end
+
+        it "keeps the aggregation type and updates the other fields" do
+          expect(result).to be_success
+          expect(billable_metric.reload).to have_attributes(
+            name: "New Metric",
+            code: "new_code",
+            description: "New description",
+            aggregation_type: "count_agg"
+          )
+        end
+
+        context "when the only product is discarded" do
+          before { product.discard! }
+
+          it "keeps the aggregation type" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "count_agg")
+          end
+        end
+      end
+    end
+
     context "with two threads racing on the same invoice", transaction: false do
       let(:params) { {filters: [{key: "region", values: %w[US]}]} }
 

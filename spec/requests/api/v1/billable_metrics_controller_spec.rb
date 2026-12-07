@@ -193,6 +193,28 @@ RSpec.describe Api::V1::BillableMetricsController do
         expect(json[:billable_metric][:weighted_interval]).to eq("seconds")
       end
     end
+
+    context "when billable metric is attached to a product" do
+      before { create(:product, organization:, billable_metric:) }
+
+      it "keeps the aggregation type and updates the other fields" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:billable_metric]).to include(
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "count_agg"
+        )
+        expect(billable_metric.reload).to have_attributes(
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "count_agg"
+        )
+      end
+    end
   end
 
   describe "GET /api/v1/billable_metrics/:code" do

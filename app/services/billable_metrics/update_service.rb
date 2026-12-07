@@ -4,7 +4,8 @@ module BillableMetrics
   class UpdateService < BaseService
     Result = BaseResult[:billable_metric]
 
-    # Fields that stop being editable once the metric is attached to a plan.
+    # Fields that stop being editable once the metric is attached to a plan. The aggregation type
+    # is also locked once a product, kept or discarded, references the metric.
     LOCKED_FIELDS = %i[
       code aggregation_type weighted_interval field_name recurring rounding_function rounding_precision expression
     ].freeze
@@ -35,9 +36,14 @@ module BillableMetrics
 
       billable_metric.with_lock do
         attached_to_plan = billable_metric.attached_to_plan?
+        attached_to_product = billable_metric.attached_to_product?
 
         if attached_to_plan && reject_locked_changes && locked_changes.any?
           return result.validation_failure!(errors: locked_changes.index_with { ["attached_to_plan"] })
+        end
+
+        if attached_to_product && reject_locked_changes && locked_changes.include?(:aggregation_type)
+          return result.single_validation_failure!(field: :aggregation_type, error_code: "attached_to_product")
         end
 
         billable_metric.name = params[:name] if params.key?(:name)
@@ -51,10 +57,12 @@ module BillableMetrics
         end
 
         # NOTE: Only name and description are editable if billable metric
-        #       is attached to a plan
+        #       is attached to a plan, and the aggregation type is kept once a product references it
         unless attached_to_plan
           billable_metric.code = params[:code] if params.key?(:code)
-          billable_metric.aggregation_type = params[:aggregation_type]&.to_sym if params.key?(:aggregation_type)
+          if params.key?(:aggregation_type) && !attached_to_product
+            billable_metric.aggregation_type = params[:aggregation_type]&.to_sym
+          end
           billable_metric.weighted_interval = params[:weighted_interval]&.to_sym if params.key?(:weighted_interval)
           billable_metric.field_name = params[:field_name] if params.key?(:field_name)
           billable_metric.recurring = params[:recurring] if params.key?(:recurring)
