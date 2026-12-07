@@ -502,6 +502,52 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         end
       end
 
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "returns a too many provider requests failure" do
+          result = usage_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+          expect(result.error).to have_attributes(provider_name: :anrok)
+          expect(WebMock).not_to have_requested(:post, endpoint)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a too many provider requests failure" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+            expect(result.error).to have_attributes(provider_name: :anrok)
+          end
+        end
+      end
+
+      context "when the provider fails on a projected usage request" do
+        subject(:usage_service) do
+          described_class.new(customer:, subscription:, apply_taxes:, rescue_tax_provider_errors: true, with_projection: true)
+        end
+
+        before do
+          stub_request(:post, endpoint).to_return(status: 502, body: "Bad Gateway")
+          allow(Fees::ProjectionService).to receive(:call!).and_call_original
+        end
+
+        it "returns the failure without projecting the usage" do
+          result = usage_service.call
+
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.usage).to be_nil
+          expect(Fees::ProjectionService).not_to have_received(:call!)
+        end
+      end
+
       context "when the caller looks the customer up by external ids and asks for tax provider errors as failures" do
         subject(:usage_service) do
           described_class.with_external_ids(
@@ -1284,7 +1330,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       # The fees cache would answer the second call on its own.
       Rails.cache.delete_matched("charge-usage/*")
 
-      described_class.call(customer: customer.reload, subscription: subscription.reload, apply_taxes: false).usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
+      described_class.new(customer: customer.reload, subscription: subscription.reload, apply_taxes: false)
+        .call.usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
     end
 
     before do
@@ -1345,7 +1392,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       end
 
       it "reads every event without keeping totals" do
-        usage = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+        usage = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
 
         expect(Events::Stores::ChargeFiltersScan::IncrementalCache).not_to have_received(:new)
         expect(usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)).to eq(usage_with_flag(false))
@@ -1802,8 +1849,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "returns the same units, event count and amount either way" do
-      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
-      delegated = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      delegated = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
 
       expect(served.fees.first).to have_attributes(
         units: delegated.fees.first.units,
@@ -1813,7 +1860,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "sums every bucket of the window, rather than the one the events happen to open" do
-      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
 
       expect(served.fees.first).to have_attributes(units: 21, events_count: 4, amount_cents: 4200)
     end
@@ -1837,10 +1884,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
     end
     let(:delegated) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
     end
 
     def bucket_units(values)
@@ -1932,10 +1979,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
     end
     let(:delegated) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
     end
 
     before do
@@ -2012,10 +2059,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     let(:bucket_events) { events }
 
     let(:served) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
     end
     let(:delegated) do
-      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
+      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
     end
 
     before do
@@ -2134,16 +2181,16 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.call(
+      described_class.new(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true), use_usage_buckets: true
-      ).usage
+      ).call.usage
     end
     let(:delegated) do
-      described_class.call(
+      described_class.new(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true)
-      ).usage
+      ).call.usage
     end
 
     before do

@@ -35,6 +35,23 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
       end
     end
 
+    context "with a request limit answered as a third party failure" do
+      subject(:failure) do
+        described_class.fail!(result: BaseService::Result.new, error:, provider: "anrok", request_limit: :third_party)
+      end
+
+      let(:error) { BaseService::ThrottlingError.new(provider_name: "anrok") }
+
+      it "returns a third party failure with a fixed message" do
+        expect(failure.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(failure.error).to have_attributes(
+          third_party: "anrok",
+          error_code: nil,
+          error_message: "The tax provider is temporarily unavailable. Try again later."
+        )
+      end
+    end
+
     context "with another retryable error" do
       let(:error) { Integrations::Aggregator::BadGatewayError.new("Bad Gateway", endpoint) }
 

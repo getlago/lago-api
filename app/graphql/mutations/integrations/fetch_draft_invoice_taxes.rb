@@ -29,9 +29,10 @@ module Mutations
         failure = ::Integrations::Aggregator::Taxes::ProviderFailures.fail!(
           result: BaseService::Result.new,
           error:,
-          provider: customer.tax_customer.integration.provider_key
+          provider: customer.tax_customer.integration.provider_key,
+          request_limit: :third_party
         )
-        third_party_error(failure)
+        result_error(failure)
       end
 
       private
@@ -65,19 +66,6 @@ module Mutations
         def subscription? = false
 
         def taxable? = !sub_total_excluding_taxes_amount_cents.zero?
-      end
-
-      # GraphQL has no 429 mapping, so a provider request limit answers as any other provider failure.
-      def third_party_error(failure)
-        return result_error(failure) unless failure.error.is_a?(BaseService::TooManyProviderRequestsFailure)
-
-        result_error(
-          BaseService::Result.new.third_party_failure!(
-            third_party: failure.error.provider_name,
-            error_code: nil,
-            error_message: failure.error.message
-          )
-        )
       end
 
       def invoice(customer, args)

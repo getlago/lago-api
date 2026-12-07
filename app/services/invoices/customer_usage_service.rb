@@ -65,7 +65,10 @@ module Invoices
       return result.not_allowed_failure!(code: "full_usage_not_allowed") if usage_filters.full_usage && !querying_full_usage_allowed
       return result.not_found_failure!(resource: "charge") if charges.empty? && usage_filters.has_charge_filter?
 
-      result.usage = compute_usage
+      usage = compute_usage
+      return result if result.failure?
+
+      result.usage = usage
       result.invoice = invoice
       result
     rescue BaseService::ThrottlingError => error
@@ -116,6 +119,8 @@ module Invoices
 
       if apply_taxes && customer_provider_taxation?
         compute_amounts_with_provider_taxes
+        # Skip the projection queries of format_usage: the request answers the provider failure.
+        return if result.failure?
       elsif apply_taxes
         compute_amounts
       else

@@ -264,7 +264,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       )
     end
 
-    before { allow(lago_client).to receive(:post_with_response).and_raise(error) }
+    before { allow(lago_client).to receive(:post_with_response).and_raise(error) if error }
 
     context "when the provider answers 502" do
       let(:error) { LagoHttpClient::HttpError.new(502, "Bad Gateway", endpoint) }
@@ -303,8 +303,27 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
         expect(response["details"]).to eq(
-          "error" => "anrok:  - HTTP 429 - URI: https://api.nango.dev/action/trigger.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}"
+          "error" => "anrok:  - The tax provider is temporarily unavailable. Try again later."
         )
+      end
+    end
+
+    context "when the provider is throttled" do
+      let(:error) { nil }
+
+      before do
+        allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+      end
+
+      it "returns a third party error naming the provider" do
+        response = result["errors"].first["extensions"]
+
+        expect(response["status"]).to eq(422)
+        expect(response["code"]).to eq("third_party_error")
+        expect(response["details"]).to eq(
+          "error" => "anrok:  - The tax provider is temporarily unavailable. Try again later."
+        )
+        expect(lago_client).not_to have_received(:post_with_response)
       end
     end
 
