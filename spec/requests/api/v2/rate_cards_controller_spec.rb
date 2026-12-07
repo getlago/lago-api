@@ -182,6 +182,35 @@ RSpec.describe Api::V2::RateCardsController do
           expect(RateCard.count).to eq(0)
         end
       end
+
+      context "when a nested rate has a conversion rate that is not a number" do
+        let(:create_params) do
+          {
+            product_code: product.code,
+            name: "Standard",
+            code: "standard",
+            currency: "EUR",
+            applied_pricing_unit_code: "credits",
+            rates: [
+              {code: "launch", effective_from: Time.current.to_date.iso8601, rate_model: "standard", rate_properties: {amount: "10"}, billing_interval_unit: "month", applied_pricing_unit_conversion_rate: "abc"}
+            ]
+          }
+        end
+
+        before { create(:pricing_unit, organization:, code: "credits") }
+
+        it "returns value_is_invalid under the path of the rate and creates nothing" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "value_is_invalid", field: "rates[0].applied_pricing_unit_conversion_rate", meta: {}}]
+          )
+          expect(RateCard.count).to eq(0)
+          expect(RateCardRate.count).to eq(0)
+        end
+      end
     end
 
     context "with a product_filter_code" do

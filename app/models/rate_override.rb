@@ -30,6 +30,8 @@ class RateOverride < ApplicationRecord
 
   validates :min_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :billing_interval_count, numericality: {greater_than_or_equal_to: 1}, allow_nil: true
+  # Without it the decimal column casts text such as "abc" to 0.0.
+  validates :pricing_unit_conversion_rate, numericality: true, allow_nil: true
 
   validate :validate_properties
 

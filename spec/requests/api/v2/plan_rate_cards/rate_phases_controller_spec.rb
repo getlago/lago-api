@@ -68,6 +68,21 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
       end
     end
 
+    context "when the pricing unit conversion rate is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:phase_params) do
+        super().merge(rate_override: {rate_model: "standard", rate_properties: {amount: "5"}, pricing_unit_conversion_rate: "abc"})
+      end
+
+      it "rejects the request without creating a phase or an override" do
+        expect { subject }.to not_change(RatePhase, :count).and not_change(RateOverride, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "pricing_unit_conversion_rate", meta: {}}])
+        expect(terminal.reload.position).to eq(1)
+      end
+    end
+
     it "inserts the phase before the indefinite tail" do
       subject
 
@@ -143,6 +158,29 @@ RSpec.describe Api::V2::PlanRateCards::RatePhasesController do
         expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_override.rate_properties.pricing_group_keys", meta: {}}])
         expect(rate_phase.reload.rate_override).to eq(override)
         expect(override.reload.rate_properties).to eq("amount" => "10")
+      end
+    end
+
+    context "when the pricing unit conversion rate is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:phase_params) do
+        {name: "Renamed", rate_override: {rate_model: "standard", rate_properties: {amount: "5"}, pricing_unit_conversion_rate: "abc"}}
+      end
+      let(:override) do
+        create(:rate_override, organization:, rate_properties: {amount: "10"}, pricing_unit_conversion_rate: "0.5")
+      end
+
+      before { rate_phase.update!(rate_override: override) }
+
+      it "rejects the request and keeps the phase, its override and its conversion rate" do
+        expect { subject }.not_to change(RateOverride, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "pricing_unit_conversion_rate", meta: {}}])
+        expect(rate_phase.reload.name).to be_nil
+        expect(rate_phase.rate_override).to eq(override)
+        expect(override.reload.rate_properties).to eq("amount" => "10")
+        expect(override.pricing_unit_conversion_rate).to eq(BigDecimal("0.5"))
       end
     end
 

@@ -114,6 +114,26 @@ RSpec.describe RatePhases::UpdateService do
       end
     end
 
+    context "when the pricing unit conversion rate is not a number" do
+      let(:plan_rate_card) do
+        create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, applied_pricing_unit_code: "credits"))
+      end
+      let(:params) do
+        {name: "After", rate_override: {rate_model: "standard", rate_properties: {"amount" => "2"}, pricing_unit_conversion_rate: "abc"}}
+      end
+
+      it "fails without changing the phase or its override" do
+        expect { result }.not_to change(RateOverride, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({pricing_unit_conversion_rate: ["value_is_invalid"]})
+        expect(rate_phase.reload.name).to eq("Before")
+        expect(rate_phase.rate_override).to eq(previous_override)
+        expect(previous_override.reload).not_to be_discarded
+      end
+    end
+
     context "when the phase save fails" do
       let(:params) { {code: "forever", rate_override: {rate_model: "standard", rate_properties: {"amount" => "2"}}} }
 

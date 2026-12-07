@@ -29,6 +29,23 @@ RSpec.describe Api::V2::PlanRateCardsController do
       end
     end
 
+    context "when a nested phase override has a conversion rate that is not a number" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:create_params) do
+        override = {rate_model: "standard", rate_properties: {amount: "5"}, pricing_unit_conversion_rate: "abc"}
+        super().merge(rate_phases: [{code: "default", position: 1, rate_override: override}])
+      end
+
+      it "rejects the request without assigning the rate card, a phase or an override" do
+        expect { subject }.to not_change(PlanRateCard, :count)
+          .and not_change(RatePhase, :count)
+          .and not_change(RateOverride, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "rate_phases[0].rate_override.pricing_unit_conversion_rate", meta: {}}])
+      end
+    end
+
     it "assigns the rate card to the plan with a default rate phase" do
       subject
 

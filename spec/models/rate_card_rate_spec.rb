@@ -84,6 +84,8 @@ RSpec.describe RateCardRate do
   end
 
   describe "validations" do
+    it { is_expected.to validate_numericality_of(:applied_pricing_unit_conversion_rate).allow_nil }
+
     describe "effective_from normalization" do
       it "canonicalizes a time component to midnight on an arrears card" do
         card = create(:rate_card, billing_timing: "arrears")
@@ -312,6 +314,31 @@ RSpec.describe RateCardRate do
         rate = build(:rate_card_rate, applied_pricing_unit_conversion_rate: nil)
         rate.valid?
         expect(rate.errors.added?(:applied_pricing_unit_conversion_rate, :blank)).to be(false)
+      end
+
+      context "when the card carries an applied_pricing_unit_code" do
+        let(:rate_card) { create(:rate_card, applied_pricing_unit_code: "credits") }
+
+        it "rejects text that is not a number instead of casting it to zero" do
+          rate = build(:rate_card_rate, rate_card:, applied_pricing_unit_conversion_rate: "abc")
+
+          expect(rate).not_to be_valid
+          expect(rate.errors.where(:applied_pricing_unit_conversion_rate).map(&:type)).to eq([:not_a_number])
+        end
+
+        it "answers only blank for an empty string" do
+          rate = build(:rate_card_rate, rate_card:, applied_pricing_unit_conversion_rate: "")
+
+          expect(rate).not_to be_valid
+          expect(rate.errors.where(:applied_pricing_unit_conversion_rate).map(&:type)).to eq([:blank])
+        end
+
+        it "accepts a decimal string" do
+          rate = build(:rate_card_rate, rate_card:, applied_pricing_unit_conversion_rate: "0.125")
+
+          expect(rate).to be_valid
+          expect(rate.applied_pricing_unit_conversion_rate).to eq(BigDecimal("0.125"))
+        end
       end
     end
   end

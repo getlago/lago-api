@@ -173,6 +173,22 @@ RSpec.describe RateCards::CreateService do
         expect { result }.not_to have_enqueued_job(SendWebhookJob)
       end
     end
+
+    context "when a nested rate has a conversion rate that is not a number" do
+      before do
+        create(:pricing_unit, organization:, code: "credits")
+        params[:applied_pricing_unit_code] = "credits"
+        params[:rates] = [params[:rates].first.merge(applied_pricing_unit_conversion_rate: "abc")]
+      end
+
+      it "returns value_is_invalid under the path of the rate and creates nothing" do
+        expect { result }.not_to change(RateCard, :count)
+
+        expect(RateCardRate.count).to eq(0)
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq("rates[0].applied_pricing_unit_conversion_rate": ["value_is_invalid"])
+      end
+    end
   end
 
   context "when the catalog flag is disabled" do

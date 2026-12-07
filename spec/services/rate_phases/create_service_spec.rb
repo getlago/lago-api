@@ -99,6 +99,24 @@ RSpec.describe RatePhases::CreateService do
     end
   end
 
+  context "when the override's pricing unit conversion rate is not a number" do
+    let(:plan_rate_card) do
+      create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, applied_pricing_unit_code: "credits"))
+    end
+    let(:params) do
+      super().merge(rate_override: {rate_model: "standard", rate_properties: {"amount" => "2"}, pricing_unit_conversion_rate: "abc"})
+    end
+
+    it "fails without creating a phase or an override, and keeps the positions" do
+      expect { result }.to not_change(RatePhase, :count).and not_change(RateOverride, :count)
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq({pricing_unit_conversion_rate: ["value_is_invalid"]})
+      expect(terminal.reload.position).to eq(1)
+    end
+  end
+
   context "when the new phase would end the timeline" do
     let!(:terminal) { nil }
 
