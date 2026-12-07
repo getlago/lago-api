@@ -95,7 +95,12 @@ RSpec.describe EventsQuery do
           Event.connection.execute("SET enable_sort = on")
         end
 
-        before { Event.connection.execute("VACUUM ANALYZE events") }
+        # Rows deleted by earlier specs leave the table and its indexes bloated, which changes
+        # their costs on this tiny table: VACUUM FULL rebuilds them to their real size.
+        before do
+          Event.connection.execute("VACUUM FULL events")
+          Event.connection.execute("VACUUM ANALYZE events")
+        end
 
         def explain(sql, binds = []) = Event.connection.select_rows("EXPLAIN #{sql}", "EXPLAIN", binds).flatten.join("\n")
 
