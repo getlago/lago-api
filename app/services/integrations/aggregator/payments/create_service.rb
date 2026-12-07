@@ -43,7 +43,7 @@ module Integrations
 
           input = payload.body
           check_quickbooks_auto_apply_credit! if provider == "quickbooks"
-          result.external_id = existing_quickbooks_payment_id(input) if provider == "quickbooks"
+          result.external_id = existing_quickbooks_payment_id(input, lookup_failure_code: "payment_lookup_failed") if provider == "quickbooks"
           send_payment(input) unless result.external_id
 
           return result unless result.external_id
@@ -106,18 +106,6 @@ module Integrations
           else
             process_string_result(body)
           end
-        end
-
-        # create-payment takes no request id, so a payment that a lost response already created is found by its
-        # Lago note among the customer's QuickBooks payments of that date.
-        def existing_quickbooks_payment_id(input)
-          records = quickbooks_query_records(
-            "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = #{quickbooks_quote(input.dig("CustomerRef", "value"))} " \
-            "AND TxnDate = #{quickbooks_quote(input["TxnDate"])}"
-          )
-          raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: "payment_lookup_failed") unless records
-
-          records.grep(Hash).find { |record| record["PrivateNote"] == input["PrivateNote"] }&.dig("Id")&.to_s
         end
 
         # A payment request pays all its invoices with one payment.

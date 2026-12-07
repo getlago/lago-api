@@ -475,5 +475,564 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
 
       it_behaves_like "throttles!", :anrok, :netsuite, :xero
     end
+
+    context "with a QuickBooks customer" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+      let(:headers) do
+        {
+          "Connection-Id" => "quickbooks-test-connection",
+          "Authorization" => "Bearer #{ENV["NANGO_SECRET_KEY"]}",
+          "Provider-Config-Key" => "quickbooks"
+        }
+      end
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate: 0, external_id: "TAX-0") }
+      let(:integration_collection_mapping1) do
+        tax_code
+        create(:quickbooks_collection_mapping, integration:, mapping_type: :tax, settings: {external_id: "TAX-0"})
+      end
+      let(:integration_collection_mapping2) do
+        create(:quickbooks_collection_mapping, integration:, mapping_type: :subscription_fee, settings: {external_id: "QB-SUB"})
+      end
+      let(:integration_collection_mapping3) { nil }
+      let(:integration_collection_mapping4) { nil }
+      let(:integration_collection_mapping5) { nil }
+      let(:integration_mapping_add_on) { nil }
+      let(:integration_mapping_bm) { nil }
+      let(:invoice) { create(:invoice, customer:, organization:, currency: "USD", number: "LAGO-0001") }
+      let(:credit_note) do
+        create(
+          :credit_note,
+          customer:,
+          invoice:,
+          status: "finalized",
+          organization:,
+          total_amount_cents: 10_000,
+          total_amount_currency: "USD",
+          taxes_amount_cents: 0
+        )
+      end
+      let(:credit_note_item3) do
+        create(:credit_note_item, credit_note:, fee: fee_sub, amount_cents: 10_000, precise_amount_cents: 10_000)
+      end
+      let(:limiter) { instance_double(Throttling::Base) }
+      let(:query) { "SELECT Id, PrivateNote FROM CreditMemo WHERE DocNumber = 'LAGO-0001-CN001'" }
+      let(:records) { [] }
+      let(:auto_apply_credit) { false }
+      let(:create_response) do
+        File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/quickbooks_create_credit_memo_response.json"))
+      end
+
+      before do
+        allow(Throttling).to receive(:for).and_call_original
+        allow(Throttling).to receive(:for).with(:quickbooks).and_return(limiter)
+        allow(limiter).to receive(:check).and_return(true)
+        allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call).and_return(
+          Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = auto_apply_credit }
+        )
+
+        allow(lago_client).to receive(:post_with_response)
+          .with(hash_including(action_name: "query-entities", input: {query:}), headers)
+          .and_return(instance_double(Net::HTTPOK, body: {records:}.to_json))
+        allow(lago_client).to receive(:post_with_response)
+          .with(hash_including(action_name: "quickbooks-create-credit-memo"), headers)
+          .and_return(instance_double(Net::HTTPOK, body: create_response))
+      end
+
+      def expect_error_webhook(code, message)
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "customer.accounting_provider_error",
+          customer,
+          provider: "quickbooks",
+          provider_code: integration.code,
+          provider_error: {message:, error_code: code}
+        ).exactly(:once)
+      end
+
+      def expect_not_created
+        expect(lago_client).not_to have_received(:post_with_response)
+          .with(hash_including(action_name: "quickbooks-create-credit-memo"), anything)
+      end
+
+      context "when no QuickBooks credit memo holds the number" do
+        it "looks it up, creates it with its tax and the Lago marker, then records the link" do
+          result = nil
+
+          expect { result = service_call }.to change(IntegrationResource, :count).by(1)
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "query-entities", input: {query:}}, headers).ordered
+          expect(lago_client).to have_received(:post_with_response)
+            .with(
+              hash_including(
+                action_name: "quickbooks-create-credit-memo",
+                input: hash_including(
+                  "docNumber" => "LAGO-0001-CN001",
+                  "privateNote" => "Lago Credit Note: #{credit_note.id}",
+                  "requestId" => credit_note.id,
+                  "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
+                )
+              ),
+              headers
+            ).ordered
+          expect(limiter).to have_received(:check).twice
+          expect(result.external_id).to eq("2376")
+          expect(IntegrationResource.order(created_at: :desc).first).to have_attributes(
+            integration_id: integration.id,
+            external_id: "2376",
+            syncable_id: credit_note.id,
+            syncable_type: "CreditNote",
+            resource_type: "credit_note"
+          )
+        end
+      end
+
+      context "when the QuickBooks credit memo of this credit note exists" do
+        let(:records) do
+          [{"Id" => "99", "PrivateNote" => "Imported"}, {"Id" => "2376", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}]
+        end
+
+        it "records the link without creating anything" do
+          expect { service_call }.to change(IntegrationResource, :count).by(1)
+
+          expect(IntegrationResource.find_by(syncable_id: credit_note.id).external_id).to eq("2376")
+          expect_not_created
+        end
+      end
+
+      context "when an invoice in QuickBooks already used a credit of the credit note" do
+        before do
+          later_invoice = create(:invoice, customer:, organization:)
+          create(:credit_note_credit, invoice: later_invoice, credit_note:, organization:)
+          create(:integration_resource, integration:, syncable: later_invoice, resource_type: :invoice)
+        end
+
+        it "sends credit_already_used and creates no memo, since the credit is on that invoice's line" do
+          expect { service_call }.not_to change(IntegrationResource, :count)
+
+          expect_error_webhook(
+            "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+          )
+          expect_not_created
+        end
+
+        context "when the memo of this credit note already exists" do
+          let(:records) { [{"Id" => "2376", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}] }
+
+          it "still links it" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+          end
+        end
+      end
+
+      context "when another QuickBooks credit memo holds the number" do
+        let(:records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
+
+        it "sends number_conflict and creates nothing" do
+          expect { service_call }.not_to change(IntegrationResource, :count)
+
+          expect_error_webhook("number_conflict", "Another QuickBooks credit memo already holds the number LAGO-0001-CN001")
+          expect_not_created
+        end
+      end
+
+      context "when the lookup returns no records" do
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "query-entities"), headers)
+            .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+        end
+
+        it "sends credit_memo_lookup_failed and creates nothing" do
+          expect { service_call }.not_to change(IntegrationResource, :count)
+
+          expect_error_webhook("credit_memo_lookup_failed", "QuickBooks credit memo lookup failed")
+          expect_not_created
+        end
+      end
+
+      context "when quickbooks-create-credit-memo returns no id" do
+        let(:create_response) { {}.to_json }
+
+        it "sends credit_memo_id_missing without a link" do
+          expect { service_call }.not_to change(IntegrationResource, :count)
+
+          expect_error_webhook("credit_memo_id_missing", "QuickBooks returned no credit memo id")
+        end
+      end
+
+      context "when QuickBooks answers 429" do
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-credit-memo"), headers)
+            .and_raise(LagoHttpClient::HttpError.new(429, {error: {message: "Too Many Requests"}}.to_json, nil))
+        end
+
+        it "waits for the next window without a webhook or a link" do
+          expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+
+          expect(SendWebhookJob).not_to have_been_enqueued
+          expect(IntegrationResource.where(syncable_id: credit_note.id)).to be_empty
+        end
+      end
+
+      context "when QuickBooks applies open credits by itself" do
+        let(:auto_apply_credit) { true }
+
+        it "raises quickbooks_auto_apply_credit_on so the job retries it, and calls nothing" do
+          expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("quickbooks_auto_apply_credit_on") }
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "with an offset" do
+        let(:credit_note) do
+          create(
+            :credit_note,
+            customer:,
+            invoice:,
+            status: "finalized",
+            organization:,
+            total_amount_cents: 10_000,
+            total_amount_currency: "USD",
+            taxes_amount_cents: 0,
+            credit_amount_cents: 7_000,
+            offset_amount_cents: 3_000,
+            balance_amount_cents: 7_000
+          )
+        end
+        let(:invoice_resource) { create(:integration_resource, integration:, syncable: invoice, resource_type: :invoice, external_id: "2383") }
+        let(:payment_query) do
+          "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = '#{integration_customer.external_customer_id}' " \
+            "AND TxnDate = '#{credit_note.issuing_date.iso8601}'"
+        end
+        let(:payment_records) { [] }
+        let(:offset_response) do
+          File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/quickbooks_offset_payment_response.json"))
+        end
+
+        before do
+          invoice_resource
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "query-entities", input: {query: payment_query}), headers)
+            .and_return(instance_double(Net::HTTPOK, body: {records: payment_records}.to_json))
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "create-payment"), headers)
+            .and_return(instance_double(Net::HTTPOK, body: offset_response))
+        end
+
+        it "creates the memo, applies the offset to the original invoice, then records the link" do
+          expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+          expect(lago_client).to have_received(:post_with_response).with(
+            {
+              action_name: "create-payment",
+              input: {
+                "CustomerRef" => {"value" => integration_customer.external_customer_id},
+                "TotalAmt" => 0,
+                "TxnDate" => credit_note.issuing_date.iso8601,
+                "PrivateNote" => "Lago Credit Note Offset: #{credit_note.id}",
+                "Line" => [
+                  {"Amount" => 30, "LinkedTxn" => [{"TxnId" => "2383", "TxnType" => "Invoice"}]},
+                  {"Amount" => 30, "LinkedTxn" => [{"TxnId" => "2376", "TxnType" => "CreditMemo"}]}
+                ]
+              }
+            },
+            headers
+          ).once
+        end
+
+        context "when the offset is already applied" do
+          let(:payment_records) { [{"Id" => "2390", "PrivateNote" => "Lago Credit Note Offset: #{credit_note.id}"}] }
+
+          it "records the link without applying it again" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when create-payment returns no id" do
+          let(:offset_response) { {}.to_json }
+
+          it "sends offset_payment_id_missing and records no link, so a retry applies it" do
+            expect { service_call }.not_to change(IntegrationResource.where(syncable_type: "CreditNote"), :count)
+
+            expect_error_webhook("offset_payment_id_missing", "QuickBooks returned no offset payment id")
+          end
+        end
+
+        context "when the original invoice is not in QuickBooks" do
+          let(:invoice_resource) { nil }
+
+          it "raises invoice_missing so the job retries it once the invoice is synced, and creates nothing" do
+            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("invoice_missing") }
+
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
+            expect_not_created
+          end
+        end
+
+        context "when the credit memo already exists but its offset is not applied" do
+          let(:records) { [{"Id" => "2401", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}] }
+
+          it "applies the offset from the existing memo and records the link" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+            expect_not_created
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(
+                action_name: "create-payment",
+                input: hash_including("Line" => include({"Amount" => 30, "LinkedTxn" => [{"TxnId" => "2401", "TxnType" => "CreditMemo"}]}))
+              ),
+              headers
+            ).once
+            expect(IntegrationResource.find_by(syncable_id: credit_note.id).external_id).to eq("2401")
+          end
+        end
+
+        context "when the customer has another payment that day" do
+          let(:payment_records) { [{"Id" => "77", "PrivateNote" => "Lago Payment: another"}] }
+
+          it "still applies the offset" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "CreditNote"), :count).by(1)
+
+            expect(lago_client).to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), headers).once
+          end
+        end
+
+        context "when the offset payment lookup returns no records" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "query-entities", input: {query: payment_query}), headers)
+              .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+          end
+
+          it "raises offset_lookup_failed so the job retries it, without applying or linking" do
+            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("offset_lookup_failed") }
+
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
+          end
+        end
+
+        context "when QuickBooks refuses the offset payment" do
+          before do
+            fault = {error: {payload: {Fault: {Error: [{Message: "Invalid Reference Id", Detail: "Invoice is closed"}], type: "ValidationFault"}}}}
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "create-payment"), headers)
+              .and_raise(LagoHttpClient::HttpError.new(400, fault.to_json, nil))
+          end
+
+          it "sends QuickBooks' message and records no link" do
+            expect { service_call }.not_to change(IntegrationResource.where(syncable_type: "CreditNote"), :count)
+
+            expect_error_webhook("Validation error", "Invalid Reference Id: Invoice is closed")
+          end
+        end
+
+        context "when the offset payment hits a server error" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with(hash_including(action_name: "create-payment"), headers)
+              .and_raise(LagoHttpClient::HttpError.new(500, {error: {message: "boom"}}.to_json, nil))
+          end
+
+          it "raises for the job retry and records no link" do
+            expect { service_call }.to raise_error(LagoHttpClient::HttpError)
+
+            expect(IntegrationResource.where(syncable_type: "CreditNote")).to be_empty
+          end
+        end
+      end
+
+      context "with a refund" do
+        let(:integration_collection_mapping3) do
+          create(:quickbooks_collection_mapping, integration:, mapping_type: :account, settings: {external_id: "35"})
+        end
+        let(:receipt_query) { "SELECT Id, PrivateNote FROM RefundReceipt WHERE DocNumber = 'LAGO-0001-CN001'" }
+        let(:receipt_records) { [] }
+
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "query-entities", input: {query: receipt_query}), headers)
+            .and_return(instance_double(Net::HTTPOK, body: {records: receipt_records}.to_json))
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-refund-receipt"), headers)
+            .and_return(instance_double(Net::HTTPOK, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/quickbooks_create_refund_receipt_response.json"))))
+        end
+
+        def resources
+          IntegrationResource.where(syncable_id: credit_note.id).pluck(:resource_type, :external_id)
+        end
+
+        context "when it is all refunded" do
+          before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 10_000, balance_amount_cents: 0) }
+
+          def expect_receipt_refused(code, message)
+            expect { service_call }.not_to change(IntegrationResource, :count)
+
+            expect_error_webhook(code, message)
+          end
+
+          context "when another QuickBooks refund receipt holds the number" do
+            let(:receipt_records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
+
+            it "sends number_conflict and creates nothing" do
+              expect_receipt_refused("number_conflict", "Another QuickBooks refund receipt already holds the number LAGO-0001-CN001")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "when the refund receipt lookup returns no records" do
+            before do
+              allow(lago_client).to receive(:post_with_response)
+                .with(hash_including(action_name: "query-entities", input: {query: receipt_query}), headers)
+                .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+            end
+
+            it "sends refund_receipt_lookup_failed and creates nothing" do
+              expect_receipt_refused("refund_receipt_lookup_failed", "QuickBooks refund receipt lookup failed")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "when quickbooks-create-refund-receipt returns no id" do
+            before do
+              allow(lago_client).to receive(:post_with_response)
+                .with(hash_including(action_name: "quickbooks-create-refund-receipt"), headers)
+                .and_return(instance_double(Net::HTTPOK, body: {}.to_json))
+            end
+
+            it "sends refund_receipt_id_missing without a link" do
+              expect_receipt_refused("refund_receipt_id_missing", "QuickBooks returned no refund receipt id")
+            end
+          end
+
+          it "books one refund receipt from the account mapping and no credit memo" do
+            expect(service_call.external_id).to eq("2388")
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(
+                action_name: "quickbooks-create-refund-receipt",
+                input: hash_including(
+                  "privateNote" => "Lago Credit Note Refund: #{credit_note.id}",
+                  "requestId" => "#{credit_note.id}-refund",
+                  "depositToAccountRef" => {"value" => "35"}
+                )
+              ),
+              headers
+            )
+            expect_not_created
+            expect(resources).to eq([["refund_receipt", "2388"]])
+          end
+        end
+
+        context "when it is split between a credit and a refund" do
+          before { credit_note.update!(credit_amount_cents: 6_000, refund_amount_cents: 4_000, balance_amount_cents: 6_000) }
+
+          context "when an invoice in QuickBooks already used a credit of the credit note" do
+            before do
+              later_invoice = create(:invoice, customer:, organization:)
+              create(:credit_note_credit, invoice: later_invoice, credit_note:, organization:)
+              create(:integration_resource, integration:, syncable: later_invoice, resource_type: :invoice)
+            end
+
+            it "skips the credit memo but still books the refund receipt" do
+              service_call
+
+              expect_error_webhook(
+                "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+              )
+              expect_not_created
+              expect(resources).to eq([["refund_receipt", "2388"]])
+            end
+          end
+
+          it "books the credit memo and the refund receipt, each linked" do
+            expect(service_call.external_id).to eq("2376")
+
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-credit-memo", input: hash_including("line" => [hash_including("amount" => 60)])), headers)
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-refund-receipt", input: hash_including("line" => [hash_including("amount" => 40)])), headers)
+            expect(resources).to contain_exactly(["credit_note", "2376"], ["refund_receipt", "2388"])
+          end
+
+          context "when another QuickBooks credit memo holds the number" do
+            let(:records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
+
+            it "stops before the refund receipt" do
+              expect { service_call }.not_to change(IntegrationResource, :count)
+
+              expect_error_webhook("number_conflict", "Another QuickBooks credit memo already holds the number LAGO-0001-CN001")
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            end
+          end
+
+          context "without an account mapping" do
+            let(:integration_collection_mapping3) { nil }
+
+            it "sends invalid_mapping before any call" do
+              service_call
+
+              expect_error_webhook("invalid_mapping", "Invalid mapping")
+              expect(lago_client).not_to have_received(:post_with_response)
+            end
+          end
+
+          context "when both documents are already linked" do
+            before do
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "2388")
+            end
+
+            it "sends nothing" do
+              service_call
+
+              expect(lago_client).not_to have_received(:post_with_response)
+            end
+          end
+
+          context "when the credit memo is already linked" do
+            before do
+              create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+            end
+
+            it "books only the refund receipt" do
+              service_call
+
+              expect_not_created
+              expect(resources).to contain_exactly(["credit_note", "2376"], ["refund_receipt", "2388"])
+            end
+          end
+        end
+
+        context "when the refund receipt of this credit note exists" do
+          let(:receipt_records) { [{"Id" => "2388", "PrivateNote" => "Lago Credit Note Refund: #{credit_note.id}"}] }
+
+          before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 10_000, balance_amount_cents: 0) }
+
+          it "links it without creating another" do
+            service_call
+
+            expect(lago_client).not_to have_received(:post_with_response)
+              .with(hash_including(action_name: "quickbooks-create-refund-receipt"), anything)
+            expect(resources).to eq([["refund_receipt", "2388"]])
+          end
+        end
+      end
+
+      context "without a tax mapping" do
+        let(:integration_collection_mapping1) { nil }
+
+        it "sends invalid_mapping and calls nothing" do
+          service_call
+
+          expect_error_webhook("invalid_mapping", "Invalid mapping")
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+    end
   end
 end

@@ -6,9 +6,9 @@ module Integrations
       class CreateService < BaseService
         Result = BaseResult[:invoice_id, :external_id]
 
+        CREDIT_NOTE_MISSING = "credit_note_missing"
+
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
-        QUICKBOOKS_FAULT_CODE = "Validation error"
-        QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
 
         def initialize(invoice:, find_first: false)
@@ -78,7 +78,14 @@ module Integrations
 
           result.non_retryable_failure!(code:, message:)
         rescue Integrations::Aggregator::BasePayload::Failure => e
+          raise if e.code == CREDIT_NOTE_MISSING
+
           non_retryable_failure(e.code, e.code.humanize)
+        end
+
+        # Sent once the job stops waiting for the credit memos of the credit notes this invoice uses.
+        def deliver_credit_note_missing_webhook
+          deliver_error_webhook(customer:, code: CREDIT_NOTE_MISSING, message: "A credit note this invoice uses is not in QuickBooks")
         end
 
         def call_async
@@ -110,10 +117,16 @@ module Integrations
           body = payload.body
           check_quickbooks_auto_apply_credit!
 
+          # The credit memos are synced by their own job: wait for them rather than send the invoice without them.
+          raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: CREDIT_NOTE_MISSING) if payload.credit_memos_pending?
+
           existing = find_quickbooks_invoice
           return result if result.failure?
 
           result.external_id = existing ? existing["Id"].to_s : create_quickbooks_invoice(body)
+          return result if result.failure?
+
+          apply_quickbooks_credits
           return result if result.failure?
 
           create_integration_resource
@@ -151,6 +164,25 @@ module Integrations
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
         end
 
+        # The QuickBooks credit memo of each credit note credit this invoice uses, by credit. Nil when one is not
+        # synced yet: the invoice is not sent, so its credits are never left out.
+        # Each credit is applied once: the invoice link is recorded only after every credit is applied, so a retry
+        # finds the applications already made by their notes.
+        def apply_quickbooks_credits
+          payload.credits_to_apply.each do |credit, credit_memo_id|
+            input = payload.credit_application_body(credit:, invoice_id: result.external_id, credit_memo_id:)
+
+            throttle!(:quickbooks)
+            next if existing_quickbooks_payment_id(input, lookup_failure_code: "credit_application_lookup_failed")
+
+            throttle!(:quickbooks)
+            response = JSON.parse(trigger_action(input, action_name: "create-payment").body)
+            next if response.is_a?(Hash) && response["id"].present?
+
+            return non_retryable_failure("credit_application_id_missing", "QuickBooks returned no credit application id")
+          end
+        end
+
         def quickbooks_invoice_query
           "SELECT Id, PrivateNote FROM Invoice WHERE DocNumber = #{quickbooks_quote(invoice.number)}"
         end
@@ -169,27 +201,6 @@ module Integrations
         def non_retryable_failure(code, message)
           deliver_error_webhook(customer:, code:, message:)
           result.non_retryable_failure!(code:, message:)
-        end
-
-        # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses the invoice,
-        # such as a currency the customer does not use. Sending it again cannot succeed, even when the fault
-        # carries no message. Nil for every other fault, such as a SystemFault, which is left to the retry.
-        def quickbooks_fault_messages(http_error)
-          return unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
-
-          fault = quickbooks_fault(http_error)
-          return unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
-
-          Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
-        end
-
-        # "Message: Detail" when the detail adds the reason.
-        def quickbooks_error_message(error)
-          message = error["Message"].presence
-          detail = error["Detail"].presence
-          return message || detail unless message && detail && detail != message
-
-          "#{message}: #{detail}"
         end
 
         def create_integration_resource
