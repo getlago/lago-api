@@ -73,6 +73,15 @@ describe CatalogWallets::OngoingBalance::RefreshService do
     expect(row_lock).to be < first_update
   end
 
+  context "when the wallet was never refreshed" do
+    it "hands the threshold check a wallet that reads the new ongoing balance" do
+      result
+
+      expect(CatalogWallets::ThresholdTopUpService).to have_received(:call)
+        .with(wallet: having_attributes(last_ongoing_balance_sync_at: Time.current, current_ongoing_balance_cents: 24_000 - 5_000 - 15_000))
+    end
+  end
+
   context "when the provider cannot tax the open window" do
     let(:wallet) { create_wallet(24_000, ongoing_balance_cents: 1_000, last_ongoing_balance_sync_at: 1.day.ago) }
     let(:other_wallet) { create_wallet(5_000, ongoing_balance_cents: 2_000, last_ongoing_balance_sync_at: 2.days.ago) }
@@ -142,10 +151,13 @@ describe CatalogWallets::OngoingBalance::RefreshService do
   context "with several wallets" do
     before { empty_wallet }
 
-    it "updates each wallet once, the sync time even when the value is unchanged" do
-      statements = capture_sql { result }
+    it "writes the changed balance, then the sync time of every wallet in one statement" do
+      statements = capture_sql { result }.grep(/\AUPDATE "catalog_wallets"/)
 
-      expect(statements.grep(/\AUPDATE "catalog_wallets"/).size).to eq(2)
+      expect(statements.size).to eq(2)
+      expect(statements.first).to include('"ongoing_balance_cents"')
+      expect(statements.first).not_to include('"last_ongoing_balance_sync_at"')
+      expect(statements.last).to include('"last_ongoing_balance_sync_at"')
       expect(ongoing_columns(wallet, empty_wallet)).to eq([[4_000, Time.current], [0, Time.current]])
     end
 
@@ -169,6 +181,31 @@ describe CatalogWallets::OngoingBalance::RefreshService do
 
       expect(ongoing_columns(wallet)).to eq([[4_000, Time.current]])
       expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).once
+    end
+  end
+
+  context "with versioning", versioning: true do
+    context "when the ongoing balance is unchanged" do
+      let(:wallet) { create_wallet(24_000, ongoing_balance_cents: 4_000, last_ongoing_balance_sync_at: 1.day.ago) }
+
+      it "adds no version and still moves the sync time" do
+        expect { result }.not_to change { wallet.versions.count }
+        expect(ongoing_columns(wallet)).to eq([[24_000 - 5_000 - 15_000, Time.current]])
+        expect(result.wallets.sole.last_ongoing_balance_sync_at).to eq(Time.current)
+        expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+      end
+    end
+
+    context "when the ongoing balance changes" do
+      let(:wallet) { create_wallet(30_000, ongoing_balance_cents: 30_000, last_ongoing_balance_sync_at: 1.day.ago) }
+
+      it "adds one version, for the balance only" do
+        expect { result }.to change { wallet.versions.count }.by(1)
+        expect(ongoing_columns(wallet)).to eq([[30_000 - 5_000 - 15_000, Time.current]])
+        expect(wallet.versions.last.changeset.keys).to include("ongoing_balance_cents")
+        expect(wallet.versions.last.changeset.keys).not_to include("last_ongoing_balance_sync_at")
+        expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).once.with(wallet:)
+      end
     end
   end
 

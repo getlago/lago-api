@@ -37,20 +37,24 @@ module CatalogWallets
       end
 
       def write(estimates)
-        synced_at = Time.current
-
         Customers::LockService.call(customer_id: contract.customer_id, scope: :catalog_wallet) do
           # The :catalog_wallet lock comes before the wallet rows, as the ledger takes them.
           wallets = live_wallets.where(id: estimates.keys).order(:id).lock("FOR NO KEY UPDATE").to_a
 
-          changed = wallets.select do |wallet|
-            wallet.update!(ongoing_balance_cents: wallet.balance_cents - estimates.fetch(wallet.id), last_ongoing_balance_sync_at: synced_at)
-            wallet.saved_change_to_ongoing_balance_cents?
+          changed_ids = wallets.filter_map do |wallet|
+            wallet.update!(ongoing_balance_cents: wallet.balance_cents - estimates.fetch(wallet.id))
+            wallet.id if wallet.saved_change_to_ongoing_balance_cents?
           end
 
-          after_commit { changed.each { |wallet| CatalogWallets::ThresholdTopUpService.call(wallet:) } }
+          synced = live_wallets.where(id: wallets.map(&:id))
+          synced.touch_all(:last_ongoing_balance_sync_at) # rubocop:disable Rails/SkipsModelValidations
+          fresh = synced.order(:id).to_a
 
-          wallets
+          after_commit do
+            fresh.each { |wallet| CatalogWallets::ThresholdTopUpService.call(wallet:) if changed_ids.include?(wallet.id) }
+          end
+
+          fresh
         end.value
       end
     end
