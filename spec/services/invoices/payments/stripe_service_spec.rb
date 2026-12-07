@@ -709,6 +709,158 @@ RSpec.describe Invoices::Payments::StripeService do
       end
     end
 
+    context "when the intent is unknown but its metadata names a Payment with no provider id" do
+      subject(:result) do
+        described_class.call(
+          :update_payment_status,
+          organization_id: organization.id,
+          status: "succeeded",
+          stripe_payment:
+        )
+      end
+
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 5000,
+          total_paid_amount_cents: 0,
+          currency: "USD",
+          payment_status: invoice_payment_status,
+          ready_for_payment_processing: true
+        )
+      end
+
+      let(:invoice_payment_status) { "pending" }
+      let(:payment_status) { "pending" }
+
+      let(:payment) do
+        create(
+          :payment,
+          payable: invoice,
+          amount_cents: 5000,
+          amount_currency: "USD",
+          provider_payment_id: nil,
+          status: payment_status,
+          payable_payment_status: payment_status
+        )
+      end
+
+      let(:named_payment) { payment }
+
+      let(:stripe_payment) do
+        PaymentProviders::StripeProvider::StripePayment.new(
+          id: "pi_x",
+          status: "succeeded",
+          metadata: {lago_invoice_id: invoice.id, lago_payment_id: named_payment.id},
+          error_code: nil
+        )
+      end
+
+      before { named_payment }
+
+      shared_examples "adopts the named payment" do
+        it "links the intent to that payment and settles the invoice without a new payment" do
+          expect { result }.not_to change(Payment, :count)
+
+          expect(result).to be_success
+          expect(result.payment).to eq(payment)
+          expect(payment.reload).to have_attributes(
+            provider_payment_id: "pi_x",
+            status: "succeeded",
+            payable_payment_status: "succeeded"
+          )
+          expect(invoice.reload).to have_attributes(
+            payment_status: "succeeded",
+            total_paid_amount_cents: 5000, # the adopted payment's amount
+            ready_for_payment_processing: false
+          )
+          expect(invoice.payments.count).to eq(1)
+        end
+      end
+
+      context "when the payment and the invoice are pending" do
+        include_examples "adopts the named payment"
+      end
+
+      context "when the payment and the invoice were recorded failed" do
+        let(:invoice_payment_status) { "failed" }
+        let(:payment_status) { "failed" }
+
+        include_examples "adopts the named payment"
+      end
+
+      context "when the invoice is already payment_succeeded" do
+        let(:invoice_payment_status) { "succeeded" }
+
+        before do
+          stripe_payment_provider
+          stripe_customer
+        end
+
+        it "records the intent on a new payment and leaves the named payment without provider id" do
+          expect { result }.to change(Payment, :count).by(1)
+
+          expect(result).to be_success
+          expect(Payment.find_by(provider_payment_id: "pi_x")).to have_attributes(
+            payable: invoice,
+            payable_payment_status: "succeeded"
+          )
+          expect(payment.reload).to have_attributes(provider_payment_id: nil, status: "pending")
+        end
+      end
+
+      shared_examples "does not adopt the named payment" do
+        it "leaves the named payment, the invoice's payment and the invoice unchanged" do
+          expect { result }.not_to change(Payment, :count)
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(named_payment.reload).to have_attributes(
+            provider_payment_id: named_payment_provider_id,
+            status: "pending",
+            payable_payment_status: "pending"
+          )
+          expect(payment.reload).to have_attributes(
+            provider_payment_id: nil,
+            status: "failed",
+            payable_payment_status: "failed"
+          )
+          expect(invoice.reload).to have_attributes(payment_status: "failed", total_paid_amount_cents: 0)
+        end
+      end
+
+      context "when the named payment cannot be adopted and the invoice was recorded failed" do
+        let(:invoice_payment_status) { "failed" }
+        let(:payment_status) { "failed" }
+        let(:named_payment_provider_id) { nil }
+
+        context "when the named payment belongs to another organization" do
+          let(:named_payment) do
+            create(:payment, payable: create(:invoice, organization: create(:organization)), provider_payment_id: nil)
+          end
+
+          include_examples "does not adopt the named payment"
+        end
+
+        context "when the named payment belongs to another invoice of the organization" do
+          let(:named_payment) do
+            create(:payment, payable: create(:invoice, organization:, customer:), provider_payment_id: nil)
+          end
+
+          include_examples "does not adopt the named payment"
+        end
+
+        context "when the named payment is already linked to another intent" do
+          let(:named_payment_provider_id) { "pi_other" }
+          let(:named_payment) { create(:payment, payable: invoice, provider_payment_id: "pi_other") }
+
+          include_examples "does not adopt the named payment"
+        end
+      end
+    end
+
     context "when payment's payable belongs to another organization" do
       let(:invoice) { create(:invoice) }
 

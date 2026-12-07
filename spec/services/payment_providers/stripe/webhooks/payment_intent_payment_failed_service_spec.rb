@@ -109,6 +109,49 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentPaymentFailedSer
       end
     end
 
+    context "when payment intent failed event for an unknown intent naming a payment request payment (api_version: #{version})" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_1") }
+      let(:payment_request) { create(:payment_request, organization:, customer:) }
+      let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+      let(:payment) do
+        create(
+          :payment,
+          payable: payment_request,
+          payment_provider: stripe_provider,
+          payment_provider_customer: create(:stripe_customer, customer:),
+          provider_payment_id: nil
+        )
+      end
+
+      let(:event_json) do
+        get_stripe_fixtures("webhooks/payment_intent_payment_failed.json", version:) do |h|
+          h["data"]["object"]["id"] = "pi_unknown"
+          h["data"]["object"]["metadata"] = {
+            lago_customer_id: customer.id,
+            lago_payable_id: payment_request.id,
+            lago_payable_type: "PaymentRequest",
+            lago_payment_id: payment.id
+          }
+        end
+      end
+
+      before { payment }
+
+      it "marks the named payment failed with the intent id instead of creating a payment" do
+        result = nil
+
+        expect { result = event_service.call }.not_to change(Payment, :count)
+        expect(result).to be_success
+        expect(result.payment).to eq(payment)
+        expect(payment.reload).to have_attributes(
+          provider_payment_id: "pi_unknown",
+          status: "failed",
+          payable_payment_status: "failed"
+        )
+        expect(payment_request.reload).to be_payment_failed
+      end
+    end
+
     context "when payment intent event with an invalid payable type" do
       let(:event_json) do
         get_stripe_fixtures("webhooks/payment_intent_payment_failed.json", version:) do |h|

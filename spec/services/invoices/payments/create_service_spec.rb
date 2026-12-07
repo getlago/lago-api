@@ -996,6 +996,58 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when Stripe answers a 500 to a payment intent it may have charged" do
+      let(:invoice) do
+        create(:invoice, customer:, organization:, invoice_type: :one_off, total_amount_cents: 5_000, currency: "USD")
+      end
+      let(:check_payment_method_result) do
+        PaymentProviderCustomers::Stripe::CheckPaymentMethodService::Result.new.tap do |r|
+          r.payment_method = Stripe::PaymentMethod.new(id: default_payment_method.provider_method_id)
+        end
+      end
+
+      before do
+        allow(provider_class).to receive(:new).and_call_original
+        allow(PaymentProviderCustomers::Stripe::CheckPaymentMethodService).to receive(:call)
+          .and_return(check_payment_method_result)
+        stub_request(:get, "https://api.stripe.com/v1/customers/#{provider_customer.provider_customer_id}")
+          .to_return(status: 200, body: get_stripe_fixtures("customer_retrieve_response.json"))
+        allow(Stripe::PaymentIntent).to receive(:create)
+          .and_raise(::Stripe::APIError.new("An unknown error occurred", http_status: 500))
+      end
+
+      it "keeps the payment pending and retries it with the same idempotency key" do
+        expect { create_service.call }.to raise_error(Invoices::Payments::ConnectionError)
+
+        payment = invoice.payments.sole
+        expect(payment).to have_attributes(status: "pending", payable_payment_status: "pending", provider_payment_id: nil)
+        expect(invoice.reload).to be_payment_pending
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.payment_failure", any_args)
+
+        expect { described_class.call(invoice: invoice.reload, payment_provider: provider, payment_method_params:) }
+          .to raise_error(Invoices::Payments::ConnectionError)
+
+        expect(invoice.payments.reload).to eq([payment])
+        expect(Stripe::PaymentIntent).to have_received(:create)
+          .with(anything, hash_including(idempotency_key: "payment-#{payment.id}")).twice
+      end
+
+      [409, 424].each do |http_status|
+        context "when the API error has status #{http_status}" do
+          before do
+            allow(Stripe::PaymentIntent).to receive(:create)
+              .and_raise(::Stripe::APIError.new("An unknown error occurred", http_status:))
+          end
+
+          it "keeps the payment pending" do
+            expect { create_service.call }.to raise_error(Invoices::Payments::ConnectionError)
+
+            expect(invoice.payments.sole).to have_attributes(status: "pending", provider_payment_id: nil)
+          end
+        end
+      end
+    end
+
     context "when a payment exists" do
       let(:payment) do
         create(
