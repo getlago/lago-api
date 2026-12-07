@@ -538,7 +538,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
       expect(response).to have_http_status(:success)
       expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "with the entitlement_events feature flag" do
@@ -551,12 +551,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
 
         expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.deleted", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.deleted").with(contract).after_commit.with_options(
           activity_object: render,
           changes: {"values" => [render[:values], nil]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
 
@@ -838,7 +837,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
       expect(response).to have_http_status(:success)
       expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "with the entitlement_events feature flag" do
@@ -852,14 +851,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
         expect(json).to eq(entitlement: seats_without_max)
         expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: seats_without_max,
           changes: {"values" => [before_values, [sso_plan_value]]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated").with(anything)
+        expect(Utils::ActivityLog).not_to have_produced("contract.updated").with(anything)
       end
 
       context "when the value was already removed" do

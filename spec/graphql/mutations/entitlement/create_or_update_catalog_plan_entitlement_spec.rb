@@ -55,7 +55,6 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     privilege
     privilege2
     other_value
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   it_behaves_like "requires current user"
@@ -79,7 +78,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
       expect(entitlement.values.map { [it.privilege.code, it.value] }).to match_array([%w[max 50], %w[max_admins 3]])
       expect(other_entitlement.reload).not_to be_discarded
       expect(other_value.reload.value).to eq("okta")
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "with the entitlement_events flag" do
@@ -92,12 +91,11 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
         expect(sent_webhooks).to eq(["plan_entitlement.created"])
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
         values = [{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(entitlement).after_commit.with_options(
           changes: {"values" => [nil, values]},
           activity_object: hash_including(lago_id: entitlement.id, feature_code: "seats", values:)
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
   end
@@ -141,7 +139,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
           {"code" => "max", "value" => "50", "valueType" => "integer"}
         ])
         expect(catalog_plan.entitlements.where(feature:)).to eq([entitlement])
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

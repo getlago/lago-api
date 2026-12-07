@@ -121,28 +121,26 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
       end
     end
 
-    before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
     context "when action does not match /updated/" do
-      let(:activity_loggable_action) { "subscription.created" }
+      let(:activity_loggable_action) { "subscription.started" }
 
       it "evaluates the condition after the service, on what it built" do
         service_class.call(subscription:)
 
-        expect(Utils::ActivityLog).to have_received(:produce).with(subscription, "subscription.created", after_commit: true)
+        expect(Utils::ActivityLog).to have_produced("subscription.started").with(subscription).after_commit
       end
 
       it "produces nothing when the condition is false after the service" do
         service_class.call(subscription:, rename: false)
 
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
 
       it "produces nothing when the service fails, even if the condition holds on its own result" do
         result = service_class.call(subscription:, fail: true)
 
         expect(result).to be_failure
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -152,7 +150,7 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
       it "evaluates the condition before the service, which the log wraps" do
         service_class.call(subscription:)
 
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
   end
