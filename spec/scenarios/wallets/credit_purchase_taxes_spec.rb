@@ -171,8 +171,9 @@ describe "Credit purchase waiting for its taxes", :premium do
       expect(invoice).to have_attributes(
         status: "open",
         tax_status: "pending",
+        fees_amount_cents: 8_000,
         taxes_amount_cents: 0,
-        total_amount_cents: 8_000 # the price, until the provider answers
+        total_amount_cents: 0 # unknown until the provider answers
       )
       expect(enqueued_jobs(only: [Invoices::Payments::CreateJob])).to be_empty
 
@@ -218,7 +219,7 @@ describe "Credit purchase waiting for its taxes", :premium do
         invoice = build_purchase
         perform_until_closed
 
-        expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed", total_amount_cents: 8_000)
+        expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed", total_amount_cents: 0)
         expect(invoice.error_details.tax_error.sole.details).to eq("tax_error" => error_code, "tax_error_message" => error_message)
 
         request_invoice(invoice)
@@ -312,8 +313,9 @@ describe "Credit purchase waiting for its taxes", :premium do
       expect(invoice.reload).to have_attributes(
         status: "open",
         tax_status: "pending",
-        taxes_amount_cents: 0,
-        total_amount_cents: 8_000 # the price, until the check ends: not the Italian VAT
+        fees_amount_cents: 8_000,
+        taxes_amount_cents: 0, # not the Italian VAT
+        total_amount_cents: 0 # unknown until the check ends
       )
       expect(a_request(:post, payment_intents_url)).not_to have_been_made
 
