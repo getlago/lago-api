@@ -126,6 +126,12 @@ module Integrations
             )
           end
 
+          if own.nil? && quickbooks_payload.credit_used_on_quickbooks_invoice?(credit_note)
+            return quickbooks_failure(
+              "credit_already_used", "A credit of this credit note is already on the Credit notes line of a QuickBooks invoice"
+            )
+          end
+
           result.external_id = own ? own["Id"].to_s : create_quickbooks_credit_memo(body)
           return result unless result.external_id
           return result if invoice_id && !apply_quickbooks_offset(quickbooks_payload, invoice_id)
