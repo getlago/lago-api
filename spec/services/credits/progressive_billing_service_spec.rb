@@ -279,6 +279,62 @@ Rspec.describe Credits::ProgressiveBillingService do
           expect(progressive_billing_invoice.credit_notes).to be_empty
         end
 
+        context "when a previous filter lost a value before it was billed" do
+          let(:tier) { create(:billable_metric_filter, billable_metric: charge.billable_metric, key: "tier", values: %w[gold]) }
+          let(:old_filter1) do
+            filter_with(charge, "eu").tap do |filter|
+              create(:charge_filter_value, charge_filter: filter, billable_metric_filter: tier, values: ["gold"]).discard!
+              # Destroying the filter later discards its remaining values with one timestamp
+              travel_to(1.minute.from_now) do
+                filter.values.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+                filter.discard!
+              end
+            end
+          end
+
+          it "pairs it with the recreated filter by the values it had when discarded" do
+            result = credit_service.call
+
+            expect(result.credits.sole.amount_cents).to eq(50) # 30 (eu) + 20 (us)
+            expect(subscription_fee1.reload).to have_attributes(progressive_billing_credit_amount_cents: 30, precise_coupons_amount_cents: 30)
+            expect(subscription_fee2.reload).to have_attributes(progressive_billing_credit_amount_cents: 20, precise_coupons_amount_cents: 20)
+            expect(credit_note_items).to be_empty
+          end
+        end
+
+        context "when a live filter billed by the progressive invoice has since lost a value" do
+          let(:tier) { create(:billable_metric_filter, billable_metric: charge.billable_metric, key: "tier", values: %w[gold]) }
+          let(:live_filter) do
+            filter_with(charge, "us").tap do |filter|
+              create(:charge_filter_value, charge_filter: filter, billable_metric_filter: tier, values: ["gold"]).discard!
+            end
+          end
+          let(:old_filter2) do
+            filter_with(charge, "us").tap do |filter|
+              create(:charge_filter_value, charge_filter: filter, billable_metric_filter: tier, values: ["gold"])
+              filter.values.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+              filter.discard!
+            end
+          end
+          let(:new_filter2) { filter_with(charge, "us").tap { create(:charge_filter_value, charge_filter: it, billable_metric_filter: tier, values: ["gold"]) } }
+          let(:subscription_fee3) { create(:charge_fee, invoice:, subscription:, charge:, charge_filter: live_filter, amount_cents: 500) }
+          let(:subscription_fees) { [subscription_fee1, subscription_fee2, subscription_fee3] }
+
+          before do
+            create(:charge_fee, amount_cents: 0, charge:, charge_filter: live_filter, invoice: progressive_billing_invoice)
+          end
+
+          it "keys the live filter by its kept values, so it does not hide the recreated one" do
+            result = credit_service.call
+
+            expect(result.credits.sole.amount_cents).to eq(50) # 30 (eu) + 20 (us, gold)
+            expect(subscription_fee1.reload.progressive_billing_credit_amount_cents).to eq(30)
+            expect(subscription_fee2.reload).to have_attributes(progressive_billing_credit_amount_cents: 20, precise_coupons_amount_cents: 20)
+            expect(subscription_fee3.reload.progressive_billing_credit_amount_cents).to eq(0)
+            expect(credit_note_items).to be_empty
+          end
+        end
+
         context "when two previous filters share the same values" do
           let(:old_filter2) { filter_with(charge, "eu", discarded: true) }
 

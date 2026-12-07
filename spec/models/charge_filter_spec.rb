@@ -544,6 +544,82 @@ RSpec.describe ChargeFilter do
 
         expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({"region" => %w[eu us]} => filter.id)
       end
+
+      it "keys a discarded filter only by the values discarded with it" do
+        filter = filter_with(region => %w[eu], tier => %w[gold])
+        filter.values.find_by(billable_metric_filter: tier).discard!
+        travel_to(1.minute.from_now) do
+          filter.values.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          filter.discard!
+        end
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({"region" => %w[eu]} => filter.id)
+      end
+
+      it "leaves out a discarded filter without value rows" do
+        filter = filter_with({})
+        filter.discard!
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({})
+      end
+
+      # Older code discarded the values of a removed filter one by one, a few milliseconds apart
+      it "keys a discarded filter by values discarded one by one just before it" do
+        filter = filter_with(region => %w[eu], tier => %w[gold])
+        region_value = filter.values.find_by(billable_metric_filter: region)
+        tier_value = filter.values.find_by(billable_metric_filter: tier)
+        travel_to(Time.zone.parse("2025-12-01 10:00:00.000")) { region_value.discard! }
+        travel_to(Time.zone.parse("2025-12-01 10:00:00.004")) { tier_value.discard! }
+        travel_to(Time.zone.parse("2025-12-01 10:00:00.008")) { filter.discard! }
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq(
+          {"region" => %w[eu], "tier" => %w[gold]} => filter.id
+        )
+      end
+
+      it "leaves out a value discarded a day before the filter" do
+        filter = filter_with(region => %w[eu], tier => %w[gold])
+        filter.values.find_by(billable_metric_filter: tier).discard!
+        travel_to(1.day.from_now) do
+          filter.values.find_by(billable_metric_filter: region).discard!
+          filter.discard!
+        end
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({"region" => %w[eu]} => filter.id)
+      end
+
+      it "keeps a value discarded 1 second before the filter and leaves out one discarded just before that" do
+        filter = filter_with(region => %w[eu], tier => %w[gold])
+        region_value = filter.values.find_by(billable_metric_filter: region)
+        tier_value = filter.values.find_by(billable_metric_filter: tier)
+        travel_to(Time.zone.parse("2025-12-01 09:59:58.999")) { tier_value.discard! }
+        travel_to(Time.zone.parse("2025-12-01 09:59:59.000")) { region_value.discard! }
+        travel_to(Time.zone.parse("2025-12-01 10:00:00.000")) { filter.discard! }
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq({"region" => %w[eu]} => filter.id)
+      end
+
+      it "keys a discarded filter by value rows that were never discarded" do
+        filter = filter_with(region => %w[eu], tier => %w[gold])
+        filter.discard!
+
+        expect(described_class.unique_ids_by_values([filter.id], with_discarded: true)).to eq(
+          {"region" => %w[eu], "tier" => %w[gold]} => filter.id
+        )
+      end
+
+      it "keys a live filter by its kept values" do
+        live = filter_with(region => %w[eu], tier => %w[gold])
+        live.values.find_by(billable_metric_filter: tier).discard!
+        discarded = filter_with(region => %w[eu], tier => %w[gold])
+        discarded.values.update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        discarded.discard!
+
+        expect(described_class.unique_ids_by_values([live.id, discarded.id], with_discarded: true)).to eq(
+          {"region" => %w[eu]} => live.id,
+          {"region" => %w[eu], "tier" => %w[gold]} => discarded.id
+        )
+      end
     end
   end
 
