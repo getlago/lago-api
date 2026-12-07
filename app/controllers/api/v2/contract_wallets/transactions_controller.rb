@@ -6,8 +6,10 @@ module Api
       class TransactionsController < Api::V2::BaseController
         include Api::RequiresCatalogWallets
         include Api::V2::ContractLookup
+        include Api::CatalogWalletParams
 
         FILTERS = %i[direction status reason credit_allocation_code].freeze
+        TOP_UP_PARAMS = %i[credit_amount purchase_amount_cents priority ignore_top_up_limits external_id metadata].freeze
 
         cursor_paginated_index(CatalogWalletTransaction)
         date_range_filtered_index(:created_at)
@@ -37,6 +39,19 @@ module Api
           render_wallet_transaction(wallet_transaction)
         end
 
+        def create
+          result = ::ContractWallets::TopUpService.call(
+            contract_wallet:,
+            params: top_up_params
+          )
+
+          if result.success?
+            render_wallet_transaction(result.wallet_transaction)
+          else
+            render_error_response(result)
+          end
+        end
+
         private
 
         def ensure_contract_wallet
@@ -54,6 +69,15 @@ module Api
         # ignored filter.
         def index_filters
           FILTERS.index_with { params[it] }
+        end
+
+        # Read raw rather than permitted, so that a null or a value of another shape is refused by the service
+        # instead of dropped.
+        def top_up_params
+          top_up = params.require(:wallet_transaction)
+          raise ActionController::ParameterMissing, :wallet_transaction unless top_up.is_a?(ActionController::Parameters)
+
+          TOP_UP_PARAMS.select { top_up.key?(it) }.index_with { unfiltered(top_up[it]) }
         end
 
         def resource_name
