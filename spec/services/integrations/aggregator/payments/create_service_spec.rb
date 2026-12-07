@@ -364,8 +364,8 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         it "raises so the job retries the lookup, and creates nothing" do
           expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |e| expect(e.code).to eq("payment_lookup_failed") }
           expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
-          end
         end
+      end
 
       context "when the invoice is not in QuickBooks yet" do
         let(:integration_invoice) { nil }
