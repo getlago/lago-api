@@ -23,6 +23,21 @@ REALTIME_USAGE_CSV_HEADERS = %w[
   duplicate_events
 ].freeze
 
+CONTRACT_USAGE_CSV_HEADERS = %w[
+  contract_id
+  external_contract_id
+  contract_rate_card_id
+  segment_started_at
+  product_filter_id
+  grouped_by
+  bucket_units
+  events_units
+  bucket_amount_cents
+  events_amount_cents
+  bucket_events_count
+  events_events_count
+].freeze
+
 namespace :recipes do
   namespace :realtime_usage do
     desc "Report whether an organization can be served current usage from the ClickHouse usage buckets"
@@ -157,6 +172,74 @@ namespace :recipes do
         "Nothing was served from the buckets: this run says nothing about parity."
       elsif mismatching.zero?
         "No mismatch over the charges actually served."
+      else
+        "Mismatches detected, investigate before enabling the organization."
+      end)
+    end
+
+    desc "Compare the contract current usage served from the product usage buckets with the one computed from the product events"
+    task compare_contract_usage: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Only the segments the buckets serve are compared."
+      puts ""
+
+      organization = TaskPrompt.ask_for_organization
+
+      abort "A premium license is required to read the usage buckets." unless License.premium?
+      abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
+      abort "The organization is not on the product events pipeline, it has no product buckets." unless organization.product_events_pipeline?
+
+      ids = TaskPrompt.ask_for_ids("Contract IDs (blank for every active or terminated contract): ")
+      contracts = organization.contracts.where(status: %i[active terminated])
+      contracts = contracts.where(id: ids) if ids.any?
+      abort "No contract to compare." if contracts.none?
+
+      default_path = Rails.root.join("tmp", "contract_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
+      csv_path = TaskPrompt.ask("CSV output path [#{default_path}]: ")
+      csv_path = default_path if csv_path.empty?
+
+      puts ""
+      puts "Comparing #{contracts.count} contract(s)"
+
+      compared = failed = mismatching = eligible_segments = served_segments = 0
+      CSV.open(csv_path, "w") do |csv|
+        csv << CONTRACT_USAGE_CSV_HEADERS
+        contracts.find_each do |contract|
+          comparison = RealtimeUsage::CompareContractUsageService.call(contract:)
+          unless comparison.success?
+            failed += 1
+            puts "  Contract #{contract.id}: FAILED (#{comparison.error})"
+            next
+          end
+
+          compared += 1
+          eligible_segments += comparison.eligible_segments_count
+          served_segments += comparison.served_segments_count
+          mismatching += 1 if comparison.differences.any?
+          comparison.rows.each { csv << contract_usage_csv_row(contract, it) }
+
+          status = if comparison.served_segments_count.zero? then "NOTHING SERVED"
+          elsif comparison.differences.any? then "DIFF (#{comparison.differences.size} row(s))"
+          else "OK"
+          end
+          puts "  Contract #{contract.id} (#{contract.external_id}): #{status}, " \
+            "#{comparison.served_segments_count}/#{comparison.eligible_segments_count} segments served"
+        end
+      end
+
+      puts ""
+      puts "Summary"
+      puts "  contracts compared:           #{compared} (#{failed} failed)"
+      puts "  segments served from buckets: #{served_segments}/#{eligible_segments} comparable"
+      puts "  contracts mismatching:        #{mismatching}"
+      puts "  per-row CSV: #{csv_path}"
+      puts ""
+      puts(if served_segments.zero?
+        "Nothing was served from the buckets: this run says nothing about parity."
+      elsif mismatching.zero?
+        "No mismatch over the segments actually served."
       else
         "Mismatches detected, investigate before enabling the organization."
       end)
@@ -339,4 +422,21 @@ def realtime_usage_verdict(organization, report, kill_switch)
   end
 
   "Candidate: #{served}. #{next_step}"
+end
+
+def contract_usage_csv_row(contract, row)
+  [
+    contract.id,
+    contract.external_id,
+    row.contract_rate_card_id,
+    row.segment_started_at.iso8601,
+    row.product_filter_id,
+    row.grouped_by.to_json,
+    row.bucket_units.to_s("F"),
+    row.events_units.to_s("F"),
+    row.bucket_amount_cents,
+    row.events_amount_cents,
+    row.bucket_events_count,
+    row.events_events_count
+  ]
 end

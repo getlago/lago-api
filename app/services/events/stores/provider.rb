@@ -111,6 +111,11 @@ module Events
         served_from_buckets?(metered_item:, boundaries:, refuse_recurring:)
       end
 
+      # Billing segment counterpart of `serves_whole_charge_from_buckets?`, for the parity comparison.
+      def serves_billing_segment_from_buckets?(metered_item:, boundaries:)
+        served_from_product_buckets?(metered_item:, boundaries:, filters: {})
+      end
+
       # The charge filters the buckets hold usage for, the default bucket being nil as in the
       # events store. Only meaningful for a charge `serves_whole_charge_from_buckets?` accepted.
       def precomputed_filter_ids(charge_id:)
@@ -170,9 +175,11 @@ module Events
       def product_buckets_result
         return @product_buckets_result if defined?(@product_buckets_result)
 
-        @product_buckets_result = RealtimeUsage::FetchProductBucketsService
-          .call(contract: billing_context.contract, billing_segments:)
-          .then { it.success? ? it : nil }
+        fetch = RealtimeUsage::FetchProductBucketsService.call(contract: billing_context.contract, billing_segments:)
+        # As for a charge: under the parity gate, the silent fallback would compare the events with themselves.
+        fetch.raise_if_error! if RealtimeUsage.forced_gate?
+
+        @product_buckets_result = fetch.success? ? fetch : nil
       end
 
       def product_usage_buckets
