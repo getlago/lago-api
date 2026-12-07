@@ -1309,6 +1309,31 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
+    context "with two cards on two products" do
+      let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
+      let(:other_rate_card) { create(:rate_card, organization:, product: other_product, billing_timing:, currency: "EUR") }
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "3"})
+        create(:clickhouse_product_usage_bucket, contract:, product: other_product, aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-06"), last_event_at: Time.zone.parse("2027-02-06"), units: "2.0", events_count: 2)
+        allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).and_call_original
+      end
+
+      it "prices both from one read of the buckets" do
+        fees = result.rate_card_usages.to_h { [it.contract_rate_card.rate_card, it.fees.sole] }
+        segments = result.rate_card_usages.map { it.segments.sole.billing_segment }
+
+        expect(fees[rate_card]).to have_attributes(units: 5, amount_cents: 1000) # 5 units at 2 EUR
+        expect(fees[other_rate_card]).to have_attributes(units: 2, amount_cents: 600) # 2 units at 3 EUR
+        expect(RealtimeUsage::FetchProductBucketsService).to have_received(:call).once
+          .with(contract:, billing_segments: match_array(segments))
+      end
+    end
+
     context "with a card on a product filter" do
       let(:product_filter) { create(:product_filter, :with_values, organization:, product:) }
       let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "EUR") }
