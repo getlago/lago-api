@@ -1309,6 +1309,20 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
+    context "with a card on a product filter" do
+      let(:product_filter) { create(:product_filter, :with_values, organization:, product:) }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "EUR") }
+
+      before do
+        create(:clickhouse_product_usage_bucket, contract:, product:, product_filters: [product_filter], aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-06"), last_event_at: Time.zone.parse("2027-02-06"), units: "3.0", events_count: 3)
+      end
+
+      it "prices only the rows its filter wins" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 3, amount_cents: 600) # 3 units at 2 EUR
+      end
+    end
+
     context "when the product was added to the contract after the segment opened" do
       before { contract_rate_card.update_column(:created_at, Time.zone.parse("2027-02-03")) } # rubocop:disable Rails/SkipsModelValidations
 

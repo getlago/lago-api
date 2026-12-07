@@ -37,7 +37,7 @@ module RealtimeUsage
       return result unless RealtimeUsage.enabled?(organization)
       return result if candidate_segments.empty?
 
-      # Only the ClickHouse read is rescued: a Postgres error stays an error.
+      # Only the ClickHouse read and its mapping are rescued: a Postgres error stays an error.
       begin
         rows
       rescue *READ_ERRORS => e
@@ -45,7 +45,8 @@ module RealtimeUsage
         return result.service_failure!(code: "usage_buckets_read_failure", message: e.message, error: e)
       end
       # An empty read is no proof the pipeline wrote these windows, which a lagging pipeline
-      # cannot be told apart from: the events are read.
+      # cannot be told apart from: the events are read. As for a subscription, the check is for the
+      # whole read, so a segment without rows next to one with rows is served a zero.
       return result if rows.empty?
 
       billed_rows, refused_keys = bill_rows
@@ -238,7 +239,8 @@ module RealtimeUsage
     end
 
     def window_index(segment)
-      windows.index(window(segment))
+      @window_indexes ||= windows.each_with_index.to_h
+      @window_indexes.fetch(window(segment))
     end
 
     def window(segment)
