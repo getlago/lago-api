@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 module BillingObjectConnections
+  # Builds billing_object_connections for the resource based on params[:connections]
   class BuildForResourceService < BaseService
     Result = BaseResult[:billing_object_connections]
 
@@ -23,8 +24,6 @@ module BillingObjectConnections
       result.billing_object_connections = resource.billing_object_connections
       result
     rescue BaseService::FailedResult => e
-      # raise_if_error! unwinds the transaction on an unresolvable code; the failure is returned
-      # rather than propagated so `.call` keeps the BaseService contract.
       e.result
     end
 
