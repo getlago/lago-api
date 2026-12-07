@@ -13,7 +13,8 @@ module CatalogWallets
 
       def call
         usage = Contracts::CurrentUsageService.call(
-          contract:, timestamp:, apply_taxes: true, use_usage_buckets: true, reuse_tax_rates: true, arrears_only: true
+          contract:, timestamp:, apply_taxes: true, use_usage_buckets: true, reuse_tax_rates: true, arrears_only: true,
+          rescue_tax_provider_errors: false
         )
         return result.fail_with_error!(usage.error) if usage.failure?
 

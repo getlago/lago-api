@@ -30,9 +30,11 @@ module Contracts
     # `report_bucket_served_segments` lists the segments it served, which only the parity
     # comparison reads: finding them may cost a bucket read no fee needed.
     # `contract_rate_card_ids` is an internal pricing target, not a filter on candidate versions.
+    # `rescue_tax_provider_errors` answers the tax provider's transient errors as a failure, for a
+    # request; a caller that retries them (a job) passes false, as with Invoices::CustomerUsageService.
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
       use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false, contract_rate_card_ids: nil,
-      reuse_tax_rates: false, arrears_only: false)
+      reuse_tax_rates: false, arrears_only: false, rescue_tax_provider_errors: true)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -45,6 +47,7 @@ module Contracts
       @contract_rate_card_ids = contract_rate_card_ids
       @reuse_tax_rates = reuse_tax_rates
       @arrears_only = arrears_only
+      @rescue_tax_provider_errors = rescue_tax_provider_errors
       super
     end
 
@@ -85,7 +88,8 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
-      :latency_caller, :report_bucket_served_segments, :contract_rate_card_ids, :reuse_tax_rates, :arrears_only
+      :latency_caller, :report_bucket_served_segments, :contract_rate_card_ids, :reuse_tax_rates, :arrears_only,
+      :rescue_tax_provider_errors
 
     delegate :customer, to: :contract
 
@@ -290,7 +294,11 @@ module Contracts
 
       tax_provider_failure { result.fail_with_error!(taxes_result.error) } if taxes_result.failure?
     rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
-      tax_provider_failure { Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider) }
+      if rescue_tax_provider_errors
+        tax_provider_failure { Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider) }
+      else
+        raise
+      end
     end
 
     # The provider fails before any fee is taxed, so the fees are left untaxed as they are.

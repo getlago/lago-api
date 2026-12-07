@@ -13,7 +13,7 @@ module CatalogWallets
 
       def call
         result.wallets = []
-        return result unless contract.active? || contract.terminated?
+        return result unless Contract::WALLET_REFRESH_STATUSES.include?(contract.status)
         return result unless live_wallets.exists?
 
         wallets_read = wallets_state
