@@ -3,15 +3,24 @@
 module CatalogWallets
   module SpendingRules
     module StageAmount
-      def self.call(fee_inputs, tax_application:)
+      def self.call(fee_inputs, tax_application:, coverage_by_fee: {}, tax_by_fee: {})
         check_tax_application!(tax_application)
 
-        booked_tax = Hash.new { |taxes, invoice| taxes[invoice] = invoice.booked_tax_by_fee }
+        booked_tax = booked_tax_memo
         ranked = fee_inputs
-          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax)) }
+          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax, coverage_by_fee, tax_by_fee)) }
           .select { |input| input.ranking_amount.positive? }
 
         round_per_invoice(FeeOrder.sort(ranked))
+      end
+
+      def self.booked_tax_memo
+        Hash.new { |taxes, invoice| taxes[invoice] = invoice.booked_tax_by_fee }
+      end
+
+      # A draft fee's tax is its invoice's booked split; an open-window fee's is its rounded column.
+      def self.fee_tax(fee, booked_tax)
+        fee.invoice ? booked_tax[fee.invoice].fetch(fee) : fee.taxes_amount_cents
       end
 
       def self.check_tax_application!(tax_application)
@@ -21,12 +30,12 @@ module CatalogWallets
           "Invalid tax_application: #{tax_application}. Valid values are: #{CatalogWalletSettings::TAX_APPLICATIONS.values.join(", ")}"
       end
 
-      def self.precise_amount(fee, tax_application, booked_tax)
+      def self.precise_amount(fee, tax_application, booked_tax, coverage_by_fee, tax_by_fee)
         if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
           fee.sub_total_excluding_taxes_amount_cents
         else
-          tax = fee.invoice ? booked_tax[fee.invoice].fetch(fee) : fee.taxes_amount_cents
-          fee.sub_total_excluding_taxes_amount_cents + tax - fee.precise_credit_notes_amount_cents
+          tax = tax_by_fee.fetch(fee) { fee_tax(fee, booked_tax) }
+          fee.sub_total_excluding_taxes_amount_cents - coverage_by_fee.fetch(fee, 0) + tax - fee.precise_credit_notes_amount_cents
         end
       end
 

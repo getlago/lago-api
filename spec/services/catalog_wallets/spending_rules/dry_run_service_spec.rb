@@ -414,6 +414,66 @@ describe CatalogWallets::SpendingRules::DryRunService do
     end
   end
 
+  it "absorbs nothing by default" do
+    expect(result.absorptions).to eq([])
+  end
+
+  context "with an absorbing wallet" do
+    subject(:result) { described_class.call(fee_inputs:, tax_application:, absorbing_wallet_ids:) }
+
+    let(:saved) { false }
+    let(:fee_rows) { {"Data exports" => {code: "data_exports", amount: 100}} }
+    let(:absorbing_wallet_ids) { [consumption_wallet.id] }
+
+    def absorptions
+      result.absorptions.map { [it.wallet.id, fee_labels.fetch(it.fee), it.amount_cents] }
+    end
+
+    it "lets it take what is left on an unsaved fee" do
+      expect(labelled_rows).to eq([["K", "Data exports", 60]])
+      expect(absorptions).to eq([[consumption_wallet.id, "Data exports", 100 - 60]])
+      expect(unpaid).to eq("Data exports" => 0)
+    end
+
+    context "with a threshold wallet without entries" do
+      let(:consumption_wallet) { create_wallet("tax_on_consumption", priority: 1) }
+      let(:threshold_wallet) { create_wallet("tax_on_consumption", priority: 2) }
+      let(:absorbing_wallet_ids) { [threshold_wallet.id] }
+
+      it "walks it" do
+        expect(labelled_rows).to eq([["K", "Data exports", 60]])
+        expect(absorptions).to eq([[threshold_wallet.id, "Data exports", 100 - 60]])
+      end
+    end
+  end
+
+  context "with what the before-tax stage left" do
+    subject(:result) do
+      described_class.call(fee_inputs:, tax_application:, coverage_by_fee:, tax_by_fee:, invoice_caps:)
+    end
+
+    let(:fee_rows) { {"Data exports" => {code: "data_exports", amount: 100, tax: 20}} }
+    let(:invoice_total) { 100 + 20 }
+    let(:entries) { {"K" => create_entry(consumption_wallet, 300)} }
+    let(:coverage_by_fee) { {fees.fetch("Data exports") => 40}.compare_by_identity }
+    let(:tax_by_fee) { {fees.fetch("Data exports") => 12}.compare_by_identity }
+    let(:invoice_caps) { {invoice => 120 - 40 - 8} } # total less P's 40 less the 20% tax on it
+
+    it "pays what P left with its tax" do
+      expect(labelled_rows).to eq([["K", "Data exports", 100 - 40 + 12]])
+      expect(unpaid).to eq("Data exports" => 0)
+    end
+
+    context "with a cap below what is due" do
+      let(:invoice_caps) { {invoice => 50} }
+
+      it "pays up to the cap" do
+        expect(labelled_rows).to eq([["K", "Data exports", 50]])
+        expect(unpaid).to eq("Data exports" => 72 - 50)
+      end
+    end
+  end
+
   context "with no fee input" do
     let(:fee_inputs) { [] }
 

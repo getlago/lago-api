@@ -4,15 +4,18 @@ module CatalogWallets
   module SpendingRules
     module EntryEligibility
       def self.eligible?(entry, fee_input)
-        wallet = entry.catalog_wallet
+        covers?(entry.catalog_wallet, fee_input) &&
+          entry.inbound? && entry.settled? &&
+          settled_in_time?(entry, fee_input.window_ended_at)
+      end
+
+      def self.covers?(wallet, fee_input)
         fee = fee_input.fee
 
         fee.product? &&
           fee.contract_id == wallet.contract_id &&
           fee.amount_currency == wallet.currency &&
-          entry.inbound? && entry.settled? &&
           SelectorMatcher.match?(wallet.selectors, fee) &&
-          settled_in_time?(entry, fee_input.window_ended_at) &&
           within_termination?(wallet.contract, fee_input.window_started_at)
       end
 
