@@ -70,20 +70,6 @@ module Invoices
       result
     rescue BaseService::ThrottlingError => error
       result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:)
-    rescue Integrations::Aggregator::RequestLimitError => error
-      if rescue_tax_provider_errors
-        result.too_many_provider_requests_failure!(provider_name: tax_provider, error:)
-      else
-        raise
-      end
-    # The jobs retry on these transient errors, which a request cannot wait for: only a caller
-    # answering a request (rescue_tax_provider_errors) turns them into a failure.
-    rescue *Integrations::Aggregator::BaseService.retryable_errors => error
-      if rescue_tax_provider_errors
-        result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message)
-      else
-        raise
-      end
     end
 
     private
@@ -279,7 +265,15 @@ module Invoices
       #       count-based branch, which would dilute the rate with the excluded non-taxable fees.
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
 
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
+      taxes_result = begin
+        Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
+      # The jobs retry on these transient errors, which a request cannot wait for: only a caller
+      # answering a request (rescue_tax_provider_errors) turns them into a failure.
+      rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+        raise unless rescue_tax_provider_errors
+
+        return Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider)
+      end
 
       return result.validation_failure!(errors: {tax_error: [taxes_result.error.message]}) unless taxes_result.success?
 
@@ -341,7 +335,6 @@ module Invoices
       @customer_provider_taxation ||= invoice.customer.tax_customer
     end
 
-    # The provider errors come from compute_amounts_with_provider_taxes, which runs only for a tax customer.
     def tax_provider
       customer.tax_customer.integration.provider_key
     end

@@ -275,7 +275,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
         expect(response["details"]).to eq(
-          "error" => "anrok:  - HTTP 502 - URI: #{endpoint}.\nError: Bad Gateway\nResponse headers: {}"
+          "error" => "anrok:  - The tax provider is temporarily unavailable. Try again later."
         )
       end
     end
@@ -288,7 +288,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
 
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
-        expect(response["details"]).to eq("error" => "anrok:  - Net::ReadTimeout")
+        expect(response["details"]).to eq("error" => "anrok:  - The tax provider is temporarily unavailable. Try again later.")
       end
     end
 
@@ -303,7 +303,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
         expect(response["details"]).to eq(
-          "error" => "anrok:  - #{Integrations::Aggregator::RequestLimitError.new(error).message}"
+          "error" => "anrok:  - TBD"
         )
       end
     end
@@ -319,7 +319,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["status"]).to eq(422)
         expect(response["code"]).to eq("third_party_error")
         expect(response["details"]).to eq(
-          "error" => "avalara:  - HTTP 502 - URI: #{endpoint}.\nError: Bad Gateway\nResponse headers: {}"
+          "error" => "avalara:  - The tax provider is temporarily unavailable. Try again later."
         )
       end
     end

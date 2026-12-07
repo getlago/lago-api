@@ -25,15 +25,13 @@ module Mutations
         )
 
         result.success? ? result.fees : validation_error(messages: {tax_error: [result.error.code]})
-      # CreateDraftService raises these for the tax jobs to retry, which a request cannot wait for.
-      rescue *::Integrations::Aggregator::BaseService.retryable_errors => error
-        result_error(
-          BaseService::Result.new.third_party_failure!(
-            third_party: customer.tax_customer.integration.provider_key,
-            error_code: nil,
-            error_message: error.message
-          )
+      rescue *::Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+        failure = ::Integrations::Aggregator::Taxes::ProviderFailures.fail!(
+          result: BaseService::Result.new,
+          error:,
+          provider: customer.tax_customer.integration.provider_key
         )
+        third_party_error(failure)
       end
 
       private
@@ -67,6 +65,19 @@ module Mutations
         def subscription? = false
 
         def taxable? = !sub_total_excluding_taxes_amount_cents.zero?
+      end
+
+      # GraphQL has no 429 mapping, so a provider request limit answers as any other provider failure.
+      def third_party_error(failure)
+        return result_error(failure) unless failure.error.is_a?(BaseService::TooManyProviderRequestsFailure)
+
+        result_error(
+          BaseService::Result.new.third_party_failure!(
+            third_party: failure.error.provider_name,
+            error_code: nil,
+            error_message: failure.error.message
+          )
+        )
       end
 
       def invoice(customer, args)

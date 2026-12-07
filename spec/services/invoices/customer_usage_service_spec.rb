@@ -455,7 +455,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
             expect(result).not_to be_success
             expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: start_with("HTTP 502"))
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
           end
         end
       end
@@ -475,7 +475,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
             expect(result).not_to be_success
             expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: start_with("Net::ReadTimeout"))
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
           end
         end
       end

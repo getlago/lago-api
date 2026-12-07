@@ -154,7 +154,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
           expect(response).to have_http_status(:unprocessable_content)
           expect(json[:code]).to eq("third_party_error")
-          expect(json[:error_details]).to match(third_party: "anrok", thirdparty_error: start_with("HTTP 502"))
+          expect(json[:error_details]).to eq(third_party: "anrok", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
         end
       end
 
@@ -172,7 +172,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
           expect(response).to have_http_status(:unprocessable_content)
           expect(json[:code]).to eq("third_party_error")
-          expect(json[:error_details]).to match(third_party: "anrok", thirdparty_error: a_kind_of(String))
+          expect(json[:error_details]).to eq(third_party: "anrok", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
         end
       end
 
@@ -190,7 +190,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
           expect(response).to have_http_status(:unprocessable_content)
           expect(json[:code]).to eq("third_party_error")
-          expect(json[:error_details]).to match(third_party: "avalara", thirdparty_error: start_with("HTTP 502"))
+          expect(json[:error_details]).to eq(third_party: "avalara", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
         end
       end
 
@@ -209,7 +209,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
           expect(response).to have_http_status(:too_many_requests)
           expect(json[:code]).to eq("too_many_provider_requests")
-          expect(json[:error_details]).to include(provider_name: "anrok")
+          expect(json[:error_details]).to eq(provider_name: "anrok", message: "TBD")
         end
       end
 

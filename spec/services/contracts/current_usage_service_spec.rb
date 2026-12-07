@@ -918,7 +918,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns a failure of the provider instead of usage" do
         expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: start_with("Net::ReadTimeout"))
+        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
       end
     end
 
