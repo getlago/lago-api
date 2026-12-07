@@ -513,6 +513,18 @@ class Invoice < ApplicationRecord
     contract_fees.exists?
   end
 
+  def flag_wallets_for_refresh
+    customer.flag_wallets_for_refresh
+    flag_contract_wallets_for_refresh
+  end
+
+  def flag_contract_wallets_for_refresh
+    return unless organization.catalog_wallets_enabled?
+
+    # In id order, so two transactions flagging the same contracts take their row locks in one order.
+    contracts.reorder(:id).each(&:flag_wallets_for_refresh)
+  end
+
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.
   def regenerated_advance_charges?
     advance_charges? && voided_invoice_id.present?

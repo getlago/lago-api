@@ -174,6 +174,9 @@ module BillingOperations
         if context == :draft
           invoice.update!(status: :draft)
           notify_draft_created(invoice)
+        else
+          # The billed window leaves the wallet estimate, so the ongoing balances move.
+          invoice.flag_contract_wallets_for_refresh
         end
       end
       billed_segments = if context == :draft
@@ -275,7 +278,7 @@ module BillingOperations
     end
 
     def notify_draft_created(invoice)
-      customer.flag_wallets_for_refresh
+      invoice.flag_wallets_for_refresh
       SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
       return if invoice.tax_pending?

@@ -783,6 +783,76 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#flag_contract_wallets_for_refresh" do
+    subject(:invoice) { create(:invoice, :draft, organization: wallet_organization, customer:) }
+
+    let(:wallet_organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization: wallet_organization) }
+    let(:contract) { create(:contract, organization: wallet_organization, customer:) }
+
+    let(:contracts) { [contract] }
+
+    before do
+      contracts.each do |billed_contract|
+        contract_rate_card = create(:contract_rate_card, organization: wallet_organization, contract: billed_contract)
+        rate_card_rate = create(:rate_card_rate, organization: wallet_organization, rate_card: contract_rate_card.rate_card)
+        create(:product_fee, invoice:, contract: billed_contract, contract_rate_card:, rate_card_rate:, organization: wallet_organization)
+        create(:catalog_wallet, organization: wallet_organization, customer:, contract: billed_contract)
+      end
+    end
+
+    it "flags the invoice's contracts for the clock without enqueueing a refresh" do
+      expect { invoice.flag_contract_wallets_for_refresh }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+
+    context "when the invoice bills several contracts" do
+      let(:other_contract) { create(:contract, organization: wallet_organization, customer:) }
+      let(:contracts) { [contract, other_contract] }
+
+      it "flags them all, reading the contracts in id order" do
+        statements = capture_sql { invoice.flag_contract_wallets_for_refresh }
+
+        expect(statements.grep(/\ASELECT DISTINCT "contracts"/).sole).to include('ORDER BY "contracts"."id"')
+        expect([contract, other_contract].map { it.reload.awaiting_wallet_refresh }).to eq([true, true])
+      end
+    end
+
+    context "when catalog wallets are disabled" do
+      let(:wallet_organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "flags nothing" do
+        expect { invoice.flag_contract_wallets_for_refresh }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+  end
+
+  describe "#flag_wallets_for_refresh" do
+    subject(:invoice) { create(:invoice, :draft, organization: wallet_organization, customer:) }
+
+    let(:wallet_organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization: wallet_organization) }
+    let(:contract) { create(:contract, organization: wallet_organization, customer:) }
+
+    before do
+      contract_rate_card = create(:contract_rate_card, organization: wallet_organization, contract:)
+      rate_card_rate = create(:rate_card_rate, organization: wallet_organization, rate_card: contract_rate_card.rate_card)
+      create(:product_fee, invoice:, contract:, contract_rate_card:, rate_card_rate:, organization: wallet_organization)
+      create(:catalog_wallet, organization: wallet_organization, customer:, contract:)
+      create(:wallet, organization: wallet_organization, customer:)
+    end
+
+    it "flags the customer and the invoice's contracts" do
+      invoice.flag_wallets_for_refresh
+
+      expect(customer.reload.awaiting_wallet_refresh).to be(true)
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
   describe "#regenerated_advance_charges?" do
     subject(:invoice) { build(:invoice, organization:, invoice_type:, voided_invoice_id:) }
 

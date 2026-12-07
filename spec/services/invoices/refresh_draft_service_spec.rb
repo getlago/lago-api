@@ -610,6 +610,79 @@ RSpec.describe Invoices::RefreshDraftService do
         expect(customer.reload.awaiting_wallet_refresh).to be(true)
       end
 
+      context "when the invoice bills a contract with a catalog wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
+        let(:wallet_attributes) { {} }
+
+        before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+        it "flags the contract for the clock without enqueueing a refresh" do
+          expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(invoice.reload.total_amount_cents).to eq(7_500)
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+
+        context "when catalog wallets are disabled" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+          it "does not flag the contract" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload.total_amount_cents).to eq(7_500)
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the contract only has a terminated wallet" do
+          let(:wallet_attributes) { {terminated_at: Time.current} }
+
+          it "does not flag the contract" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the draft's contracts were read before its first fee is built" do
+          let(:seed_fee) { nil }
+
+          before { invoice.contracts.load }
+
+          it "flags the contract of the rebuilt fees" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload.fees.sole.contract).to eq(contract)
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+
+        context "when the refresh keeps the total" do
+          let(:invoice) do
+            create(
+              :invoice,
+              :draft,
+              organization:,
+              customer:,
+              billing_entity: customer.billing_entity,
+              invoice_type: :contract,
+              currency: "USD",
+              ready_to_be_refreshed: true,
+              total_amount_cents: 7_500
+            )
+          end
+
+          it "does not flag the contract" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload.total_amount_cents).to eq(7_500)
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+      end
+
       context "when finalizing" do
         let(:refresh_service) { described_class.new(invoice:, context: :finalize) }
 
