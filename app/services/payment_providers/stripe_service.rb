@@ -13,10 +13,7 @@ module PaymentProviders
         payment_provider_type: "stripe"
       )
 
-      # An update names its provider: an unknown id must not fall back to the code lookup or create a provider.
-      if args[:id].present? && payment_provider_result.payment_provider&.id != args[:id]
-        return result.not_found_failure!(resource: "stripe_provider")
-      end
+      return result.not_found_failure!(resource: "stripe_provider") if unknown_update_id?(args, payment_provider_result)
 
       stripe_provider = if payment_provider_result.success?
         payment_provider_result.payment_provider

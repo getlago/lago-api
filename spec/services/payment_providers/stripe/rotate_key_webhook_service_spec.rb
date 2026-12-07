@@ -59,6 +59,16 @@ RSpec.describe PaymentProviders::Stripe::RotateKeyWebhookService do
     end
   end
 
+  context "when the new key may not read webhook endpoints" do
+    before { stub_retrieve_error(status: 403, type: "invalid_request_error", code: nil) }
+
+    it "registers a new endpoint" do
+      expect(service.call).to be_success
+
+      expect(PaymentProviders::Stripe::RegisterWebhookService).to have_received(:call!).with(payment_provider)
+    end
+  end
+
   context "when Stripe refuses the lookup for another reason" do
     before { stub_retrieve_error(status: 400, type: "invalid_request_error", code: "parameter_invalid_empty") }
 
@@ -88,6 +98,17 @@ RSpec.describe PaymentProviders::Stripe::RotateKeyWebhookService do
 
       expect(PaymentProviders::Stripe::RegisterWebhookService).not_to have_received(:call!)
       expect(PaymentProviders::Stripe::RefreshWebhookService).not_to have_received(:call!)
+    end
+  end
+
+  context "when a production organization keeps a live endpoint" do
+    before { stub_retrieve(livemode: true) }
+
+    it "refreshes it and keeps the connection" do
+      expect(service.call).to be_success
+
+      expect(PaymentProviders::Stripe::RefreshWebhookService).to have_received(:call!).with(payment_provider)
+      expect(PaymentProviders::Stripe::DisconnectLiveModeService).not_to have_received(:call!)
     end
   end
 
