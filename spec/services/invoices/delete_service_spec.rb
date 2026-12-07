@@ -24,7 +24,7 @@ RSpec.describe Invoices::DeleteService do
     end
 
     it "produces an activity log" do
-      invoice = described_class.call(invoice:).invoice
+      described_class.call(invoice:)
 
       expect(Utils::ActivityLog).to have_produced("invoice.deleted").after_commit.with(invoice)
     end

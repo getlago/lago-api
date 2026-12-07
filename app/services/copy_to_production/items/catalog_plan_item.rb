@@ -49,7 +49,8 @@ module CopyToProduction
           {
             **source.slice(*ATTRIBUTES).symbolize_keys,
             organization_id: production.id,
-            tax_codes: source.taxes.map(&:code)
+            tax_codes: source.taxes.map(&:code),
+            metadata: source.metadata&.value
           }
         ).catalog_plan
 

@@ -458,6 +458,7 @@ end
 #  precise_unit_amount                             :decimal(30, 15)  default(0.0), not null
 #  precise_wallet_coverage_after_tax_amount_cents  :decimal(30, 5)   default(0.0), not null
 #  precise_wallet_coverage_before_tax_amount_cents :decimal(30, 5)   default(0.0), not null
+#  progressive_billing_credit_amount_cents         :bigint           default(0)
 #  properties                                      :jsonb            not null
 #  refunded_at                                     :datetime
 #  succeeded_at                                    :datetime

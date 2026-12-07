@@ -242,6 +242,8 @@ class BaseService
 
   Result = BaseResult
 
+  # The condition runs before the service when the action matches /updated/, whose log wraps it to
+  # diff the record, and after a successful service otherwise, so it can read the result.
   def self.activity_loggable(action:, record:, condition: -> { true }, after_commit: true)
     use(Middlewares::ActivityLogMiddleware, action:, record:, condition:, after_commit:)
   end

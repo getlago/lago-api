@@ -24,7 +24,7 @@ module UsageMonitoring
           return element_failure(index, :base, "value_is_invalid")
         end
 
-        if (index = thresholds.index { !single_value?(it[:code]) || !single_value?(it[:recurring]) })
+        if (index = thresholds.index { !single_value?(it[:code]) || !it[:recurring].in?([nil, true, false]) })
           field = single_value?(thresholds[index][:code]) ? :recurring : :code
           return element_failure(index, field, "value_is_invalid")
         end
