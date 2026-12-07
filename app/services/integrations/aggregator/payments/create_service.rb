@@ -28,6 +28,8 @@ module Integrations
           return result unless integration.sync_payments
           return result unless invoice.finalized?
           return result if invoice.product_catalog?
+          # The QuickBooks invoice sync queues the payments of the invoice once it links it.
+          return result if provider == "quickbooks" && !invoice_synced?
           return result if payload.integration_payment
 
           throttle!(:netsuite, :xero, :quickbooks)
@@ -84,6 +86,10 @@ module Integrations
 
         def invoice
           payment&.payable
+        end
+
+        def invoice_synced?
+          IntegrationResource.exists?(integration:, syncable: invoice, resource_type: "invoice")
         end
 
         def payload

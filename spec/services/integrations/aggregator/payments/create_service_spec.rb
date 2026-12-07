@@ -289,6 +289,18 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         end
       end
 
+      context "when the invoice is not in QuickBooks yet" do
+        let(:integration_invoice) { nil }
+
+        it "stops without calling QuickBooks, an error webhook or a retry" do
+          allow(lago_client).to receive(:post_with_response)
+
+          expect(service_call).to be_success
+          expect(lago_client).not_to have_received(:post_with_response)
+          expect(SendWebhookJob).not_to have_been_enqueued
+        end
+      end
+
       context "when QuickBooks rate limits the call" do
         before do
           allow(lago_client).to receive(:post_with_response)
