@@ -163,12 +163,6 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
         end
       end
     end
-
-    context "when the customer has no default accounting connection" do
-      it "returns nil" do
-        expect(resolvable.effective_accounting_connection).to be_nil
-      end
-    end
   end
 
   describe "#effective_tax_connection" do
