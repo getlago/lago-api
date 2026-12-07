@@ -79,13 +79,27 @@ RSpec.describe Invoices::VoidService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice:)
         end
 
-        it "enqueues the accounting void when the invoice is synced" do
-          create(:integration_resource, syncable: invoice, resource_type: :invoice)
+        context "when the invoice is in QuickBooks" do
+          before do
+            create(:integration_resource, integration: create(:quickbooks_integration), syncable: invoice, resource_type: :invoice)
+          end
 
-          expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+          it "enqueues the QuickBooks void" do
+            expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+          end
+
+          context "with generate_credit_note", :premium do
+            let(:params) { {generate_credit_note: true} }
+
+            it "leaves the QuickBooks invoice open, as its credit notes are synced" do
+              expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+            end
+          end
         end
 
-        it "enqueues no accounting void when the invoice is not synced" do
+        it "enqueues no QuickBooks void for an invoice in another accounting integration" do
+          create(:integration_resource, integration: create(:xero_integration), syncable: invoice, resource_type: :invoice)
+
           expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
         end
 

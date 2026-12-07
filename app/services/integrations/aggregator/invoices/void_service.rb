@@ -10,6 +10,7 @@ module Integrations
         Result = BaseResult[:external_id]
 
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice void failed"
+        VOID_FAILED = "void_failed"
 
         def action_name
           "quickbooks-void-invoice"
@@ -32,14 +33,22 @@ module Integrations
         rescue LagoHttpClient::HttpError => e
           log_nango_failure(QUICKBOOKS_FAILURE_LOG, e, status: e.error_code)
           raise_if_quickbooks_rate_limited!(e)
-          raise if e.error_code.to_i >= 500
 
+          # NOTE: A server error, or a 424 without a ValidationFault (a SystemFault, an action still running),
+          #       can pass later: the job retries it.
           fault_messages = quickbooks_fault_messages(e)
+          raise if e.error_code.to_i >= 500 || (e.error_code.to_i == 424 && !fault_messages)
+
           code = fault_messages ? QUICKBOOKS_FAULT_CODE : code(e)
           message = fault_messages&.join(". ").presence || message(e)
 
           deliver_error_webhook(customer:, code:, message:)
           result.non_retryable_failure!(code:, message:)
+        end
+
+        # Sent once the job stops retrying, so the merchant knows to void the QuickBooks invoice by hand.
+        def deliver_void_failed_webhook
+          deliver_error_webhook(customer:, code: VOID_FAILED, message: "The QuickBooks invoice could not be voided")
         end
       end
     end

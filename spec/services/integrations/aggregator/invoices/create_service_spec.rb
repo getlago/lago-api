@@ -944,6 +944,33 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
+      context "when the Lago invoice was voided before a create retry" do
+        before { invoice.update!(status: :voided) }
+
+        context "when an earlier attempt created the QuickBooks invoice" do
+          let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
+
+          it "records the link and voids it, without creating one" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+              .and have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+          end
+        end
+
+        context "when no QuickBooks invoice holds the number" do
+          it "creates nothing" do
+            expect { service_call }.not_to change(IntegrationResource, :count)
+
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+            expect(Integrations::Aggregator::Invoices::VoidJob).not_to have_been_enqueued
+          end
+        end
+      end
+
       context "when the QuickBooks invoice of this Lago invoice exists" do
         let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
 

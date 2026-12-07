@@ -84,6 +84,10 @@ RSpec.describe Integrations::Aggregator::Invoices::VoidService do
 
   context "when QuickBooks refuses the void" do
     let(:fault) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices/quickbooks_fault_response.json")) }
+    let(:fault_message) do
+      "A business validation error has occurred while processing your request: " \
+        "Business Validation Error: Invoice currency EUR is not the currency of customer 58."
+    end
 
     before do
       allow(lago_client).to receive(:post_with_response).and_raise(LagoHttpClient::HttpError.new(424, fault, nil))
@@ -94,13 +98,40 @@ RSpec.describe Integrations::Aggregator::Invoices::VoidService do
 
       expect(result.error).to be_a(BaseService::NonRetryableFailure)
       expect(result.error.code).to eq("Validation error")
-      expect(SendWebhookJob).to have_been_enqueued.with(
-        "customer.accounting_provider_error",
-        customer,
-        provider: "quickbooks",
-        provider_code: integration.code,
-        provider_error: {message: result.error.error_message, error_code: "Validation error"}
-      )
+      expect(result.error.error_message).to eq(fault_message)
+      expect_error_webhook("Validation error", fault_message)
+    end
+  end
+
+  context "when Nango refuses the call" do
+    let(:body) { {error: {code: "not_found", message: "Action not found"}}.to_json }
+
+    before do
+      allow(lago_client).to receive(:post_with_response).and_raise(LagoHttpClient::HttpError.new(404, body, nil))
+    end
+
+    it "fails without a retry and sends the Nango error" do
+      result = service_call
+
+      expect(result.error).to be_a(BaseService::NonRetryableFailure)
+      expect(result.error.code).to eq("not_found")
+      expect(result.error.error_message).to eq("Action not found")
+      expect_error_webhook("not_found", "Action not found")
+    end
+  end
+
+  context "when QuickBooks answers with a system fault" do
+    let(:system_fault) do
+      {error: {code: "script_http_error", payload: {Fault: {Error: [{Message: "An application error has occurred", code: "10000"}], type: "SystemFault"}}}}.to_json
+    end
+
+    before do
+      allow(lago_client).to receive(:post_with_response).and_raise(LagoHttpClient::HttpError.new(424, system_fault, nil))
+    end
+
+    it "raises so the job retries" do
+      expect { service_call }.to raise_error(LagoHttpClient::HttpError)
+      expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
 
@@ -113,5 +144,36 @@ RSpec.describe Integrations::Aggregator::Invoices::VoidService do
       expect { service_call }.to raise_error(LagoHttpClient::HttpError)
       expect(SendWebhookJob).not_to have_been_enqueued
     end
+  end
+
+  context "when QuickBooks answers 429" do
+    before do
+      allow(lago_client).to receive(:post_with_response)
+        .and_raise(LagoHttpClient::HttpError.new(429, {error: {message: "Too Many Requests"}}.to_json, nil))
+    end
+
+    it "waits for the next window without a webhook" do
+      expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+      expect(SendWebhookJob).not_to have_been_enqueued
+    end
+  end
+
+  context "when the QuickBooks limiter is full" do
+    let(:limiter) { instance_double(Throttling::Base, check: false) }
+
+    it "waits for the next window without calling Nango" do
+      expect { service_call }.to raise_error(BaseService::NextWindowThrottlingError)
+      expect(lago_client).not_to have_received(:post_with_response)
+    end
+  end
+
+  def expect_error_webhook(code, message)
+    expect(SendWebhookJob).to have_been_enqueued.with(
+      "customer.accounting_provider_error",
+      customer,
+      provider: "quickbooks",
+      provider_code: integration.code,
+      provider_error: {message:, error_code: code}
+    ).exactly(:once)
   end
 end

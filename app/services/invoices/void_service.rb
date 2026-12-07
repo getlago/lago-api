@@ -63,7 +63,7 @@ module Invoices
       SendWebhookJob.perform_later("invoice.voided", result.invoice)
       Invoices::ProviderTaxes::VoidJob.perform_later(invoice:)
       Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_later(invoice:) if invoice.should_update_hubspot_invoice?
-      Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if invoice.integration_resources.exists?(resource_type: :invoice)
+      Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if void_quickbooks_invoice?
 
       result
     rescue AASM::InvalidTransition => _e
@@ -79,6 +79,15 @@ module Invoices
     def generate_credit_note_allowed?
       return true unless generate_credit_note
       License.premium?
+    end
+
+    # The credit notes a void with generate_credit_note creates are synced as credit memos. With the QuickBooks invoice
+    # also voided, QuickBooks would hold more customer credit than Lago gives, so that void leaves it open as before.
+    def void_quickbooks_invoice?
+      return false if generate_credit_note
+
+      invoice.integration_resources.joins(:integration)
+        .exists?(resource_type: :invoice, integrations: {type: "Integrations::QuickbooksIntegration"})
     end
 
     def flag_lifetime_usage_for_refresh
