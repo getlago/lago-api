@@ -28,7 +28,7 @@ module V2
         top_up_min_amount_cents: model.top_up_min_amount_cents,
         top_up_max_amount_cents: model.top_up_max_amount_cents,
         balance_cents: model.balance_cents,
-        ongoing_balance_cents: model.ongoing_balance_cents
+        ongoing_balance_cents: model.current_ongoing_balance_cents
       }
     end
 

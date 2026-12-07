@@ -9,8 +9,9 @@ describe Api::V2::ContractWalletsController do
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
   let(:contract_wallet) do
     create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", currency: "USD", priority: 10,
-      balance_cents: 43_000, ongoing_balance_cents: 41_500)
+      balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at:)
   end
+  let(:last_ongoing_balance_sync_at) { nil }
   let(:flat_keys) do
     %i[
       lago_id lago_contract_id external_contract_id contract_code external_customer_id code name invoice_display_name
@@ -67,6 +68,7 @@ describe Api::V2::ContractWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallets].map { it[:lago_id] }).to eq([contract_wallet.id])
       expect(json[:contract_wallets].sole.keys).to eq(flat_keys)
+      expect(json[:contract_wallets].sole).to include(balance_cents: 43_000, ongoing_balance_cents: 43_000)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
@@ -187,17 +189,30 @@ describe Api::V2::ContractWalletsController do
     include_examples "requires API permission", "contract_wallet", "read"
     include_examples "requires the catalog_wallets flag"
 
-    it "returns the wallet with its stored balances" do
+    it "returns the wallet with its balance standing in for the ongoing balance" do
       subject
 
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, external_contract_id: "acme-pro", external_customer_id: "acme", code: "ai_credits",
         currency: "USD", tax_application: "tax_on_consumption", priority: 10, applies_to: {include: []},
-        balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at: nil, terminated_at: nil,
+        balance_cents: 43_000, ongoing_balance_cents: 43_000, last_ongoing_balance_sync_at: nil, terminated_at: nil,
         deleted_at: nil
       )
       expect(json[:contract_wallet].keys).to eq(flat_keys)
+    end
+
+    context "when the ongoing balance was synced" do
+      let(:last_ongoing_balance_sync_at) { Time.zone.parse("2026-09-30 08:30:00") }
+
+      it "returns the stored ongoing balance" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet]).to include(
+          balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at: "2026-09-30T08:30:00.000000Z"
+        )
+      end
     end
 
     context "when the contract is pending" do
@@ -575,7 +590,7 @@ describe Api::V2::ContractWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, code: "ai_credits", name: "Credits", priority: 20,
-        applies_to: {include: [{type: "fee_type", code: "fixed"}]}, balance_cents: 43_000, ongoing_balance_cents: 41_500
+        applies_to: {include: [{type: "fee_type", code: "fixed"}]}, balance_cents: 43_000, ongoing_balance_cents: 43_000
       )
     end
 
