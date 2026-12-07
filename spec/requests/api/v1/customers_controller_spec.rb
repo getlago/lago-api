@@ -1086,6 +1086,9 @@ RSpec.describe Api::V1::CustomersController do
       end
 
       context "when comparing pages of different sizes" do
+        # Warm schema metadata so only request work differs between page sizes.
+        before { get_with_token(organization, "/api/v1/customers", {per_page: 2}) }
+
         it "runs the same number of queries for a page of 2 and a page of 4" do
           small_page_count = sql_query_count(per_page: 2)
           expect(json[:customers].pluck(:lago_id)).to eq([stripe_customer.id, integrated_customer.id])

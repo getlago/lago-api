@@ -83,6 +83,29 @@ RSpec.describe Billing::RateCards::Schedule do
   describe "#obligation_at" do
     let(:rates) { [card_rate(Time.utc(2021, 1, 1)), card_rate(Time.utc(2022, 2, 15))] }
 
+    context "when most prices fall outside the selected cycle" do
+      let(:reads) { Hash.new(0) }
+      let(:rates) do
+        tracked_rate = Struct.new(:starts_at, :billing_interval_count, :billing_interval_unit, :reads) do
+          def effective_from
+            reads[:effective_from] += 1
+            starts_at
+          end
+        end
+        Array.new(300) { |index| tracked_rate.new(Time.utc(2022, 1, 16) + (index - 150).days, 1, :month, reads) }.reverse
+      end
+
+      it "reads only the prices at and within the cycle after initialization" do
+        schedule
+        reads.clear
+
+        obligation = schedule.obligation_at(starts_at)
+
+        expect(obligation.segments.sole).to have_attributes(started_at: starts_at, ended_at: starts_at + 1.day, rate: rates[150])
+        expect(reads[:effective_from]).to be <= 50
+      end
+    end
+
     it "returns nothing before the card starts" do
       expect(schedule.obligation_at(starts_at - 1.second)).to be_nil
     end
@@ -520,6 +543,30 @@ RSpec.describe Billing::RateCards::Schedule do
   end
 
   describe "#next_obligation" do
+    context "when the entire cycle contains frequent price changes" do
+      let(:starts_at) { Time.utc(2022, 1, 1) }
+      let(:rates) { Array.new(300) { |index| card_rate(starts_at + index.hours) } }
+
+      before do
+        allow(Billing::Obligation).to receive(:new).and_call_original
+        allow(Billing::Segments::Slice).to receive(:new).and_call_original
+      end
+
+      it "constructs only the requested slices and obligations" do
+        selected = rates.each_index.map do |index|
+          obligation = schedule.next_obligation(from: starts_at + index.hours)
+          [obligation.coverage_started_at, obligation.coverage_ended_at, obligation.segments.sole.rate, obligation.billing_at]
+        end
+        expected = rates.each_with_index.map do |rate, index|
+          finish = (index == 299) ? Time.utc(2022, 2, 1) : starts_at + (index + 1).hours
+          [starts_at + index.hours, finish, rate, finish]
+        end
+        expect(selected).to eq(expected)
+        expect(Billing::Obligation).to have_received(:new).exactly(300).times
+        expect(Billing::Segments::Slice).to have_received(:new).exactly(300).times
+      end
+    end
+
     it "answers the slice starting at the requested boundary" do
       expect(schedule.next_obligation(from: starts_at)&.billing_at).to eq(Time.utc(2022, 2, 1))
     end
@@ -579,15 +626,34 @@ RSpec.describe Billing::RateCards::Schedule do
       context "when pricing starts after many unpriced daily cycles" do
         let(:anchor_date) { Date.new(2022, 1, 15) }
         let(:starts_at) { Time.utc(2022, 1, 15) }
+        let(:billing_scope) { "cycle" }
         let(:phases) { [phase(cycle_count: nil, every: 1, unit: :day)] }
-        let(:rates) { [card_rate(Time.utc(2022, 6, 1), 1, :day)] }
-        let(:walker) { schedule.instance_variable_get(:@walker) }
+        let(:rates) { [card_rate(Time.utc(2022, 6, 1, 12), 1, :day)] }
 
-        before { allow(walker).to receive(:cycle_after).and_call_original }
+        before do
+          allow(Billing::Cycle).to receive(:new).and_call_original
+          allow(Billing::Segments).to receive(:within).and_call_original
+        end
 
-        it "walks unpriced cycles once and returns the first priced billing date" do
-          expect(schedule.next_obligation(from: starts_at)&.billing_at).to eq(Time.utc(2022, 6, 2))
-          expect(walker).to have_received(:cycle_after).at_most(137).times
+        it "skips unpriced cycles without changing the first priced cycle" do
+          obligation = schedule.next_obligation(from: starts_at)
+
+          expect(obligation).to have_attributes(
+            coverage_started_at: Time.utc(2022, 6, 1, 12), coverage_ended_at: Time.utc(2022, 6, 2),
+            billing_at: Time.utc(2022, 6, 2)
+          )
+          expect(obligation.cycle).to have_attributes(index: 137, started_at: Time.utc(2022, 6, 1), phase: phases.sole)
+          expect(Billing::Segments).to have_received(:within).once
+          expect(Billing::Cycle).to have_received(:new).twice
+        end
+
+        context "when the contract ends just before the first price" do
+          let(:ends_at) { Time.utc(2022, 6, 1, 11) }
+
+          it "does not build unpriced windows" do
+            expect(schedule.next_obligation(from: starts_at)).to be_nil
+            expect(Billing::Segments).not_to have_received(:within)
+          end
         end
       end
 
@@ -604,6 +670,27 @@ RSpec.describe Billing::RateCards::Schedule do
 
         it "reports nothing further" do
           expect(schedule.next_obligation(from: starts_at)&.billing_at).to be_nil
+        end
+      end
+
+      context "when pricing starts mid-cycle during an introductory phase" do
+        let(:rates) { [card_rate(Time.utc(2022, 1, 25, 12))] }
+        let(:phases) { [phase(cycle_count: 2, every: 1, unit: :week), Billing::Phase.default] }
+        let(:anchor_date) { Date.new(2022, 1, 15) }
+        let(:ends_at) { Time.utc(2022, 1, 28) }
+        let(:termination_billing_at) { Time.utc(2022, 1, 29) }
+
+        it "keeps the original phase, natural coverage and termination metadata" do
+          obligation = schedule.next_obligation(from: starts_at)
+
+          expect(obligation).to have_attributes(
+            coverage_started_at: Time.utc(2022, 1, 25, 12), coverage_ended_at: ends_at,
+            billing_at: ends_at, termination_billing_at:
+          )
+          expect(obligation.cycle).to have_attributes(index: 1, started_at: Time.utc(2022, 1, 22), phase: phases.first)
+          expect(obligation.segments.sole.rate).to eq(rates.sole)
+          expect(schedule.next_obligation(from: Time.utc(2022, 1, 27))).to be_nil
+          expect(schedule.obligation_at(ends_at)).to be_nil
         end
       end
     end

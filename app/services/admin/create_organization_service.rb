@@ -50,12 +50,13 @@ module Admin
     end
 
     # The sandbox gets only its creation row: its settings are copies, and a row of their own would let a rollback
-    # toggle the sandbox alone.
+    # toggle the sandbox alone. The rows list what the organization ended up with, so a self-serve pair also logs the
+    # defaults it starts with.
     def create_audit_logs!(organization, sandbox)
       batch_id = SecureRandom.uuid
       entries = [[organization, "organization", "organization"]]
-      entries.concat(premium_integrations.map { |key| [organization, "premium_integration", key] })
-      entries.concat(feature_flags.map { |key| [organization, "feature_flag", key] })
+      entries.concat(organization.premium_integrations.map { |key| [organization, "premium_integration", key] })
+      entries.concat(organization.feature_flags.map { |key| [organization, "feature_flag", key] })
       entries << [sandbox, "organization", "organization"] if sandbox
 
       entries.each do |audited, feature_type, feature_key|

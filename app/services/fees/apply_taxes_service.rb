@@ -106,7 +106,16 @@ module Fees
       if customer.taxes.any?
         customer.taxes
       else
-        billing_entity_taxes(fee.billing_entity_id)
+        (preloaded_product_entity_taxes if fee.product?) || billing_entity_taxes(fee.billing_entity_id)
+      end
+    end
+
+    def preloaded_product_entity_taxes
+      return unless fee.association(:billing_entity).loaded?
+
+      entity = fee.billing_entity
+      if entity && entity.id == fee.billing_entity_id && entity.association(:taxes).loaded?
+        entity.taxes
       end
     end
 

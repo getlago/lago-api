@@ -98,7 +98,12 @@ Rails.application.routes.draw do
           end
         end
         draw(:plan_nested_api)
-        draw(:plan_metadata_api)
+        # Drawn after the nested charge and entitlement routes (their codes are greedy), and before the entitlements catch-all below.
+        scope module: :plans do
+          resource :metadata, only: %i[create update destroy] do
+            delete ":key", action: :destroy_key, on: :member, constraints: {key: /[^\/]+/}
+          end
+        end
         # Without it, the fallback's greedy DELETE /plans/:code would destroy a plan coded "{code}/entitlements" through v1.
         # Drawn last so the greedy :plan_code does not take charge or metadata paths ending in "entitlements".
         delete :entitlements, to: "/application#not_found"

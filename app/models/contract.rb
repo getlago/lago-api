@@ -74,10 +74,9 @@ class Contract < ApplicationRecord
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }
 
-  # Pending contracts whose start has arrived, compared as an instant: the rule
-  # creation uses to choose pending or active. A start given as a date is the
-  # customer's local midnight, so it activates on the customer's day. No
-  # timezone expression, so the bound stays on index_contracts_on_started_at_pending.
+  # Pending activation candidates whose start has arrived. A date starts at the
+  # customer's local midnight. No timezone expression, so the bound stays on
+  # index_contracts_on_started_at_pending.
   scope :due_for_activation, ->(timestamp) { pending.where(started_at: ..timestamp) }
 
   # Active contracts whose planned end has arrived, compared as an instant like the start.
@@ -134,6 +133,10 @@ class Contract < ApplicationRecord
     draft? || pending?
   end
 
+  def activation_due?(at:)
+    pending? && started_at.present? && started_at <= at && customer.kept?
+  end
+
   # The currency fees bill in: the plan's when there is one, otherwise the
   # customer's (a plan-less contract), falling back to the organization default.
   def currency
@@ -157,6 +160,19 @@ class Contract < ApplicationRecord
       billing_anchor_date: billing_anchor_date || effective_billing_anchor_date,
       next_billing_at: started_at
     }
+  end
+
+  # A product priced per filter has one billing segment per filter, all asking for the same set.
+  def priced_product_filter_ids(product_id:, date_range:)
+    @priced_product_filter_ids ||= {}
+    @priced_product_filter_ids[[product_id, date_range]] ||= applied_rate_cards
+      .joins(:rate_card)
+      .where(effective_date: date_range)
+      .where(rate_cards: {product_id:})
+      .where.not(rate_cards: {product_filter_id: nil})
+      .pluck("rate_cards.product_filter_id")
+      .to_set
+      .freeze
   end
 
   private

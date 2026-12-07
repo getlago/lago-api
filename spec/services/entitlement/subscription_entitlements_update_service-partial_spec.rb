@@ -136,9 +136,11 @@ RSpec.describe Entitlement::SubscriptionEntitlementsUpdateService do
         }
       end
 
-      it "returns not found failure" do
+      it "returns not found failure and sends nothing" do
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("feature_not_found")
+        expect(SendWebhookJob).not_to have_been_enqueued.with("subscription.updated", anything)
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated")
       end
     end
 

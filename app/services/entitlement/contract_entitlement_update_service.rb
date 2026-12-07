@@ -2,19 +2,22 @@
 
 module Entitlement
   # Merges an entitlements map into the overrides of a contract. A value equal to the catalog plan
-  # value drops the override, as on v1 subscriptions.
+  # value drops the override, as on v1 subscriptions. With `partial: false` (GraphQL), each feature of the map takes
+  # exactly the values sent: a privilege left out no longer applies to the contract. REST keeps merging.
   class ContractEntitlementUpdateService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::OverrideOwnerConcern
     include ::Entitlement::Concerns::EntryPathConcern
     include ::Entitlement::Concerns::ContractEntitlementEventsConcern
     include ::Entitlement::Concerns::EntitlementLimitsConcern
+    include ::Entitlement::Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:entitlements, :failed_field]
 
-    def initialize(contract:, entitlements_params:)
+    def initialize(contract:, entitlements_params:, partial: true)
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
+      @partial = partial
       super
     end
 
@@ -27,6 +30,7 @@ module Entitlement
           # The limits and the events compare the entitlements before and after the write: a catalog plan write
           # committed between the two reads would count as a change of this call.
           contract.catalog_plan&.lock!("FOR SHARE")
+          lock_entry_features!
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
         end
         # NOTE: Without entitlement_events, the write logs and sends nothing.
@@ -53,16 +57,23 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params
+    attr_reader :contract, :entitlements_params, :partial, :features_by_code
     delegate :organization, to: :contract
+    alias_method :partial?, :partial
+
+    # A feature or privilege delete locks the feature FOR UPDATE: a write waits for a delete in progress, and a full
+    # input then removes only the privileges left. A code unknown or deleted meanwhile fails on its entry before any
+    # write. includes reads the privileges after the lock.
+    def lock_entry_features!
+      @features_by_code = lock_features!(entitlements_params.keys)
+      entitlements_params.each_key do |feature_code|
+        not_found_at!(:"entitlements.#{feature_code}", "feature") unless features_by_code.key?(feature_code)
+      end
+    end
 
     def update_entitlements
       return if entitlements_params.blank?
 
-      features_by_code = organization.features
-        .where(code: entitlements_params.keys)
-        .includes(:privileges)
-        .index_by(&:code)
       feature_ids = features_by_code.values.map(&:id)
 
       plan_entitlements_by_feature_id = contract_plan_entitlements(contract)
@@ -86,7 +97,8 @@ module Entitlement
           privilege_params:,
           plan_entitlement: plan_entitlements_by_feature_id[feature.id],
           sub_entitlement: contract_entitlements_by_feature_id[feature.id],
-          path:
+          path:,
+          partial:
         )
       end
     end
