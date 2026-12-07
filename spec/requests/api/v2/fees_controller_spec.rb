@@ -44,7 +44,14 @@ RSpec.describe Api::V2::FeesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:fees].sole).to include(lago_id: fee.id, external_contract_id: contract.external_id, billing_timing: "arrears")
+      expect(json[:fees].sole).to include(
+        lago_id: fee.id,
+        external_contract_id: contract.external_id,
+        lago_wallet_id: nil,
+        wallet_code: nil,
+        lago_wallet_transaction_id: nil,
+        billing_timing: "arrears"
+      )
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
@@ -162,7 +169,14 @@ RSpec.describe Api::V2::FeesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:fee]).to include(lago_id: fee.id, lago_invoice_id: invoice.id, billing_timing: "arrears")
+      expect(json[:fee]).to include(
+        lago_id: fee.id,
+        lago_invoice_id: invoice.id,
+        lago_wallet_id: nil,
+        wallet_code: nil,
+        lago_wallet_transaction_id: nil,
+        billing_timing: "arrears"
+      )
     end
 
     context "with timestamps between two seconds" do

@@ -27,6 +27,17 @@ RSpec.describe Organizations::LinkSandboxService do
     expect(result.sandbox_organization).to have_attributes(environment: "sandbox", premium_integrations: %w[okta])
   end
 
+  it "turns off e-invoicing on the target's billing entities" do
+    einvoicing_entity = create(:billing_entity, organization: target, country: "FR", einvoicing: true)
+    other_entity = create(:billing_entity, organization: target)
+    production_entity = create(:billing_entity, organization: production, country: "FR", einvoicing: true)
+
+    expect(result).to be_success
+    expect(einvoicing_entity.reload.einvoicing).to be(false)
+    expect(other_entity.reload.einvoicing).to be(false)
+    expect(production_entity.reload.einvoicing).to be(true)
+  end
+
   it "keeps the target's members that production also has, with the same roles" do
     create(:membership, user: member, organization: target, roles: %i[admin])
 
@@ -94,6 +105,36 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_is_self_serve")
     end
 
+    it "refuses a target with a live payment provider" do
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123")
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+      expect(target.reload).to be_production
+    end
+
+    it "refuses a target with a payment provider whose test credentials cannot be told from live ones" do
+      create(:moneyhash_provider, organization: target)
+
+      expect(refusal).to eq("sandbox_has_live_payment_provider")
+    end
+
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "refuses a target whose Cashfree provider calls the live host" do
+        create(:cashfree_provider, organization: target)
+
+        expect(refusal).to eq("sandbox_has_live_payment_provider")
+      end
+    end
+
+    it "links a target whose payment providers are in test mode or deleted" do
+      create(:stripe_provider, organization: target, secret_key: "sk_test_123")
+      create(:stripe_provider, organization: target, secret_key: "sk_live_123", deleted_at: Time.current)
+
+      expect(result).to be_success
+    end
+
     it "refuses a target with its own SSO integration" do
       create(:okta_integration, organization: target)
 
@@ -110,6 +151,26 @@ RSpec.describe Organizations::LinkSandboxService do
       target.update!(feature_flags: [FeatureFlag::DEFINITION.keys.first])
 
       expect(refusal).to eq("sandbox_has_extra_feature_flags")
+    end
+
+    context "when production runs x402 on mainnet" do
+      let(:production) { create(:organization, premium_integrations: %w[okta], feature_flags: %w[x402_mainnet]) }
+
+      it "refuses a target with a mainnet x402 connection" do
+        target.update!(feature_flags: %w[x402_mainnet])
+        create(:x402_connection, :mainnet, organization: target)
+
+        expect(refusal).to eq("sandbox_has_mainnet_x402_connection")
+      end
+
+      it "links a target whose kept x402 connections run on testnet, and keeps them enabled" do
+        connection = create(:x402_connection, organization: target)
+        create(:x402_connection, :mainnet, :discarded, :saved_before_switch, organization: target)
+
+        expect(result).to be_success
+        expect(target.reload.feature_flags).to eq(%w[x402_mainnet])
+        expect(connection.reload.environment_enabled?).to be(true)
+      end
     end
 
     it "refuses a target whose free login methods are stricter" do
@@ -237,8 +298,11 @@ RSpec.describe Organizations::LinkSandboxService do
     end
 
     it "rolls the link back" do
+      einvoicing_entity = create(:billing_entity, organization: target, country: "FR", einvoicing: true)
+
       expect(result).to be_failure
       expect(target.reload).to have_attributes(environment: "production", production_organization_id: nil)
+      expect(einvoicing_entity.reload.einvoicing).to be(true)
     end
   end
 
@@ -270,6 +334,41 @@ RSpec.describe Organizations::LinkSandboxService do
 
       expect(customer).to be_persisted
       expect(Timeout.timeout(10) { link.value }).to be_success
+    end
+
+    it "makes a payment provider connected meanwhile wait for it, then refuses a live key" do
+      syncing = Queue.new
+      release = Queue.new
+      allow(Memberships::SyncSandboxService).to receive(:call!) do
+        syncing << true
+        release.pop
+      end
+
+      link = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+        end
+      end
+
+      begin
+        Timeout.timeout(10) { syncing.pop }
+        connect = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            PaymentProviders::StripeService.new.create_or_update(organization_id: target.id, secret_key: "sk_live_123", code: "stripe", name: "Stripe")
+          end
+        end
+        # Released once the connection waits on the link's lock, or has gone through without waiting.
+        Timeout.timeout(10) do
+          sleep(0.05) while connect.alive? &&
+              ApplicationRecord.connection.select_value("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").zero?
+        end
+      ensure
+        release << true
+      end
+
+      expect(Timeout.timeout(10) { link.value }).to be_success
+      expect(Timeout.timeout(10) { connect.value }.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+      expect(target.payment_providers).to be_empty
     end
 
     context "when a second link starts" do

@@ -49,6 +49,15 @@ RSpec.describe UsageMonitoring::ContractAlert do
     end
   end
 
+  it { expect(described_class).to be_soft_deletable }
+
+  it "stores the alert type in the inheritance column" do
+    alert.save!
+
+    expect(described_class.inheritance_column).to eq("alert_type")
+    expect(described_class.find(alert.id)).to be_a(UsageMonitoring::ContractUsageAmountAlert)
+  end
+
   describe "enums" do
     it do
       expect(alert).to define_enum_for(:direction)

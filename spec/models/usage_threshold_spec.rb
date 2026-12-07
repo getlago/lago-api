@@ -19,6 +19,19 @@ RSpec.describe UsageThreshold do
     end
   end
 
+  describe "Scopes" do
+    let_it_be(:recurring_threshold) { create(:usage_threshold, :recurring) }
+    let_it_be(:one_time_threshold) { create(:usage_threshold) }
+
+    describe ".recurring" do
+      it { expect(described_class.recurring).to eq([recurring_threshold]) }
+    end
+
+    describe ".not_recurring" do
+      it { expect(described_class.not_recurring).to eq([one_time_threshold]) }
+    end
+  end
+
   describe "validations" do
     it { is_expected.to validate_numericality_of(:amount_cents).is_greater_than(0) }
 
@@ -72,6 +85,15 @@ RSpec.describe UsageThreshold do
       it "returns the subscription plan amount_currency" do
         expect(threshold.currency).to eq("JPY")
       end
+    end
+  end
+
+  describe "#amount" do
+    let(:plan) { build(:plan, amount_currency: "GBP") }
+    let(:threshold) { build(:usage_threshold, plan:, amount_cents: 1_500) }
+
+    it "returns the amount in the threshold currency" do
+      expect(threshold.amount).to eq(Money.new(1_500, "GBP"))
     end
   end
 

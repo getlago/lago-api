@@ -127,6 +127,8 @@ RSpec.describe Entitlement::FeatureDestroyService do
       let(:other_feature_removal) { create(:subscription_feature_removal, :contract, contract:, feature: other_feature) }
       let(:other_organization_removal) { create(:subscription_feature_removal, :contract, feature: other_organization_feature) }
       let(:subscription_removal) { create(:subscription_feature_removal, feature:) }
+      let(:subscription_privilege_removal) { create(:subscription_feature_removal, privilege: privilege2) }
+      let(:other_feature_subscription_removal) { create(:subscription_feature_removal, feature: other_feature) }
 
       before do
         feature_removal
@@ -134,9 +136,11 @@ RSpec.describe Entitlement::FeatureDestroyService do
         other_feature_removal
         other_organization_removal
         subscription_removal
+        subscription_privilege_removal
+        other_feature_subscription_removal
       end
 
-      it "discards the contract removals of the feature and of its privileges only" do
+      it "discards the removals of every owner of the feature and of its privileges only" do
         freeze_time do
           subject
 
@@ -144,7 +148,9 @@ RSpec.describe Entitlement::FeatureDestroyService do
           expect(privilege_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
           expect(other_feature_removal.reload.deleted_at).to be_nil
           expect(other_organization_removal.reload.deleted_at).to be_nil
-          expect(subscription_removal.reload.deleted_at).to be_nil
+          expect(subscription_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+          expect(subscription_privilege_removal.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+          expect(other_feature_subscription_removal.reload.deleted_at).to be_nil
         end
       end
     end
@@ -169,6 +175,37 @@ RSpec.describe Entitlement::FeatureDestroyService do
       it "produces plan.updated logs" do
         subject
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(entitlement.plan)
+      end
+
+      context "when the feature is also on a plan whose entitlement is discarded" do
+        let(:discarded_entitlement) { create(:entitlement, feature:, deleted_at: Time.current) }
+
+        before { discarded_entitlement }
+
+        it "notifies only the plans with a kept entitlement" do
+          expect { subject }.to have_enqueued_job(SendWebhookJob).with("plan.updated", entitlement.plan)
+            .and not_have_enqueued_job(SendWebhookJob).with("plan.updated", discarded_entitlement.plan)
+          expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(entitlement.plan)
+          expect(Utils::ActivityLog).not_to have_produced("plan.updated").after_commit.with(discarded_entitlement.plan)
+        end
+      end
+    end
+
+    context "when a plan entitlement is committed while the delete waits for the feature lock" do
+      let(:plan) { create(:plan, organization:) }
+
+      before do
+        allow(feature).to receive(:lock!).and_wrap_original do |original, *args|
+          # Stands for a write that inserted the entitlement before the lock and committed while the delete waited.
+          create(:entitlement, feature:, plan:)
+          original.call(*args)
+        end
+      end
+
+      it "discards the entitlement and notifies its plan" do
+        expect { subject }.to have_enqueued_job(SendWebhookJob).with("plan.updated", plan)
+        expect(Entitlement::Entitlement.where(entitlement_feature_id: feature.id).count).to eq(0)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
       end
     end
   end

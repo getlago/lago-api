@@ -18,7 +18,7 @@ module Api
         invoice = find_invoice(:visible)
         return not_found_error(resource: "invoice") unless invoice
 
-        fees_count = invoice.fees.product.count if requested_expansions.include?(:fees)
+        fees_count = invoice.catalog_fees.count if requested_expansions.include?(:fees)
         if fees_count.to_i > MAX_EXPANDED_FEES
           return invalid_request_error(
             code: "expansion_too_large",

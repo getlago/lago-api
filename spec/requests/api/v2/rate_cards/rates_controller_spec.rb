@@ -9,6 +9,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
   describe "POST /api/v2/rate_cards/:rate_card_id/rates" do
     subject { post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {rate: create_params}) }
 
+    let(:day) { 1.month.from_now.to_date.iso8601 }
     let(:create_params) do
       {
         code: "launch_price",
@@ -50,17 +51,17 @@ RSpec.describe Api::V2::RateCards::RatesController do
     end
 
     context "when an arrears card receives a datetime string" do
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "canonicalizes it to its day's midnight" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T00:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T00:00:00.000000Z")
       end
 
       context "when the day already has a rate" do
-        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-12-01")) }
+        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse(day)) }
 
         it "returns a value_already_exist error" do
           subject
@@ -74,13 +75,13 @@ RSpec.describe Api::V2::RateCards::RatesController do
     context "with an advance card" do
       let(:rate_card) { create(:rate_card, organization:, billing_timing: "advance") }
 
-      before { create_params[:effective_from] = "2026-12-01T17:00:00Z" }
+      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
 
       it "accepts a datetime and returns it in full" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("2026-12-01T17:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq("#{day}T17:00:00.000000Z")
       end
     end
 
@@ -161,6 +162,25 @@ RSpec.describe Api::V2::RateCards::RatesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:rate][:min_amount_cents]).to eq(500)
+    end
+
+    context "when updating the rate_properties" do
+      let(:update_params) { {rate_properties: {amount: "15"}} }
+
+      it "replans the cards using the rate after commit" do
+        expect { subject }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "when the body resends the current values" do
+      let(:update_params) { {code: rate.code, rate_properties: {amount: "10"}, min_amount_cents: 0} }
+
+      it "updates the rate without replanning the cards using it" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:success)
+      end
     end
 
     context "when the rate does not exist" do

@@ -60,6 +60,41 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
       expect(response).to be_not_found_error("subscription")
     end
 
+    context "when a feature with subscription removals is deleted" do
+      let(:live_feature) { create(:feature, organization:, code: "storage") }
+      let(:live_privilege1) { create(:privilege, organization:, feature: live_feature, code: "max_gb", value_type: "integer") }
+      let(:live_privilege2) { create(:privilege, organization:, feature: live_feature, code: "backup", value_type: "boolean") }
+      let(:live_entitlement) { create(:entitlement, plan:, feature: live_feature) }
+      let(:live_entitlement_value1) { create(:entitlement_value, entitlement: live_entitlement, privilege: live_privilege1, value: 50) }
+      let(:live_entitlement_value2) { create(:entitlement_value, entitlement: live_entitlement, privilege: live_privilege2, value: true) }
+      let(:deleted_feature_removal) { create(:subscription_feature_removal, subscription:, feature:) }
+      let(:live_privilege_removal) { create(:subscription_feature_removal, subscription:, privilege: live_privilege2) }
+
+      before do
+        live_entitlement_value1
+        live_entitlement_value2
+        deleted_feature_removal
+        live_privilege_removal
+      end
+
+      it "returns the same entitlements before and after the delete, which discards the removal" do
+        subject
+        expect(response).to have_http_status(:success)
+        before_delete = json
+        expect(before_delete[:entitlements].map { it[:code] }).to eq(["storage"])
+
+        delete_with_token(organization, "/api/v1/features/#{feature.code}")
+        expect(response).to have_http_status(:success)
+        expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.find(deleted_feature_removal.id).deleted_at).to be_present
+        expect(live_privilege_removal.reload.deleted_at).to be_nil
+
+        # `subject` is memoized, so the second read sends the request again explicitly.
+        get_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements")
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(before_delete)
+      end
+    end
+
     context "when there are subscriptions in :active, :pending, and :terminated status" do
       let(:external_id) { "test" }
       let(:active_subscription) { create(:subscription, organization:, customer:, plan:, status: :active, external_id:) }

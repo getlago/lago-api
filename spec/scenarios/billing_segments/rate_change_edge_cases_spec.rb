@@ -176,6 +176,74 @@ RSpec.describe "Fixed advance rate change edge cases" do
       expect(operation.segments.map(&:attributes)).to eq(original_segments)
     end
 
+    it "records a reconciliation only for each distinct price revision of a covered rate" do
+      rate = rate_card.rates.find_by!(code: "new")
+      old_rate = rate_card.rates.find_by!(code: "old")
+      fields = %i[started_at ended_at rate_card_rate_id proration_ratio]
+      # Nov 1-14 at the old rate, Nov 15-30 at the new rate, over the 30 days of November.
+      planned_segments = [
+        [start_at, change_at, old_rate.id, (14.to_d / 30).round(10)],
+        [change_at, december, rate.id, (16.to_d / 30).round(10)]
+      ]
+      rate_path = "/api/v2/rate_cards/edge-card/rates/new"
+      expect(card.billing_operations.pending).to be_empty
+
+      travel_to(Time.utc(2026, 11, 12)) do
+        # Resending the persisted price is not a revision.
+        expect do
+          api_call(perform_jobs: false) do
+            put_with_token(organization, rate_path, {rate: {rate_properties: {amount: "60"}}})
+          end
+        end.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:ok)
+        expect(card.billing_operations.pending).to be_empty
+
+        expect do
+          api_call(perform_jobs: false) do
+            put_with_token(organization, rate_path, {rate: {rate_properties: {amount: "40"}}})
+          end
+        end.to have_enqueued_job(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        apply_rate_jobs(rate)
+        BillingOperations::ApplyRateChangeJob.perform_now(customer.id, rate.id)
+        reconciliation = card.billing_operations.pending.sole
+        expect(reconciliation).to have_attributes(action_type: "reconcile_advance_coverage", reason: "rate_change",
+          coverage_started_at: start_at, coverage_ended_at: december)
+        expect(reconciliation.segments.order(:position).pluck(*fields)).to eq(planned_segments)
+        # The snapshot keeps rate references; prices stay live ($30 * 14/30 days + $40 * 16/30 days when billed).
+        expect(old_rate.reload.rate_properties).to eq("amount" => "30")
+        expect(rate.reload.rate_properties).to eq("amount" => "40")
+
+        revision = rate.attributes.slice("updated_at")
+        expect do
+          api_call(perform_jobs: false, raise_on_error: false) do
+            put_with_token(organization, rate_path, {rate: {code: "renamed"}})
+          end
+        end.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("attached_to_plan_or_subscription")
+        expect(rate.reload.attributes.slice(*revision.keys)).to eq(revision)
+        expect(rate.code).to eq("new")
+        BillingOperations::ApplyRateChangeJob.perform_now(customer.id, rate.id)
+        expect(card.billing_operations.pending.pluck(:id)).to eq([reconciliation.id])
+      end
+
+      travel_to(Time.utc(2026, 11, 13)) do
+        expect do
+          api_call(perform_jobs: false) do
+            put_with_token(organization, rate_path, {rate: {rate_properties: {amount: "50"}}})
+          end
+        end.to have_enqueued_job(RateCardRates::ApplyRateChangeJob).with(rate.id)
+        apply_rate_jobs(rate)
+
+        operations = card.billing_operations.pending.order(:created_at).to_a
+        expect(operations.size).to eq(2)
+        expect(operations.map { [it.action_type, it.reason, it.coverage_started_at, it.coverage_ended_at] }).to eq(
+          [["reconcile_advance_coverage", "rate_change", start_at, december]] * 2
+        )
+        expect(operations.map { it.segments.order(:position).pluck(*fields) }).to eq([planned_segments] * 2)
+      end
+    end
+
     context "with segment billing when the new rate moves from Nov 15 to Nov 20" do
       let(:billing_scope) { "segment" }
       let(:moved_to) { Time.utc(2026, 11, 20) }

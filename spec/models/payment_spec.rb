@@ -35,7 +35,33 @@ RSpec.describe Payment do
       .backed_by_column_of_type(:enum)
   end
 
+  it do
+    expect(subject)
+      .to define_enum_for(:payable_payment_status)
+      .with_values(pending: "pending", processing: "processing", succeeded: "succeeded", failed: "failed")
+      .backed_by_column_of_type(:enum)
+      .validating(allowing_nil: true)
+  end
+
+  describe "constants" do
+    it "defines the payment types" do
+      expect(described_class::PAYMENT_TYPES).to eq(provider: "provider", manual: "manual", x402: "x402")
+    end
+  end
+
   describe "attributes" do
+    describe "payment_type" do
+      it "defaults to provider" do
+        expect(described_class.new.payment_type).to eq("provider")
+      end
+    end
+
+    describe "amount" do
+      it "returns amount_cents as money in the payment currency" do
+        expect(payment.amount).to eq(Money.new(200, "EUR"))
+      end
+    end
+
     describe "amount_currency" do
       before { payment.update(amount_currency: "BRL") }
 
@@ -411,6 +437,20 @@ RSpec.describe Payment do
         expect(subject.invoices).to be_a ActiveRecord::Relation
         expect(subject.invoices).to match_array(invoices)
       end
+    end
+  end
+
+  describe "invoice_number ransacker" do
+    let(:payable) { create(:invoice, number: "INV-RANSACK-001") }
+    let(:other_payment) { create(:payment, payable: create(:invoice, number: "INV-RANSACK-002")) }
+
+    before do
+      payment.save!
+      other_payment
+    end
+
+    it "finds payments by the number of their invoice" do
+      expect(described_class.ransack(invoice_number_cont: "RANSACK-001").result).to eq([payment])
     end
   end
 
