@@ -25,8 +25,8 @@ module Invoices
           )
         end
 
-        # The real upgrade or downgrade attaches only the requested connections to the new
-        # subscription, without carrying over the overrides of the current one.
+        connections_result = BillingObjectConnections::BuildForResourceService.call(resource: new_subscription, params:)
+        return result.fail_with_error!(connections_result.error) unless connections_result.success?
 
         result.subscriptions = [
           terminated_current_subscription,
@@ -48,11 +48,6 @@ module Invoices
 
         result.validation_failure!(errors: {connections: validator.error_codes})
         false
-      end
-
-      def build_billing_object_connections
-        BillingObjectConnections::BuildForResourceService.call(resource: new_subscription, params:)
-        return result.fail_with_error!(connections_result.error) unless connections_result.success?
       end
 
       def terminated_current_subscription

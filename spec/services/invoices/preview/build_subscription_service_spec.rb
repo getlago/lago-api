@@ -153,7 +153,7 @@ RSpec.describe Invoices::Preview::BuildSubscriptionService do
           gocardless
         end
 
-        it "builds the requested overrides on the new subscription without saving them" do
+        it "builds the connections on the new subscription without saving them" do
           expect { result }.not_to change(BillingObjectConnection, :count)
 
           expect(result).to be_success
@@ -173,7 +173,7 @@ RSpec.describe Invoices::Preview::BuildSubscriptionService do
           end
         end
 
-        context "when connections are malformed" do
+        context "when connections are invalid" do
           let(:connections) { {payment: {code: "gocardless_eu", behavior: "skip"}} }
 
           it "fails with a validation error" do

@@ -236,7 +236,7 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
         create(:billing_object_connection, owner: current_subscription, organization:, category: :payment, behavior: :specific, payment_provider_customer: stripe)
       end
 
-      it "builds the requested overrides on the new subscription only" do
+      it "builds the connections on the new subscription only" do
         expect { result }.not_to change(BillingObjectConnection, :count)
 
         expect(result).to be_success
@@ -249,7 +249,7 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
       context "when no connections are sent" do
         let(:params) { {} }
 
-        it "does not carry over the overrides of the current subscription" do
+        it "does not carry over the connections of the current subscription" do
           expect(result).to be_success
           expect(result.subscriptions.second.billing_object_connections).to be_empty
         end
@@ -264,7 +264,7 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
         end
       end
 
-      context "when connections are malformed" do
+      context "when connections are invalid" do
         let(:connections) { {unknown: {behavior: "skip"}} }
 
         it "fails with a validation error" do
