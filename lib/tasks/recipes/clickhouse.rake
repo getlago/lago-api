@@ -105,8 +105,11 @@ namespace :recipes do
       puts "      Confirming below acknowledges this check has been performed."
       puts ""
       TaskPrompt.confirm!("Do you want to proceed? (y/n): ")
-      already_opted_out = organization.feature_flag_enabled?(:skip_recurring_aggregation_snapshots)
+      already_opted_out = nil
       ActiveRecord::Base.transaction do
+        # Reloads the flags others may have changed since the task loaded the organization
+        organization.lock!
+        already_opted_out = organization.feature_flag_enabled?(:skip_recurring_aggregation_snapshots)
         organization.update!(clickhouse_events_store: true)
         # Until the second deletion, ClickHouse billing must not read a snapshot a Postgres job wrote late
         organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots)
@@ -120,7 +123,7 @@ namespace :recipes do
       puts "  Snapshots stay off for the organization until then."
       if TaskPrompt.confirm?("Delete the recurring aggregation snapshots again? (y/n): ")
         delete_recurring_aggregation_snapshots(organization)
-        organization.disable_feature_flag!(:skip_recurring_aggregation_snapshots) unless already_opted_out
+        organization.with_lock { organization.disable_feature_flag!(:skip_recurring_aggregation_snapshots) } unless already_opted_out
       else
         puts "  /!\\ skip_recurring_aggregation_snapshots stays on. Delete the organization's snapshots"
         puts "      before removing it, or those written by the jobs can double count events."

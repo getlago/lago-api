@@ -197,6 +197,43 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
         end
       end
 
+      context "when the organization's flags change while the task runs" do
+        let(:second_deletion_answer) { "y" }
+        let(:flag_set_before_switch) { "persisted_recurring_values" }
+
+        before do
+          answers = [organization.id, "y", ""]
+
+          allow($stdin).to receive(:gets) do
+            next "#{answers.shift}\n" if answers.any?
+
+            if Organization.find(organization.id).clickhouse_events_store?
+              Organization.find(organization.id).enable_feature_flag!(:recurring_aggregation_snapshots)
+              next "#{second_deletion_answer}\n"
+            end
+
+            Organization.find(organization.id).enable_feature_flag!(flag_set_before_switch)
+            "y\n"
+          end
+        end
+
+        it "keeps the flags set by others" do
+          task.invoke
+
+          expect(organization.reload.feature_flags).to match_array(%w[persisted_recurring_values recurring_aggregation_snapshots])
+        end
+
+        context "when the opt-out is set before the switch" do
+          let(:flag_set_before_switch) { "skip_recurring_aggregation_snapshots" }
+
+          it "keeps it opted out" do
+            task.invoke
+
+            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots])
+          end
+        end
+      end
+
       context "when user declines the second deletion" do
         let(:second_deletion_answer) { "n" }
 
