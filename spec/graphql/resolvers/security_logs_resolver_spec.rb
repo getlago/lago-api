@@ -79,6 +79,26 @@ RSpec.describe Resolvers::SecurityLogsResolver, clickhouse: true do
     end
   end
 
+  context "with an invalid toDatetime variable", :premium do
+    let(:variables) { {toDatetime: "nope"} }
+
+    it "fails the type validation before the query runs" do
+      allow(SecurityLogsQuery).to receive(:call).and_call_original
+
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: "security_logs:view",
+        query:,
+        variables:
+      )
+
+      expect(result["errors"].map { it["message"] }).to eq(["Variable $toDatetime of type ISO8601DateTime! was provided invalid value"])
+      expect(result["data"]).to be_nil
+      expect(SecurityLogsQuery).not_to have_received(:call)
+    end
+  end
+
   context "when all conditions are met but no events exist", :premium do
     it "returns empty collection" do
       result = execute_graphql(
