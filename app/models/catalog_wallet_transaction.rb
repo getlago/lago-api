@@ -40,6 +40,7 @@ class CatalogWalletTransaction < ApplicationRecord
     class_name: "CatalogWalletConsumption",
     foreign_key: :outbound_transaction_id,
     inverse_of: :outbound_transaction
+  has_one :metadata, class_name: "Metadata::ItemMetadata", as: :owner, dependent: :destroy
 
   scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
   scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }

@@ -45,6 +45,7 @@ describe CatalogWalletTransaction do
         .class_name("CatalogWalletConsumption").with_foreign_key(:inbound_transaction_id).inverse_of(:inbound_transaction)
       expect(transaction).to have_many(:fundings)
         .class_name("CatalogWalletConsumption").with_foreign_key(:outbound_transaction_id).inverse_of(:outbound_transaction)
+      expect(transaction).to have_one(:metadata).class_name("Metadata::ItemMetadata").dependent(:destroy)
     end
   end
 
