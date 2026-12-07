@@ -1,14 +1,10 @@
 # frozen_string_literal: true
 
 module Invoices
-  # Records on an invoice the connection it is issued under for each category (payment, tax,
-  # accounting, CRM), so later payments, tax retries and syncs keep using it when routing changes.
-  # Runs only when the organization has the multi_connection flag.
-  #
-  # - invoice: the invoice being generated.
-  # - connections: {category => connection}
-  #   Each one gets a row; a nil connection_id (skipped) is stored as a row with no connection.
-  #   When nil, nothing is recorded.
+  # Creates invoice_connections for an invoice based on a connections snapshot.
+  # Connections are passed as a hash of { category => connection }, with an entry for each category.
+  # Stores the connection id for each category, or nil if no connection is assigned.
+  # Runs only when the organization has the multi_connection flag enabled.
   class SnapshotConnectionsService < BaseService
     Result = BaseResult[:invoice]
 
