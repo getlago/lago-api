@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 module BillingObjectConnections
+  # Resolves params[:connections] into a connection snapshot in the form of a hash { category => connection }.
+  # For each connection category, the hash contains either:
+  #   * the connection resolved from the provided code,
+  #   * nil if the behavior is set to skip,
+  #   * the customer's default connection otherwise.
   class ResolveConnectionSnapshotService < BaseService
     Result = BaseResult[:connection_snapshot]
 
