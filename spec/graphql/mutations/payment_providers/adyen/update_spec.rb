@@ -151,11 +151,11 @@ RSpec.describe Mutations::PaymentProviders::Adyen::Update do
     context "when hmac key is nil" do
       let(:input) { {id: adyen_provider.id, hmacKey: nil} }
 
-      it "clears only the hmac key" do
+      it "keeps the stored hmac key, which incoming webhooks need" do
         expect(result["data"]["updateAdyenPaymentProvider"]["id"]).to eq(adyen_provider.id)
         expect(adyen_provider.reload).to have_attributes(
           api_key: "api_key_789",
-          hmac_key: nil,
+          hmac_key: "hmac_key_123",
           merchant_account: "OldMerchant",
           live_prefix: "old-prefix"
         )

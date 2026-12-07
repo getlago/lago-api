@@ -160,6 +160,15 @@ RSpec.describe PaymentProviders::AdyenService do
         )
       end
 
+      it "keeps the stored hmac key when a blank one is sent" do
+        adyen_provider.update!(hmac_key: "hmac_key_123")
+
+        result = adyen_service.create_or_update(id: adyen_provider.id, organization:, hmac_key: "", name: "Renamed")
+
+        expect(result).to be_success
+        expect(adyen_provider.reload).to have_attributes(hmac_key: "hmac_key_123", name: "Renamed")
+      end
+
       it_behaves_like "produces a security log", "integration.updated" do
         before do
           adyen_service.create_or_update(
