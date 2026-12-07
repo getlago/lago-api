@@ -507,6 +507,31 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
 
     include_examples "matching and ignored filters"
 
+    context "when segments share a preloaded product" do
+      include_context "with multi-key hierarchy filters"
+
+      let(:preloaded_card) do
+        ContractRateCard.includes(product: {filters: {values: :billable_metric_filter}}).find(contract_rate_card.id)
+      end
+      let(:targets) do
+        [f3, f4].map do |filter|
+          segment = billing_segment.dup
+          segment.contract_rate_card = preloaded_card
+          Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment: segment, filter:)
+        end
+      end
+
+      before { allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original }
+
+      it "indexes the product's filters once" do
+        expect(targets.map { described_class.call(target_filter: it).ignored_filters }).to eq([
+          [{"size" => ["512"], "steps" => ["25"]}],
+          [{"size" => %w[512 1024], "steps" => %w[25 50 75 100]}, {"size" => ["512"]}]
+        ])
+        expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+      end
+    end
+
     context "when filters have no values" do
       let(:empty_a) { create_filter(created_at: 2.days.ago) }
       let(:empty_b) { create_filter(created_at: 1.day.ago) }

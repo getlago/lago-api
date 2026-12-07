@@ -15,6 +15,10 @@ module Events
           filters.reject { filter_values(it).empty? }
         end
 
+        def filter_index
+          filter_owner.filter_index { FilterIndex.new(self) }
+        end
+
         def selected_filter
           filter
         end
