@@ -625,6 +625,35 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
         end
       end
 
+      context "with a credit note number longer than QuickBooks takes" do
+        let(:invoice) { create(:invoice, customer:, organization:, currency: "USD", number: "LAGO-ABCDEFGHIJK") }
+        let(:query) do
+          "SELECT Id, PrivateNote FROM CreditMemo WHERE CustomerRef = '#{integration_customer.external_customer_id}' " \
+            "AND TxnDate = '#{credit_note.issuing_date.strftime("%Y-%m-%d")}'"
+        end
+        let(:records) { [{"Id" => "98", "PrivateNote" => "Imported"}] }
+
+        it "looks it up by its note among the customer's memos of the day and creates it without the number" do
+          expect { service_call }.to change(IntegrationResource, :count).by(1)
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "query-entities", input: {query:}}, headers)
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-credit-memo", input: hash_excluding("docNumber")), headers)
+        end
+
+        context "when the memo of this credit note exists" do
+          let(:records) { [{"Id" => "2376", "PrivateNote" => "Lago Credit Note: #{credit_note.id}"}] }
+
+          it "links it without creating anything" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+
+            expect(IntegrationResource.find_by(syncable_id: credit_note.id).external_id).to eq("2376")
+            expect_not_created
+          end
+        end
+      end
+
       context "when another QuickBooks credit memo holds the number" do
         let(:records) { [{"Id" => "99", "PrivateNote" => "Imported"}] }
 

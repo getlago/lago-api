@@ -158,20 +158,19 @@ module Integrations
         end
 
         # A document already holding the number is looked up first: the one marked with the Lago note is linked,
-        # any other is a conflict. Otherwise the action creates it with its tax in one call.
+        # any other is a conflict. A document sent without its number is looked up by the Lago note among the
+        # customer's documents of that date. Otherwise the action creates it with its tax in one call.
         def quickbooks_document_id(entity, label, private_note, body, document_action_name, create: true)
           code = label.tr(" ", "_")
 
           throttle!(:quickbooks)
-          records = quickbooks_query_records(
-            "SELECT Id, PrivateNote FROM #{entity} WHERE DocNumber = #{quickbooks_quote(credit_note.number)}"
-          )
+          records = quickbooks_query_records("SELECT Id, PrivateNote FROM #{entity} WHERE #{quickbooks_document_filter(body)}")
           return quickbooks_failure("#{code}_lookup_failed", "QuickBooks #{label} lookup failed") unless records
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == private_note }
           return own["Id"].to_s if own
-          if records.any?
+          if body["docNumber"] && records.any?
             return quickbooks_failure("number_conflict", "Another QuickBooks #{label} already holds the number #{credit_note.number}")
           end
 
@@ -183,6 +182,12 @@ module Integrations
           return id.to_s if id.present?
 
           quickbooks_failure("#{code}_id_missing", "QuickBooks returned no #{label} id")
+        end
+
+        def quickbooks_document_filter(body)
+          return "DocNumber = #{quickbooks_quote(body["docNumber"])}" if body["docNumber"]
+
+          "CustomerRef = #{quickbooks_quote(body.dig("customerRef", "value"))} AND TxnDate = #{quickbooks_quote(body["txnDate"])}"
         end
 
         # The link is recorded only once the offset is applied, so a retry finds the memo by its note, then the
