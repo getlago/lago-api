@@ -3,8 +3,8 @@
 module Api
   module V2
     module Contracts
-      # Shows the effective entitlement of one feature on a contract, and sets one of its values, in the v2 contract
-      # entitlement shape.
+      # Shows the effective entitlement of one feature on a contract, and sets or resets one of its values, in the v2
+      # contract entitlement shape.
       class EntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
         include Api::V2::ContractLookup
@@ -52,6 +52,21 @@ module Api
             feature_code: params[:code],
             privilege_code: params[:privilege_code],
             value: params[:value]
+          )
+
+          if result.success?
+            render_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
+        end
+
+        # Drops the contract's own value or removal of the privilege, so the plan value applies again.
+        def destroy_value
+          result = ::Entitlement::ContractEntitlementValueResetService.call(
+            contract:,
+            feature_code: params[:code],
+            privilege_code: params[:privilege_code]
           )
 
           if result.success?

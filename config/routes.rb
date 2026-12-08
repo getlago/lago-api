@@ -137,6 +137,9 @@ Rails.application.routes.draw do
         # Sets one privilege value; drawn with codes as greedy as the privilege removal's.
         match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
           constraints: {code: /.*/, privilege_code: /.*/}
+        # Resets one privilege value to the plan; drawn before the feature removal, like the privilege removal.
+        delete "entitlements/:code/values/:privilege_code", on: :member, to: "contracts/entitlements#destroy_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
         delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_rate_cards" do
           scope module: :contract_rate_cards do
