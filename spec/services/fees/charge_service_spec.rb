@@ -4793,6 +4793,19 @@ RSpec.describe Fees::ChargeService, :premium do
       end
     end
 
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:organization) do
+        create_default(:organization, feature_flags: %w[recurring_aggregation_snapshots skip_recurring_aggregation_snapshots])
+      end
+
+      it "bills the units without persisting snapshots" do
+        result = charge_subscription_service.call
+
+        expect(result.fees.sole).to have_attributes(units: 15, events_count: 2)
+        expect(snapshots).to be_empty
+      end
+    end
+
     context "when the subscription is terminated" do
       let(:subscription) do
         create(:subscription, :terminated, organization:, customer:,

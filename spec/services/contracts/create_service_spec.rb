@@ -63,11 +63,94 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
     end
 
-    it "persists the initial operation and cursor atomically without predicted segments" do
+    it "persists the initial operation and cursor atomically" do
       expect { result }.to change(BillingOperation, :count).by(1)
       expect(result.contract.applied_rate_cards.sole.next_billing_at).to be_present
       expect(result.contract.applied_rate_cards.sole.billing_operations.sole.reason).to eq("contract_activation")
-      expect(LegacyBillingSegment.count).to eq(0)
+    end
+  end
+
+  context "when immediately activating a plan with several priced rate cards" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "UTC") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+    let(:started_at) { Time.utc(2026, 9, 1) }
+    let(:params) { super().merge(started_at: started_at.iso8601) }
+    let(:fixed_product) { create(:product, :fixed, organization:) }
+    let(:advance_card) { create(:rate_card, :advance, organization:, product: fixed_product) }
+    let(:advance_rate) { create(:rate_card_rate, organization:, rate_card: advance_card, effective_from: started_at) }
+    let(:arrears_rates) do
+      Array.new(2) do
+        rate_card = create(:rate_card, organization:)
+        create(:rate_card_rate, organization:, rate_card:, effective_from: started_at)
+      end
+    end
+    let(:rates) { [advance_rate, *arrears_rates] }
+
+    around { |example| travel_to(started_at + 12.hours) { example.run } }
+
+    before do
+      params
+      rates.each do |rate|
+        plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card: rate.rate_card, units: 5)
+        cadence = (rate == advance_rate) ? "week" : "month"
+        rate_override = create(:rate_override, organization:, billing_interval_count: 1, billing_interval_unit: cadence)
+        create(:rate_phase, organization:, plan_rate_card:, rate_override:)
+      end
+
+      allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
+      allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_call_original
+    end
+
+    it "builds and initializes each schedule once, persisting only the due operation" do
+      expect { result }.to change(BillingOperation, :count).by(1)
+      expect(result.contract).to be_active
+
+      cards = result.contract.applied_rate_cards.index_by(&:rate_card_id)
+      rates.each do |rate|
+        card = cards.fetch(rate.rate_card_id)
+        expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).with(contract_rate_card: card).once
+        expect(ContractRateCards::ResetBillingClockService).to have_received(:call!).with(hash_including(contract_rate_card: card)).once
+      end
+
+      card = cards.fetch(advance_card.id)
+      expect(card.next_billing_at).to eq(started_at)
+      operation = card.billing_operations.sole
+      expect(operation).to have_attributes(
+        reason: "contract_activation", action_type: "renew_fixed_advance", billing_at: started_at,
+        target_cycle_started_at: started_at, coverage_started_at: started_at, coverage_ended_at: Time.utc(2026, 9, 8)
+      )
+      expect(operation.segments.sole).to have_attributes(
+        position: 0, rate_card_rate: advance_rate, rate_override: card.rate_phases.sole.rate_override,
+        started_at:, ended_at: Time.utc(2026, 9, 8), proration_ratio: 1
+      )
+      arrears_rates.each do |rate|
+        arrears_card = cards.fetch(rate.rate_card_id)
+        expect(arrears_card.next_billing_at).to eq(Time.utc(2026, 10, 1))
+        expect(arrears_card.billing_operations).to be_empty
+      end
+    end
+
+    it "loads scheduling associations in batches rather than once per card" do
+      table_loads = Hash.new(0)
+      capture_loads = lambda do |_name, _start, _finish, _id, payload|
+        next if payload[:cached] || payload[:name] == "SCHEMA"
+
+        table = payload[:sql][/SELECT .*? FROM "([^"]+)"/m, 1]
+        table_loads[table] += 1 if table
+      end
+
+      ActiveSupport::Notifications.subscribed(capture_loads, "sql.active_record") do
+        ActiveRecord::Base.uncached { expect(result).to be_success }
+      end
+
+      # Each stage can load the catalog associations once. Activation reloads the
+      # contract, so allow one customer/entity lookup before, during and after that lock.
+      %w[rate_cards rate_card_rates products billable_metrics].each do |table|
+        expect(table_loads[table]).to be_between(1, 2), "#{table} loads: #{table_loads[table]}"
+      end
+      %w[customers billing_entities].each do |table|
+        expect(table_loads[table]).to be_between(1, 3), "#{table} loads: #{table_loads[table]}"
+      end
     end
   end
 
@@ -107,15 +190,56 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     let(:product) { create(:product, :fixed, organization:) }
     let(:rate_card) { create(:rate_card, organization:, product:) }
 
+    around { |example| travel_to(Time.utc(2026, 9, 1, 12)) { example.run } }
+
     before do
       plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
       create(:rate_phase, organization:, plan_rate_card:, position: 1)
     end
 
-    it "does not create operations before activation" do
+    it "seeds the clock without creating operations before activation" do
       expect { result }.not_to change(BillingOperation, :count)
       expect(result.contract).to be_pending
+      expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 11, 1))
+    end
+
+    context "when the start arrives during materialization" do
+      let(:started_at) { Time.utc(2026, 9, 2) }
+      let(:params) { super().merge(started_at: started_at.iso8601) }
+
+      before do
+        allow(Contracts::MaterializeRateCardsService).to receive(:call!).and_wrap_original do |original, **attributes|
+          materialization = original.call(**attributes)
+          travel_to(started_at)
+          materialization
+        end
+      end
+
+      it "activates the new contract at the end of creation" do
+        expect(result).to be_success
+        expect(result.contract).to be_active
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 2))
+      end
+    end
+
+    context "when the start has arrived but the contract is not eligible to activate" do
+      let(:params) { super().merge(started_at: "2026-09-01T00:00:00Z") }
+
+      before do
+        allow(organization.contracts).to receive(:new).and_wrap_original do |original, attributes|
+          contract = original.call(attributes)
+          allow(contract).to receive(:activation_due?).and_return(false)
+          contract
+        end
+      end
+
+      it "initializes the clock without activating the contract" do
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result).to be_success
+        expect(result.contract).to be_pending
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 1))
+      end
     end
   end
 
@@ -301,6 +425,8 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     let(:product) { create(:product, :fixed, organization:) }
     let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
 
+    around { |example| travel_to(Time.utc(2026, 10, 1, 12)) { example.run } }
+
     before do
       plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
       create(:rate_phase, organization:, plan_rate_card:, position: 1)
@@ -316,6 +442,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(contract.applied_rate_cards.sole.rate_card).to eq(rate_card)
       expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(5)
       expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
+      expect(contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 9, 1))
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
       expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)

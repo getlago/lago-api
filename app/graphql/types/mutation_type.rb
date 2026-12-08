@@ -336,8 +336,12 @@ module Types
     field :destroy_feature, mutation: Mutations::Entitlement::DestroyFeature
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
+    field :create_or_update_catalog_plan_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
+    field :remove_catalog_plan_entitlement, mutation: Mutations::Entitlement::RemoveCatalogPlanEntitlement
+    field :remove_contract_entitlement, mutation: Mutations::Entitlement::RemoveContractEntitlement
     field :remove_subscription_entitlement, mutation: Mutations::Entitlement::RemoveSubscriptionEntitlement
+    field :update_contract_entitlement, mutation: Mutations::Entitlement::UpdateContractEntitlement
 
     field :ask_finance_assistant, mutation: Mutations::FinanceAssistant::Ask
     field :create_ai_conversation, mutation: Mutations::AiConversations::Create

@@ -12,6 +12,8 @@ RSpec.describe RateCardRate do
 
   it_behaves_like "a catalog code", :rate_card_rate
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "enums" do
     it do
       expect(rate_card_rate).to define_enum_for(:rate_model)
@@ -39,6 +41,14 @@ RSpec.describe RateCardRate do
     it do
       expect(rate_card_rate).to belong_to(:organization)
       expect(rate_card_rate).to belong_to(:rate_card)
+      expect(rate_card_rate).to have_many(:fees)
+    end
+
+    it "loads a discarded rate card" do
+      rate = create(:rate_card_rate)
+      rate.rate_card.discard!
+
+      expect(described_class.find(rate.id).rate_card).to eq(rate.rate_card)
     end
   end
 

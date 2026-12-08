@@ -91,13 +91,12 @@ module Api
           end
         end
 
-        # A partial unique index allows one kept entitlement per feature and catalog plan. The join
-        # makes the entitlement of a discarded feature a 404, as v1 does.
+        # A partial unique index allows one kept entitlement per feature and catalog plan.
         def find_entitlement
           catalog_plan.entitlements
-            .joins(:feature)
+            .for_feature_code(params[:code])
             .preload(:catalog_plan, :feature, values: :privilege)
-            .find_by(entitlement_features: {code: params[:code]})
+            .first
         end
 
         def find_catalog_plan

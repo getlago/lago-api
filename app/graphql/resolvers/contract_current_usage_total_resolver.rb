@@ -28,7 +28,9 @@ module Resolvers
       contract = current_organization.contracts.find_by(id: contract_id)
       return not_found_error(resource: "contract") unless contract
 
-      result = ::Contracts::CurrentUsageService.call(contract:, apply_taxes: true, untaxed_on_provider_failure: true)
+      result = ::Contracts::CurrentUsageService.call(
+        contract:, apply_taxes: true, untaxed_on_provider_failure: true, use_usage_buckets: true, latency_caller: "graphql"
+      )
 
       if result.success?
         totals(result)
@@ -66,9 +68,7 @@ module Resolvers
     end
 
     def window(usages)
-      billing_segments = usages.map(&:billing_segment)
-
-      {from_datetime: billing_segments.map(&:started_at).min, to_datetime: billing_segments.map(&:ended_at).max}
+      {from_datetime: usages.map(&:started_at).min, to_datetime: usages.map(&:ended_at).max}
     end
   end
 end

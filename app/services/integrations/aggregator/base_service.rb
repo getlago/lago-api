@@ -16,6 +16,9 @@ module Integrations
       # NOTE: Intuit answers 429 with a ThrottlingFault (Error 3001, "message=ThrottleExceeded")
       QUICKBOOKS_RATE_LIMITED_PATTERN = /ThrottleExceeded|ThrottlingFault/
       QUICKBOOKS_QUERY_ACTION = "query-entities"
+      QUICKBOOKS_FAULT_CODE = "Validation error"
+      QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
+      QUICKBOOKS_AUTO_APPLY_CREDIT_ON = "quickbooks_auto_apply_credit_on"
       # NOTE: Errors of a Nango read other than an HTTP status: an unparsable body or a connection failure
       LOOKUP_ERRORS = [
         JSON::ParserError,
@@ -27,7 +30,7 @@ module Integrations
         [
           BadGatewayError, RequestLimitError, OutOfMemoryError,
           TaskInProgressError, TaskExpiredError, OrchestratorFailureError,
-          ServerContentionError, TimeoutError
+          ServerContentionError, TimeoutError, ServerError
         ]
       end
 
@@ -287,6 +290,33 @@ module Integrations
         raise throttling_error(:quickbooks) if provider == "quickbooks" && quickbooks_rate_limited?(http_error)
       end
 
+      # QuickBooks spends every open credit (overpayments, credit memos) on the next invoice created while
+      # "Automatically apply credits" is on, so its books would no longer match Lago: nothing is sent until it is
+      # turned off. The setting is read at most once every 10 minutes per integration, and a read that is on is
+      # also reported once for the whole integration.
+      def check_quickbooks_auto_apply_credit!
+        auto_apply_credit = Rails.cache.fetch(
+          "integrations/quickbooks/#{integration.id}/auto_apply_credit", expires_in: 10.minutes, skip_nil: true
+        ) do
+          Integrations::Aggregator::FetchQuickbooksPreferencesService.call(integration:).auto_apply_credit.tap do |value|
+            if value
+              deliver_integration_error_webhook(
+                integration:,
+                code: QUICKBOOKS_AUTO_APPLY_CREDIT_ON,
+                message: "Turn off Automatically apply credits in QuickBooks (Account and settings, Advanced, Automation)"
+              )
+            end
+          end
+        end
+
+        code = if auto_apply_credit.nil?
+          "quickbooks_preferences_lookup_failed"
+        elsif auto_apply_credit
+          QUICKBOOKS_AUTO_APPLY_CREDIT_ON
+        end
+        raise Integrations::Aggregator::BasePayload::Failure.new(nil, code:) if code
+      end
+
       # The QuickBooks Fault ({"Error" => [...], "type" => ...}) that Nango returns inside its error body.
       # The Nango error shape around it is not documented, so the whole parsed body is searched.
       def quickbooks_fault(http_error)
@@ -313,6 +343,39 @@ module Integrations
       def quickbooks_query_records(query)
         body = JSON.parse(trigger_action({query:}, action_name: QUICKBOOKS_QUERY_ACTION).body)
         body["records"] if body.is_a?(Hash) && body["records"].is_a?(Array)
+      end
+
+      # create-payment takes no request id, so a payment that a lost response already created is found by its
+      # Lago note among the customer's QuickBooks payments of that date.
+      def existing_quickbooks_payment_id(input, lookup_failure_code:)
+        records = quickbooks_query_records(
+          "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = #{quickbooks_quote(input.dig("CustomerRef", "value"))} " \
+          "AND TxnDate = #{quickbooks_quote(input["TxnDate"])}"
+        )
+        raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: lookup_failure_code) unless records
+
+        records.grep(Hash).find { |record| record["PrivateNote"] == input["PrivateNote"] }&.dig("Id")&.to_s
+      end
+
+      # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses a document,
+      # such as a currency the customer does not use. Sending it again cannot succeed, even when the fault
+      # carries no message. Nil for every other fault, such as a SystemFault, which is left to the retry.
+      def quickbooks_fault_messages(http_error)
+        return unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
+
+        fault = quickbooks_fault(http_error)
+        return unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
+
+        Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
+      end
+
+      # "Message: Detail" when the detail adds the reason.
+      def quickbooks_error_message(error)
+        message = error["Message"].presence
+        detail = error["Detail"].presence
+        return message || detail unless message && detail && detail != message
+
+        "#{message}: #{detail}"
       end
 
       def bad_gateway_error?(http_error)

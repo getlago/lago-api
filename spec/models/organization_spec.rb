@@ -621,7 +621,7 @@ RSpec.describe Organization do
   end
 
   describe "#premium_integrations_enabled?" do
-    (described_class::PREMIUM_INTEGRATIONS - %w[agent_storefront]).each do |integration|
+    described_class::PREMIUM_INTEGRATIONS.each do |integration|
       it_behaves_like "organization premium feature", integration
     end
   end
@@ -974,6 +974,24 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#effective_environment" do
+    subject(:organization) { build(:organization, :self_serve, :sandbox) }
+
+    include_context "with self-serve enabled"
+
+    it "is the stored environment" do
+      expect(organization.effective_environment).to eq("sandbox")
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is production whatever the stored environment" do
+        expect(organization.effective_environment).to eq("production")
+      end
+    end
+  end
+
   describe "#effective_activation_status" do
     subject(:organization) { build(:organization, :self_serve, activation_status:) }
 
@@ -1054,15 +1072,15 @@ RSpec.describe Organization do
     subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
 
     let(:premium_integrations) { ["agent_storefront"] }
-    let(:feature_flags) { ["agent_storefront"] }
+    let(:feature_flags) { [] }
 
     context "with a premium license", :premium do
       it { expect(organization.agent_storefront_enabled?).to be(true) }
 
-      context "without the agent_storefront flag" do
-        let(:feature_flags) { [] }
+      context "with a stale agent_storefront feature flag" do
+        let(:feature_flags) { ["agent_storefront"] }
 
-        it { expect(organization.agent_storefront_enabled?).to be(false) }
+        it { expect(organization.agent_storefront_enabled?).to be(true) }
       end
 
       context "without the agent_storefront premium integration" do

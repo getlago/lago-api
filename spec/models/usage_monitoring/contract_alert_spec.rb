@@ -39,12 +39,7 @@ RSpec.describe UsageMonitoring::ContractAlert do
   end
 
   def card_usage(contract_rate_card, started_at, units:, amount_cents:)
-    RateCardUsage.new(
-      contract_rate_card:,
-      billing_segment: BillingSegment.new(contract_rate_card:, started_at: Time.zone.parse(started_at)),
-      rate_phase: nil,
-      fees: [Fee.new(units:, amount_cents:)]
-    )
+    instance_double(RateCardUsage, contract_rate_card:, started_at: Time.zone.parse(started_at), units: BigDecimal(units), amount_cents:)
   end
 
   def contract_usage(*rate_card_usages, on: contract)
@@ -52,6 +47,15 @@ RSpec.describe UsageMonitoring::ContractAlert do
       it.contract = on
       it.rate_card_usages = rate_card_usages
     end
+  end
+
+  it { expect(described_class).to be_soft_deletable }
+
+  it "stores the alert type in the inheritance column" do
+    alert.save!
+
+    expect(described_class.inheritance_column).to eq("alert_type")
+    expect(described_class.find(alert.id)).to be_a(UsageMonitoring::ContractUsageAmountAlert)
   end
 
   describe "enums" do

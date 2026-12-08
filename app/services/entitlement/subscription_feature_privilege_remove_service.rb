@@ -5,6 +5,7 @@ module Entitlement
   class SubscriptionFeaturePrivilegeRemoveService < BaseService
     include Concerns::OwnerLockConcern
     include Concerns::OverrideOwnerConcern
+    include Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:feature_code, :privilege_code]
 
@@ -28,6 +29,9 @@ module Entitlement
 
       ActiveRecord::Base.transaction do
         lock_subscription!(owner)
+        lock_feature_for_removal!(feature)
+        # A privilege delete holds the feature lock, so the privilege read before it may be discarded since.
+        result.not_found_failure!(resource: "privilege").raise_if_error! if privilege.reload.discarded?
         delete_subscription_entitlement_value_if_exists
         add_privilege_removal_if_privilege_is_in_plan
       end

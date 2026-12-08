@@ -24,7 +24,7 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     expect(card.terms.sole).to have_attributes(units: 5, effective_date: card.effective_date)
     expect(card.effective_date).to eq(Date.new(2026, 10, 1))
     expect(card.billing_anchor_date).to eq(Date.new(2026, 10, 1))
-    expect(card.next_billing_at).to eq(contract.started_at)
+    expect(card.next_billing_at).to be_nil
     expect(card.rate_phases).to be_empty
     expect(result.contract_rate_cards).to eq([card])
   end
@@ -130,6 +130,68 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     end
   end
 
+  context "when another contract of the plan is materializing in an open transaction", transaction: false do
+    let(:other_contract) do
+      create(:contract, organization:, catalog_plan:, customer: create(:customer, organization:), started_at: Time.zone.parse("2026-10-01"))
+    end
+    let(:plan_rate_card) { catalog_plan.applied_rate_cards.sole }
+    let(:materialized) { Queue.new }
+    let(:release) { Queue.new }
+    let(:holding_transaction) do
+      holder = other_contract
+      Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction do
+            described_class.call!(contract: holder)
+            materialized << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    # After the outer `before`, so the plan already has its rate card to lock.
+    before do
+      contract
+      holding_transaction
+      Timeout.timeout(10) { materialized.pop }
+    end
+
+    after do
+      release << true
+      Timeout.timeout(10) { holding_transaction.join }
+    end
+
+    it "materializes without waiting for it" do
+      materializing = ApplicationRecord.transaction do
+        ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '2s'")
+        described_class.call(contract:)
+      end
+
+      expect(materializing).to be_success
+      expect(contract.reload.applied_rate_cards.sole).to have_attributes(rate_card:)
+    end
+
+    it "holds a phase edit on the plan until it commits, then refuses the edit" do
+      editor = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          RatePhases::CreateService.call(plan_rate_card:, params: {code: "late", position: 1})
+        end
+      end
+      begin
+        Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+        expect(editor).to be_alive
+      ensure
+        release << true
+      end
+      edit = Timeout.timeout(10) { editor.value }
+
+      expect(edit).to be_failure
+      expect(edit.error.messages).to eq(rate_phase: ["plan_locked"])
+      expect(plan_rate_card.rate_phases).to be_empty
+    end
+  end
+
   context "with a priced metered advance plan rate card" do
     let(:rate_card) { create(:rate_card, :advance, organization:) }
 
@@ -137,9 +199,14 @@ RSpec.describe Contracts::MaterializeRateCardsService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "does not persist a segment for event-time pricing" do
-      expect { result }.not_to change(LegacyBillingSegment, :count)
-      expect(LegacyBillingSegment.where(contract_rate_card_id: result.contract_rate_cards.sole.id)).to be_empty
+    it "materializes the priced metered advance rate card" do
+      expect(result).to be_success
+
+      card = contract.reload.applied_rate_cards.sole
+      expect(card).to have_attributes(rate_card:)
+      expect(result.contract_rate_cards).to eq([card])
+      expect(card.next_billing_at).to be_nil
+      expect(card.billing_operations).to be_empty
     end
   end
 
@@ -160,6 +227,51 @@ RSpec.describe Contracts::MaterializeRateCardsService do
 
     it "waits for the first period to close in arrears" do
       expect(next_billing_at).to eq(Time.utc(2026, 2, 1))
+    end
+
+    context "when leaving clock calculation to activation" do
+      subject(:result) { described_class.call(contract:, reset_billing_clock: false) }
+
+      let(:other_rate_card) { create(:rate_card, organization:, product: rate_card.product) }
+
+      before do
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card: other_rate_card, units: 3)
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2025, 1, 1))
+      end
+
+      it "keeps the raw contract start on each priced card rather than projecting the first close" do
+        expect(result).to be_success
+
+        cards = contract.reload.applied_rate_cards.index_by(&:rate_card_id)
+        expect(result.contract_rate_cards).to match_array(cards.values)
+        expected_units = {rate_card.id => 5, other_rate_card.id => 3}
+        expect(cards.keys).to match_array(expected_units.keys)
+        expected_units.each do |rate_card_id, units|
+          card = cards.fetch(rate_card_id)
+          expect(card).to have_attributes(contract:, organization:, next_billing_at: started_at)
+          expect(card.terms.sole).to have_attributes(units:, effective_date: Date.new(2026, 1, 15))
+        end
+      end
+    end
+
+    context "when the plan has 51 priced cards" do
+      let(:other_rate_cards) { create_list(:rate_card, 50, organization:, product: rate_card.product) }
+
+      before do
+        other_rate_cards.each do |other_rate_card|
+          create(:plan_rate_card, organization:, catalog_plan:, rate_card: other_rate_card)
+          create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2025, 1, 1))
+        end
+      end
+
+      it "projects the first close on every card, including those after the first batch" do
+        expect(result).to be_success
+
+        cards = contract.reload.applied_rate_cards.index_by(&:rate_card_id)
+        expect(result.contract_rate_cards).to match_array(cards.values)
+        expected_clocks = [rate_card, *other_rate_cards].map(&:id).index_with(Time.utc(2026, 2, 1))
+        expect(cards.transform_values(&:next_billing_at)).to eq(expected_clocks)
+      end
     end
 
     context "when a fixed rate card bills in advance" do

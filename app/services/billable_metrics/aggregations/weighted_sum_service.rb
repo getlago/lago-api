@@ -111,12 +111,16 @@ module BillableMetrics
         latest_value
       end
 
+      # A stale snapshot comes from a filter or grouping change that the cached rows predate too: the history
+      # counts again until the next snapshot, events dated in billed periods but ingested late included.
       def latest_value
         return @latest_value if defined?(@latest_value)
 
         if latest_snapshots
           return @latest_value = latest_snapshots.sum(BigDecimal(0), &:units) + unbilled_value
         end
+
+        return @latest_value = latest_value_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_value = latest_cached_aggregation.current_aggregation + unbilled_value
@@ -139,6 +143,8 @@ module BillableMetrics
         if latest_snapshots
           return @latest_breakdowns = with_unbilled(latest_snapshots.flat_map(&:presentation_breakdowns), unbilled_breakdowns)
         end
+
+        return @latest_breakdowns = latest_value_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_breakdowns = with_unbilled(latest_cached_aggregation.presentation_breakdowns, unbilled_breakdowns)
@@ -209,7 +215,7 @@ module BillableMetrics
       end
 
       def last_billed_charges_to_datetime
-        billing_context.last_billed_charges_to_datetime(before: from_datetime)
+        billing_context.last_billed_charges_to_datetime(before: from_datetime, contract_rate_card: metered_item.contract_rate_card)
       end
 
       def unbilled_value
@@ -245,19 +251,36 @@ module BillableMetrics
         @latest_cached_aggregation = billed_cached_rows(query) { Array(it.first) }.first
       end
 
+      # A period starting inside a millisecond counts the events of that whole millisecond. A row dated in it
+      # can hold them, when this period's own computation wrote it: its level would count them twice.
       def latest_cached_aggregations
-        return @latest_cached_aggregations if defined?(@latest_cached_aggregations)
+        @latest_cached_aggregations ||= charge_cached_aggregations
+          .where(timestamp: ...period_start_boundary)
+          .order(timestamp: :desc, created_at: :desc)
+      end
 
+      def charge_cached_aggregations
         query = CachedAggregation
           .where(organization_id: billable_metric.organization_id)
           .where(external_subscription_id: billing_context.external_id)
           .where(metered_item.cached_aggregation_identity)
-          .where(timestamp: ...from_datetime)
-          .order(timestamp: :desc, created_at: :desc)
 
         query = query.where(charge_filter_id: charge_filter.id) if charge_filter
+        query
+      end
 
-        @latest_cached_aggregations = query
+      # On a plan change, that row can also be the previous subscription's last level: the older rows miss its
+      # last events, so the history counts each event once instead.
+      def boundary_cached_rows?
+        return @boundary_cached_rows if defined?(@boundary_cached_rows)
+
+        @boundary_cached_rows = billing_context.previous_subscription_id? &&
+          period_start_boundary < from_datetime &&
+          charge_cached_aggregations.where(timestamp: period_start_boundary...from_datetime).exists?
+      end
+
+      def period_start_boundary
+        @period_start_boundary ||= event_store.period_start_boundary(from_datetime)
       end
 
       # NOTE: In case of upgrade/downgrade, if latest value is not persisted yet,
@@ -265,8 +288,7 @@ module BillableMetrics
       def latest_value_from_events
         return @latest_value_from_events if defined?(@latest_value_from_events)
 
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
@@ -281,6 +303,8 @@ module BillableMetrics
             latest_snapshots.map { {groups: it.grouped_by, value: it.units} }, unbilled_grouped_values
           )
         end
+
+        return @grouped_latest_values = grouped_latest_values_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           return @grouped_latest_values = with_unbilled(
@@ -307,6 +331,8 @@ module BillableMetrics
           breakdowns = latest_snapshots.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }
           return @grouped_latest_breakdowns = with_unbilled(breakdowns, unbilled_breakdowns)
         end
+
+        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           breakdowns = grouped_latest_cached_aggregations.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }
@@ -351,16 +377,26 @@ module BillableMetrics
           0.000001.seconds
         end
 
-        from_datetime - precision
+        period_start_boundary - precision
+      end
+
+      # Without a previous subscription, events of the external id dated before this one started belong to an
+      # earlier subscription that reused it
+      def history_store
+        history_from = billing_context.started_at unless billing_context.previous_subscription_id?
+        store = event_store.for_window(from_datetime: history_from, to_datetime: previous_period_end)
+        store.use_from_boundary = history_from.present?
+        store
       end
 
       def grouped_latest_values_from_events
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        return @grouped_latest_values_from_events if defined?(@grouped_latest_values_from_events)
+
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
-        [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
+        @grouped_latest_values_from_events = [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
       end
     end
   end

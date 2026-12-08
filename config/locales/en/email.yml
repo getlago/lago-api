@@ -53,9 +53,10 @@ en:
         due_date: total due %{date}
         invoice_from: Invoice from %{billing_entity_name}
         invoice_number: Invoice Number
-        issue_date: Issue Date
-        issued_on: issued on %{date}
+        invoice_total: Invoice total (incl. tax)
+        issued: Issued %{date}
         subject: 'Your Invoice from %{billing_entity_name} #%{invoice_number}'
+        taxes: Taxes
     organization:
       authentication_methods_updated:
         changes: The user %{user_email} made the following changes to authentication methods.
@@ -82,6 +83,9 @@ en:
         total_amount_due: The total amount due is %{amount}.
     powered_by: Powered by
     questions: Questions? Contact us at
+    sandbox:
+      redirected_notice: This email would have been sent to %{recipients}
+      redirected_notice_with_copy: This email would have been sent to %{recipients}, with a copy to %{copies}
     signup:
       account_exists:
         subject: You already have a Lago account

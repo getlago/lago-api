@@ -10,7 +10,7 @@ module Utils
 
     SERIALIZED_INCLUDED_OBJECTS = {
       billing_entity: %i[taxes],
-      catalog_plan: %i[taxes],
+      catalog_plan: %i[taxes metadata],
       catalog_wallet: %i[taxes metadata],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
@@ -66,18 +66,21 @@ module Utils
 
       changes = {}
       if block
-        before_attrs = object_serialized
+        before_attrs = object_serialized if computes_changes?
         result = block.call
         return result if result.failure?
 
         # NOTE: This will cause any unsaved changes to be lost. So if `object` is used in `result`, the service `result`
         #       will not contain the unsaved changes.
         object.reload
-        after_attrs = object_serialized
 
-        changes = before_attrs.each_with_object({}) do |(key, before), result|
-          after = after_attrs[key]
-          result[key] = [before, after] if before != after
+        if computes_changes?
+          after_attrs = object_serialized
+
+          changes = before_attrs.each_with_object({}) do |(key, before), result|
+            after = after_attrs[key]
+            result[key] = [before, after] if before != after
+          end
         end
       end
 
@@ -89,6 +92,14 @@ module Utils
     private
 
     attr_reader :object, :activity_type, :activity_id, :block, :after_commit, :given_changes, :given_activity_object
+
+    # Serializing the object around the block is only worth it for a diff that is logged:
+    # object_changes keeps it for updates only, and nothing is logged without Kafka.
+    def computes_changes?
+      return @computes_changes if defined?(@computes_changes)
+
+      @computes_changes = self.class.available? && given_changes.nil? && activity_type.include?("updated")
+    end
 
     def run_maybe_after_commit(&block)
       if after_commit
@@ -167,7 +178,7 @@ module Utils
         end
       when :invoice
         if object.product_catalog?
-          V2::InvoiceSerializer.webhook_includes
+          V2::InvoiceSerializer.new(object).webhook_includes
         elsif object.fees.count > MAX_SERIALIZED_FEES
           SERIALIZED_INCLUDED_OBJECTS[:invoice] - [:fees]
         else

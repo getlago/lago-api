@@ -80,15 +80,70 @@ RSpec.describe Organizations::CreateSelfServeService do
     end
   end
 
-  context "with premium settings", :premium do
-    let(:feature_flag) { FeatureFlag::DEFINITION.keys.first }
-    let(:options) { {timezone: "Europe/Paris", premium_integrations: ["okta"], feature_flags: [feature_flag]} }
+  context "with PostgreSQL as the default event store" do
+    around do |example|
+      previous_values = ENV.to_h.slice("LAGO_CLICKHOUSE_ENABLED", "LAGO_DEFAULT_EVENT_STORE")
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = "true"
+      ENV["LAGO_DEFAULT_EVENT_STORE"] = "postgres"
+      example.run
+    ensure
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = previous_values["LAGO_CLICKHOUSE_ENABLED"]
+      ENV["LAGO_DEFAULT_EVENT_STORE"] = previous_values["LAGO_DEFAULT_EVENT_STORE"]
+    end
 
-    it "gives the sandbox the same settings" do
+    it "starts both organizations on billing v2, the ClickHouse event store and the self-serve premium integrations" do
+      settings = [result.organization, result.sandbox_organization]
+        .map(&:reload).map { [it.feature_flags, it.premium_integrations, it.clickhouse_events_store] }
+
+      expect(settings).to eq([
+        [
+          %w[
+            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+            recurring_aggregation_snapshots usage_prefilter_incremental
+          ],
+          %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics],
+          true
+        ]
+      ] * 2)
+    end
+  end
+
+  context "without ClickHouse, as a development install may run" do
+    around do |example|
+      previous_value = ENV["LAGO_CLICKHOUSE_ENABLED"]
+      ENV.delete("LAGO_CLICKHOUSE_ENABLED")
+      example.run
+    ensure
+      ENV["LAGO_CLICKHOUSE_ENABLED"] = previous_value
+    end
+
+    it "keeps both organizations on the PostgreSQL event store, which still saves their events" do
+      expect([result.organization, result.sandbox_organization].map { it.reload.clickhouse_events_store })
+        .to eq([false, false])
+    end
+  end
+
+  context "with premium settings", :premium do
+    let(:options) do
+      {timezone: "Europe/Paris", premium_integrations: %w[okta api_permissions],
+       feature_flags: %w[order_forms product_catalog]}
+    end
+
+    it "adds them to the self-serve defaults, on the sandbox too" do
       settings = [result.organization, result.sandbox_organization]
         .map(&:reload).map { [it.timezone, it.default_currency, it.premium_integrations, it.feature_flags] }
 
-      expect(settings).to eq([["Europe/Paris", "USD", ["okta"], [feature_flag]]] * 2)
+      expect(settings).to eq([
+        [
+          "Europe/Paris",
+          "USD",
+          %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta],
+          %w[
+            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+            recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+          ]
+        ]
+      ] * 2)
     end
   end
 

@@ -9,6 +9,8 @@ module PaymentProviders
 
     SUCCESS_REDIRECT_URL = "https://stripe.com/"
 
+    TEST_KEY_PREFIXES = %w[sk_test_ rk_test_].freeze
+
     # NOTE: find the complete list of event types at https://stripe.com/docs/api/events/types
     WEBHOOKS_EVENTS = %w[
       setup_intent.succeeded
@@ -51,14 +53,14 @@ module PaymentProviders
       ::Stripe::PermissionError
     ].freeze
 
-    validates :secret_key, presence: true
-    validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
-
     settings_accessors :webhook_id
     secrets_accessors :secret_key
     settings_accessors :supports_3ds
     settings_accessors :require_terms_of_service_consent, default: false
     settings_accessors :seller_profile
+
+    validates :secret_key, presence: true
+    validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
 
     def self.to_stripe_amount(amount_cents, currency)
       if two_decimal_override_currency?(currency)
@@ -82,6 +84,11 @@ module PaymentProviders
       TWO_DECIMAL_OVERRIDE_CURRENCIES.include?(currency.to_s.upcase)
     end
     private_class_method :two_decimal_override_currency?
+
+    # Only a test secret or restricted key proves test mode: any other key is treated as live.
+    def test_mode_credentials?
+      secret_key.to_s.start_with?(*TEST_KEY_PREFIXES)
+    end
 
     def payment_type
       "stripe"

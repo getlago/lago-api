@@ -92,6 +92,19 @@ RSpec.describe Api::V1::BillableMetricsController do
         expect(json[:billable_metric][:lago_id]).to be_present
         expect(json[:billable_metric][:filters]).to eq([{key: "key", values: ["value1", "value2"]}])
       end
+
+      context "when a filter value has surrounding whitespace" do
+        let(:create_params) do
+          {name: "BM1", code: "BM1_code", aggregation_type: "count_agg", filters: [{key: "key", values: ["value1", " value2 "]}]}
+        end
+
+        it "returns a validation error on the value without creating the metric" do
+          expect { subject }.not_to change(BillableMetric, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({"filters[0].values[1]": ["value_is_invalid"]})
+        end
+      end
     end
 
     context "with invalid input" do
@@ -178,6 +191,54 @@ RSpec.describe Api::V1::BillableMetricsController do
         expect(json[:billable_metric][:recurring]).to be_truthy
         expect(json[:billable_metric][:aggregation_type]).to eq("weighted_sum_agg")
         expect(json[:billable_metric][:weighted_interval]).to eq("seconds")
+      end
+    end
+
+    context "when billable metric is attached to a product" do
+      before { create(:product, organization:, billable_metric:) }
+
+      it "keeps the aggregation type and updates the other fields" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:billable_metric]).to include(
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "count_agg"
+        )
+        expect(billable_metric.reload).to have_attributes(
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "count_agg"
+        )
+      end
+
+      context "when the request also sends the fields that depend on the aggregation type" do
+        let(:billable_metric) { create(:latest_billable_metric, organization:) }
+        let(:update_params) do
+          {
+            name: "BM1",
+            aggregation_type: "sum_agg",
+            field_name: "amount_sum",
+            recurring: true,
+            expression: "event.properties.amount * 2"
+          }
+        end
+
+        it "ignores them with the aggregation type" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(billable_metric.reload).to have_attributes(
+            name: "BM1",
+            aggregation_type: "latest_agg",
+            field_name: "item_id",
+            recurring: false,
+            expression: ""
+          )
+        end
       end
     end
   end

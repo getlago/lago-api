@@ -355,6 +355,63 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#activation_due?" do
+    subject(:activation_due) { contract.activation_due?(at: timestamp) }
+
+    let(:contract) { build(:contract, status:, started_at:, customer:) }
+    let(:status) { :pending }
+    let(:started_at) { Time.utc(2026, 9, 30) }
+    let(:timestamp) { started_at }
+    let(:customer) { build(:customer) }
+
+    it "is true at the start instant" do
+      expect(activation_due).to be(true)
+    end
+
+    context "when the start is in the future" do
+      let(:timestamp) { started_at - 1.second }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    context "when the start has passed" do
+      let(:timestamp) { started_at + 1.second }
+
+      it "is true" do
+        expect(activation_due).to be(true)
+      end
+    end
+
+    context "without a start" do
+      let(:started_at) { nil }
+      let(:timestamp) { Time.utc(2026, 9, 30) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    %i[draft active terminated canceled].each do |contract_status|
+      context "when the contract is #{contract_status}" do
+        let(:status) { contract_status }
+
+        it "is false" do
+          expect(activation_due).to be(false)
+        end
+      end
+    end
+
+    context "when the customer is discarded" do
+      let(:customer) { build(:customer, deleted_at: timestamp) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+  end
+
   describe "#billing_finished?" do
     subject(:contract) { create(:contract, :terminated) }
 
@@ -466,6 +523,24 @@ RSpec.describe Contract do
   end
 
   describe "Scopes" do
+    describe ".eligible_for_billing" do
+      let(:timestamp) { Time.utc(2026, 11, 15) }
+      let(:active) { create(:contract, started_at: timestamp) }
+      let(:terminated) { create(:contract, :terminated, started_at: timestamp - 1.month, terminated_at: timestamp) }
+
+      before do
+        active
+        terminated
+        create(:contract, started_at: timestamp + 1.second)
+        create(:contract, :pending, started_at: timestamp)
+        create(:contract, :canceled, started_at: timestamp)
+      end
+
+      it "includes started active and terminated contracts" do
+        expect(described_class.eligible_for_billing(timestamp)).to contain_exactly(active, terminated)
+      end
+    end
+
     describe ".due_for_activation" do
       let(:timestamp) { Time.zone.parse("2026-09-30T00:00:00Z") }
       let(:due) { create(:contract, :pending, started_at: timestamp) }

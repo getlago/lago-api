@@ -84,6 +84,21 @@ RSpec.describe Api::V2::BillableMetricsController do
     end
   end
 
+  shared_examples "rejects filter values with surrounding whitespace" do
+    context "when the second value of the second filter has surrounding whitespace" do
+      let(:attributes) do
+        super().merge(filters: [{key: "region", values: ["eu"]}, {key: "cloud", values: ["aws", " azure "]}])
+      end
+
+      it "identifies the invalid value without writing a metric" do
+        expect { request }.not_to change { organization.billable_metrics.pluck(:id, :name, :updated_at) }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "filters[1].values[1]", meta: {}}])
+      end
+    end
+  end
+
   shared_examples "rejects malformed filter input" do
     {
       "a scalar filters value" => ["invalid", "filters"],
@@ -244,6 +259,7 @@ RSpec.describe Api::V2::BillableMetricsController do
     include_examples "requires API permission", "billable_metric", "write"
     include_examples "validates billable metric input"
     include_examples "reports indexed filter errors"
+    include_examples "rejects filter values with surrounding whitespace"
     include_examples "rejects malformed filter input"
 
     it "creates the metric and its filters but returns a flat payload" do
@@ -325,6 +341,7 @@ RSpec.describe Api::V2::BillableMetricsController do
       include_examples "requires API permission", "billable_metric", "write"
       include_examples "validates billable metric input"
       include_examples "reports indexed filter errors"
+      include_examples "rejects filter values with surrounding whitespace"
 
       it "updates supplied fields and leaves other fields unchanged" do
         request
@@ -395,6 +412,30 @@ RSpec.describe Api::V2::BillableMetricsController do
 
             expect(response).to have_http_status(:ok)
             expect(metric.reload).to have_attributes(name: "Updated requests", code: "api.requests")
+          end
+        end
+      end
+
+      context "when the metric is attached to a Product" do
+        let(:attributes) { super().merge(aggregation_type: "sum_agg", field_name: "units") }
+
+        before { create(:product, organization:, billable_metric: metric) }
+
+        it "refuses the aggregation type change without updating the metric" do
+          expect { request }.not_to change { metric.reload.attributes }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "attached_to_product", field: "aggregation_type", meta: {}}])
+        end
+
+        context "when the aggregation type is sent back unchanged" do
+          let(:attributes) { {name: "Updated requests", aggregation_type: "count_agg"} }
+
+          it "updates the editable fields" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(metric.reload).to have_attributes(name: "Updated requests", aggregation_type: "count_agg")
           end
         end
       end

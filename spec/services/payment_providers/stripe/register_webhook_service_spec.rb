@@ -108,5 +108,79 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
         expect(provider_service.call).to be_success
       end
     end
+
+    context "when the organization is a sandbox and Stripe reports the key in test mode" do
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+      let(:payment_provider) { create(:stripe_provider, organization: sandbox, code: "stripe_sandbox") }
+      let(:url) { "#{ENV["LAGO_API_URL"]}/webhooks/stripe/#{sandbox.id}?code=stripe_sandbox" }
+
+      it "keeps the connection and stores its endpoint" do
+        expect(provider_service.call).to be_success
+        expect(sandbox.payment_providers).to eq([payment_provider])
+        expect(payment_provider.reload.webhook_id).to eq(JSON.parse(stripe_api_response)["id"])
+        expect(a_request(:delete, %r{\Ahttps://api.stripe.com/v1/webhook_endpoints/})).not_to have_been_made
+      end
+    end
+
+    context "when Stripe reports the key live" do
+      let(:stripe_api_response) do
+        get_stripe_fixtures("webhook_endpoint_create_response.json") do |h|
+          h["url"] = url
+          h["livemode"] = true
+        end
+      end
+
+      it "keeps the connection in production" do
+        expect(provider_service.call).to be_success
+        expect(organization.payment_providers).to eq([payment_provider])
+      end
+
+      context "when the organization is a sandbox" do
+        include_context "with mocked security logger"
+
+        let_it_be(:sandbox) { create(:organization, :sandbox) }
+        let(:payment_provider) { create(:stripe_provider, organization: sandbox, code: "stripe_sandbox") }
+        let(:url) { "#{ENV["LAGO_API_URL"]}/webhooks/stripe/#{sandbox.id}?code=stripe_sandbox" }
+        let(:webhook_endpoint_url) { %r{\Ahttps://api.stripe.com/v1/webhook_endpoints/we_} }
+
+        before { stub_request(:delete, webhook_endpoint_url).to_return(status: 200, body: "{}") }
+
+        it "deletes the connection" do
+          expect(provider_service.call).to be_success
+          expect(sandbox.payment_providers).to be_empty
+          expect(a_request(:delete, webhook_endpoint_url)).to have_been_made.once
+        end
+      end
+    end
+
+    context "when the connection was deleted before the job ran" do
+      let(:payment_provider) { create(:stripe_provider, organization:, code: "stripe_sandbox", deleted_at: Time.current) }
+
+      it "registers nothing" do
+        expect(provider_service.call).to be_success
+        expect(a_request(:post, "https://api.stripe.com/v1/webhook_endpoints")).not_to have_been_made
+      end
+
+      context "when a sandbox's live endpoint was left by a failed delete" do
+        include_context "with mocked security logger"
+
+        let_it_be(:sandbox) { create(:organization, :sandbox) }
+        let(:payment_provider) do
+          create(:stripe_provider, organization: sandbox, code: "stripe_sandbox", webhook_id: "we_left", deleted_at: Time.current)
+        end
+
+        before do
+          stub_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")
+            .to_return(status: 200, body: {id: "we_left", object: "webhook_endpoint", deleted: true}.to_json)
+        end
+
+        it "deletes it instead of registering another one" do
+          expect(provider_service.call).to be_success
+          expect(a_request(:post, "https://api.stripe.com/v1/webhook_endpoints")).not_to have_been_made
+          expect(a_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/we_left")).to have_been_made.once
+          expect(payment_provider.reload.webhook_id).to be_nil
+        end
+      end
+    end
   end
 end

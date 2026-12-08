@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# An in-memory priced slice of a contract rate card billing cycle.
+# An in-memory pricing input for a contract rate card segment, with an inclusive ended_at.
 class BillingSegment
   include Currencies
 
@@ -64,6 +64,7 @@ class BillingSegment
     ATTRIBUTES.index_with { |name| public_send(name) }
   end
 
+  # The effective pricing rate, unlike a raw segment's base catalog rate.
   def rate
     rate_override || rate_card_rate
   end
@@ -84,17 +85,11 @@ class BillingSegment
   end
 
   def priced_product_filter_ids
-    product = contract_rate_card.rate_card.product
     timezone = customer.applicable_timezone
-    date_range = started_at.in_time_zone(timezone).to_date..ended_at.in_time_zone(timezone).to_date
-    cache_key = [product.id, date_range]
-    @priced_product_filter_ids_cache ||= {}
-    @priced_product_filter_ids_cache[cache_key] ||= contract.applied_rate_cards
-      .joins(:rate_card)
-      .where(effective_date: date_range)
-      .where(rate_cards: {product_id: product.id})
-      .where.not(rate_cards: {product_filter_id: nil})
-      .pluck("rate_cards.product_filter_id")
+    contract.priced_product_filter_ids(
+      product_id: contract_rate_card.rate_card.product_id,
+      date_range: started_at.in_time_zone(timezone).to_date..ended_at.in_time_zone(timezone).to_date
+    )
   end
 
   def duration_in_days

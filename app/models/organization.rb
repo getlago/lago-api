@@ -320,10 +320,6 @@ class Organization < ApplicationRecord
     License.premium? && feature_flag_enabled?(:x402_payments)
   end
 
-  def agent_storefront_enabled?
-    License.premium? && premium_integrations.include?("agent_storefront") && feature_flag_enabled?(:agent_storefront)
-  end
-
   def using_lifetime_usage?
     lifetime_usage_enabled? || progressive_billing_enabled?
   end
@@ -412,6 +408,11 @@ class Organization < ApplicationRecord
 
   def maximum_wallets_per_customer
     max_wallets if events_targeting_wallets_enabled?
+  end
+
+  # With self-serve off, every organization answers as a standalone production one, sandboxes included.
+  def effective_environment
+    Lago::SelfServe.enabled? ? environment : ENVIRONMENTS[:production]
   end
 
   # With self-serve off, every organization counts as active, as the GraphQL environment fields answer production.

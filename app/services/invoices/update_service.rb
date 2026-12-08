@@ -66,6 +66,8 @@ module Invoices
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_invoice_metadata_on_invoice_id_and_key" => :key)
     end
 
     private

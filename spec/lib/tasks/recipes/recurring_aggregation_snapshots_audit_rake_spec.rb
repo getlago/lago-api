@@ -54,6 +54,7 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
         [
           RECURRING_SNAPSHOTS_AUDIT_CSV_HEADERS,
           [
+            "subscription",
             subscription.id,
             subscription.external_id,
             charge.id,
@@ -120,8 +121,113 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:audit" do # rubocop:disa
     end
 
     it "aborts before asking for a sample size" do
-      expect { task.invoke }.to raise_error(SystemExit, "No subscription to audit.")
+      expect { task.invoke }.to raise_error(SystemExit, "No subscription or contract to audit.")
         .and output(/0 of them have a recurring charge and an invoiced period/).to_stdout
+    end
+  end
+
+  context "with contract snapshots" do
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:product) { create(:product, :metered, organization:, billable_metric:) }
+    # Subscription IDs, contract IDs, then the sample sizes of the owners left blank
+    let(:answers) { ["", "", "5", "5"] }
+    let(:unresolved_periods) { [] }
+    let(:contract_audit) do
+      RecurringAggregationSnapshots::ContractAuditService::Result.new.tap do |audit|
+        audit.rows = [
+          RecurringAggregationSnapshots::ContractAuditService::Row.new(
+            product_id: product.id, product_filter_id: nil, grouped_by: {}, to_datetime:, snapshot_units: 7,
+            fee_units: 5, snapshot_events_count: 2, fee_events_count: 2, watermark_gap: false
+          )
+        ]
+        audit.differences = audit.rows
+        audit.watermark_gap_rows = []
+        audit.periods_without_invoice = []
+        audit.unresolved_periods = unresolved_periods
+      end
+    end
+
+    before do
+      create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime:)
+      # Has no snapshot, so it is not audited
+      create(:contract, organization:, customer:)
+      stub_stdin(organization.id, "y", *answers, csv_path)
+      allow(RecurringAggregationSnapshots::ContractAuditService).to receive(:call!).with(contract:).and_return(contract_audit)
+    end
+
+    it "samples the subscriptions and the contracts with snapshots and writes their differing leaves" do
+      expect { task.invoke }.to output(
+        a_string_including(
+          "blank samples the organization unless contract IDs are listed next; none skips subscriptions",
+          "Organization has 1 contract(s) with snapshots.",
+          "Auditing 1 subscription(s)",
+          "Auditing 1 contract(s)",
+          "  Contract #{contract.id} (#{contract.external_id}): 1 leaf/leaves, 1 differing, " \
+            "0 explained by events ingested after the watermark, 0 period(s) without invoice, " \
+            "0 period(s) whose slices cannot be rebuilt",
+          "Differing leaves: 2, adjusted leaves: 0",
+          "Contract periods whose slices cannot be rebuilt: 0"
+        )
+      ).to_stdout
+
+      expect(CSV.read(csv_path).last).to eq(
+        ["contract", contract.id, contract.external_id, product.id, nil, "{}", "2026-09-30T23:59:59.000000Z", "7.0", "5.0", "2", "2"]
+      )
+    end
+
+    context "with listed contracts" do
+      let(:answers) { ["", "#{contract.id},#{SecureRandom.uuid}"] }
+
+      it "audits them only, without subscriptions" do
+        expect { task.invoke }.to output(
+          a_string_including("Not found among the organization's contract(s) with snapshots, skipped: ", "Auditing 0 subscription(s)")
+        ).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).once
+      end
+    end
+
+    context "with listed subscriptions" do
+      let(:answers) { [subscription.id, ""] }
+
+      it "leaves the contracts out" do
+        expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
+      end
+    end
+
+    context "when subscriptions are skipped" do
+      # Any case, and a trailing separator, still read as none
+      let(:answers) { ["None,", "", "5"] }
+
+      it "samples the contracts only" do
+        expect { task.invoke }.to output(a_string_including("Auditing 0 subscription(s)", "Auditing 1 contract(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).to have_received(:call!).with(contract:)
+      end
+    end
+
+    context "when contracts are skipped" do
+      let(:answers) { ["", "none", "5"] }
+
+      it "samples the subscriptions only" do
+        expect { task.invoke }.to output(a_string_including("Auditing 1 subscription(s)")).to_stdout
+
+        expect(RecurringAggregationSnapshots::ContractAuditService).not_to have_received(:call!)
+      end
+    end
+
+    context "with a period whose slices cannot be rebuilt" do
+      let(:unresolved_periods) do
+        [RecurringAggregationSnapshots::ContractAuditService::Period.new(product_id: product.id, product_filter_id: nil, to_datetime:)]
+      end
+
+      it "reports it apart" do
+        expect { task.invoke }.to output(
+          a_string_including("1 period(s) whose slices cannot be rebuilt", "Contract periods whose slices cannot be rebuilt: 1")
+        ).to_stdout
+      end
     end
   end
 
