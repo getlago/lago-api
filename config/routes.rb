@@ -90,17 +90,17 @@ Rails.application.routes.draw do
         resources :entitlements, only: [], param: :code, code: /.*/, controller: "plans/legacy_entitlements" do
           delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
         end
-        # Drawn before the phase 1 entitlement routes, the merge and the wallets: the greedy :plan_code would read a
-        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first. Drawn before the greedy
-        # :code destroy too, so a phase 1 feature code containing `/values/` reaches the value destroy.
-        resources :entitlements, param: :feature_code, feature_code: /.*/, only: [], controller: "plans/entitlements" do
+        # The grant (collection POST) and the value update and removal. Drawn before the phase 1 entitlement routes,
+        # the merge and the wallets: the greedy :plan_code would read a privilege code `entitlements` or `wallets/...`
+        # as theirs. The rate cards stay first. Drawn before the greedy :code destroy too, so a phase 1 feature code
+        # containing `/values/` reaches the value destroy.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: %i[create], controller: "plans/entitlements" do
           match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
           delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
         end
-        # Ahead of the legacy nested routes: every entitlement action is native. The phase 1 writes (replace, merge,
+        # Ahead of the legacy nested routes: every entitlement action is native. The phase 1 writes (merge,
         # privilege destroy) are served by the legacy controller.
         resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
-        post :entitlements, controller: "plans/legacy_entitlements", action: :create
         patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.

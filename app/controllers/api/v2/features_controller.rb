@@ -3,6 +3,8 @@
 module Api
   module V2
     class FeaturesController < BaseController
+      include Api::ListShapeErrors
+
       cursor_paginated_index(::Entitlement::Feature)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::Entitlement::FeatureSerializer, expand_on: %i[show create]
@@ -87,26 +89,13 @@ module Api
         "feature"
       end
 
-      # params.expect drops a scalar, a single object, the non-object items of a list and a non-scalar
-      # attribute, so the raw shape is checked first. A blank value ({}, [], null) creates the feature alone.
+      # A blank value ({}, [], null) creates the feature alone.
       def privileges_shape_errors
         feature = params[:feature]
         return unless feature.is_a?(ActionController::Parameters)
 
         raw = feature[:privileges]
-        return if raw.blank?
-        return {privileges: ["value_is_invalid"]} unless raw.is_a?(Array)
-
-        raw.each_with_index do |item, index|
-          unless item.is_a?(ActionController::Parameters)
-            return {BaseService::ValidationFailure.item_field(:privileges, index, :base) => ["value_is_invalid"]}
-          end
-
-          key = %i[code name value_type].find { item[it].is_a?(Array) || item[it].is_a?(ActionController::Parameters) }
-          return {BaseService::ValidationFailure.item_field(:privileges, index, key) => ["value_is_invalid"]} if key
-        end
-
-        nil
+        list_shape_errors(raw, field: :privileges, item_keys: %i[code name value_type]) if raw.present?
       end
 
       # As PrivilegeCreateService#attributes: a missing value_type keeps the column default (string).

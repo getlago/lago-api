@@ -3,9 +3,11 @@
 module Api
   module V2
     module Plans
-      # Lists, shows and removes the entitlements of a catalog plan, and sets or removes one of their privilege values,
-      # with the v2 response and errors.
+      # Lists, shows, grants and removes the entitlements of a catalog plan, and sets or removes one of their
+      # privilege values, with the v2 body, response and errors.
       class EntitlementsController < Api::V2::BaseController
+        include Api::ListShapeErrors
+
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
@@ -34,6 +36,35 @@ module Api
           return not_found_error(resource: "feature") unless entitlement
 
           result = ::Entitlement::PlanEntitlementDestroyService.call(entitlement:)
+
+          if result.success?
+            render_plan_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
+        end
+
+        # The feature, the privileges and the values are checked by the service under the plan lock.
+        def create
+          entitlement = params[:entitlement]
+          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
+
+          raw_values = raw_json_value(:entitlement, :values) { entitlement[:values] }
+          shape_errors = list_shape_errors(raw_values, field: :values, item_keys: %i[privilege_code value])
+          return validation_errors(errors: shape_errors) if shape_errors
+
+          # permit drops a list or object feature_code, which would then read as missing.
+          if entitlement[:feature_code].is_a?(Array) || entitlement[:feature_code].is_a?(ActionController::Parameters)
+            return validation_errors(errors: {feature_code: ["value_is_invalid"]})
+          end
+
+          # permit per item rather than params.expect, which raises on a root holding only a blank values and drops an
+          # empty list; permit keeps an explicit null value, which the service refuses as value_is_mandatory.
+          result = ::Entitlement::PlanEntitlementGrantService.call(
+            plan: catalog_plan,
+            feature_code: entitlement.permit(:feature_code)[:feature_code],
+            values: entitlement[:values].presence&.map { it.permit(:privilege_code, :value).to_h }
+          )
 
           if result.success?
             render_plan_entitlement(result.entitlement)
