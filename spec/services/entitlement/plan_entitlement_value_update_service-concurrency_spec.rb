@@ -105,9 +105,9 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
 
     it "answers value_already_exist on privilege when the insert hits the value unique index" do
       # The concurrent writer inserts its row after this one read the entitlement values.
-      allow(Entitlement::EntitlementValue).to receive(:new).and_wrap_original do |original, **attributes|
-        original.call(**attributes).save!
-        original.call(**attributes)
+      allow(Entitlement::EntitlementValue).to receive(:new).and_wrap_original do |original, *args, **attributes|
+        original.call(*args, **attributes).save!
+        original.call(*args, **attributes)
       end
 
       result = write(10).value

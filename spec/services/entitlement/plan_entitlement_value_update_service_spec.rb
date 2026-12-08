@@ -73,6 +73,20 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
       end
     end
 
+    context "with a discarded value of the privilege" do
+      let(:discarded_value) { create(:entitlement_value, organization:, entitlement:, privilege: integer_privilege, value: "10") }
+
+      before { discarded_value.discard! }
+
+      it "creates a new value and keeps the discarded one" do
+        expect { result }.to change(Entitlement::EntitlementValue, :count).by(1)
+
+        expect(result).to be_success
+        expect(Entitlement::EntitlementValue.where(entitlement:, privilege: integer_privilege).pluck(:value)).to eq(["60"])
+        expect(Entitlement::EntitlementValue.with_discarded.find(discarded_value.id)).to have_attributes(value: "10", deleted_at: discarded_value.deleted_at)
+      end
+    end
+
     context "with an existing value" do
       let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:, privilege: integer_privilege, value: "10") }
       let(:value) { 70 }
@@ -322,6 +336,22 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
       end
     end
 
+    context "when the privilege belongs to another feature" do
+      let(:storage) { create(:feature, organization:, code: "storage") }
+      let(:privilege_code) { "quota" }
+
+      before do
+        create(:privilege, :integer_type, organization:, feature: storage, code: "quota")
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: storage)
+      end
+
+      it "returns a not found privilege failure and creates nothing" do
+        expect { result }.not_to change(Entitlement::EntitlementValue, :count)
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.resource).to eq("privilege")
+      end
+    end
+
     context "when the privilege is discarded" do
       before { integer_privilege.discard! }
 
@@ -449,9 +479,9 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
     context "when the insert hits the value unique index" do
       before do
         # A concurrent writer inserts the same value after this one read the entitlement values.
-        allow(Entitlement::EntitlementValue).to receive(:new).and_wrap_original do |original, **attributes|
-          original.call(**attributes).save!
-          original.call(**attributes)
+        allow(Entitlement::EntitlementValue).to receive(:new).and_wrap_original do |original, *args, **attributes|
+          original.call(*args, **attributes).save!
+          original.call(*args, **attributes)
         end
       end
 
