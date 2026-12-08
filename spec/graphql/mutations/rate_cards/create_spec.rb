@@ -120,32 +120,40 @@ RSpec.describe Mutations::RateCards::Create do
 
       around { |example| travel_to(Time.utc(2026, 12, 7, 12)) { example.run } }
 
-      it "creates the first rate at the minimum date when effectiveFrom is omitted" do
-        input[:rates][0].delete(:effectiveFrom)
+      context "when effectiveFrom of the first rate is omitted" do
+        before { input[:rates][0].delete(:effectiveFrom) }
 
-        result_data = execution["data"]["createRateCard"]
+        it "creates the first rate at the minimum date" do
+          result_data = execution["data"]["createRateCard"]
 
-        expect(result_data["ratesCount"]).to eq(1)
-        expect(result_data["activeRate"]["effectiveFrom"]).to eq("1970-01-01T00:00:00Z")
+          expect(result_data["ratesCount"]).to eq(1)
+          expect(result_data["activeRate"]["effectiveFrom"]).to eq("1970-01-01T00:00:00Z")
+        end
       end
 
-      it "keeps a past effectiveFrom of the first rate" do
-        input[:rates][0][:effectiveFrom] = "2026-01-01T00:00:00Z"
+      context "when the first rate is dated in the past" do
+        before { input[:rates][0][:effectiveFrom] = "2026-01-01T00:00:00Z" }
 
-        expect(execution["data"]["createRateCard"]["activeRate"]["effectiveFrom"]).to eq("2026-01-01T00:00:00Z")
+        it "keeps its past effectiveFrom" do
+          expect(execution["data"]["createRateCard"]["activeRate"]["effectiveFrom"]).to eq("2026-01-01T00:00:00Z")
+        end
       end
 
-      it "refuses a second rate dated in the past and creates no card" do
-        input[:rates] << {
-          code: "later_price",
-          effectiveFrom: "2026-12-01T00:00:00Z",
-          rateModel: "standard",
-          rateProperties: {amount: "12"},
-          billingIntervalUnit: "month"
-        }
+      context "when a second rate is dated in the past" do
+        before do
+          input[:rates] << {
+            code: "later_price",
+            effectiveFrom: "2026-12-01T00:00:00Z",
+            rateModel: "standard",
+            rateProperties: {amount: "12"},
+            billingIntervalUnit: "month"
+          }
+        end
 
-        expect { execution }.not_to change(RateCard, :count)
-        expect_unprocessable_entity(execution, details: {"rates[1].effectiveFrom": ["must_not_be_before_today"]})
+        it "refuses it and creates no card" do
+          expect { execution }.not_to change(RateCard, :count)
+          expect_unprocessable_entity(execution, details: {"rates[1].effectiveFrom": ["must_not_be_before_today"]})
+        end
       end
     end
   end

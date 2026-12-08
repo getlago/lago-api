@@ -103,6 +103,8 @@ RSpec.describe "Advance standard pricing with a past or default-dated first rate
         "to_datetime" => BillingSegment.inclusive_end(cycle_ended_at).iso8601(6)
       )
       expect(contract_fees.select { |fee| Time.zone.parse(fee.properties["from_datetime"]) < contract_started_at }).to eq([])
+      # A catch-up operation planned before the contract start would never become a fee here (ProcessJob is skipped).
+      expect(BillingOperation.where(customer:).where("coverage_started_at < ?", contract_started_at)).to eq([])
       expect(contract_fees.sole.invoice).to be_finalized
       expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(1)
     end
@@ -127,7 +129,7 @@ RSpec.describe "Advance standard pricing with a past or default-dated first rate
       travel_to(Time.zone.parse("2026-12-08 12:00:00")) { perform_all_enqueued_jobs }
 
       expect(status).to eq(422)
-      expect(body.to_s).to include("must_not_be_before_today")
+      expect(body[:details]).to eq([{code: "must_not_be_before_today", field: "effective_from", meta: {}}])
       expect(rate_card.rates.count).to eq(0)
       expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(0)
     end
