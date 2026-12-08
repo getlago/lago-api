@@ -442,8 +442,9 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
       end
       let(:limited_wallets) do
         billable_metrics.first(limited_wallet_count).each_with_index.map do |billable_metric, index|
+          balance_cents = limited_balance_cents.fetch(index, 10_000)
           wallet = create(:wallet, :with_inbound_transaction, name: "limited #{index}", customer:,
-            balance_cents: 10_000, credits_balance: 100.0, priority: index + 1)
+            balance_cents:, credits_balance: balance_cents / 100.0, priority: index + 1)
           create(:wallet_target, wallet:, billable_metric:)
           wallet
         end
@@ -452,6 +453,7 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
         create(:wallet, :with_inbound_transaction, name: "unlimited", customer:, balance_cents: unlimited_balance_cents,
           credits_balance: unlimited_balance_cents / 100.0, priority: 10)
       end
+      let(:limited_balance_cents) { {} }
       let(:unlimited_balance_cents) { 10_000 }
       let(:wallets) { [limited_wallets, unlimited_wallet] }
 
@@ -499,6 +501,58 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
             expect(result.wallet_transactions).to eq({
               limited_wallets.first => 999, # round(998.5), the unlimited wallet has no credit left after its share
               unlimited_wallet => 998 # its balance: round(998.5 + 998) - 999
+            })
+          end
+        end
+
+        context "when the unlimited wallet has half a cent of room above its share" do
+          let(:unlimited_balance_cents) { 999 }
+
+          it "floors the limited wallet, as the unlimited wallet can pay the cent it leaves" do
+            expect(result.wallet_transactions).to eq({
+              limited_wallets.first => 998, # floor(998.5)
+              unlimited_wallet => 999 # round(998.5 + 998.5) - 998, within its 999 balance
+            })
+          end
+        end
+
+        context "when the unlimited wallet has a cent and a half of room above its share" do
+          let(:unlimited_balance_cents) { 1000 }
+
+          it "floors the limited wallet, as the unlimited wallet can pay the cent it leaves" do
+            expect(result.wallet_transactions).to eq({
+              limited_wallets.first => 998, # floor(998.5)
+              unlimited_wallet => 999 # round(998.5 + 998.5) - 998
+            })
+          end
+        end
+      end
+
+      context "with three fees carrying half a cent, wallets limited to the first two and an unlimited wallet" do
+        let(:fee_count) { 3 }
+        let(:limited_wallet_count) { 2 }
+        let(:coupon_share) { 1.5 }
+        let(:amount_cents) { 2995 } # 3 x 998.5, with the invoice total set below 2995.5 so the fee shares are not reconciled up
+        let(:limited_balance_cents) { {1 => 998} } # the second limited wallet cannot pay all of its 998.5-cent fee
+
+        context "when a middle later wallet is capped but a wallet after it can pay the cent" do
+          it "floors the first limited wallet, as the unlimited wallet pays the cent it leaves" do
+            expect(result.wallet_transactions).to eq({
+              limited_wallets.first => 998, # floor(998.5), as round would go above its 998.5-cent fee
+              limited_wallets.second => 998, # its balance, below round(998.5 + 998) - 998 = 999
+              unlimited_wallet => 999 # 2995 - 1996, the cent the first limited wallet left
+            })
+          end
+        end
+
+        context "when the wallet after the capped one cannot pay the cent either" do
+          let(:unlimited_balance_cents) { 998 }
+
+          it "rounds the first limited wallet up, as no later wallet can take the cent" do
+            expect(result.wallet_transactions).to eq({
+              limited_wallets.first => 999, # round(998.5), flooring would leave 2994 paid
+              limited_wallets.second => 998, # its balance: round(998.5 + 998) - 999
+              unlimited_wallet => 998 # its balance: round(998.5 + 998 + 998) - 1997
             })
           end
         end

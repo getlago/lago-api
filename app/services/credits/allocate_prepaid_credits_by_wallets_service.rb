@@ -84,27 +84,39 @@ module Credits
 
     # Wallets are rounded together on the running total of their shares, so they pay the invoice in
     # whole cents without a cent left over or paid twice. A wallet whose rounding would go above its
-    # share floors instead when a later wallet can pay that cent, so it stays within its fees.
+    # share floors instead when the later wallets still pay the cent it leaves, so it stays within its fees.
     def round_wallet_shares(allocations)
       running_total = 0
       already_paid = 0
 
       allocations.each_with_index.map do |allocation, index|
-        share = allocation[:share]
-        running_total += share
-        amount_cents = running_total.round - already_paid
-        if amount_cents > share && later_wallet_can_take_a_cent?(allocations.drop(index + 1))
-          amount_cents = running_total.floor - already_paid
+        running_total += allocation[:share]
+        amount_cents = capped_amount(allocation, running_total.round - already_paid, already_paid)
+        if amount_cents > allocation[:share]
+          floored_cents = capped_amount(allocation, running_total.floor - already_paid, already_paid)
+          later_allocations = allocations.drop(index + 1)
+          if total_paid(later_allocations, running_total, already_paid + floored_cents) >=
+              total_paid(later_allocations, running_total, already_paid + amount_cents)
+            amount_cents = floored_cents
+          end
         end
-        amount_cents = [amount_cents, allocation[:wallet].balance_cents, invoice.total_amount_cents - already_paid].min.to_i
         already_paid += amount_cents
 
         allocation.merge(amount_cents:)
       end
     end
 
-    def later_wallet_can_take_a_cent?(later_allocations)
-      later_allocations.any? { |allocation| allocation[:wallet].balance_cents - allocation[:share] >= 1 }
+    def capped_amount(allocation, amount_cents, already_paid)
+      [amount_cents, allocation[:wallet].balance_cents, invoice.total_amount_cents - already_paid].min.to_i
+    end
+
+    # What the invoice is paid in whole cents once the later wallets round on the running total,
+    # each within its balance, so a wallet floors only when they can pay the cent it leaves.
+    def total_paid(later_allocations, running_total, already_paid)
+      later_allocations.reduce(already_paid) do |paid, allocation|
+        running_total += allocation[:share]
+        paid + capped_amount(allocation, running_total.round - paid, paid)
+      end
     end
 
     # The wallet's entries moved by the cents its rounding added or removed, so what it is recorded
