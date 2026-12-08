@@ -479,13 +479,12 @@ RSpec.describe Api::V2::Contracts::UsageController do
         [billable_metric, other_metric].each { send_product_event(it) }
         write_bucket(metered_product, "5.0")
         write_bucket(other_product, "9.0")
+        allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
       end
 
       after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
       it "serves each segment from the buckets or from its events" do
-        allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
-
         subject
 
         expect(response).to have_http_status(:success)

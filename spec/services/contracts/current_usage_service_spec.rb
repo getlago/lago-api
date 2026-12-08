@@ -1289,6 +1289,7 @@ RSpec.describe Contracts::CurrentUsageService do
     before do
       ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
       create_bucket(bucket: Time.zone.parse("2027-02-05"), units: "5.0")
+      allow(contract_usage_duration).to receive(:measure)
     end
 
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
@@ -1301,8 +1302,6 @@ RSpec.describe Contracts::CurrentUsageService do
     context "with a latency caller" do
       let(:latency_caller) { "rest" }
 
-      before { allow(contract_usage_duration).to receive(:measure) }
-
       it "times the usage under the caller and the path" do
         result
 
@@ -1310,7 +1309,10 @@ RSpec.describe Contracts::CurrentUsageService do
       end
 
       context "when the contract has no usage" do
-        before { contract.update_column(:status, :canceled) } # rubocop:disable Rails/SkipsModelValidations
+        let(:contract) do
+          create(:contract, :canceled, organization:, customer:, started_at: Time.zone.parse("2027-01-01"),
+            canceled_at: Time.zone.parse("2027-02-01"))
+        end
 
         it "times it on the none path" do
           result
@@ -1321,8 +1323,6 @@ RSpec.describe Contracts::CurrentUsageService do
     end
 
     it "times nothing without a latency caller" do
-      allow(contract_usage_duration).to receive(:measure)
-
       result
 
       expect(contract_usage_duration).not_to have_received(:measure)
