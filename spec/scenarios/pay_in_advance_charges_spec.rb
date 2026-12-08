@@ -492,6 +492,263 @@ describe "Pay in advance charges Scenarios", transaction: false do
     end
   end
 
+  describe "with sum_agg and a negative first event in a period" do
+    let(:organization) do
+      create(:organization, webhook_url: nil, clickhouse_events_store:)
+    end
+    let(:clickhouse_events_store) { false }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, pay_in_advance: true) }
+    let(:charge_properties) { {amount: "10"} }
+    let(:charge) do
+      create(
+        :standard_charge,
+        :pay_in_advance,
+        invoiceable: true,
+        plan:,
+        billable_metric:,
+        properties: charge_properties
+      )
+    end
+    let(:subscription) { customer.subscriptions.sole }
+
+    # Sends one event per value, one minute apart, and returns their transaction ids in order.
+    def send_seat_events(values, starting_at: Time.utc(2026, 7, 2, 10), **properties)
+      values.map.with_index do |seats, index|
+        transaction_id = SecureRandom.uuid
+        travel_to(starting_at + index.minutes) do
+          create_event(
+            {
+              code: billable_metric.code,
+              transaction_id:,
+              external_subscription_id: subscription.external_id,
+              properties: {seats:, **properties}
+            }
+          )
+        end
+        transaction_id
+      end
+    end
+
+    def fee_amounts(transaction_ids)
+      fees = Fee.where(charge:, pay_in_advance_event_transaction_id: transaction_ids)
+        .index_by(&:pay_in_advance_event_transaction_id)
+      transaction_ids.map { fees.fetch(it).amount_cents }
+    end
+
+    def cached_totals(transaction_ids)
+      cached_aggregations = CachedAggregation.where(charge:, event_transaction_id: transaction_ids)
+        .index_by(&:event_transaction_id)
+      transaction_ids.map do |transaction_id|
+        cached = cached_aggregations.fetch(transaction_id)
+        [cached.current_aggregation, cached.max_aggregation]
+      end
+    end
+
+    def charge_usage(at: Time.utc(2026, 7, 2, 11))
+      travel_to(at) { fetch_current_usage(customer:) }
+      json[:customer_usage][:charges_usage].sole
+    end
+
+    def subscribe_on_june_5
+      travel_to(Time.utc(2026, 6, 5, 10)) do
+        create_subscription(
+          {
+            external_customer_id: customer.external_id,
+            external_id: customer.external_id,
+            plan_code: plan.code
+          }
+        )
+        perform_billing
+      end
+    end
+
+    describe "with recurring sum_agg after renewal" do
+      let(:billable_metric) do
+        create(:sum_billable_metric, :recurring, organization:, field_name: "seats")
+      end
+
+      before do
+        charge
+        subscribe_on_june_5
+
+        travel_to(Time.utc(2026, 6, 10, 10)) do
+          create_event(
+            {
+              code: billable_metric.code,
+              external_subscription_id: subscription.external_id,
+              properties: {seats: 10}
+            }
+          )
+        end
+
+        travel_to(Time.utc(2026, 7, 1, 0, 10)) { perform_billing }
+      end
+
+      shared_examples "a recurring sum period whose first event is negative" do
+        it "does not bill an add that only restores the units billed at renewal" do
+          renewal_fee = subscription.invoices.order(created_at: :desc).first.fees.where(charge:).sole
+          expect(renewal_fee).to have_attributes(units: 10, amount_cents: 10_000)
+
+          transaction_ids = [SecureRandom.uuid, SecureRandom.uuid]
+          [-5, 5].zip(transaction_ids).each.with_index do |(seats, transaction_id), index|
+            travel_to(Time.utc(2026, 7, 2, 10, index)) do
+              create_event(
+                {
+                  code: billable_metric.code,
+                  transaction_id:,
+                  external_subscription_id: subscription.external_id,
+                  properties: {seats:}
+                }
+              )
+            end
+          end
+
+          fees = Fee.where(charge:, pay_in_advance_event_transaction_id: transaction_ids)
+            .index_by(&:pay_in_advance_event_transaction_id)
+          cached_aggregations = CachedAggregation.where(charge:, event_transaction_id: transaction_ids)
+            .index_by(&:event_transaction_id)
+
+          travel_to(Time.utc(2026, 7, 2, 11)) { fetch_current_usage(customer:) }
+          usage = json[:customer_usage][:charges_usage].sole
+
+          expect(transaction_ids.map { fees.fetch(it).amount_cents }).to eq([0, 0])
+          expect(transaction_ids.map do |transaction_id|
+            cached = cached_aggregations.fetch(transaction_id)
+            [cached.current_aggregation, cached.max_aggregation]
+          end).to eq([[-5, 0], [0, 0]]) # the period's highest total starts at the 10 seats billed at renewal
+          # 10 seats billed at renewal at 10 each; -5 then +5 leaves the seats unchanged
+          expect(usage.slice(:units, :amount_cents)).to eq(units: "10.0", amount_cents: 10_000)
+        end
+
+        it "bills only the units above the units billed at renewal" do
+          transaction_ids = send_seat_events([-5, 5, 3])
+
+          # Only the 3 seats above the period's highest total (0) are billed: 3 x 10 USD
+          expect(fee_amounts(transaction_ids)).to eq([0, 0, 3_000])
+          expect(cached_totals(transaction_ids)).to eq([[-5, 0], [0, 0], [3, 3]])
+          # 13 seats - 3 cached current + 3 cached max = 13 units at 10 USD
+          expect(charge_usage.slice(:units, :amount_cents)).to eq(units: "13.0", amount_cents: 13_000)
+        end
+
+        it "keeps the units billed at renewal in the current usage after a lone removal" do
+          transaction_ids = send_seat_events([-5])
+
+          expect(fee_amounts(transaction_ids)).to eq([0])
+          expect(cached_totals(transaction_ids)).to eq([[-5, 0]])
+          # 5 seats - (-5) cached current + 0 cached max = 10 units at 10 USD, the seats billed at renewal
+          expect(charge_usage.slice(:units, :amount_cents)).to eq(units: "5.0", amount_cents: 10_000)
+        end
+
+        it "does not bill an add that stays below the units billed at renewal" do
+          transaction_ids = send_seat_events([-5, 3])
+
+          expect(fee_amounts(transaction_ids)).to eq([0, 0])
+          expect(cached_totals(transaction_ids)).to eq([[-5, 0], [-2, 0]])
+          # 8 seats - (-2) cached current + 0 cached max = 10 units at 10 USD, the seats billed at renewal
+          expect(charge_usage.slice(:units, :amount_cents)).to eq(units: "8.0", amount_cents: 10_000)
+        end
+
+        it "bills a positive first event in full" do
+          transaction_ids = send_seat_events([3])
+
+          # 3 seats x 10 USD
+          expect(fee_amounts(transaction_ids)).to eq([3_000])
+          expect(cached_totals(transaction_ids)).to eq([[3, 3]])
+          # 13 seats - 3 cached current + 3 cached max = 13 units at 10 USD
+          expect(charge_usage.slice(:units, :amount_cents)).to eq(units: "13.0", amount_cents: 13_000)
+        end
+      end
+
+      it_behaves_like "a recurring sum period whose first event is negative"
+
+      context "with ClickHouse-backed event aggregation", clickhouse: true do
+        let(:clickhouse_events_store) { true }
+
+        it_behaves_like "a recurring sum period whose first event is negative"
+      end
+    end
+
+    describe "with non-recurring sum_agg" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "seats") }
+
+      before do
+        charge
+        subscribe_on_june_5
+      end
+
+      shared_examples "a non-recurring sum period whose first event is negative" do
+        it "bills only the units above the period's highest total" do
+          transaction_ids = send_seat_events([-5, 5, 5], starting_at: Time.utc(2026, 6, 10, 10))
+
+          # The period's highest total starts at 0: -5 and +5 stay at or below it, the last +5 is 5 x 10 USD
+          expect(fee_amounts(transaction_ids)).to eq([0, 0, 5_000])
+          expect(cached_totals(transaction_ids)).to eq([[-5, 0], [0, 0], [5, 5]])
+        end
+      end
+
+      it_behaves_like "a non-recurring sum period whose first event is negative"
+
+      context "with ClickHouse-backed event aggregation", clickhouse: true do
+        let(:clickhouse_events_store) { true }
+
+        it_behaves_like "a non-recurring sum period whose first event is negative"
+      end
+    end
+
+    describe "with recurring sum_agg grouped by region after renewal" do
+      let(:billable_metric) do
+        create(:sum_billable_metric, :recurring, organization:, field_name: "seats")
+      end
+      let(:charge_properties) { {amount: "10", pricing_group_keys: ["region"]} }
+
+      def group_usage(usage)
+        usage[:grouped_usage].to_h do
+          [it[:grouped_by].to_h.stringify_keys.fetch("region"), it.slice(:units, :amount_cents)]
+        end
+      end
+
+      before do
+        charge
+        subscribe_on_june_5
+
+        send_seat_events([10], starting_at: Time.utc(2026, 6, 10, 10), region: "eu")
+        send_seat_events([4], starting_at: Time.utc(2026, 6, 11, 10), region: "us")
+
+        travel_to(Time.utc(2026, 7, 1, 0, 10)) { perform_billing }
+      end
+
+      shared_examples "a grouped sum period whose first event is negative" do
+        it "applies the period's highest total to each group" do
+          renewal_fees = subscription.invoices.order(created_at: :desc).first.fees.where(charge:)
+          expect(renewal_fees.map { [it.grouped_by, it.units, it.amount_cents] }).to match_array(
+            [[{"region" => "eu"}, 10, 10_000], [{"region" => "us"}, 4, 4_000]]
+          )
+
+          restoring_ids = send_seat_events([-5, 5], region: "eu")
+          usage_after_restore = group_usage(charge_usage)
+          adding_ids = send_seat_events([3], starting_at: Time.utc(2026, 7, 2, 12), region: "eu")
+
+          # Only the 3 eu seats above the eu period's highest total (0) are billed: 3 x 10 USD
+          expect(fee_amounts(restoring_ids + adding_ids)).to eq([0, 0, 3_000])
+          expect(Fee.where(charge:, created_at: Time.utc(2026, 7, 2)..).pluck(:grouped_by).uniq).to eq([{"region" => "eu"}])
+          expect(usage_after_restore).to eq(
+            # eu: 10 seats - 0 cached current + 0 cached max; us: the 4 seats billed at renewal
+            "eu" => {units: "10.0", amount_cents: 10_000},
+            "us" => {units: "4.0", amount_cents: 4_000}
+          )
+        end
+      end
+
+      it_behaves_like "a grouped sum period whose first event is negative"
+
+      context "with ClickHouse-backed event aggregation", clickhouse: true do
+        let(:clickhouse_events_store) { true }
+
+        it_behaves_like "a grouped sum period whose first event is negative"
+      end
+    end
+  end
+
   describe "with unique_count_agg / percentage duplicate events" do
     subject(:event_fee_records) do
       inputs.each do |input|
@@ -1390,6 +1647,117 @@ describe "Pay in advance charges Scenarios", transaction: false do
         expect(RecurringAggregationSnapshot.where(subscription:).order(:to_datetime).pluck(:units, :events_count))
           .to eq([[13, 2], [25, 4]])
       end
+    end
+  end
+
+  describe "with prorated recurring sum_agg and a negative first event in a period" do
+    let(:organization) { create(:organization, webhook_url: nil, clickhouse_events_store:) }
+    let(:clickhouse_events_store) { false }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "amount") }
+    let(:subscription) { customer.subscriptions.sole }
+    let(:charge) do
+      create(:standard_charge, :pay_in_advance, invoiceable: true, prorated: true, plan:, billable_metric:,
+        properties: {amount: "10"})
+    end
+
+    before do
+      travel_to(Time.utc(2026, 3, 1)) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+        charge
+      end
+      travel_to(Time.utc(2026, 3, 5)) do
+        create_event({code: billable_metric.code, external_subscription_id: subscription.external_id, properties: {amount: 10}})
+      end
+      # Carries the 10 units into April (30 days)
+      travel_to(Time.utc(2026, 4, 1, 1)) { perform_billing }
+    end
+
+    # Sends the April events on 11 April, one minute apart, and returns their transaction ids in order.
+    def send_april_events(values)
+      values.map.with_index do |amount, index|
+        transaction_id = SecureRandom.uuid
+        travel_to(Time.utc(2026, 4, 11, 10, index)) do
+          create_event(
+            {
+              code: billable_metric.code,
+              transaction_id:,
+              external_subscription_id: subscription.external_id,
+              properties: {amount:}
+            }
+          )
+        end
+        transaction_id
+      end
+    end
+
+    def fee_amounts(transaction_ids)
+      fees = Fee.where(charge:, pay_in_advance_event_transaction_id: transaction_ids)
+        .index_by(&:pay_in_advance_event_transaction_id)
+      transaction_ids.map { fees.fetch(it).amount_cents }
+    end
+
+    def cached_maximums(transaction_ids)
+      cached_aggregations = CachedAggregation.where(charge:, event_transaction_id: transaction_ids)
+        .index_by(&:event_transaction_id)
+      transaction_ids.map do |transaction_id|
+        cached = cached_aggregations.fetch(transaction_id)
+        [cached.max_aggregation, cached.max_aggregation_with_proration]
+      end
+    end
+
+    def april_usage
+      usage = travel_to(Time.utc(2026, 4, 20)) { fetch_current_usage(customer:) }[:customer_usage][:charges_usage].sole
+      usage.slice(:units, :amount_cents).symbolize_keys
+    end
+
+    shared_examples "a prorated sum period whose first event is negative" do
+      it "does not bill an add that only restores the units carried into the period" do
+        transaction_ids = send_april_events([-5, 5])
+
+        expect(fee_amounts(transaction_ids)).to eq([0, 0])
+        expect(cached_maximums(transaction_ids)).to eq([[0, 0], [0, 0]])
+        # 10 units - max(0 cached current, 0) + 0 cached prorated max = 10 units at 10 USD
+        expect(april_usage).to eq(units: "10.0", amount_cents: 10_000)
+      end
+
+      it "bills only the units above the units carried into the period, prorated" do
+        transaction_ids = send_april_events([-5, 5, 3])
+
+        # 3 units x 20/30 days (11 to 30 April) x 10 USD
+        expect(fee_amounts(transaction_ids)).to eq([0, 0, 2_000])
+        # 3 units above the highest total, 3 x 20/30 = 2 prorated
+        expect(cached_maximums(transaction_ids)).to eq([[0, 0], [0, 0], [3, 2]])
+        # 13 units - 3 cached current + 2 cached prorated max = 12 units at 10 USD
+        expect(april_usage).to eq(units: "13.0", amount_cents: 12_000)
+      end
+
+      it "keeps the clamp of a negative cached current in the current usage after a lone removal" do
+        transaction_ids = send_april_events([-5])
+
+        expect(fee_amounts(transaction_ids)).to eq([0])
+        expect(cached_maximums(transaction_ids)).to eq([[0, 0]])
+        # 5 units - max(-5 cached current, 0) + 0 cached prorated max = 5 units at 10 USD
+        expect(april_usage).to eq(units: "5.0", amount_cents: 5_000)
+      end
+
+      it "does not bill an add that stays below the units carried into the period" do
+        transaction_ids = send_april_events([-5, 3])
+
+        expect(fee_amounts(transaction_ids)).to eq([0, 0])
+        expect(cached_maximums(transaction_ids)).to eq([[0, 0], [0, 0]])
+        # 8 units - max(-2 cached current, 0) + 0 cached prorated max = 8 units at 10 USD
+        expect(april_usage).to eq(units: "8.0", amount_cents: 8_000)
+      end
+    end
+
+    it_behaves_like "a prorated sum period whose first event is negative"
+
+    context "with ClickHouse-backed event aggregation", clickhouse: true do
+      let(:clickhouse_events_store) { true }
+
+      it_behaves_like "a prorated sum period whose first event is negative"
     end
   end
 

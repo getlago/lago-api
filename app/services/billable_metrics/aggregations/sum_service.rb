@@ -260,8 +260,9 @@ module BillableMetrics
         )
 
         unless cached_aggregation
+          # The period maximum starts at zero (the units already billed), so restoring a negative first event bills nothing.
           return_value = BigDecimal(value).negative? ? "0" : value
-          handle_event_metadata(current_aggregation: value, max_aggregation: value, units_applied: value)
+          handle_event_metadata(current_aggregation: value, max_aggregation: return_value, units_applied: value)
 
           return BigDecimal(return_value)
         end
