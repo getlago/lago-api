@@ -64,6 +64,36 @@ RSpec.describe Wallets::ValidateLimitationsService do
       end
     end
 
+    context "when the fee type is add_on and the wallet already stores it" do
+      subject(:validate_service) { described_class.new(result, stored_fee_types: %w[add_on charge], **args) }
+
+      let(:limitations) do
+        {
+          fee_types: %w[add_on charge]
+        }
+      end
+
+      it "returns true and result has no errors" do
+        expect(validate_service).to be_valid
+        expect(result.error).to be_nil
+      end
+    end
+
+    context "when the fee type is add_on and the wallet stores other fee types" do
+      subject(:validate_service) { described_class.new(result, stored_fee_types: %w[charge], **args) }
+
+      let(:limitations) do
+        {
+          fee_types: %w[add_on charge]
+        }
+      end
+
+      it "returns false and result has errors" do
+        expect(validate_service).not_to be_valid
+        expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+      end
+    end
+
     context "with billable metric limitations" do
       let(:billable_metric) { create(:billable_metric, organization:) }
       let(:billable_metric_identifiers) { [billable_metric.id, "invalid"] }
