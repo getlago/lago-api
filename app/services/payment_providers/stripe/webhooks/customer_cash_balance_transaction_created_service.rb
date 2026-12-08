@@ -11,6 +11,8 @@ module PaymentProviders
         def call
           return result unless funded?
           return result unless stripe_customer
+          # NOTE: The customer can be deleted after the link lookup.
+          return result unless stripe_customer.customer
           return result unless customer_balance_only?
           return result unless unallocated_funds?
 

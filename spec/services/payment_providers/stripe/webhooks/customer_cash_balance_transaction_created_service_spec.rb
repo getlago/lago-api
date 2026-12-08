@@ -201,6 +201,25 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::CustomerCashBalanceTransactio
       end
     end
 
+    context "when the customer is deleted while the webhook is processed" do
+      before do
+        allow(PaymentProviderCustomers::StripeCustomer).to receive(:by_provider_id_from_organization)
+          .and_wrap_original do |original, *args|
+            link = original.call(*args).first
+            Customer.find(customer.id).discard!
+            PaymentProviderCustomers::StripeCustomer.where(id: link.id)
+          end
+      end
+
+      it "does not open an intent" do
+        result = nil
+
+        expect { result = webhook_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        expect(result).to be_success
+        expect(result.invoice).to be_nil
+      end
+    end
+
     context "when the stripe customer is unknown" do
       let(:event_json) do
         get_stripe_fixtures("webhooks/customer_cash_balance_transaction_created.json") do |h|
