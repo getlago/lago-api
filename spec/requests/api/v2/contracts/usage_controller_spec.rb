@@ -437,5 +437,59 @@ RSpec.describe Api::V2::Contracts::UsageController do
         expect(json[:code]).to eq("feature_unavailable")
       end
     end
+
+    context "with the product usage buckets", clickhouse: {clean_before: true} do
+      # Product A is served from its bucket. Product B gained a filter after its segment opened, so
+      # the pipeline may have matched its events under other filters: it reads its events.
+      include_context "with realtime usage availability"
+
+      let(:organization) do
+        create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      end
+      let(:params) { {apply_taxes: false} }
+      let(:other_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+      let(:other_product) { create(:product, :metered, organization:, billable_metric: other_metric) }
+      let(:other_rate_card) { create(:rate_card, organization:, product: other_product, currency: "EUR") }
+
+      def write_bucket(product, units)
+        create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-05"), last_event_at: Time.zone.parse("2027-02-05"),
+          units:, events_count: units.to_i)
+      end
+
+      def send_product_event(metric)
+        create(:clickhouse_product_events_enriched, organization:, external_contract_id: contract.external_id,
+          code: metric.code, timestamp: Time.zone.parse("2027-02-05"), properties: {}, value: "1")
+      end
+
+      before do
+        ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
+          effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1), billing_scope:)
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "3"})
+
+        # Everything set up before the segments opened on Feb 1, but B's filter, created now.
+        opened_before = Time.zone.parse("2027-01-15")
+        [billable_metric, other_metric, metered_product, other_product].each { it.update_columns(updated_at: opened_before) } # rubocop:disable Rails/SkipsModelValidations
+        contract.applied_rate_cards.update_all(created_at: opened_before) # rubocop:disable Rails/SkipsModelValidations
+        create(:product_filter, :with_values, organization:, product: other_product)
+
+        # One event per product: the buckets hold more, so the source of each answer shows.
+        [billable_metric, other_metric].each { send_product_event(it) }
+        write_bucket(metered_product, "5.0")
+        write_bucket(other_product, "9.0")
+      end
+
+      after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it "serves each segment from the buckets or from its events" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(rate_card_entries[metered_rate_card.code]).to include(units: "5.0", events_count: 5, amount_cents: 1000) # bucket, 5 at 2 EUR
+        expect(rate_card_entries[other_rate_card.code]).to include(units: "1.0", events_count: 1, amount_cents: 300) # event, 1 at 3 EUR
+      end
+    end
   end
 end

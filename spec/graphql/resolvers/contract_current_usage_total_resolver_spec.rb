@@ -250,4 +250,40 @@ RSpec.describe Resolvers::ContractCurrentUsageTotalResolver do
       expect_graphql_error(result:, message: "Resource not found")
     end
   end
+
+  context "with the product usage buckets", clickhouse: {clean_before: true} do
+    include_context "with realtime usage availability"
+
+    let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
+    let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+    let(:product) { create(:product, :standalone, :metered, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: :arrears, currency: "EUR") }
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+      organization.update!(clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      create(:contract_rate_card, organization:, contract:, rate_card:,
+        effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"),
+        rate_properties: {"amount" => "2"})
+      # Set up before the segment opened on Feb 1, so nothing sends it back to the events.
+      [billable_metric, product].each { it.update_columns(updated_at: Time.zone.parse("2027-01-15")) } # rubocop:disable Rails/SkipsModelValidations
+      contract.applied_rate_cards.update_all(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
+      # A bucket and no event: the answer can only come from the buckets.
+      create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
+        bucket: Time.zone.parse("2027-02-05"), last_event_at: Time.zone.parse("2027-02-05"), units: "5.0", events_count: 5)
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "serves the total from the buckets" do
+      result = execute_graphql(
+        current_user: membership.user, current_organization: organization,
+        permissions: required_permission, query:, variables: {contractId: contract.id}
+      )
+
+      expect(result["data"]["contractCurrentUsageTotal"]).to include("amountCents" => "1000")
+    end
+  end
 end

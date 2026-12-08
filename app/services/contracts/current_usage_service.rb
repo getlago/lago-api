@@ -9,13 +9,17 @@ module Contracts
 
     Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable]
 
-    def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil)
+    # `use_usage_buckets` serves the metered segments from the product usage buckets when the
+    # organization has them, as Invoices::CustomerUsageService does for a subscription.
+    def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
+      use_usage_buckets: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
       @untaxed_on_provider_failure = untaxed_on_provider_failure
       @filters = Filters.new(**(filters || {}))
       @search_term = search_term
+      @use_usage_buckets = use_usage_buckets
       super
     end
 
@@ -38,8 +42,10 @@ module Contracts
         obligations = cards.filter_map { |card| obligation_for(card) }
         preload_pricing_inputs(obligations)
 
-        obligations
-          .map { |card, obligation| rate_card_usage(card, obligation) }
+        segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
+        provider = usage_provider(segmented.flat_map(&:last))
+        segmented
+          .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
           .sort_by { |usage| usage_order(usage) }
       else
         []
@@ -57,7 +63,7 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets
 
     delegate :customer, to: :contract
 
@@ -163,19 +169,38 @@ module Contracts
       [card, obligation]
     end
 
-    def rate_card_usage(card, obligation)
-      segments = obligation.segments.map do |segment|
-        billing_segment = BillingSegments::BuildService.call!(
+    def billing_segments(card, obligation)
+      obligation.segments.map do |segment|
+        BillingSegments::BuildService.call!(
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
-        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment))
       end
+    end
+
+    def rate_card_usage(card, obligation, billing_segments, provider)
       RateCardUsage.new(
         contract_rate_card: card,
         obligation:,
         rate_phase: card.rate_phases.find { |phase| phase.code == obligation.cycle.phase.code },
-        segments:
+        segments: billing_segments.map { |billing_segment| RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, provider)) }
       )
+    end
+
+    # One provider for every segment, so that the metered ones share a single read of the buckets.
+    # Without the buckets, each charge computation builds its own, as before.
+    def usage_provider(billing_segments)
+      return unless use_usage_buckets
+
+      Events::Stores::Provider.new(
+        organization: contract.organization,
+        billing_context:,
+        serve_current_usage_from_buckets: true,
+        billing_segments: billing_segments.select { |segment| metered_and_started?(segment) }
+      )
+    end
+
+    def metered_and_started?(billing_segment)
+      billing_segment.contract_rate_card.rate_card.product.metered? && billing_segment.started_at <= timestamp
     end
 
     # Oldest window first; on the same start, the one closing first.
@@ -183,7 +208,7 @@ module Contracts
       [usage.started_at, usage.ended_at, usage.contract_rate_card.rate_card.code]
     end
 
-    def compute_fees(billing_segment)
+    def compute_fees(billing_segment, provider)
       if billing_segment.contract_rate_card.rate_card.product.metered?
         return [] if billing_segment.started_at > timestamp
 
@@ -193,6 +218,7 @@ module Contracts
             billing_segment:, max_timestamp: [timestamp, billing_segment.ended_at].min
           ),
           billing_context:,
+          provider:,
           options: Fees::ChargeService::Options.new(context: :current_usage)
         ).fees
       else
