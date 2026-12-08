@@ -42,13 +42,11 @@ class DunningCampaignsQuery < BaseQuery
   # TODO: remove this method when we not apply dunning campaign on organization anymore
   # will we need a way to filter by billing_entity_id?
   def with_applied_to_organization(scope)
+    campaign_id = organization.reload_default_billing_entity&.applied_dunning_campaign_id
     if filters.applied_to_organization
-      scope.joins(:billing_entities).where(billing_entities: {id: organization.default_billing_entity.id})
+      scope.where(id: campaign_id)
     else
-      scope.left_joins(:billing_entities).where(
-        "billing_entities.id IS NULL OR billing_entities.id != ?",
-        organization.default_billing_entity.id
-      )
+      scope.where.not(id: campaign_id)
     end
   end
 
