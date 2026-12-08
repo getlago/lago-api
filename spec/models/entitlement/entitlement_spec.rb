@@ -38,6 +38,34 @@ RSpec.describe Entitlement::Entitlement do
       end
     end
 
+    describe ".listed_for_catalog_plan" do
+      let(:organization) { create(:organization) }
+      let(:created_at) { Time.zone.parse("2026-09-04T10:00:00Z") }
+      let(:discarded_feature) { create(:feature, organization:) }
+      let(:older) { create(:entitlement, :catalog_plan, organization:, created_at:) }
+      let(:newer) { create(:entitlement, :catalog_plan, organization:, created_at: created_at + 1.day) }
+      let(:discarded_feature_entitlement) { create(:entitlement, :catalog_plan, organization:, feature: discarded_feature) }
+
+      before do
+        older
+        newer
+        discarded_feature_entitlement
+        discarded_feature.discard!
+      end
+
+      it "orders newest first and leaves out the entitlements of a discarded feature" do
+        expect(described_class.where(organization:).listed_for_catalog_plan).to eq([newer, older])
+      end
+
+      it "preloads the catalog plan, the feature and the values with their privilege" do
+        listed = described_class.where(organization:).listed_for_catalog_plan.to_a
+
+        expect(listed.map { it.association(:catalog_plan).loaded? }).to all(be(true))
+        expect(listed.map { it.association(:feature).loaded? }).to all(be(true))
+        expect(listed.map { it.association(:values).loaded? }).to all(be(true))
+      end
+    end
+
     describe ".for_feature_code" do
       let(:organization) { create(:organization) }
       let(:feature) { create(:feature, organization:, code: "seats") }

@@ -18,6 +18,9 @@ module Entitlement
 
     # Newest first, ties by id, as Feature#ordered_privileges.
     scope :newest_first, -> { order(created_at: :desc, id: :asc) }
+    # How a catalog plan's entitlements are listed, newest first with their values preloaded. The join drops
+    # the entitlements of a discarded feature.
+    scope :listed_for_catalog_plan, -> { joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first }
     # The join hides the entitlement of a discarded feature, so lookups by code answer it not found.
     scope :for_feature_code, ->(code) { joins(:feature).where(entitlement_features: {code:}) }
 

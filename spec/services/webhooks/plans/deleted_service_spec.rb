@@ -26,18 +26,8 @@ RSpec.describe Webhooks::Plans::DeletedService do
           deleted_at: Time.current
         )
       end
-      let(:tax) { create(:tax, organization:, name: "VAT", code: "vat_20", rate: 20.0, description: "Standard VAT") }
-
-      before do
-        create(:plan_applied_tax, :catalog_plan, catalog_plan:, tax:, organization:)
-        create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123", "tier" => nil})
-      end
-
-      it "creates a webhook with every serialized catalog plan field" do
-        webhook_service.call
-
-        webhook = Webhook.order(created_at: :desc).first
-        expect(webhook.payload).to eq(
+      let(:expected_payload) do
+        {
           "webhook_type" => "plan.deleted",
           "object_type" => "plan",
           "organization_id" => organization.id,
@@ -65,7 +55,35 @@ RSpec.describe Webhooks::Plans::DeletedService do
             ],
             "metadata" => {"crm_id" => "123", "tier" => nil}
           }
-        )
+        }
+      end
+      let(:tax) { create(:tax, organization:, name: "VAT", code: "vat_20", rate: 20.0, description: "Standard VAT") }
+
+      before do
+        create(:plan_applied_tax, :catalog_plan, catalog_plan:, tax:, organization:)
+        create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123", "tier" => nil})
+      end
+
+      it "creates a webhook with every serialized catalog plan field" do
+        webhook_service.call
+
+        webhook = Webhook.order(created_at: :desc).first
+        expect(webhook.payload).to eq(expected_payload)
+      end
+
+      context "when the catalog plan has an entitlement" do
+        before do
+          feature = create(:feature, organization:, code: "seats")
+          privilege = create(:privilege, :integer_type, organization:, feature:, code: "max")
+          entitlement = create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+          create(:entitlement_value, organization:, entitlement:, privilege:, value: "50")
+        end
+
+        it "sends the same payload, without the entitlements of the plan" do
+          webhook_service.call
+
+          expect(Webhook.order(created_at: :desc).first.payload).to eq(expected_payload)
+        end
       end
     end
   end
