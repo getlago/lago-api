@@ -113,6 +113,63 @@ RSpec.describe Mutations::Invoices::RegenerateFromVoided do
     expect(Utils::ActivityLog).to have_produced("invoice.regenerated").after_commit.with(voided_invoice)
   end
 
+  context "when the invoice is not voided" do
+    let(:voided_invoice) do
+      create(
+        :invoice,
+        :with_subscriptions,
+        status: :finalized,
+        organization:,
+        customer:,
+        subscriptions: [subscription],
+        currency: "EUR"
+      )
+    end
+
+    it "returns a forbidden error and regenerates nothing" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {voidedInvoiceId: voided_invoice.id, fees: [fee_input]}}
+      )
+
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "status_not_voided")
+      expect(Invoice.where(voided_invoice_id: voided_invoice.id)).to be_empty
+      expect(voided_invoice.reload).to be_finalized
+    end
+  end
+
+  context "when the voided invoice was already regenerated" do
+    let(:first_replacement_id) do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {voidedInvoiceId: voided_invoice.id, fees: [fee_input]}}
+      )
+
+      result.dig("data", "regenerateFromVoided", "id")
+    end
+
+    before { first_replacement_id }
+
+    it "returns a forbidden error on the second call" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {voidedInvoiceId: voided_invoice.id, fees: [fee_input]}}
+      )
+
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "invoice_already_regenerated")
+      expect(Invoice.where(voided_invoice_id: voided_invoice.id).pluck(:id)).to eq([first_replacement_id])
+    end
+  end
+
   context "when a purchaseOrderNumber is provided" do
     it "stores the normalized value on the regenerated invoice" do
       freeze_time do
