@@ -551,13 +551,13 @@ class Invoice < ApplicationRecord
   def all_fixed_charges_have_fees?
     return true unless subscription?
 
-    !FixedCharge.exists?(
-      FixedCharge.joins(plan: :subscriptions)
+    matching_fees = fees.fixed_charge
+      .where("fees.fixed_charge_id = fixed_charges.id AND fees.subscription_id = subscriptions.id")
+
+    FixedCharge.joins(plan: :subscriptions)
       .where(subscriptions: {id: subscriptions.select(:id)})
-      .where.not(
-        id: fees.fixed_charge.select(:fixed_charge_id)
-      )
-    )
+      .where.not(matching_fees.select(1).arel.exists)
+      .none?
   end
 
   def has_different_boundaries_for_subscription_and_charges?(subscription)
