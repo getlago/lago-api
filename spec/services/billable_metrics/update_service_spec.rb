@@ -310,6 +310,16 @@ RSpec.describe BillableMetrics::UpdateService do
           end
         end
 
+        context "when a blank field name or expression is sent against another blank value" do
+          let(:billable_metric) { create(:billable_metric, organization:, field_name: nil, expression: "") }
+          let(:params) { {name: "New Metric", field_name: "", expression: nil} }
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", field_name: nil, expression: "")
+          end
+        end
+
         context "when the only product is discarded" do
           before { product.discard! }
 

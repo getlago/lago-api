@@ -8,6 +8,7 @@ module BillableMetrics
     LOCKED_FIELDS = %i[
       code aggregation_type weighted_interval field_name recurring rounding_function rounding_precision expression
     ].freeze
+    BLANK_AS_NIL_FIELDS = %i[field_name expression].freeze
 
     # v1 and GraphQL ignore changes to the locked fields; native v2 refuses them with
     # `reject_locked_changes: true`.
@@ -91,9 +92,16 @@ module BillableMetrics
     delegate :organization, to: :billable_metric
 
     # Cast as the column would, so that a client sending back the current values is not refused.
+    # A blank property or expression is stored as either nil or "", so the two compare equal.
     def locked_changes
       @locked_changes ||= LOCKED_FIELDS.select do |field|
-        params.key?(field) && BillableMetric.type_for_attribute(field).cast(params[field]) != billable_metric.public_send(field)
+        next false unless params.key?(field)
+
+        sent = BillableMetric.type_for_attribute(field).cast(params[field])
+        stored = billable_metric.public_send(field)
+        sent, stored = sent.presence, stored.presence if BLANK_AS_NIL_FIELDS.include?(field)
+
+        sent != stored
       end
     end
   end
