@@ -603,6 +603,36 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".with_feature_flag" do
+    let(:flagged_organization) { create(:organization, feature_flags: ["order_forms"]) }
+    let(:unflagged_organization) { create(:organization, feature_flags: []) }
+
+    before do
+      flagged_organization
+      unflagged_organization
+    end
+
+    it "returns only the organizations with the flag" do
+      expect(described_class.with_feature_flag(:order_forms)).to eq([flagged_organization])
+    end
+
+    it "raises for an unknown flag outside production" do
+      expect { described_class.with_feature_flag("unknown_flag") }
+        .to raise_error(ArgumentError, "Unknown feature flag: unknown_flag")
+    end
+
+    context "with an unknown flag in production" do
+      before do
+        allow(Rails).to receive(:env).and_return(ActiveSupport::StringInquirer.new("production"))
+        flagged_organization.update_column(:feature_flags, ["unknown_flag"]) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      it "returns no organization" do
+        expect(described_class.with_feature_flag("unknown_flag")).to be_empty
+      end
+    end
+  end
+
   describe "Premium integrations scopes" do
     it "returns the organization if the premium integration is enabled" do
       Organization::PREMIUM_INTEGRATIONS.each do |integration|

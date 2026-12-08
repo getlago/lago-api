@@ -242,6 +242,12 @@ class Organization < ApplicationRecord
   has_one_attached :logo
 
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
+  # Set form of HasFeatureFlags#feature_flag_enabled?: a flag removed from the definition matches no organization.
+  scope :with_feature_flag, ->(flag) {
+    flag = flag.to_s
+    FeatureFlag.validate!(flag)
+    FeatureFlag.valid?(flag) ? where("? = ANY(organizations.feature_flags)", flag) : none
+  }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
     scope "with_#{premium_integration}_support", -> { where("? = ANY(premium_integrations)", premium_integration) }
