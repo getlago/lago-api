@@ -117,10 +117,6 @@ describe "Credit purchase waiting for its taxes", :premium do
 
   context "when the customer is linked to a tax provider" do
     let(:tax_integration) { create(:anrok_integration, organization:) }
-    let(:anrok_client) { instance_double(LagoHttpClient::Client) }
-    let(:nango_action_endpoint) { "https://api.nango.dev/action/trigger" }
-    # The provider's 10% on the 80.00 purchase: 8.00 of tax
-    let(:provider_tax_amount_cents) { 800 }
 
     before do
       create(:anrok_customer, integration: tax_integration, customer:)
@@ -132,36 +128,8 @@ describe "Credit purchase waiting for its taxes", :premium do
         settings: {external_id: "prepaid-credit"}
       )
 
-      allow(LagoHttpClient::Client).to receive(:new).and_call_original
-      allow(LagoHttpClient::Client).to receive(:new).with(nango_action_endpoint, anything).and_return(anrok_client)
-      allow(anrok_client).to receive(:post_with_response) do
-        response = instance_double(Net::HTTPOK)
-        allow(response).to receive(:body).and_return(provider_answer)
-        response
-      end
-    end
-
-    # The provider answers for the fees it receives, so its fee entry carries the purchase fee id.
-    def provider_answer
-      invoice = customer.invoices.sole
-
-      {
-        succeededInvoices: [{
-          id: invoice.id,
-          issuing_date: Time.current.to_date.iso8601,
-          sub_total_excluding_taxes: 8_000,
-          taxes_amount_cents: provider_tax_amount_cents,
-          currency: "EUR",
-          fees: [{
-            item_id: invoice.fees.sole.id,
-            item_code: "prepaid-credit",
-            amount_cents: 8_000,
-            tax_amount_cents: provider_tax_amount_cents,
-            tax_breakdown: [{name: "GST/HST", rate: "0.10", tax_amount: provider_tax_amount_cents, type: "tax"}]
-          }]
-        }],
-        failedInvoices: []
-      }.to_json
+      # The provider taxes each fee it receives at 10%
+      stub_nango_action(anrok_draft_taxes_answer(rate: 0.1))
     end
 
     it "requests the payment only once the provider taxes land" do
@@ -180,13 +148,12 @@ describe "Credit purchase waiting for its taxes", :premium do
       # Stage 2: the tax job pulls the provider's taxes, then requests the payment
       perform_all_enqueued_jobs
 
-      expect(anrok_client).to have_received(:post_with_response).once do |payload, _headers|
-        expect(payload[:action_name]).to eq("anrok-create-ephemeral-transaction") # the draft estimate: nothing is reported yet
-        expect(payload[:input].sole["fees"].sole).to include("item_code" => "prepaid-credit")
-      end
+      provider_request = nango_action_payloads.sole
+      expect(provider_request["action_name"]).to eq("anrok-create-ephemeral-transaction") # the draft estimate: nothing is reported yet
+      expect(provider_request.dig("input", 0, "fees").sole).to include("item_id" => invoice.fees.sole.id, "item_code" => "prepaid-credit")
       expect(invoice.reload).to have_attributes(
         tax_status: "succeeded",
-        taxes_amount_cents: 800, # the provider's tax, not the wallet's 20%
+        taxes_amount_cents: 800, # the provider's 10% of 8_000, not the wallet's 20%
         total_amount_cents: 8_800 # 8_000 + 800
       )
       expect(payment_intent_request(8_800)).to have_been_made.once
@@ -208,7 +175,7 @@ describe "Credit purchase waiting for its taxes", :premium do
         invoice = build_purchase
         perform_all_enqueued_jobs
 
-        expect(anrok_client).not_to have_received(:post_with_response)
+        expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
         expect(invoice.reload).to have_attributes(status: "open", tax_status: nil, taxes_amount_cents: 0, total_amount_cents: 8_000)
         expect(payment_intent_request(8_000)).to have_been_made.once
       end
@@ -241,8 +208,8 @@ describe "Credit purchase waiting for its taxes", :premium do
     end
 
     context "when the provider refuses the purchase" do
-      def provider_answer
-        File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json"))
+      before do
+        stub_nango_action(status: 200, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
       end
 
       def perform_until_closed
@@ -253,9 +220,7 @@ describe "Credit purchase waiting for its taxes", :premium do
     end
 
     context "when the provider times out on every attempt" do
-      before do
-        allow(anrok_client).to receive(:post_with_response).and_raise(Net::ReadTimeout)
-      end
+      before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
 
       # The last attempt closes the purchase, then raises for the dead jobs; the close's webhook is sent after.
       def perform_until_closed
@@ -268,7 +233,7 @@ describe "Credit purchase waiting for its taxes", :premium do
         build_purchase
 
         expect { perform_all_enqueued_jobs }.to raise_error(Integrations::Aggregator::TimeoutError)
-        expect(anrok_client).to have_received(:post_with_response).exactly(6).times
+        expect(a_request(:post, nango_action_endpoint)).to have_been_made.times(6)
       end
 
       it_behaves_like "a purchase closed on a tax failure",
