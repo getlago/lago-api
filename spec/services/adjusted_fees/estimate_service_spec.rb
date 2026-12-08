@@ -120,6 +120,77 @@ RSpec.describe AdjustedFees::EstimateService do
       end
     end
 
+    context "when adjusting units on a unit amount with no exact Float representation" do
+      let(:fee_subscription) do
+        create(
+          :fee,
+          invoice:,
+          subscription:,
+          fee_type: :subscription,
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32"),
+          units: 1
+        )
+      end
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          subscription_id: fee_subscription.subscription_id,
+          units: 3
+        }
+      end
+
+      it "returns the exact unit amount" do
+        expect(result.fee).to have_attributes(
+          units: 3,
+          amount_cents: 27_096, # 3 units * 9032 cents
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
+      end
+    end
+
+    # 4.02 * 100 as a Float is 401.99999999999994, which keeps its noise at the fee's 15-decimal scale.
+    [["0.07", 7], ["4.02", 402]].each do |unit_precise_amount, unit_cents|
+      context "when adjusting the unit amount to #{unit_precise_amount}" do
+        let(:params) do
+          {
+            fee_id: fee_subscription.id,
+            subscription_id: fee_subscription.subscription_id,
+            units: 3,
+            unit_precise_amount:
+          }
+        end
+
+        it "returns the exact unit amount" do
+          expect(result.fee).to have_attributes(
+            units: 3,
+            amount_cents: 3 * unit_cents,
+            unit_amount_cents: unit_cents,
+            precise_unit_amount: BigDecimal(unit_precise_amount) # unit_cents / 100
+          )
+        end
+      end
+    end
+
+    %w[NaN Infinity].each do |unit_precise_amount|
+      context "when adjusting the unit amount to #{unit_precise_amount}" do
+        let(:params) do
+          {
+            fee_id: fee_subscription.id,
+            subscription_id: fee_subscription.subscription_id,
+            units: 3,
+            unit_precise_amount:
+          }
+        end
+
+        it "returns a zero unit amount" do
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 3, amount_cents: 0, unit_amount_cents: 0, precise_unit_amount: 0)
+        end
+      end
+    end
+
     context "with presentation_breakdowns" do
       before do
         create(:presentation_breakdown, fee: fee_subscription, presentation_by: {"department" => "eng"}, units: 6)

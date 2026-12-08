@@ -80,6 +80,31 @@ RSpec.describe Fees::SubscriptionService do
       expect { fees_subscription_service.call }.to change(Fee, :count).by(1)
     end
 
+    context "when the plan amount has no exact Float representation" do
+      let(:plan) { create(:plan, organization:, amount_cents: 9032, amount_currency: "EUR") }
+
+      it "stores the exact unit amount" do
+        result = fees_subscription_service.call
+
+        expect(result.fee.reload).to have_attributes(
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
+      end
+    end
+
+    [7, 9032, 9033, 10_000].each do |cents|
+      context "when the plan amount is #{cents} cents" do
+        let(:plan) { create(:plan, organization:, amount_cents: cents, amount_currency: "EUR") }
+
+        it "stores the plan amount divided by the subunit exactly" do
+          result = fees_subscription_service.call
+
+          expect(result.fee.reload.precise_unit_amount).to eq(BigDecimal(cents) / 100)
+        end
+      end
+    end
+
     context "with preview context" do
       let(:context) { :preview }
 
@@ -164,6 +189,48 @@ RSpec.describe Fees::SubscriptionService do
             payment_status: "pending",
             unit_amount_cents: 100,
             precise_unit_amount: 1
+          )
+        end
+      end
+
+      context "with adjusted units on a plan amount with no exact Float representation" do
+        let(:plan) { create(:plan, organization:, amount_cents: 9032, amount_currency: "EUR") }
+
+        it "creates a fee with the exact unit amount" do
+          result = fees_subscription_service.call
+
+          expect(result.fee.reload).to have_attributes(
+            amount_cents: 27_096, # 3 units * 9032 cents
+            units: 3,
+            unit_amount_cents: 9032,
+            precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+          )
+        end
+      end
+
+      context "with an adjusted unit amount with no exact Float representation" do
+        let(:adjusted_fee) do
+          create(
+            :adjusted_fee,
+            invoice:,
+            subscription:,
+            properties:,
+            adjusted_units: false,
+            adjusted_amount: true,
+            units: 3,
+            unit_amount_cents: 7,
+            unit_precise_amount_cents: BigDecimal("7")
+          )
+        end
+
+        it "creates a fee with the exact unit amount" do
+          result = fees_subscription_service.call
+
+          expect(result.fee.reload).to have_attributes(
+            amount_cents: 21, # 3 units * 7 cents
+            units: 3,
+            unit_amount_cents: 7,
+            precise_unit_amount: BigDecimal("0.07") # 7 cents / 100
           )
         end
       end

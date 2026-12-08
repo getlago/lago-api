@@ -142,6 +142,17 @@ RSpec.describe Fees::OneOffService do
       end
     end
 
+    context "when the unit amount does not convert exactly to a Float" do
+      let(:fees) { [{add_on_code: add_on_first.code, unit_amount_cents: 9032}] }
+
+      it "stores the exact precise unit amount" do
+        result = one_off_service.call
+
+        expect(result).to be_success
+        expect(result.fees.first.reload.precise_unit_amount).to eq(BigDecimal("90.32")) # 9032 cents / 100
+      end
+    end
+
     context "when add_on_code is invalid" do
       let(:fees) do
         [

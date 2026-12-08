@@ -37,7 +37,7 @@ module Fees
         taxes_amount_cents: 0,
         taxes_precise_amount_cents: 0.to_d
       )
-      new_fee.precise_unit_amount = new_fee.unit_amount.to_f
+      new_fee.precise_unit_amount = new_fee.unit_amount_cents.to_d / new_fee.unit_amount.currency.subunit_to_unit
       new_fee.save!
 
       result.fee = new_fee

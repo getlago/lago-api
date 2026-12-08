@@ -45,6 +45,23 @@ RSpec.describe Fees::PaidCreditService do
       )
     end
 
+    context "when the wallet rate does not convert exactly to a Float" do
+      let(:wallet) { create(:wallet, customer:, rate_amount: "90.32") }
+      let(:wallet_transaction) do
+        create(:wallet_transaction, wallet:, amount: "90.32", credit_amount: "1.00")
+      end
+
+      it "stores the exact precise unit amount" do
+        result = paid_credit_service.create
+
+        expect(result).to be_success
+        expect(result.fee.reload).to have_attributes(
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
+      end
+    end
+
     context "when fee already exists on the period" do
       before do
         create(

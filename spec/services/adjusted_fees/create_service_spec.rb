@@ -62,6 +62,34 @@ RSpec.describe AdjustedFees::CreateService do
         )
       end
 
+      [["0.07", BigDecimal("7")], ["90.32", BigDecimal("9032")]].each do |unit_precise_amount, expected_cents|
+        context "when the unit amount is #{unit_precise_amount}" do
+          let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount:} }
+
+          it "stores the exact unit amount in cents" do
+            result = create_service.call
+
+            expect(result.adjusted_fee.reload).to have_attributes(
+              unit_amount_cents: expected_cents.to_i,
+              unit_precise_amount_cents: expected_cents # unit_precise_amount * 100 cents
+            )
+          end
+        end
+      end
+
+      %w[abc NaN Infinity -Infinity].each do |unit_precise_amount|
+        context "when the unit amount is #{unit_precise_amount}" do
+          let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount:} }
+
+          it "stores a zero unit amount" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.adjusted_fee.reload).to have_attributes(unit_amount_cents: 0, unit_precise_amount_cents: 0)
+          end
+        end
+      end
+
       context "when invoice is NOT in draft status" do
         before { invoice.finalized! }
 

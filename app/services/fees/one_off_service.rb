@@ -50,7 +50,7 @@ module Fees
               timestamp: Time.current
             }
           )
-          fee.precise_unit_amount = fee.unit_amount.to_f
+          fee.precise_unit_amount = fee.unit_amount_cents.to_d / fee.unit_amount.currency.subunit_to_unit
 
           # Apply explicit payload taxes only when there is no tax provider.
           # Provider taxes take precedence and are handled async by ComputeTaxesAndTotalsService.

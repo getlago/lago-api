@@ -59,7 +59,7 @@ module Fees
         unit_amount_cents: new_amount_cents,
         amount_details: {plan_amount_cents: plan.amount_cents}
       )
-      base_fee.precise_unit_amount = base_fee.unit_amount.to_f
+      base_fee.precise_unit_amount = new_amount_cents.to_d / plan.amount.currency.subunit_to_unit
 
       return base_fee if !invoice.draft? || !adjusted_fee
 
@@ -84,7 +84,7 @@ module Fees
       base_fee.units = units
       precise_unit_amount_cents = adjusted_fee.adjusted_units? ? new_amount_cents : unit_precise_amount_cents
       base_fee.unit_amount_cents = precise_unit_amount_cents.round
-      base_fee.precise_unit_amount = precise_unit_amount_cents / invoice.total_amount.currency.subunit_to_unit
+      base_fee.precise_unit_amount = precise_unit_amount_cents.to_d / invoice.total_amount.currency.subunit_to_unit
       base_fee.invoice_display_name = adjusted_fee.invoice_display_name
 
       base_fee
