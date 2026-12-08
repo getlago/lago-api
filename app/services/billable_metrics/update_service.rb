@@ -4,14 +4,11 @@ module BillableMetrics
   class UpdateService < BaseService
     Result = BaseResult[:billable_metric]
 
-    # Fields that stop being editable once the metric is attached to a plan. The aggregation type
-    # is also locked once a product, kept or discarded, references the metric.
+    # Fields that stop being editable once the metric is attached to a plan or referenced by a
+    # product, kept or discarded.
     LOCKED_FIELDS = %i[
       code aggregation_type weighted_interval field_name recurring rounding_function rounding_precision expression
     ].freeze
-
-    # Fields read together with the aggregation type, dropped with it when its change is ignored.
-    AGGREGATION_FIELDS = %i[aggregation_type field_name weighted_interval recurring expression].freeze
 
     # v1 and GraphQL ignore changes to the locked fields; native v2 refuses them with
     # `reject_locked_changes: true`.
@@ -41,17 +38,12 @@ module BillableMetrics
         attached_to_plan = billable_metric.attached_to_plan?
         attached_to_product = billable_metric.attached_to_product?
 
-        if attached_to_plan && reject_locked_changes && locked_changes.any?
-          return result.validation_failure!(errors: locked_changes.index_with { ["attached_to_plan"] })
-        end
+        locked = attached_to_plan || attached_to_product
 
-        if attached_to_product && reject_locked_changes && locked_changes.include?(:aggregation_type)
-          return result.single_validation_failure!(field: :aggregation_type, error_code: "attached_to_product")
+        if locked && reject_locked_changes && locked_changes.any?
+          code = attached_to_plan ? "attached_to_plan" : "attached_to_product"
+          return result.validation_failure!(errors: locked_changes.index_with { [code] })
         end
-
-        # v1 and GraphQL ignore a changed aggregation type of a metric that a product references,
-        # with the fields that depend on it, so they are not checked against the stored type.
-        @ignored_fields = (attached_to_product && locked_changes.include?(:aggregation_type)) ? AGGREGATION_FIELDS : []
 
         billable_metric.name = params[:name] if params.key?(:name)
         billable_metric.description = params[:description] if params.key?(:description)
@@ -63,19 +55,19 @@ module BillableMetrics
           ).raise_if_error!
         end
 
-        # NOTE: Only name and description are editable if billable metric
-        #       is attached to a plan
-        unless attached_to_plan
+        # NOTE: Only name, description and filters are editable once the billable metric
+        #       is attached to a plan or referenced by a product (kept or discarded)
+        unless locked
           billable_metric.code = params[:code] if params.key?(:code)
-          billable_metric.aggregation_type = params[:aggregation_type]&.to_sym if apply?(:aggregation_type)
-          billable_metric.weighted_interval = params[:weighted_interval]&.to_sym if apply?(:weighted_interval)
-          billable_metric.field_name = params[:field_name] if apply?(:field_name)
-          billable_metric.recurring = params[:recurring] if apply?(:recurring)
+          billable_metric.aggregation_type = params[:aggregation_type]&.to_sym if params.key?(:aggregation_type)
+          billable_metric.weighted_interval = params[:weighted_interval]&.to_sym if params.key?(:weighted_interval)
+          billable_metric.field_name = params[:field_name] if params.key?(:field_name)
+          billable_metric.recurring = params[:recurring] if params.key?(:recurring)
           billable_metric.rounding_function = params[:rounding_function] if params.key?(:rounding_function)
           billable_metric.rounding_precision = params[:rounding_precision] if params.key?(:rounding_precision)
-          billable_metric.expression = params[:expression] if apply?(:expression)
+          billable_metric.expression = params[:expression] if params.key?(:expression)
 
-          if apply?(:expression) || apply?(:field_name)
+          if params.key?(:expression) || params.key?(:field_name)
             BillableMetrics::ExpressionCacheService.expire_cache(organization.id, billable_metric.code)
           end
         end
@@ -97,13 +89,9 @@ module BillableMetrics
 
     private
 
-    attr_reader :billable_metric, :params, :reject_locked_changes, :ignored_fields
+    attr_reader :billable_metric, :params, :reject_locked_changes
 
     delegate :organization, to: :billable_metric
-
-    def apply?(field)
-      params.key?(field) && ignored_fields.exclude?(field)
-    end
 
     # Cast as the column would, so that a client sending back the current values is not refused.
     def locked_changes
