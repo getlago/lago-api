@@ -28,8 +28,21 @@ module Credits
     delegate :customer, to: :invoice
 
     def calculate_wallet_transactions
+      round_wallet_shares(unrounded_allocations).each do |allocation|
+        amount_cents = allocation[:amount_cents]
+        next if amount_cents <= 0
+
+        result.wallet_transactions[allocation[:wallet]] = amount_cents
+        result.billable_metric_amounts[allocation[:wallet]] =
+          charge_amounts_by_subscription(entries_summing_to(allocation[:entries], amount_cents))
+      end
+    end
+
+    # What each wallet would pay for each fee key, in application order, before any rounding.
+    def unrounded_allocations
       ordered_remaining_amounts = calculate_amounts_for_fees_by_type_and_bm
       remaining_invoice_amount = invoice.total_amount_cents
+      allocations = []
 
       wallets.each do |wallet|
         wallet.reload
@@ -60,11 +73,50 @@ module Credits
             amount_cents: transaction_amount
           }
         end
-        total_amount_cents = wallet_fee_transactions.sum { |t| t[:amount_cents] }
-        next if total_amount_cents <= 0
-        result.wallet_transactions[wallet] = total_amount_cents
-        result.billable_metric_amounts[wallet] = charge_amounts_by_subscription(wallet_fee_transactions)
+        share = wallet_fee_transactions.sum { |t| t[:amount_cents] }
+        next if share <= 0
+
+        allocations << {wallet:, entries: wallet_fee_transactions, share:}
       end
+
+      allocations
+    end
+
+    # Wallets are rounded together on the running total of their shares, so they pay the invoice in
+    # whole cents without a cent left over or paid twice. A wallet whose rounding would go above its
+    # share floors instead when a later wallet can pay that cent, so it stays within its fees.
+    def round_wallet_shares(allocations)
+      running_total = 0
+      already_paid = 0
+
+      allocations.each_with_index.map do |allocation, index|
+        share = allocation[:share]
+        running_total += share
+        amount_cents = running_total.round - already_paid
+        if amount_cents > share && later_wallet_can_take_a_cent?(allocations.drop(index + 1))
+          amount_cents = running_total.floor - already_paid
+        end
+        amount_cents = [amount_cents, allocation[:wallet].balance_cents, invoice.total_amount_cents - already_paid].min.to_i
+        already_paid += amount_cents
+
+        allocation.merge(amount_cents:)
+      end
+    end
+
+    def later_wallet_can_take_a_cent?(later_allocations)
+      later_allocations.any? { |allocation| allocation[:wallet].balance_cents - allocation[:share] >= 1 }
+    end
+
+    # The wallet's entries moved by the cents its rounding added or removed, so what it is recorded
+    # to have paid per billable metric never adds up to more than its transaction.
+    def entries_summing_to(entries, amount_cents)
+      difference = amount_cents - entries.sum { it[:amount_cents] }
+
+      entries.reverse.map do |entry|
+        adjustment = [difference, -entry[:amount_cents]].max
+        difference -= adjustment
+        entry.merge(amount_cents: entry[:amount_cents] + adjustment)
+      end.reverse
     end
 
     # What the wallet paid for charge usage, excluding taxes, per subscription and billable metric,
