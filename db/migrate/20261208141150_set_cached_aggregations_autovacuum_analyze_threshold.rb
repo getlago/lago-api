@@ -2,13 +2,13 @@
 
 class SetCachedAggregationsAutovacuumAnalyzeThreshold < ActiveRecord::Migration[8.1]
   def up
-    # No index leads with timestamp, so the planner cannot correct estimates past a stale histogram,
-    # and the global scale factor puts the trigger months out on a table this size.
+    # No index leads with timestamp, so the planner cannot correct estimates past a stale histogram.
+    # Sized to the table's insert rate so the histogram stays about a day behind.
     safety_assured do
       execute <<~SQL
         ALTER TABLE cached_aggregations SET (
           autovacuum_analyze_scale_factor = 0,
-          autovacuum_analyze_threshold = 50000
+          autovacuum_analyze_threshold = 5000
         );
       SQL
     end

@@ -3350,7 +3350,7 @@ CREATE TABLE public.cached_aggregations (
     product_filter_id uuid,
     CONSTRAINT cached_aggregations_identity_present CHECK (((charge_id IS NOT NULL) OR ((contract_id IS NOT NULL) AND (product_id IS NOT NULL))))
 )
-WITH (autovacuum_analyze_scale_factor='0', autovacuum_analyze_threshold='50000');
+WITH (autovacuum_analyze_scale_factor='0', autovacuum_analyze_threshold='5000');
 
 
 --
