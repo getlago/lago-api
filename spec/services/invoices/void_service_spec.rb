@@ -87,14 +87,6 @@ RSpec.describe Invoices::VoidService do
           it "enqueues the QuickBooks void" do
             expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
           end
-
-          context "with generate_credit_note", :premium do
-            let(:params) { {generate_credit_note: true} }
-
-            it "leaves the QuickBooks invoice open, as its credit notes are synced" do
-              expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
-            end
-          end
         end
 
         it "enqueues no QuickBooks void for an invoice in another accounting integration" do

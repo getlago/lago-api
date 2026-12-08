@@ -68,6 +68,28 @@ RSpec.describe Integrations::Aggregator::Invoices::VoidService do
     end
   end
 
+  context "when the void created credit notes" do
+    let(:invoice) { create(:invoice, customer:, organization:, status: :voided, voided_at: 1.minute.ago) }
+
+    before { create(:credit_note, invoice:, customer:, credit_status: :voided) }
+
+    it "leaves the QuickBooks invoice open, as its credit notes sync as credit memos" do
+      expect(service_call).to be_success
+      expect(lago_client).not_to have_received(:post_with_response)
+    end
+  end
+
+  context "when a credit note was issued before the void" do
+    let(:invoice) { create(:invoice, customer:, organization:, status: :voided, voided_at: 1.minute.ago) }
+
+    before { create(:credit_note, invoice:, customer:, created_at: 1.day.ago) }
+
+    it "voids the QuickBooks invoice" do
+      expect(service_call).to be_success
+      expect(lago_client).to have_received(:post_with_response).with(void_request, headers).once
+    end
+  end
+
   context "when the customer is on Xero" do
     let(:integration) { create(:xero_integration, organization:) }
 

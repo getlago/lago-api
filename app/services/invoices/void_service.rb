@@ -81,11 +81,8 @@ module Invoices
       License.premium?
     end
 
-    # The credit notes a void with generate_credit_note creates are synced as credit memos. With the QuickBooks invoice
-    # also voided, QuickBooks would hold more customer credit than Lago gives, so that void leaves it open as before.
+    # Integrations::Aggregator::Invoices::VoidService decides whether the QuickBooks invoice is voided.
     def void_quickbooks_invoice?
-      return false if generate_credit_note
-
       invoice.integration_resources.joins(:integration)
         .exists?(resource_type: :invoice, integrations: {type: "Integrations::QuickbooksIntegration"})
     end

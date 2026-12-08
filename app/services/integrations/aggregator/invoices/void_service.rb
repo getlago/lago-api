@@ -20,6 +20,7 @@ module Integrations
           return result unless integration && provider == "quickbooks"
           return result unless integration.sync_invoices
           return result unless invoice.voided?
+          return result if credit_notes_from_void?
 
           # NOTE: An invoice not in QuickBooks yet is voided by its create, once it records the link.
           external_id = invoice.integration_resources.find_by(integration:, resource_type: :invoice)&.external_id
@@ -49,6 +50,15 @@ module Integrations
         # Sent once the job stops retrying, so the merchant knows to void the QuickBooks invoice by hand.
         def deliver_void_failed_webhook
           deliver_error_webhook(customer:, code: VOID_FAILED, message: "The QuickBooks invoice could not be voided")
+        end
+
+        private
+
+        # NOTE: A void with generate_credit_note creates credit notes, the voided remainder included, and they sync as
+        #       credit memos. With the QuickBooks invoice also voided, QuickBooks would hold more customer credit than
+        #       Lago gives, so that invoice stays open. Credit notes issued before the void do not count.
+        def credit_notes_from_void?
+          invoice.credit_notes.finalized.where(created_at: invoice.voided_at..).exists?
         end
       end
     end
