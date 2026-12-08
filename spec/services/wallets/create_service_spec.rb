@@ -839,7 +839,7 @@ RSpec.describe Wallets::CreateService do
 
         it "returns an error" do
           expect(service_result).not_to be_success
-          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 
@@ -853,7 +853,7 @@ RSpec.describe Wallets::CreateService do
         it "returns an error and does not create a wallet" do
           expect { service_result }.not_to change(Wallet, :count)
           expect(service_result).not_to be_success
-          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 

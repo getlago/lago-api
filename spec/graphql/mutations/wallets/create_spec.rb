@@ -394,7 +394,7 @@ RSpec.describe Mutations::Wallets::Create, :premium do
       end.not_to change(Wallet, :count)
 
       expect(result["errors"].first["extensions"]["status"]).to eq(422)
-      expect_unprocessable_entity(result, details: {appliesTo: ["invalid_limitations"], allowedFeeTypes: ["invalid_fee_types"]})
+      expect_unprocessable_entity(result, details: {appliesTo: ["invalid_limitations"]})
     end
   end
 

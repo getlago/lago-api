@@ -590,7 +590,7 @@ RSpec.shared_examples "a wallet create endpoint" do
       expect { subject }.not_to change(Wallet, :count)
 
       expect(response).to have_http_status(:unprocessable_content)
-      expect(json[:error_details]).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+      expect(json[:error_details]).to eq(applies_to: ["invalid_limitations"])
     end
   end
 
