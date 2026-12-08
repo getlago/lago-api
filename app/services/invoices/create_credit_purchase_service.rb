@@ -36,7 +36,14 @@ module Invoices
           invoice.tax_status = :pending if %i[provider vies].include?(tax_source)
           invoice.open!
           wallet_transaction.update!(invoice:)
-          request_taxes_or_payment(invoice)
+
+          # A purchase waiting for VIES is picked up by Customers::ViesCheckJob once the check ends.
+          case tax_source
+          when :lago
+            Invoices::Payments::CreateService.call_async(invoice:)
+          when :provider
+            Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
+          end
 
           result.invoice = invoice
           result.fee = fee.reload
@@ -83,15 +90,6 @@ module Invoices
       else
         invoice.fees_amount_cents = fee.amount_cents
         invoice.sub_total_excluding_taxes_amount_cents = fee.amount_cents
-      end
-    end
-
-    def request_taxes_or_payment(invoice)
-      case tax_source
-      when :lago
-        Invoices::Payments::CreateService.call_async(invoice:)
-      when :provider
-        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
       end
     end
 
