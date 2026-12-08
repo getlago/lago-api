@@ -42,9 +42,9 @@ module Entitlement
     attr_reader :plan, :feature_code, :privilege_code, :value
 
     # Checked under the lock, before the merge, which would grant a missing feature and read a privilege of another
-    # feature as its own entry. The same kept-feature join as the v2 plan entitlements controller.
+    # feature as its own entry. The join makes the entitlement of a discarded feature a 404.
     def find_entitlement!
-      entitlement = plan.entitlements.joins(:feature).includes(:feature).find_by(entitlement_features: {code: feature_code})
+      entitlement = plan.entitlements.for_feature_code(feature_code).includes(:feature).first
       result.not_found_failure!(resource: "feature").raise_if_error! unless entitlement
       result.not_found_failure!(resource: "privilege").raise_if_error! unless entitlement.feature.privileges.exists?(code: privilege_code)
 
