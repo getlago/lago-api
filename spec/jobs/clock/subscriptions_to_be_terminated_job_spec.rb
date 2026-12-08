@@ -466,12 +466,9 @@ describe Clock::SubscriptionsToBeTerminatedJob, job: true do
         create(:subscription, customer: other_customer, organization: other_organization, ending_at: ending_at_15_days)
       end
 
-      it "enqueues only for the listening organization with one endpoint lookup for the batch" do
-        # SendWebhookJob.perform_later runs its own endpoint check per enqueued job: count only the event type lookups.
+      it "enqueues only for the listening organization" do
         travel_to(current_date) do
-          statements = capture_sql { described_class.perform_now }
-          endpoint_queries = statements.select { |sql| sql.include?("webhook_endpoints") && sql.include?("event_types") }
-          expect(endpoint_queries.size).to eq(1)
+          described_class.perform_now
 
           expect(SendWebhookJob).to have_been_enqueued
             .with("subscription.termination_alert", listening_subscription)

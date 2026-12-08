@@ -13,12 +13,11 @@ module Clock
 
       Subscription
         .active
-        .where("DATE(ending_at::timestamptz) IN (?)", sent_at_dates(now))
+        .where.not(ending_at: nil)
+        .where(ending_at: sent_at_ranges(now))
+        .where(organization_id: WebhookEndpoint.listening_to(WEBHOOK_TYPE).select(:organization_id))
         .in_batches do |subscriptions|
           subscriptions = subscriptions.to_a
-          listening_organization_ids = listening_organization_ids(subscriptions)
-          subscriptions = subscriptions.select { listening_organization_ids.include?(it.organization_id) }
-
           subscription_ids_already_alerted = Webhook.where(
             webhook_type: WEBHOOK_TYPE,
             object_type: "Subscription",
@@ -36,13 +35,9 @@ module Clock
 
     private
 
-    def listening_organization_ids(subscriptions)
-      WebhookEndpoint
-        .where(organization_id: subscriptions.map(&:organization_id).uniq)
-        .listening_to(WEBHOOK_TYPE)
-        .distinct
-        .pluck(:organization_id)
-        .to_set
+    # UTC day ranges instead of DATE(ending_at), so the partial index on ending_at serves the query.
+    def sent_at_ranges(now)
+      sent_at_dates(now).map { |date| date.in_time_zone("UTC")...(date + 1).in_time_zone("UTC") }
     end
 
     def sent_at_dates(now)
