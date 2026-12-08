@@ -751,6 +751,24 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
+        it "enqueues no void" do
+          expect { service_call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
+        context "when the invoice is voided while QuickBooks creates it" do
+          before do
+            allow(lago_client).to receive(:post_with_response).with(create_request, headers) do
+              Invoice.where(id: invoice.id).update_all(status: Invoice.statuses[:voided]) # rubocop:disable Rails/SkipsModelValidations
+              nango_response(fixture("quickbooks_create_invoice_response.json"))
+            end
+          end
+
+          it "records the link, then voids it in QuickBooks" do
+            expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+          end
+        end
+
         context "with a payment that succeeded before the invoice was synced" do
           let(:payment) { manual_payment(:succeeded) }
           let(:synced_payment) { manual_payment(:succeeded) }
@@ -923,6 +941,33 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
           expect_non_retryable_failure(result, "quickbooks_preferences_lookup_failed", "Quickbooks preferences lookup failed")
           expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "when the Lago invoice was voided before a create retry" do
+        before { invoice.update!(status: :voided) }
+
+        context "when an earlier attempt created the QuickBooks invoice" do
+          let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
+
+          it "records the link and voids it, without creating one" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+              .and have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+          end
+        end
+
+        context "when no QuickBooks invoice holds the number" do
+          it "creates nothing" do
+            expect { service_call }.not_to change(IntegrationResource, :count)
+
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+            expect(Integrations::Aggregator::Invoices::VoidJob).not_to have_been_enqueued
+          end
         end
       end
 
