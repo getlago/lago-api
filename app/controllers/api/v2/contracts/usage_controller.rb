@@ -16,7 +16,8 @@ module Api
             contract:,
             apply_taxes: ActiveModel::Type::Boolean.new.cast(params.fetch(:apply_taxes, true)),
             filters: filter_params,
-            use_usage_buckets: true
+            use_usage_buckets: true,
+            latency_caller: "rest"
           )
 
           if result.success?

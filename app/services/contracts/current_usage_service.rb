@@ -8,7 +8,7 @@ module Contracts
       :product_ids, :product_category_ids, :without_product_category, :product_filter_ids, :without_product_filter]
 
     Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable,
-      :bucket_served_segment_keys]
+      :usage_path, :bucket_served_segment_keys]
 
     # The item a metered segment is priced with: its usage stops at the timestamp, or at the
     # segment's end when it closed before.
@@ -24,10 +24,12 @@ module Contracts
 
     # `use_usage_buckets` serves the metered segments from the product usage buckets when the
     # organization has them, as Invoices::CustomerUsageService does for a subscription.
+    # `latency_caller` times the usage computation under that caller's name, taxes excluded: a tax
+    # provider round trip would hide the difference between the events and the buckets.
     # `report_bucket_served_segments` lists the segments it served, which only the parity
     # comparison reads: finding them may cost a bucket read no fee needed.
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
-      use_usage_buckets: false, report_bucket_served_segments: false)
+      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -35,6 +37,7 @@ module Contracts
       @filters = Filters.new(**(filters || {}))
       @search_term = search_term
       @use_usage_buckets = use_usage_buckets
+      @latency_caller = latency_caller
       @report_bucket_served_segments = report_bucket_served_segments
       super
     end
@@ -53,21 +56,14 @@ module Contracts
       # Only a contract that took effect has usage: a draft, a pending or a canceled one never billed,
       # even once its planned start date has passed.
       result.bucket_served_segment_keys = Set.new
-      result.rate_card_usages = if (contract.active? || contract.terminated?) && !past_contract_end?
-        cards = selected_cards
-        preload_schedule_inputs(cards)
-        obligations = cards.filter_map { |card| obligation_for(card) }
-        preload_pricing_inputs(obligations)
-
-        segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
-        provider = usage_provider(segmented.flat_map(&:last))
-        usages = segmented
-          .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
-          .sort_by { |usage| usage_order(usage) }
-        result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider && report_bucket_served_segments
-        usages
+      started_at = Time.current
+      result.rate_card_usages, result.usage_path = if (contract.active? || contract.terminated?) && !past_contract_end?
+        rate_card_usages
       else
-        []
+        [[], "none"]
+      end
+      if latency_caller
+        Yabeda.realtime_usage.contract_usage_duration.measure({caller: latency_caller, path: result.usage_path}, Time.current - started_at)
       end
 
       result.taxes_unavailable = false
@@ -83,7 +79,7 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
-      :report_bucket_served_segments
+      :latency_caller, :report_bucket_served_segments
 
     delegate :customer, to: :contract
 
@@ -194,6 +190,38 @@ module Contracts
         BillingSegments::BuildService.call!(
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
+      end
+    end
+
+    def rate_card_usages
+      cards = selected_cards
+      preload_schedule_inputs(cards)
+      obligations = cards.filter_map { |card| obligation_for(card) }
+      preload_pricing_inputs(obligations)
+
+      segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
+      provider = usage_provider(segmented.flat_map(&:last))
+      usages = segmented
+        .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
+        .sort_by { |usage| usage_order(usage) }
+
+      result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider && report_bucket_served_segments
+      [usages, usage_path(segmented.flat_map(&:last), provider)]
+    end
+
+    # How the metered segments were read: `none` without any, `mixed` when only some came from the
+    # buckets. A segment counts as served once a store was built on its buckets.
+    def usage_path(billing_segments, provider)
+      metered_count = billing_segments.count { |segment| self.class.metered_and_started?(segment, timestamp:) }
+      return "none" if metered_count.zero?
+
+      served_count = provider&.served_product_segment_keys&.size.to_i
+      if served_count.zero?
+        "events"
+      elsif served_count == metered_count
+        "buckets"
+      else
+        "mixed"
       end
     end
 

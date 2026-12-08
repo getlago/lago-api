@@ -273,6 +273,7 @@ RSpec.describe Resolvers::ContractCurrentUsageTotalResolver do
       # A bucket and no event: the answer can only come from the buckets.
       create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
         bucket: Time.zone.parse("2027-02-05"), last_event_at: Time.zone.parse("2027-02-05"), units: "5.0", events_count: 5)
+      allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
     end
 
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
@@ -284,6 +285,7 @@ RSpec.describe Resolvers::ContractCurrentUsageTotalResolver do
       )
 
       expect(result["data"]["contractCurrentUsageTotal"]).to include("amountCents" => "1000")
+      expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "graphql", path: "buckets"}, anything)
     end
   end
 end

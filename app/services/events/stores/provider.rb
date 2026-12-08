@@ -19,9 +19,12 @@ module Events
         @charges = charges
         @incremental_charge_cache = incremental_charge_cache
         @billing_segments = billing_segments
+        @served_product_segment_keys = Set.new
       end
 
-      attr_reader :billing_context, :billing_segments
+      # The segments a store was built on the product buckets for, which is what the latency metric
+      # tags a contract's usage with.
+      attr_reader :billing_context, :billing_segments, :served_product_segment_keys
 
       # `aggregated_filter_ids` are the filters of the charge the caller will aggregate, when it
       # knows them (see ChargeFiltersScan).
@@ -33,10 +36,12 @@ module Events
           filters:
         )
         if served_from_product_buckets?(metered_item:, boundaries:, filters:)
+          segment_key = RealtimeUsage::FetchProductBucketsService.segment_key(metered_item.billing_segment)
+          served_product_segment_keys << segment_key
           UsageBucketStore.new(
             store,
             usage_buckets: product_usage_buckets,
-            charge_id: RealtimeUsage::FetchProductBucketsService.segment_key(metered_item.billing_segment),
+            charge_id: segment_key,
             charge_filter_id: metered_item.product_filter&.id || ""
           )
         elsif served_from_buckets?(metered_item:, boundaries:, filters:)

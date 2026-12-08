@@ -1269,11 +1269,13 @@ RSpec.describe Contracts::CurrentUsageService do
   end
 
   context "with the usage buckets", clickhouse: {clean_before: true} do
-    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, use_usage_buckets:, report_bucket_served_segments:) }
+    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, use_usage_buckets:, latency_caller:, report_bucket_served_segments:) }
 
     include_context "with realtime usage availability"
 
     let(:use_usage_buckets) { true }
+    let(:latency_caller) { nil }
+    let(:contract_usage_duration) { Yabeda.realtime_usage.contract_usage_duration }
     let(:report_bucket_served_segments) { true }
     let(:organization) do
       create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
@@ -1287,12 +1289,43 @@ RSpec.describe Contracts::CurrentUsageService do
     before do
       ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
       create_bucket(bucket: Time.zone.parse("2027-02-05"), units: "5.0")
+      allow(contract_usage_duration).to receive(:measure)
     end
 
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
     it "prices the metered segment from the buckets" do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 5, amount_cents: 1000) # 5 units at 2 EUR
+      expect(result.usage_path).to eq("buckets")
+    end
+
+    context "with a latency caller" do
+      let(:latency_caller) { "rest" }
+
+      it "times the usage under the caller and the path" do
+        result
+
+        expect(contract_usage_duration).to have_received(:measure).once.with({caller: "rest", path: "buckets"}, a_value >= 0)
+      end
+
+      context "when the contract has no usage" do
+        let(:contract) do
+          create(:contract, :canceled, organization:, customer:, started_at: Time.zone.parse("2027-01-01"),
+            canceled_at: Time.zone.parse("2027-02-01"))
+        end
+
+        it "times it on the none path" do
+          result
+
+          expect(contract_usage_duration).to have_received(:measure).once.with({caller: "rest", path: "none"}, a_value >= 0)
+        end
+      end
+    end
+
+    it "times nothing without a latency caller" do
+      result
+
+      expect(contract_usage_duration).not_to have_received(:measure)
     end
 
     it "reports the segments it priced from the buckets" do
@@ -1348,6 +1381,18 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(fees[other_rate_card]).to have_attributes(units: 2, amount_cents: 600) # 2 units at 3 EUR
         expect(RealtimeUsage::FetchProductBucketsService).to have_received(:call).once
           .with(contract:, billing_segments: match_array(segments))
+        expect(result.usage_path).to eq("buckets")
+      end
+
+      context "when only one of them can be served" do
+        before do
+          contract.applied_rate_cards.find_by(rate_card: other_rate_card)
+            .update_column(:created_at, Time.zone.parse("2027-02-03")) # rubocop:disable Rails/SkipsModelValidations
+        end
+
+        it "reports a mixed path" do
+          expect(result.usage_path).to eq("mixed")
+        end
       end
     end
 
@@ -1370,6 +1415,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "reads the events, as the pipeline dropped the earlier ones" do
         expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
+        expect(result.usage_path).to eq("events")
         expect(result.bucket_served_segment_keys).to be_empty
       end
     end
