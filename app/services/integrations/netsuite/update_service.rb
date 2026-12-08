@@ -93,11 +93,11 @@ module Integrations
         end
       end
 
-      # Nango holds the account id as typed at creation, while Lago stores it lowercased: a changed id is sent as
-      # typed, so a realm such as 1234567_SB1 keeps its case, and an unchanged one is not sent at all.
+      # Nango requires the account id on every TBA update. A changed one is sent as typed; an unchanged one is
+      # Lago's lowercased copy, which Nango uppercases into the realm (1234567_sb1 signs as 1234567_SB1).
       def nango_credentials(changed_credentials)
         credentials = (CREDENTIAL_FIELDS - [:account_id]).index_with { integration.public_send(it) }
-        credentials[:account_id] = params[:account_id].to_s.strip if changed_credentials.include?(:account_id)
+        credentials[:account_id] = changed_credentials.include?(:account_id) ? params[:account_id].to_s.strip : integration.account_id
         credentials
       end
 

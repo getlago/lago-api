@@ -128,7 +128,7 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               .to_return(status: nango_status, body: {connection_id: "nango-connection"}.to_json, headers: {"Content-Type" => "application/json"})
           end
 
-          def nango_body(credentials, account_id_as_typed)
+          def nango_body(credentials, account_id)
             body = {
               provider_config_key: "netsuite-tba",
               connection_id: "nango-connection",
@@ -139,7 +139,7 @@ RSpec.describe Integrations::Netsuite::UpdateService do
                 config_override: {client_id: credentials[:client_id], client_secret: credentials[:client_secret]}
               }
             }
-            body[:connection_config] = {accountId: account_id_as_typed} if account_id_as_typed
+            body[:connection_config] = {accountId: account_id}
             body.to_json
           end
 
@@ -148,9 +148,10 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               result = service_call
 
               expect(result).to be_success
-              # The account id goes to Nango only when it changed: Lago's copy is lowercased.
+              # Nango requires the account id on every update: a changed one as typed, else Lago's stored copy.
+              account_id = expected_changes.key?(:account_id) ? update_args[:account_id].strip : stored_credentials[:account_id]
               expect(WebMock).to have_requested(:post, connections_url)
-                .with(body: nango_body(stored_credentials.merge(expected_changes), (update_args[:account_id].strip if expected_changes.key?(:account_id)))).once
+                .with(body: nango_body(stored_credentials.merge(expected_changes), account_id)).once
 
               integration.reload
               expect(integration.connection_id).to eq("nango-connection")

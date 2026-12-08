@@ -49,10 +49,9 @@ module Integrations
           credentials: nango_credentials
         }
 
-        # Lago stores the account id lowercased while Nango holds it as typed at creation, so it is sent only
-        # when it changed: resending the stored copy would rewrite a sandbox realm such as 1234567_SB1.
-        if integration.is_a?(::Integrations::NetsuiteIntegration) && credentials.key?(:account_id)
-          payload.merge(connection_config: {accountId: credentials[:account_id]})
+        # Nango refuses a TBA connection without connection_config.accountId, even when only a secret changes.
+        if integration.is_a?(::Integrations::NetsuiteIntegration)
+          payload.merge(connection_config: {accountId: credentials.fetch(:account_id)})
         else
           payload
         end

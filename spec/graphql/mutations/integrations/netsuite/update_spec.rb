@@ -117,7 +117,8 @@ RSpec.describe Mutations::Integrations::Netsuite::Update, :premium do
               token_id: "new-token-id",
               token_secret: "new-token-secret",
               config_override: {client_id: "cli_12345", client_secret: "old-client-secret"}
-            }
+            },
+            connection_config: {accountId: "acc_12345"}
           }.to_json
         ).once
 
