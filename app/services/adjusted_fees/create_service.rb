@@ -25,6 +25,10 @@ module AdjustedFees
       charge = fee.charge
       return result.validation_failure!(errors: {charge: ["invalid_charge_model"]}) if disabled_charge_model?(charge)
 
+      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount])
+        return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
+      end
+
       unit_precise_amount_cents = AdjustedFee.parse_unit_precise_amount(params[:unit_precise_amount]) * fee.amount.currency.subunit_to_unit
       adjusted_fee = AdjustedFee.new(
         fee:,

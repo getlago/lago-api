@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class AdjustedFee < ApplicationRecord
+  # Largest production value has 8 integer digits.
+  MAX_UNIT_PRECISE_AMOUNT_EXPONENT = 20
+
   ADJUSTED_FEE_TYPES = [
     :adjusted_units,
     :adjusted_amount
@@ -42,6 +45,11 @@ class AdjustedFee < ApplicationRecord
   def self.parse_unit_precise_amount(value)
     parsed = value.to_s.to_d
     parsed.finite? ? parsed : 0.to_d
+  end
+
+  # Caps the parsed value: "1e200000000" is finite, and rounding it builds an Integer of millions of digits.
+  def self.unit_precise_amount_out_of_range?(value)
+    parse_unit_precise_amount(value).exponent > MAX_UNIT_PRECISE_AMOUNT_EXPONENT
   end
 
   def adjusted_display_name?

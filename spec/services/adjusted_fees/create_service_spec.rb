@@ -90,6 +90,19 @@ RSpec.describe AdjustedFees::CreateService do
         end
       end
 
+      context "when the unit amount has a huge exponent" do
+        let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount: "1e200000000"} }
+
+        it "returns a validation failure without creating an adjusted fee" do
+          result = nil
+          expect { result = create_service.call }.not_to change(AdjustedFee, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+        end
+      end
+
       context "when invoice is NOT in draft status" do
         before { invoice.finalized! }
 

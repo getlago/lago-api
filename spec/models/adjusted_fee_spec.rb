@@ -39,4 +39,24 @@ RSpec.describe AdjustedFee do
       expect(described_class.parse_unit_precise_amount("Infinity")).to eq(0)
     end
   end
+
+  describe ".unit_precise_amount_out_of_range?" do
+    it "accepts a value of 20 integer digits" do
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 20)).to be(false)
+    end
+
+    it "refuses a value of 21 integer digits" do
+      expect(described_class.unit_precise_amount_out_of_range?("1#{"0" * 20}")).to be(true)
+    end
+
+    it "refuses a huge exponent" do
+      expect(described_class.unit_precise_amount_out_of_range?("1e200000000")).to be(true)
+    end
+
+    it "accepts unparsable input, parsed as zero" do
+      expect(described_class.unit_precise_amount_out_of_range?("abc")).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?("Infinity")).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?(nil)).to be(false)
+    end
+  end
 end

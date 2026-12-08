@@ -173,6 +173,23 @@ RSpec.describe AdjustedFees::EstimateService do
       end
     end
 
+    context "when adjusting the unit amount with a huge exponent" do
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          subscription_id: fee_subscription.subscription_id,
+          units: 3,
+          unit_precise_amount: "1e200000000"
+        }
+      end
+
+      it "returns a validation failure" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+      end
+    end
+
     %w[NaN Infinity].each do |unit_precise_amount|
       context "when adjusting the unit amount to #{unit_precise_amount}" do
         let(:params) do
