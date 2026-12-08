@@ -64,9 +64,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
     let(:integration_tax) { create(:anrok_integration, organization:) }
     let(:integration_customer_tax) { create(:anrok_customer, integration: integration_tax, customer:) }
-    let(:response) { instance_double(Net::HTTPOK) }
-    let(:lago_client) { instance_double(LagoHttpClient::Client) }
-    let(:endpoint) { "https://api.nango.dev/action/trigger" }
+    let(:endpoint) { nango_action_endpoint }
     let(:body) do
       path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response_multiple_fees.json")
       json = File.read(path)
@@ -94,11 +92,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
       integration_customer_tax
 
-      allow(LagoHttpClient::Client).to receive(:new)
-        .with(endpoint, retries_on: [OpenSSL::SSL::SSLError])
-        .and_return(lago_client)
-      allow(lago_client).to receive(:post_with_response).and_return(response)
-      allow(response).to receive(:body).and_return(body)
+      stub_nango_action(status: 200, body:)
     end
 
     context "when invoice does not exist" do
@@ -692,9 +686,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
       it "does not report the zero-amount fee to the tax provider" do
         pull_taxes_service.call
 
-        expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-          expect(payload[:input].first["fees"].map { |fee| fee["item_id"] }).to eq([fee_subscription.id])
-        end
+        expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee["item_id"] }).to eq([fee_subscription.id])
       end
 
       it "leaves the zero-amount fee untaxed and taxes the rest of the invoice" do
@@ -742,9 +734,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
       it "still reports the invoice to the tax provider" do
         pull_taxes_service.call
 
-        expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-          expect(payload[:input].first["fees"].map { |fee| fee["item_id"] }).to eq([fee_subscription.id])
-        end
+        expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee["item_id"] }).to eq([fee_subscription.id])
       end
 
       it "finalizes with no tax due but keeps the jurisdiction rate" do
@@ -825,12 +815,10 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "validationError")
           expect(fee_subscription.reload.applied_taxes).to be_empty
           expect(fee_charge.reload.applied_taxes).to be_empty
-          expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-            expect(payload[:input].first["fees"]).to contain_exactly(
-              hash_including("item_id" => fee_subscription.id, "item_code" => "mapped-product"),
-              hash_including("item_id" => fee_charge.id, "item_code" => nil)
-            )
-          end
+          expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(
+            hash_including("item_id" => fee_subscription.id, "item_code" => "mapped-product"),
+            hash_including("item_id" => fee_charge.id, "item_code" => nil)
+          )
         end
       end
 
@@ -909,8 +897,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
 
         before do
-          allow(lago_client).to receive(:post_with_response)
-            .and_raise(::LagoHttpClient::HttpError.new(500, body, endpoint, response_headers: {}))
+          stub_nango_action(status: 501, body:)
         end
 
         it "puts invoice in failed status" do
@@ -944,6 +931,17 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         it "produces an activity log for invoice.ready_to_finalize" do
           pull_taxes_service.call
           expect(Utils::ActivityLog).to have_produced("invoice.ready_to_finalize").with(invoice)
+        end
+
+        context "when the provider answers with a server error" do
+          before do
+            stub_nango_action_failing_with(Integrations::Aggregator::ServerError)
+          end
+
+          it "raises ServerError so the job can retry, without failing the invoice" do
+            expect { pull_taxes_service.call }.to raise_error(Integrations::Aggregator::ServerError)
+            expect(invoice.reload.tax_status).to eq("pending")
+          end
         end
       end
     end
