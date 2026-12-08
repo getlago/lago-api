@@ -33,14 +33,16 @@ module Entitlement
 
       # A contract stores a removal only when its plan sets the value. The unique index keeps one removal per privilege.
       def add_contract_privilege_removal_if_value_is_in_plan(contract, feature, privilege)
-        plan_entitlements = contract_plan_entitlements(contract).where(feature:)
-
-        if EntitlementValue.where(entitlement: plan_entitlements, privilege:).exists?
+        if contract_plan_sets_value?(contract, feature, privilege)
           SubscriptionFeatureRemoval.insert_all( # rubocop:disable Rails/SkipsModelValidations
             [{organization_id: contract.organization_id, contract_id: contract.id, entitlement_privilege_id: privilege.id}],
             unique_by: :idx_unique_privilege_removal_per_contract
           )
         end
+      end
+
+      def contract_plan_sets_value?(contract, feature, privilege)
+        EntitlementValue.where(entitlement: contract_plan_entitlements(contract).where(feature:), privilege:).exists?
       end
     end
   end

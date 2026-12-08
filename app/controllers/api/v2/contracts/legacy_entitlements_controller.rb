@@ -13,7 +13,9 @@ module Api
 
           result = ::Entitlement::ContractEntitlementUpdateService.call(
             contract:,
-            entitlements_params: permitted[:entitlements].to_h
+            entitlements_params: permitted[:entitlements].to_h,
+            # REST contract writes keep a value equal to the plan value; GraphQL keeps the dropped rule.
+            pinned: true
           )
 
           if result.success?
