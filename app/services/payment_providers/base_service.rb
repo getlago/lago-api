@@ -44,7 +44,7 @@ module PaymentProviders
 
     # An update names its provider: an unknown id must not fall back to the code lookup or create a provider.
     def unknown_update_id?(args, find_result)
-      args[:id].present? && find_result.payment_provider&.id != args[:id]
+      args[:id].present? && !find_result.payment_provider&.id.to_s.casecmp?(args[:id].to_s)
     end
 
     def payment_provider_code_changed?(payment_provider, old_code, args)

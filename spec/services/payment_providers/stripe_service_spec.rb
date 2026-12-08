@@ -178,6 +178,13 @@ RSpec.describe PaymentProviders::StripeService do
         expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
       end
 
+      it "finds the provider by an uppercase id" do
+        result = stripe_service.create_or_update(id: stripe_provider.id.upcase, organization_id: organization.id, name: "Renamed")
+
+        expect(result).to be_success
+        expect(stripe_provider.reload.name).to eq("Renamed")
+      end
+
       it "leaves the provider of the code unchanged for an unknown id" do
         result = stripe_service.create_or_update(id: SecureRandom.uuid, organization_id: organization.id, code:, secret_key: "sk_test_new")
 

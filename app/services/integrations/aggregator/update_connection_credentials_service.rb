@@ -27,8 +27,8 @@ module Integrations
       rescue LagoHttpClient::HttpError => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e, status: e.error_code)
         update_failed
-      # A write timeout can hit while the POST body is sent; it is not one of the lookup errors.
-      rescue *LOOKUP_ERRORS, Net::WriteTimeout => e
+      # These can hit while the POST body is sent or its response read; they are not lookup errors.
+      rescue *LOOKUP_ERRORS, Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e)
         update_failed
       end
@@ -49,7 +49,9 @@ module Integrations
           credentials: nango_credentials
         }
 
-        if integration.is_a?(::Integrations::NetsuiteIntegration)
+        # Lago stores the account id lowercased while Nango holds it as typed at creation, so it is sent only
+        # when it changed: resending the stored copy would rewrite a sandbox realm such as 1234567_SB1.
+        if integration.is_a?(::Integrations::NetsuiteIntegration) && credentials.key?(:account_id)
           payload.merge(connection_config: {accountId: credentials[:account_id]})
         else
           payload

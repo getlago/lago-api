@@ -128,8 +128,8 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               .to_return(status: nango_status, body: {connection_id: "nango-connection"}.to_json, headers: {"Content-Type" => "application/json"})
           end
 
-          def nango_body(credentials)
-            {
+          def nango_body(credentials, account_id_changed)
+            body = {
               provider_config_key: "netsuite-tba",
               connection_id: "nango-connection",
               credentials: {
@@ -137,9 +137,10 @@ RSpec.describe Integrations::Netsuite::UpdateService do
                 token_id: credentials[:token_id],
                 token_secret: credentials[:token_secret],
                 config_override: {client_id: credentials[:client_id], client_secret: credentials[:client_secret]}
-              },
-              connection_config: {accountId: credentials[:account_id]}
-            }.to_json
+              }
+            }
+            body[:connection_config] = {accountId: credentials[:account_id]} if account_id_changed
+            body.to_json
           end
 
           shared_examples "a credential rotation" do |expected_changes|
@@ -147,8 +148,9 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               result = service_call
 
               expect(result).to be_success
+              # The account id goes to Nango only when it changed: Lago's copy is lowercased.
               expect(WebMock).to have_requested(:post, connections_url)
-                .with(body: nango_body(stored_credentials.merge(expected_changes))).once
+                .with(body: nango_body(stored_credentials.merge(expected_changes), expected_changes.key?(:account_id))).once
 
               integration.reload
               expect(integration.connection_id).to eq("nango-connection")
@@ -275,6 +277,12 @@ RSpec.describe Integrations::Netsuite::UpdateService do
             let(:update_args) { {name:, token_id: "new-token-id", token_secret: masked} }
 
             it_behaves_like "a refused update without Nango call", :token_secret, "value_is_mandatory"
+          end
+
+          context "with a blank token id and a masked token secret" do
+            let(:update_args) { {name:, token_id: "", token_secret: masked} }
+
+            it_behaves_like "a refused update without Nango call", :token_id, "value_is_mandatory"
           end
 
           context "with a new client id only" do

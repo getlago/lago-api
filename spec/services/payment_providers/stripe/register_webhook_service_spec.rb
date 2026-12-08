@@ -34,6 +34,39 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
       result = provider_service.call
 
       expect(result).to be_success
+      expect(payment_provider.reload.webhook_id).to eq(JSON.parse(stripe_api_response)["id"])
+    end
+
+    context "when a setting is saved while Stripe registers the endpoint" do
+      before do
+        allow(::Stripe::WebhookEndpoint).to receive(:create).and_wrap_original do |original, *args|
+          PaymentProviders::StripeProvider.find(payment_provider.id).update!(success_redirect_url: "https://example.com/done")
+          original.call(*args)
+        end
+      end
+
+      it "keeps the setting" do
+        expect(provider_service.call).to be_success
+
+        payment_provider.reload
+        expect(payment_provider.success_redirect_url).to eq("https://example.com/done")
+        expect(payment_provider.webhook_id).to eq(JSON.parse(stripe_api_response)["id"])
+      end
+    end
+
+    context "when another key is saved while Stripe registers the endpoint" do
+      before do
+        allow(::Stripe::WebhookEndpoint).to receive(:create).and_wrap_original do |original, *args|
+          PaymentProviders::StripeProvider.find(payment_provider.id).update!(secret_key: "sk_test_newer", webhook_id: "we_newer")
+          original.call(*args)
+        end
+      end
+
+      it "leaves the endpoint of the newer key" do
+        expect(provider_service.call).to be_success
+
+        expect(payment_provider.reload.webhook_id).to eq("we_newer")
+      end
     end
 
     context "when authentication fails on stripe API" do

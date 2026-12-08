@@ -38,7 +38,7 @@ module Integrations
         if changed_credentials.any?
           nango_result = Integrations::Aggregator::UpdateConnectionCredentialsService.call(
             integration:,
-            credentials: CREDENTIAL_FIELDS.index_with { integration.public_send(it) }
+            credentials: nango_credential_fields(changed_credentials).index_with { integration.public_send(it) }
           )
           return result.fail_with_error!(nango_result.error) unless nango_result.success?
         end
@@ -80,13 +80,21 @@ module Integrations
       # new secret. Nango also needs the full TBA set when one credential changes: a new token secret without
       # any token id fails on the missing token id.
       def missing_credential_field(changed_credentials)
-        if changed_credentials.include?(:token_id) && !new_secret_sent?(:token_secret)
+        return if changed_credentials.none?
+
+        blank_field = CREDENTIAL_FIELDS.find { integration.public_send(it).blank? }
+
+        if blank_field
+          blank_field
+        elsif changed_credentials.include?(:token_id) && !new_secret_sent?(:token_secret)
           :token_secret
         elsif changed_credentials.include?(:client_id) && !new_secret_sent?(:client_secret)
           :client_secret
-        elsif changed_credentials.any?
-          CREDENTIAL_FIELDS.find { integration.public_send(it).blank? }
         end
+      end
+
+      def nango_credential_fields(changed_credentials)
+        changed_credentials.include?(:account_id) ? CREDENTIAL_FIELDS : CREDENTIAL_FIELDS - [:account_id]
       end
 
       def new_secret_sent?(field)

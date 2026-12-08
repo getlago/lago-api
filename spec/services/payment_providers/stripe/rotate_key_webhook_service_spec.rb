@@ -62,10 +62,17 @@ RSpec.describe PaymentProviders::Stripe::RotateKeyWebhookService do
   context "when the new key may not read webhook endpoints" do
     before { stub_retrieve_error(status: 403, type: "invalid_request_error", code: nil) }
 
-    it "registers a new endpoint" do
+    it "keeps the stored endpoint and delivers an error webhook" do
       expect(service.call).to be_success
 
-      expect(PaymentProviders::Stripe::RegisterWebhookService).to have_received(:call!).with(payment_provider)
+      expect(PaymentProviders::Stripe::RegisterWebhookService).not_to have_received(:call!)
+      expect(PaymentProviders::Stripe::RefreshWebhookService).not_to have_received(:call!)
+      expect(payment_provider.reload.webhook_id).to eq("we_123456")
+      expect(SendWebhookJob).to have_been_enqueued.with(
+        "payment_provider.error",
+        payment_provider,
+        provider_error: {source: "stripe", action: "payment_provider.register_webhook", message: "Stripe error", code: nil}
+      )
     end
   end
 

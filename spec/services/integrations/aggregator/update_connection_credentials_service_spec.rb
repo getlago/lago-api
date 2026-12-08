@@ -104,6 +104,17 @@ RSpec.describe Integrations::Aggregator::UpdateConnectionCredentialsService do
       expect(log_output.string).to be_empty
     end
 
+    context "without an account id" do
+      let(:credentials) { super().except(:account_id) }
+      let(:expected_body) { super().except(:connection_config) }
+
+      it "leaves the connection config of Nango unchanged" do
+        expect(result).to be_success
+        expect(WebMock).to have_requested(:post, connections_url)
+          .with(body: expected_body.to_json, headers: request_headers).once
+      end
+    end
+
     context "when Nango returns a 401" do
       let(:response_status) { 401 }
       let(:response_body) { {"error" => "fake-nango-echo fake-token-secret"}.to_json }
@@ -178,6 +189,16 @@ RSpec.describe Integrations::Aggregator::UpdateConnectionCredentialsService do
     end
 
     it_behaves_like "a credentials update failure"
+  end
+
+  [Errno::EPIPE, IOError, Net::HTTPBadResponse].each do |error_class|
+    context "when the connection breaks with #{error_class}" do
+      before do
+        stub_request(:post, connections_url).to_raise(error_class)
+      end
+
+      it_behaves_like "a credentials update failure"
+    end
   end
 
   context "when connecting fails" do
