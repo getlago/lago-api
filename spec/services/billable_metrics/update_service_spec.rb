@@ -347,6 +347,61 @@ RSpec.describe BillableMetrics::UpdateService do
             expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "count_agg")
           end
         end
+
+        context "when the request also sends the fields that depend on the aggregation type" do
+          let(:billable_metric) { create(:latest_billable_metric, organization:) }
+          let(:params) do
+            {
+              name: "New Metric",
+              aggregation_type: "sum_agg",
+              field_name: "amount",
+              weighted_interval: "seconds",
+              recurring: true,
+              expression: "event.properties.amount * 2",
+              rounding_function: "ceil",
+              rounding_precision: 2
+            }
+          end
+
+          before { allow(BillableMetrics::ExpressionCacheService).to receive(:expire_cache) }
+
+          it "ignores them with the aggregation type and applies the other fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(
+              name: "New Metric",
+              aggregation_type: "latest_agg",
+              field_name: "item_id",
+              weighted_interval: nil,
+              recurring: false,
+              expression: "",
+              rounding_function: "ceil",
+              rounding_precision: 2
+            )
+            expect(BillableMetrics::ExpressionCacheService).not_to have_received(:expire_cache)
+          end
+        end
+
+        context "when the aggregation type is sent back unchanged" do
+          let(:billable_metric) { create(:sum_billable_metric, organization:) }
+          let(:params) do
+            {
+              aggregation_type: "sum_agg",
+              field_name: "amount",
+              recurring: true,
+              expression: "event.properties.amount * 2"
+            }
+          end
+
+          it "applies the fields that depend on it" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(
+              aggregation_type: "sum_agg",
+              field_name: "amount",
+              recurring: true,
+              expression: "event.properties.amount * 2"
+            )
+          end
+        end
       end
     end
 

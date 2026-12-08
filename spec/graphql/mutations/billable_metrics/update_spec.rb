@@ -81,5 +81,32 @@ RSpec.describe Mutations::BillableMetrics::Update do
       expect(result_data["aggregationType"]).to eq("weighted_sum_agg")
       expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "weighted_sum_agg")
     end
+
+    it "ignores the fields that depend on the aggregation type with it" do
+      result = execute_query(
+        query: mutation,
+        input: {
+          id: billable_metric.id,
+          name: "New Metric",
+          code: billable_metric.code,
+          description: "New metric description",
+          aggregationType: "sum_agg",
+          fieldName: "amount",
+          weightedInterval: nil,
+          recurring: true
+        }
+      )
+
+      result_data = result["data"]["updateBillableMetric"]
+
+      expect(result_data).to include("aggregationType" => "weighted_sum_agg", "weightedInterval" => "seconds", "recurring" => false)
+      expect(billable_metric.reload).to have_attributes(
+        name: "New Metric",
+        aggregation_type: "weighted_sum_agg",
+        field_name: "value",
+        weighted_interval: "seconds",
+        recurring: false
+      )
+    end
   end
 end

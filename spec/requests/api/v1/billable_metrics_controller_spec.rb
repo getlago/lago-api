@@ -214,6 +214,32 @@ RSpec.describe Api::V1::BillableMetricsController do
           aggregation_type: "count_agg"
         )
       end
+
+      context "when the request also sends the fields that depend on the aggregation type" do
+        let(:billable_metric) { create(:latest_billable_metric, organization:) }
+        let(:update_params) do
+          {
+            name: "BM1",
+            aggregation_type: "sum_agg",
+            field_name: "amount_sum",
+            recurring: true,
+            expression: "event.properties.amount * 2"
+          }
+        end
+
+        it "ignores them with the aggregation type" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(billable_metric.reload).to have_attributes(
+            name: "BM1",
+            aggregation_type: "latest_agg",
+            field_name: "item_id",
+            recurring: false,
+            expression: ""
+          )
+        end
+      end
     end
   end
 
