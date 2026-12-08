@@ -1733,11 +1733,13 @@ describe "Pay in advance charges Scenarios", transaction: false do
         expect(april_usage).to eq(units: "13.0", amount_cents: 12_000)
       end
 
-      it "keeps the clamp of a negative cached current in the current usage after a lone removal" do
+      it "bills nothing for a lone removal" do
         transaction_ids = send_april_events([-5])
 
         expect(fee_amounts(transaction_ids)).to eq([0])
         expect(cached_maximums(transaction_ids)).to eq([[0, 0]])
+        # Known gap: the usage amount drops to the current count instead of the 10 units
+        # billed at renewal, unlike the non-prorated charge. Tracked separately.
         # 5 units - max(-5 cached current, 0) + 0 cached prorated max = 5 units at 10 USD
         expect(april_usage).to eq(units: "5.0", amount_cents: 5_000)
       end
