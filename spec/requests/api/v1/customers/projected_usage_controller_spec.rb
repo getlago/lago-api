@@ -221,7 +221,7 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
 
               expect(response).to have_http_status(:too_many_requests)
               expect(json[:code]).to eq("too_many_provider_requests")
-              expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: #{nango_action_endpoint}.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
+              expect(json[:error_details]).to eq(provider_name: "anrok", message: "Service anrok is not available. Try again later.")
             end
           end
         end

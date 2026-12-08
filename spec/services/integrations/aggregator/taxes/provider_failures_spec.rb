@@ -19,19 +19,31 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
     context "with a throttling error" do
       let(:error) { BaseService::ThrottlingError.new(provider_name: "avalara") }
 
-      it "returns a too many provider requests failure naming the error's provider" do
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it "returns a too many provider requests failure naming the error's provider, without a report" do
         expect(failure).to be_failure
         expect(failure.error).to be_a(BaseService::TooManyProviderRequestsFailure)
         expect(failure.error).to have_attributes(provider_name: "avalara", error:)
+        expect(Sentry).not_to have_received(:capture_message)
       end
     end
 
     context "with a request limit error" do
       let(:error) { Integrations::Aggregator::RequestLimitError.new(LagoHttpClient::HttpError.new(429, "limit", endpoint)) }
 
-      it "returns a too many provider requests failure naming the provider" do
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it "returns a too many provider requests failure with a fixed message and reports the raw error" do
         expect(failure.error).to be_a(BaseService::TooManyProviderRequestsFailure)
-        expect(failure.error).to have_attributes(provider_name: "anrok", error:)
+        expect(failure.error.provider_name).to eq("anrok")
+        expect(failure.error.error).to be_a(BaseService::ThrottlingError)
+        expect(failure.error.error.message).to eq("Service anrok is not available. Try again later.")
+        expect(Sentry).to have_received(:capture_message).with(
+          "Tax provider anrok failed on a request",
+          level: :warning,
+          extra: {provider: "anrok", error_class: "Integrations::Aggregator::RequestLimitError", error_message: error.message}
+        )
       end
     end
 
@@ -55,17 +67,20 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
     context "with another retryable error" do
       let(:error) { Integrations::Aggregator::BadGatewayError.new("Bad Gateway", endpoint) }
 
-      before { allow(Rails.logger).to receive(:warn) }
+      before { allow(Sentry).to receive(:capture_message) }
 
-      it "returns a third party failure with a fixed message and logs the raw error" do
+      it "returns a third party failure with a fixed message and reports the raw error" do
         expect(failure.error).to be_a(BaseService::ThirdPartyFailure)
         expect(failure.error).to have_attributes(
           third_party: "anrok",
           error_code: nil,
           error_message: "The tax provider is temporarily unavailable. Try again later."
         )
-        expect(Rails.logger).to have_received(:warn)
-          .with("Tax provider anrok failed: Integrations::Aggregator::BadGatewayError: #{error.message}")
+        expect(Sentry).to have_received(:capture_message).with(
+          "Tax provider anrok failed on a request",
+          level: :warning,
+          extra: {provider: "anrok", error_class: "Integrations::Aggregator::BadGatewayError", error_message: error.message}
+        )
       end
     end
   end

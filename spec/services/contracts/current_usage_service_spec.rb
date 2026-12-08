@@ -896,7 +896,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns a too many provider requests failure instead of usage" do
         expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
-        expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(Integrations::Aggregator::RequestLimitError))
+        expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(BaseService::ThrottlingError))
       end
     end
 

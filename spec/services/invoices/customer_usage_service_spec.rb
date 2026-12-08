@@ -517,7 +517,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
             expect(result).not_to be_success
             expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
-            expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(Integrations::Aggregator::RequestLimitError))
+            expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(BaseService::ThrottlingError))
           end
         end
       end

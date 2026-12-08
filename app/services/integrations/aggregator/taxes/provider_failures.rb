@@ -20,13 +20,26 @@ module Integrations
             when BaseService::ThrottlingError
               return result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:)
             when Integrations::Aggregator::RequestLimitError
-              return result.too_many_provider_requests_failure!(provider_name: provider, error:)
+              report(error, provider)
+              return result.too_many_provider_requests_failure!(
+                provider_name: provider,
+                error: BaseService::ThrottlingError.new(provider_name: provider)
+              )
             end
           end
 
-          # The raw message can hold the class name or a full HTTP dump, so clients get a fixed one.
-          Rails.logger.warn("Tax provider #{provider} failed: #{error.class}: #{error.message}")
+          report(error, provider)
           result.third_party_failure!(third_party: provider, error_code: nil, error_message: UNAVAILABLE_MESSAGE)
+        end
+
+        # The raw message can hold the provider URL, its body and headers, so clients get a fixed one
+        # and the raw error goes to Sentry.
+        def self.report(error, provider)
+          Sentry.capture_message(
+            "Tax provider #{provider} failed on a request",
+            level: :warning,
+            extra: {provider:, error_class: error.class.name, error_message: error.message}
+          )
         end
       end
     end
