@@ -1290,6 +1290,30 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
 
         it_behaves_like "a refused purchase", {"tax_error" => "taxDateTooFarInFuture", "tax_error_message" => "Service failure"}
+
+        it "records no tax error on the customer" do
+          pull_taxes_service.call
+
+          expect(customer.error_details.tax_error).to be_empty
+        end
+      end
+
+      context "when the provider cannot resolve the customer's address" do
+        let(:body) do
+          response = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
+          response["failedInvoices"].first["validation_errors"] = {"type" => "customerAddressCouldNotResolve"}
+          response.to_json
+        end
+
+        it_behaves_like "a refused purchase", {"tax_error" => "customerAddressCouldNotResolve", "tax_error_message" => "Service failure"}
+
+        it "records a tax error on the customer" do
+          pull_taxes_service.call
+
+          expect(customer.error_details.tax_error.sole.details).to eq(
+            {"tax_error" => "customerAddressCouldNotResolve", "tax_error_message" => "Service failure"}
+          )
+        end
       end
 
       context "when the provider answers with an HTTP error" do
