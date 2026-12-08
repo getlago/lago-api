@@ -3714,30 +3714,63 @@ RSpec.describe Invoice do
     let(:charge2) { create(:standard_charge, plan:) }
 
     before do
-      create(:charge_fee, charge: charge1, invoice:)
+      create(:charge_fee, charge: charge1, invoice:, subscription:)
       charge2
     end
 
     it { expect(invoice).not_to be_all_charges_have_fees }
 
     context "when all charges have fees" do
-      before { create(:charge_fee, charge: charge2, invoice:) }
+      before { create(:charge_fee, charge: charge2, invoice:, subscription:) }
 
       it { expect(invoice).to be_all_charges_have_fees }
+    end
+
+    context "when the invoice includes two subscriptions on the same plan" do
+      let(:other_subscription) { create(:subscription, plan:, customer: subscription.customer) }
+      let(:invoice) { create(:invoice, :subscription, subscriptions: [subscription, other_subscription]) }
+      let(:charge_filter) { create(:charge_filter, charge: charge1) }
+
+      before do
+        create(:charge_fee, charge: charge2, invoice:, subscription:)
+        create(:charge_fee, charge: charge1, charge_filter:, invoice:, subscription:)
+        create(:charge_fee, charge: charge1, invoice:, subscription: other_subscription)
+      end
+
+      context "when the other subscription is missing a base fee" do
+        before { create(:charge_fee, charge: charge1, charge_filter:, invoice:, subscription: other_subscription) }
+
+        it { expect(invoice).not_to be_all_charges_have_fees }
+      end
+
+      context "when the other subscription is missing a filtered fee" do
+        before { create(:charge_fee, charge: charge2, invoice:, subscription: other_subscription) }
+
+        it { expect(invoice).not_to be_all_charges_have_fees }
+      end
+
+      context "when both subscriptions have all base and filtered fees" do
+        before do
+          create(:charge_fee, charge: charge2, invoice:, subscription: other_subscription)
+          create(:charge_fee, charge: charge1, charge_filter:, invoice:, subscription: other_subscription)
+        end
+
+        it { expect(invoice).to be_all_charges_have_fees }
+      end
     end
 
     context "with filters" do
       let(:charge_filter) { create(:charge_filter, charge: charge1) }
 
       before do
-        create(:charge_fee, charge: charge2, invoice:)
+        create(:charge_fee, charge: charge2, invoice:, subscription:)
         charge_filter
       end
 
       it { expect(invoice).not_to be_all_charges_have_fees }
 
       context "when filters have fees" do
-        before { create(:charge_fee, charge: charge1, charge_filter:, invoice:) }
+        before { create(:charge_fee, charge: charge1, charge_filter:, invoice:, subscription:) }
 
         it { expect(invoice).to be_all_charges_have_fees }
       end
