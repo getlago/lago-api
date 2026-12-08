@@ -6,6 +6,7 @@ module V2
 
     expandable :taxes, serializer: ::V2::TaxSerializer, webhooks: true
     expandable :metadata, serializer: ::V1::MetadataSerializer, webhooks: true
+    expandable :entitlements, serializer: ::V2::PlanEntitlementSerializer
 
     def serialize
       {
@@ -26,5 +27,8 @@ module V2
 
     # The kept taxes, latest linked first.
     def taxes = model.taxes.merge(::Plan::AppliedTax.order(::CursorPagination::DEFAULT_SORT))
+
+    # As GET /api/v2/plans/{code}/entitlements lists them.
+    def entitlements = model.entitlements.listed_for_catalog_plan
   end
 end

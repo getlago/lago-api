@@ -49,6 +49,17 @@ RSpec.describe Api::V2::PlansController do
       end
     end
 
+    context "with expands[]=entitlements" do
+      subject { post_with_token(organization, "/api/v2/plans?expands[]=entitlements", {plan: create_params}) }
+
+      it "creates nothing, as only show expands" do
+        expect { subject }.not_to change(CatalogPlan, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[entitlements]}}])
+      end
+    end
+
     context "with metadata" do
       let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata: {"crm_id" => "123", "tier" => nil, "" => "blank key"}} }
 
@@ -185,6 +196,18 @@ RSpec.describe Api::V2::PlansController do
 
       expect(response).to have_http_status(:success)
       expect(json[:plan][:name]).to eq("After")
+    end
+
+    context "with expands[]=entitlements" do
+      subject { put_with_token(organization, "/api/v2/plans/#{catalog_plan.code}?expands[]=entitlements", {plan: {name: "After"}}) }
+
+      it "updates nothing, as only show expands" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[entitlements]}}])
+        expect(catalog_plan.reload.name).not_to eq("After")
+      end
     end
 
     context "with taxes" do
@@ -492,6 +515,98 @@ RSpec.describe Api::V2::PlansController do
       end
     end
 
+    context "with expands[]=entitlements" do
+      let(:params) { {expands: %w[entitlements]} }
+      let(:seats) { create(:feature, organization:, code: "seats") }
+      let(:sso) { create(:feature, organization:, code: "sso") }
+      let(:max_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "max", created_at: 2.days.ago) }
+      let(:region_privilege) { create(:privilege, :string_type, organization:, feature: seats, code: "region", created_at: 1.day.ago) }
+      let(:enabled_privilege) { create(:privilege, :boolean_type, organization:, feature: sso, code: "enabled") }
+      let(:seats_entitlement) do
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats, created_at: Time.zone.parse("2026-09-02T10:00:00.123456Z"))
+      end
+      let(:sso_entitlement) do
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso, created_at: Time.zone.parse("2026-09-01T10:00:00.654321Z"))
+      end
+      let(:seats_payload) do
+        # Newest privilege first, cast by privilege type.
+        entitlement_payload(seats_entitlement, "seats", [{privilege_code: "region", value: "eu"}, {privilege_code: "max", value: 50}])
+      end
+      let(:sso_payload) { entitlement_payload(sso_entitlement, "sso", [{privilege_code: "enabled", value: true}]) }
+
+      before do
+        # Created before the seats one, but older: only the newest-first order lists it last.
+        sso_entitlement
+        create(:entitlement_value, organization:, entitlement: seats_entitlement, privilege: max_privilege, value: "50")
+        create(:entitlement_value, organization:, entitlement: seats_entitlement, privilege: region_privilege, value: "eu")
+        create(:entitlement_value, organization:, entitlement: sso_entitlement, privilege: enabled_privilege, value: "true")
+      end
+
+      def entitlement_payload(entitlement, feature_code, values)
+        {
+          lago_id: entitlement.id,
+          plan_code: catalog_plan.code,
+          feature_code:,
+          values:,
+          created_at: entitlement.created_at.iso8601(6),
+          updated_at: entitlement.updated_at.iso8601(6),
+          deleted_at: nil
+        }
+      end
+
+      it "embeds its entitlements last, newest first, without N+1 queries", :bullet do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:plan]).to eq(flat_payload.merge(entitlements: [seats_payload, sso_payload]))
+        expect(json[:plan].keys.last).to eq(:entitlements)
+      end
+
+      context "with entitlements the plan may not show" do
+        let(:legacy) { create(:feature, organization:, code: "legacy") }
+        let(:burst_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "burst") }
+
+        before do
+          create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:, code: "removed")).discard!
+          create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: legacy)
+          legacy.discard!
+          create(:entitlement_value, organization:, entitlement: seats_entitlement, privilege: burst_privilege, value: "5")
+          burst_privilege.discard!
+          create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: create(:feature, organization:, code: "other"))
+        end
+
+        it "leaves out discarded entitlements, those of a discarded feature or another plan, and values of a discarded privilege" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan]).to eq(flat_payload.merge(entitlements: [seats_payload, sso_payload]))
+        end
+      end
+
+      context "when the plan has no entitlements" do
+        let(:seats_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: seats) }
+        let(:sso_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: sso) }
+
+        it "embeds an empty list" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan]).to eq(flat_payload.merge(entitlements: []))
+        end
+      end
+
+      context "without the expansion" do
+        let(:params) { {} }
+
+        it "returns the flat plan, without its entitlements" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan]).to eq(flat_payload)
+        end
+      end
+    end
+
     context "with an unknown expansion" do
       let(:params) { {expands: %w[taxes applied_rate_cards]} }
 
@@ -500,7 +615,7 @@ RSpec.describe Api::V2::PlansController do
 
         expect(response).to have_http_status(:bad_request)
         expect(json[:code]).to eq("invalid_expand")
-        expect(json[:details]).to eq([{code: "invalid_expand", field: "expands", meta: {invalid_values: %w[applied_rate_cards], allowed_values: %w[taxes metadata]}}])
+        expect(json[:details]).to eq([{code: "invalid_expand", field: "expands", meta: {invalid_values: %w[applied_rate_cards], allowed_values: %w[taxes metadata entitlements]}}])
       end
     end
 

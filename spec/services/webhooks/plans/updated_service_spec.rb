@@ -31,19 +31,8 @@ RSpec.describe Webhooks::Plans::UpdatedService do
           currency: "EUR"
         )
       end
-      let(:tax) { create(:tax, organization:, name: "VAT", code: "vat", rate: 20.0, description: "French VAT") }
-
-      before do
-        travel_to(Time.zone.parse("2026-03-22 12:00:00"))
-        create(:plan_rate_card, organization:, catalog_plan:)
-        create(:plan_rate_card, organization:, catalog_plan:, deleted_at: Time.current)
-        create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax:)
-      end
-
-      it "sends the catalog plan payload with the count of its kept rate cards and its taxes" do
-        webhook_service.call
-
-        expect(organization.webhooks.sole.payload).to eq(
+      let(:expected_payload) do
+        {
           "webhook_type" => "plan.updated",
           "object_type" => "plan",
           "organization_id" => organization.id,
@@ -71,7 +60,36 @@ RSpec.describe Webhooks::Plans::UpdatedService do
             ],
             "metadata" => nil
           }
-        )
+        }
+      end
+      let(:tax) { create(:tax, organization:, name: "VAT", code: "vat", rate: 20.0, description: "French VAT") }
+
+      before do
+        travel_to(Time.zone.parse("2026-03-22 12:00:00"))
+        create(:plan_rate_card, organization:, catalog_plan:)
+        create(:plan_rate_card, organization:, catalog_plan:, deleted_at: Time.current)
+        create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax:)
+      end
+
+      it "sends the catalog plan payload with the count of its kept rate cards and its taxes" do
+        webhook_service.call
+
+        expect(organization.webhooks.sole.payload).to eq(expected_payload)
+      end
+
+      context "when the catalog plan has an entitlement" do
+        before do
+          feature = create(:feature, organization:, code: "seats")
+          privilege = create(:privilege, :integer_type, organization:, feature:, code: "max")
+          entitlement = create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+          create(:entitlement_value, organization:, entitlement:, privilege:, value: "50")
+        end
+
+        it "sends the same payload, without the entitlements of the plan" do
+          webhook_service.call
+
+          expect(organization.webhooks.sole.payload).to eq(expected_payload)
+        end
       end
     end
   end

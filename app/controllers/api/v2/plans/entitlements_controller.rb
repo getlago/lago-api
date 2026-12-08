@@ -15,9 +15,9 @@ module Api
         before_action :find_catalog_plan
 
         # Bounded by the entitlement limit of a catalog plan: returned whole, without pagination.
-        # The join drops the entitlements of a discarded feature, as v1 does.
+        # Leaves out the entitlements of a discarded feature, as v1 does.
         def index
-          render_plan_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
+          render_plan_entitlements(catalog_plan.entitlements.listed_for_catalog_plan)
         end
 
         def show

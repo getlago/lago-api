@@ -80,6 +80,18 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with the entitlements expansion" do
+      subject { post_with_token(organization, "/api/v2/contracts?expands[]=entitlements", {contract: create_params}) }
+
+      it "creates nothing, as only show and publish expand" do
+        expect { subject }.not_to change(Contract, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:code]).to eq("expand_not_supported")
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[entitlements]}}])
+      end
+    end
+
     context "with invoicing settings" do
       let(:create_params) { super().merge(consolidate_invoice: false, purchase_order_number: "PO-111") }
 
@@ -570,7 +582,7 @@ RSpec.describe Api::V2::ContractsController do
     end
 
     context "with every expansion" do
-      let(:params) { {expands: %w[invoice_custom_sections customer plan applied_rate_cards]} }
+      let(:params) { {expands: %w[invoice_custom_sections customer plan applied_rate_cards entitlements]} }
 
       # Cards with rate phases, so that reading them in the expansion would show as more queries.
       before do
@@ -583,7 +595,7 @@ RSpec.describe Api::V2::ContractsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract].keys).to match_array([*flat_keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections])
+        expect(json[:contract].keys).to match_array([*flat_keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections, :entitlements])
       end
 
       context "with a contract of 3 cards, each with rate phases, and 3 sections" do
@@ -612,6 +624,144 @@ RSpec.describe Api::V2::ContractsController do
           expect(json[:contract].values_at(:applied_rate_cards, :invoice_custom_sections).map(&:size)).to eq([3, 3])
           expect(larger).to eq(one_of_each)
         end
+      end
+    end
+
+    context "with expands[]=entitlements" do
+      let(:params) { {expands: %w[entitlements]} }
+      let(:seats) { create(:feature, organization:, code: "seats") }
+      let(:storage) { create(:feature, organization:, code: "storage") }
+      let(:max_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "max") }
+      let(:limit_privilege) { create(:privilege, :integer_type, organization:, feature: storage, code: "limit") }
+
+      it "embeds an empty list when nothing applies" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract].keys).to match_array([*flat_keys, :entitlements])
+        expect(json[:contract].keys.last).to eq(:entitlements)
+        expect(json[:contract][:entitlements]).to eq([])
+      end
+
+      context "with plan values, an override and a feature only the contract grants" do
+        before do
+          plan_seats = create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats, created_at: 2.days.ago)
+          create(:entitlement_value, organization:, entitlement: plan_seats, privilege: max_privilege, value: 50)
+          contract_seats = create(:entitlement, :contract, organization:, contract:, feature: seats)
+          create(:entitlement_value, organization:, entitlement: contract_seats, privilege: max_privilege, value: 80)
+          contract_storage = create(:entitlement, :contract, organization:, contract:, feature: storage, created_at: 1.day.ago)
+          create(:entitlement_value, organization:, entitlement: contract_storage, privilege: limit_privilege, value: 10)
+        end
+
+        it "embeds, last, the list of the contract entitlements endpoint" do
+          subject
+          expanded = json[:contract]
+          get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/entitlements")
+
+          expect(response).to have_http_status(:success)
+          expect(expanded.keys.last).to eq(:entitlements)
+          expect(expanded[:entitlements]).to eq(
+            [
+              {
+                lago_contract_id: contract.id,
+                feature_code: "storage",
+                source: "contract",
+                values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+              },
+              {
+                lago_contract_id: contract.id,
+                feature_code: "seats",
+                source: "plan",
+                values: [{privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
+              }
+            ]
+          )
+          expect(expanded[:entitlements]).to eq(json[:entitlements])
+        end
+      end
+
+      context "with contracts sharing the external id" do
+        let(:renewal) do
+          create(:contract, :pending, organization:, customer:, catalog_plan: nil, external_id: contract.external_id, code: "renewal")
+        end
+
+        before do
+          contract_seats = create(:entitlement, :contract, organization:, contract:, feature: seats)
+          create(:entitlement_value, organization:, entitlement: contract_seats, privilege: max_privilege, value: 80)
+          renewal_storage = create(:entitlement, :contract, organization:, contract: renewal, feature: storage)
+          create(:entitlement_value, organization:, entitlement: renewal_storage, privilege: limit_privilege, value: 10)
+        end
+
+        it "returns a value_is_mandatory error on the contract code" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}])
+        end
+
+        context "without the expansion" do
+          let(:params) { {} }
+
+          it "returns the same error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}])
+          end
+        end
+
+        context "with the code of one of them" do
+          let(:params) { {contract_code: "renewal", expands: %w[entitlements]} }
+
+          it "embeds the entitlements of that one only" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:contract][:lago_id]).to eq(renewal.id)
+            expect(json[:contract][:entitlements]).to eq(
+              [
+                {
+                  lago_contract_id: renewal.id,
+                  feature_code: "storage",
+                  source: "contract",
+                  values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+                }
+              ]
+            )
+          end
+        end
+      end
+
+      context "with a contract of another organization" do
+        subject { get_with_token(organization, "/api/v2/contracts/#{other_contract.external_id}", params) }
+
+        let(:other_organization) { create(:organization, feature_flags: ["product_catalog"]) }
+        let(:other_contract) do
+          create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization), external_id: "foreign-contract")
+        end
+
+        before do
+          create(:entitlement, :contract, organization: other_organization, contract: other_contract, feature: create(:feature, organization: other_organization))
+        end
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("contract")
+        end
+      end
+    end
+
+    context "without expands" do
+      before do
+        create(:entitlement, :contract, organization:, contract:, feature: create(:feature, organization:))
+      end
+
+      it "renders no entitlements" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract].keys).to match_array(flat_keys)
       end
     end
 
@@ -654,7 +804,7 @@ RSpec.describe Api::V2::ContractsController do
               field: "expands",
               meta: {
                 invalid_values: %w[applied_invoice_custom_sections],
-                allowed_values: %w[applied_rate_cards plan customer invoice_custom_sections]
+                allowed_values: %w[applied_rate_cards plan customer invoice_custom_sections entitlements]
               }
             }
           ]
@@ -997,6 +1147,35 @@ RSpec.describe Api::V2::ContractsController do
         expect(response).to have_http_status(:success)
         expect(json[:contract][:status]).to eq("pending")
         expect(json[:contract][:applied_rate_cards].map { it[:rate_card_code] }).to eq([rate_card.code])
+      end
+    end
+
+    context "with the entitlements expansion" do
+      subject { post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/publish?expands[]=entitlements") }
+
+      let(:seats) { create(:feature, organization:, code: "seats") }
+      let(:max_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "max") }
+
+      before do
+        contract_seats = create(:entitlement, :contract, organization:, contract:, feature: seats)
+        create(:entitlement_value, organization:, entitlement: contract_seats, privilege: max_privilege, value: 80)
+      end
+
+      it "returns the published contract with its entitlements" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract][:status]).to eq("pending")
+        expect(json[:contract][:entitlements]).to eq(
+          [
+            {
+              lago_contract_id: contract.id,
+              feature_code: "seats",
+              source: "contract",
+              values: [{privilege_code: "max", value: 80, plan_value: nil, source: "contract"}]
+            }
+          ]
+        )
       end
     end
 

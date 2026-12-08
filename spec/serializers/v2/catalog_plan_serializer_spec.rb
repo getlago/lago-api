@@ -120,4 +120,76 @@ RSpec.describe V2::CatalogPlanSerializer do
       )
     end
   end
+
+  context "when entitlements are expanded" do
+    let(:options) { {includes: %i[entitlements]} }
+    let(:organization) { catalog_plan.organization }
+    let(:seats) { create(:feature, organization:, code: "seats") }
+    let(:sso) { create(:feature, organization:, code: "sso") }
+    let(:max_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "max") }
+    let(:seats_entitlement) do
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats,
+        created_at: Time.zone.parse("2026-09-02T10:00:00Z"), updated_at: Time.zone.parse("2026-09-03T10:00:00Z"))
+    end
+    let(:sso_entitlement) do
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso,
+        created_at: Time.zone.parse("2026-09-01T10:00:00Z"), updated_at: Time.zone.parse("2026-09-01T10:00:00Z"))
+    end
+
+    before do
+      # Created after the sso one, so that only the newest-first order lists it first.
+      sso_entitlement
+      travel_to(seats_entitlement.updated_at) do
+        create(:entitlement_value, organization:, entitlement: seats_entitlement, privilege: max_privilege, value: "50")
+      end
+    end
+
+    it "embeds its entitlements in the plan_entitlement shape, newest first" do
+      expect(payload).to eq(
+        flat_payload.merge(
+          entitlements: [
+            {
+              lago_id: seats_entitlement.id,
+              plan_code: "premium",
+              feature_code: "seats",
+              values: [{privilege_code: "max", value: 50}],
+              created_at: "2026-09-02T10:00:00Z",
+              updated_at: "2026-09-03T10:00:00Z",
+              deleted_at: nil
+            },
+            {
+              lago_id: sso_entitlement.id,
+              plan_code: "premium",
+              feature_code: "sso",
+              values: [],
+              created_at: "2026-09-01T10:00:00Z",
+              updated_at: "2026-09-01T10:00:00Z",
+              deleted_at: nil
+            }
+          ]
+        )
+      )
+    end
+
+    context "without the expansion" do
+      let(:options) { {} }
+
+      it "renders no entitlements" do
+        expect(payload).to eq(flat_payload)
+      end
+    end
+
+    # The plan.* webhooks never embed entitlements.
+    context "when rendered as a webhook" do
+      let(:options) { {webhook: true} }
+
+      it "embeds its taxes and metadata, and no entitlements" do
+        expect(payload).to eq(flat_payload.merge(taxes: [], metadata: nil))
+      end
+
+      it "refuses entitlements asked for through includes" do
+        expect { described_class.new(catalog_plan, webhook: true, includes: %i[entitlements]) }.to raise_error(ArgumentError)
+      end
+    end
+  end
 end

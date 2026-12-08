@@ -199,11 +199,122 @@ RSpec.describe V2::ContractSerializer do
     end
   end
 
+  context "with the entitlements expansion" do
+    let(:options) { {includes: %i[entitlements]} }
+    let(:seats) { create(:feature, organization:, code: "seats") }
+    let(:storage) { create(:feature, organization:, code: "storage") }
+    let(:sso) { create(:feature, organization:, code: "sso") }
+    let(:max_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "max", created_at: 3.days.ago) }
+    let(:admins_privilege) { create(:privilege, :integer_type, organization:, feature: seats, code: "admins", created_at: 2.days.ago) }
+    let(:limit_privilege) { create(:privilege, :integer_type, organization:, feature: storage, code: "limit") }
+
+    it "renders an empty list when nothing applies" do
+      expect(payload).to eq(flat_payload.merge(entitlements: []))
+    end
+
+    context "with plan values, an override and a feature only the contract grants" do
+      before do
+        plan_seats = create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats, created_at: 3.days.ago)
+        create(:entitlement_value, organization:, entitlement: plan_seats, privilege: max_privilege, value: 50)
+        create(:entitlement_value, organization:, entitlement: plan_seats, privilege: admins_privilege, value: 3)
+        contract_seats = create(:entitlement, :contract, organization:, contract:, feature: seats)
+        create(:entitlement_value, organization:, entitlement: contract_seats, privilege: max_privilege, value: 80)
+        contract_storage = create(:entitlement, :contract, organization:, contract:, feature: storage, created_at: 1.day.ago)
+        create(:entitlement_value, organization:, entitlement: contract_storage, privilege: limit_privilege, value: 10)
+        # A feature of the plan removed from the contract.
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso)
+        create(:subscription_feature_removal, :contract, organization:, contract:, feature: sso)
+        # The overrides of another contract on the same plan.
+        other_seats = create(:entitlement, :contract, organization:, contract: other_contract, feature: seats)
+        create(:entitlement_value, organization:, entitlement: other_seats, privilege: max_privilege, value: 999)
+      end
+
+      it "embeds the effective list, as the entitlements endpoint lists it" do
+        expect(payload).to eq(
+          flat_payload.merge(
+            entitlements: [
+              {
+                lago_contract_id: contract.id,
+                feature_code: "storage",
+                source: "contract",
+                values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+              },
+              {
+                lago_contract_id: contract.id,
+                feature_code: "seats",
+                source: "plan",
+                values: [
+                  {privilege_code: "admins", value: 3, plan_value: 3, source: "plan"},
+                  {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}
+                ]
+              }
+            ]
+          )
+        )
+        expect(payload.keys.last).to eq(:entitlements)
+      end
+    end
+
+    context "without a plan" do
+      let(:catalog_plan) { nil }
+
+      before do
+        contract_seats = create(:entitlement, :contract, organization:, contract:, feature: seats)
+        create(:entitlement_value, organization:, entitlement: contract_seats, privilege: max_privilege, value: 80)
+      end
+
+      it "embeds the entitlements of the contract only" do
+        expect(payload).to eq(
+          flat_payload.merge(
+            plan_code: nil,
+            entitlements: [
+              {
+                lago_contract_id: contract.id,
+                feature_code: "seats",
+                source: "contract",
+                values: [{privilege_code: "max", value: 80, plan_value: nil, source: "contract"}]
+              }
+            ]
+          )
+        )
+      end
+    end
+
+    context "without the expansion" do
+      let(:options) { {} }
+
+      before { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+
+      it "renders no entitlements" do
+        expect(payload).to eq(flat_payload)
+      end
+    end
+
+    # The contract.* webhooks never embed entitlements.
+    context "when rendered as a webhook" do
+      let(:options) { {webhook: true} }
+
+      before { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+
+      it "embeds its applied rate cards, and no entitlements" do
+        expected = [*applied_rate_cards.last(2).sort_by(&:id).reverse, applied_rate_cards.second, applied_rate_cards.first]
+
+        expect(payload).to eq(
+          flat_payload.merge(applied_rate_cards: expected.map { V2::ContractAppliedRateCardSerializer.new(it).serialize })
+        )
+      end
+
+      it "refuses entitlements asked for through includes" do
+        expect { described_class.new(contract, webhook: true, includes: %i[entitlements]) }.to raise_error(ArgumentError)
+      end
+    end
+  end
+
   context "with every expansion" do
-    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards]} }
+    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards entitlements]} }
 
     it "embeds them all" do
-      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections])
+      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections, :entitlements])
     end
   end
 end
