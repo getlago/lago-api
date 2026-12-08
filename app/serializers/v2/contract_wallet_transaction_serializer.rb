@@ -35,7 +35,7 @@ module V2
     private
 
     def credit_amount(cents)
-      Money.from_cents(cents, model.catalog_wallet.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".")
+      Money.from_cents(cents, model.catalog_wallet.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".", ignore_defaults: true)
     end
   end
 end
