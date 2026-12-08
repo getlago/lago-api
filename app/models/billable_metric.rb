@@ -107,6 +107,11 @@ class BillableMetric < ApplicationRecord
       .exists?
   end
 
+  # A discarded product still counts, so deleting the product never unlocks the aggregation type.
+  def attached_to_product?
+    Product.with_discarded.where(organization_id:, billable_metric_id: id).exists?
+  end
+
   private
 
   # NOTE: count_agg does not aggregate on a property, so a field_name coming

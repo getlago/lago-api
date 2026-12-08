@@ -230,4 +230,36 @@ RSpec.describe BillableMetric do
       expect(billable_metric.attached_subscriptions.active.count).to eq(1)
     end
   end
+
+  describe "#attached_to_product?" do
+    subject(:billable_metric) { create(:billable_metric) }
+
+    it "returns true when a product references the metric" do
+      create(:product, organization: billable_metric.organization, billable_metric:)
+
+      expect(billable_metric.attached_to_product?).to be(true)
+    end
+
+    it "returns true when the only product referencing the metric is discarded" do
+      create(:product, organization: billable_metric.organization, billable_metric:).discard!
+
+      expect(billable_metric.attached_to_product?).to be(true)
+    end
+
+    it "returns false when no product references the metric" do
+      expect(billable_metric.attached_to_product?).to be(false)
+    end
+
+    it "returns false when the product references another metric" do
+      create(:product, organization: billable_metric.organization)
+
+      expect(billable_metric.attached_to_product?).to be(false)
+    end
+
+    it "returns false when the product belongs to another organization" do
+      create(:product, organization: create(:organization), billable_metric:)
+
+      expect(billable_metric.attached_to_product?).to be(false)
+    end
+  end
 end

@@ -1518,6 +1518,7 @@ type BillableMetric {
   hasActiveSubscriptions: Boolean!
   hasDraftInvoices: Boolean!
   hasPlans: Boolean!
+  hasProducts: Boolean!
   hasSubscriptions: Boolean!
   id: ID!
   integrationMappings(integrationId: ID): [Mapping!]
