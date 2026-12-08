@@ -105,6 +105,18 @@ RSpec.describe Fees::SubscriptionService do
       end
     end
 
+    [["JPY", BigDecimal("9032")], ["KWD", BigDecimal("9.032")]].each do |currency, expected|
+      context "when the plan currency is #{currency}" do
+        let(:plan) { create(:plan, organization:, amount_cents: 9032, amount_currency: currency) }
+
+        it "divides by the currency subunit" do
+          result = fees_subscription_service.call
+
+          expect(result.fee.reload.precise_unit_amount).to eq(expected) # 9032 / 1 for JPY, 9032 / 1000 for KWD
+        end
+      end
+    end
+
     context "with preview context" do
       let(:context) { :preview }
 
@@ -208,7 +220,7 @@ RSpec.describe Fees::SubscriptionService do
         end
       end
 
-      context "with an adjusted unit amount with no exact Float representation" do
+      context "with an adjusted unit amount" do
         let(:adjusted_fee) do
           create(
             :adjusted_fee,
@@ -223,7 +235,7 @@ RSpec.describe Fees::SubscriptionService do
           )
         end
 
-        it "creates a fee with the exact unit amount" do
+        it "keeps the exact adjusted unit amount" do
           result = fees_subscription_service.call
 
           expect(result.fee.reload).to have_attributes(

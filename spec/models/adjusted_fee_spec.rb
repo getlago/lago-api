@@ -15,4 +15,28 @@ RSpec.describe AdjustedFee do
   describe "ADJUSTED_FEE_TYPES" do
     it { expect(described_class::ADJUSTED_FEE_TYPES).to eq(%i[adjusted_units adjusted_amount]) }
   end
+
+  describe ".parse_unit_precise_amount" do
+    it "keeps a decimal string exactly" do
+      expect(described_class.parse_unit_precise_amount("90.32")).to eq(BigDecimal("90.32"))
+    end
+
+    it "parses a Numeric" do
+      expect(described_class.parse_unit_precise_amount(12)).to eq(BigDecimal("12"))
+    end
+
+    it "returns zero for nil and blank input" do
+      expect(described_class.parse_unit_precise_amount(nil)).to eq(0)
+      expect(described_class.parse_unit_precise_amount("")).to eq(0)
+    end
+
+    it "returns zero for unparsable input" do
+      expect(described_class.parse_unit_precise_amount("abc")).to eq(0)
+    end
+
+    it "returns zero for NaN and Infinity" do
+      expect(described_class.parse_unit_precise_amount("NaN")).to eq(0)
+      expect(described_class.parse_unit_precise_amount("Infinity")).to eq(0)
+    end
+  end
 end

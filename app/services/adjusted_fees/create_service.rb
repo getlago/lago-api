@@ -25,7 +25,7 @@ module AdjustedFees
       charge = fee.charge
       return result.validation_failure!(errors: {charge: ["invalid_charge_model"]}) if disabled_charge_model?(charge)
 
-      unit_precise_amount_cents = parsed_unit_precise_amount * fee.amount.currency.subunit_to_unit
+      unit_precise_amount_cents = AdjustedFee.parse_unit_precise_amount(params[:unit_precise_amount]) * fee.amount.currency.subunit_to_unit
       adjusted_fee = AdjustedFee.new(
         fee:,
         invoice: fee.invoice,
@@ -181,12 +181,6 @@ module AdjustedFees
 
     def unit_adjustment?
       params[:units].present? && params[:unit_precise_amount].blank?
-    end
-
-    # Unparsable input keeps the zero price `.to_f` gave, including "NaN" and "Infinity", which `to_d` keeps.
-    def parsed_unit_precise_amount
-      value = params[:unit_precise_amount].to_s.to_d
-      value.finite? ? value : 0.to_d
     end
   end
 end

@@ -103,7 +103,7 @@ module AdjustedFees
 
     def initialize_adjusted_fee(fee, params)
       unit_precise_amount_cents = if params[:unit_precise_amount].present?
-        parsed_unit_precise_amount(params) * fee.amount.currency.subunit_to_unit
+        AdjustedFee.parse_unit_precise_amount(params[:unit_precise_amount]) * fee.amount.currency.subunit_to_unit
       else
         fee.precise_unit_amount
       end
@@ -126,12 +126,6 @@ module AdjustedFees
         charge_filter: fee.charge_filter,
         organization:
       )
-    end
-
-    # Unparsable input keeps the zero price `.to_f` gave, including "NaN" and "Infinity", which `to_d` keeps.
-    def parsed_unit_precise_amount(params)
-      value = params[:unit_precise_amount].to_s.to_d
-      value.finite? ? value : 0.to_d
     end
 
     # TODO: Consider if prorated fixed charges should also have
