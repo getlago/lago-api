@@ -2,6 +2,9 @@
 
 module Clock
   class SubscriptionsToBeTerminatedJob < ClockJob
+    WEBHOOK_TYPE = "subscription.termination_alert"
+    private_constant :WEBHOOK_TYPE
+
     unique :until_executed, on_conflict: :log, lock_ttl: 4.hours
 
     def perform
@@ -13,8 +16,11 @@ module Clock
         .where("DATE(ending_at::timestamptz) IN (?)", sent_at_dates(now))
         .in_batches do |subscriptions|
           subscriptions = subscriptions.to_a
+          listening_organization_ids = listening_organization_ids(subscriptions)
+          subscriptions = subscriptions.select { listening_organization_ids.include?(it.organization_id) }
+
           subscription_ids_already_alerted = Webhook.where(
-            webhook_type: "subscription.termination_alert",
+            webhook_type: WEBHOOK_TYPE,
             object_type: "Subscription",
             object_id: subscriptions.map(&:id)
           )
@@ -23,12 +29,21 @@ module Clock
             .to_set
           subscriptions.filter { |subscription| subscription_ids_already_alerted.exclude?(subscription.id) }
             .each do |subscription|
-              SendWebhookJob.perform_later("subscription.termination_alert", subscription)
+              SendWebhookJob.perform_later(WEBHOOK_TYPE, subscription)
             end
         end
     end
 
     private
+
+    def listening_organization_ids(subscriptions)
+      WebhookEndpoint
+        .where(organization_id: subscriptions.map(&:organization_id).uniq)
+        .listening_to(WEBHOOK_TYPE)
+        .distinct
+        .pluck(:organization_id)
+        .to_set
+    end
 
     def sent_at_dates(now)
       # NOTE: The alert will be sent 15 and 45 days before the subscription is terminated by default.

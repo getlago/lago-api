@@ -10,7 +10,8 @@ describe Clock::SubscriptionsToBeTerminatedJob, job: true do
   end
 
   describe ".perform" do
-    let_it_be(:organization) { create(:organization) }
+    # Without webhook_url: nil the factory adds an endpoint listening to every type.
+    let_it_be(:organization) { create(:organization, webhook_url: nil) }
     let_it_be(:customer) { create(:customer, organization:) }
     let!(:webhook_endpoint) { create(:webhook_endpoint, organization:) }
     let(:current_date) { DateTime.parse("2026-06-01") }
@@ -339,6 +340,146 @@ describe Clock::SubscriptionsToBeTerminatedJob, job: true do
             .with("subscription.termination_alert", sub)
           expect(SendWebhookJob).to have_been_enqueued
             .with("subscription.termination_alert", other_sub)
+        end
+      end
+    end
+
+    context "when no webhook endpoint of the organization listens to the termination alert" do
+      let!(:webhook_endpoint) { create(:webhook_endpoint, organization:, event_types: ["invoice.created"]) }
+
+      it "does not enqueue the alert on any run of the day" do
+        create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+          described_class.perform_now
+
+          expect(SendWebhookJob).not_to have_been_enqueued
+            .with("subscription.termination_alert", anything)
+        end
+      end
+    end
+
+    context "when the only webhook endpoint has empty event types" do
+      let!(:webhook_endpoint) { create(:webhook_endpoint, organization:, event_types: []) }
+
+      it "does not enqueue the alert on any run of the day" do
+        create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+          described_class.perform_now
+
+          expect(SendWebhookJob).not_to have_been_enqueued
+            .with("subscription.termination_alert", anything)
+        end
+      end
+    end
+
+    context "when the webhook endpoint lists the termination alert among its event types" do
+      let!(:webhook_endpoint) do
+        create(:webhook_endpoint, organization:, event_types: ["subscription.termination_alert", "invoice.created"])
+      end
+
+      it "enqueues the alert once" do
+        subscription = create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+
+          expect(SendWebhookJob).to have_been_enqueued
+            .with("subscription.termination_alert", subscription)
+            .exactly(:once)
+        end
+      end
+    end
+
+    context "when the organization has no webhook endpoint" do
+      let!(:webhook_endpoint) { nil }
+
+      it "does not enqueue the alert" do
+        create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+
+          expect(SendWebhookJob).not_to have_been_enqueued
+            .with("subscription.termination_alert", anything)
+        end
+      end
+    end
+
+    context "when no termination_alert webhook was created by the previous run of the day" do
+      it "enqueues the alert again on the next run" do
+        subscription = create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+          described_class.perform_now
+
+          expect(SendWebhookJob).to have_been_enqueued
+            .with("subscription.termination_alert", subscription)
+            .exactly(:twice)
+        end
+      end
+    end
+
+    context "when an endpoint listening to the termination alert is added during the day" do
+      let!(:webhook_endpoint) { create(:webhook_endpoint, organization:, event_types: ["invoice.created"]) }
+
+      it "enqueues the alert at the next run" do
+        subscription = create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+
+        travel_to(current_date) do
+          described_class.perform_now
+
+          expect(SendWebhookJob).not_to have_been_enqueued
+            .with("subscription.termination_alert", anything)
+
+          create(:webhook_endpoint, organization:, event_types: nil)
+          described_class.perform_now
+
+          expect(SendWebhookJob).to have_been_enqueued
+            .with("subscription.termination_alert", subscription)
+            .exactly(:once)
+        end
+      end
+    end
+
+    context "with a batch of organizations listening and not listening to the termination alert" do
+      let(:listening_subscription) { create(:subscription, customer:, organization:, ending_at: ending_at_15_days) }
+      let(:other_types_subscription) { create_subscription_for(event_types: ["invoice.created"]) }
+      let(:empty_types_subscription) { create_subscription_for(event_types: []) }
+      let(:no_endpoint_subscription) { create_subscription_for(event_types: nil, with_endpoint: false) }
+
+      before do
+        listening_subscription
+        other_types_subscription
+        empty_types_subscription
+        no_endpoint_subscription
+      end
+
+      def create_subscription_for(event_types:, with_endpoint: true)
+        other_organization = create(:organization, webhook_url: nil)
+        create(:webhook_endpoint, organization: other_organization, event_types:) if with_endpoint
+        other_customer = create(:customer, organization: other_organization)
+        create(:subscription, customer: other_customer, organization: other_organization, ending_at: ending_at_15_days)
+      end
+
+      it "enqueues only for the listening organization with one endpoint lookup for the batch" do
+        # SendWebhookJob.perform_later runs its own endpoint check per enqueued job: count only the event type lookups.
+        travel_to(current_date) do
+          statements = capture_sql { described_class.perform_now }
+          endpoint_queries = statements.select { |sql| sql.include?("webhook_endpoints") && sql.include?("event_types") }
+          expect(endpoint_queries.size).to eq(1)
+
+          expect(SendWebhookJob).to have_been_enqueued
+            .with("subscription.termination_alert", listening_subscription)
+            .exactly(:once)
+          [other_types_subscription, empty_types_subscription, no_endpoint_subscription].each do |subscription|
+            expect(SendWebhookJob).not_to have_been_enqueued
+              .with("subscription.termination_alert", subscription)
+          end
         end
       end
     end
