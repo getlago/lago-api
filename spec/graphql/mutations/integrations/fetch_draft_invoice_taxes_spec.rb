@@ -7,9 +7,6 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
   let(:integration) { create(:anrok_integration, organization:) }
   let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
   let(:currency) { "EUR" }
-  let(:response) { instance_double(Net::HTTPOK) }
-  let(:lago_client) { instance_double(LagoHttpClient::Client) }
-  let(:endpoint) { "https://api.nango.dev/action/trigger" }
   let(:current_time) { DateTime.new(2023, 7, 19, 12, 12) }
   let(:fees) do
     [
@@ -88,11 +85,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     integration_collection_mapping1
     integration_mapping_add_on
 
-    allow(LagoHttpClient::Client).to receive(:new)
-      .with(endpoint, retries_on: [OpenSSL::SSL::SSLError])
-      .and_return(lago_client)
-    allow(lago_client).to receive(:post_with_response).and_return(response)
-    allow(response).to receive(:body).and_return(body)
+    stub_nango_action(status: 200, body:)
   end
 
   it_behaves_like "requires current user"
@@ -139,9 +132,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     expect(breakdown2["type"]).to eq("exempt")
     expect(breakdown2["enumedTaxCode"]).to eq("reverse_charge")
 
-    expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-      expect(payload[:input].first["fees"].map { |item| item["item_id"] }).to eq([add_on_first.id, add_on_second.id])
-    end
+    expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |item| item["item_id"] }).to eq([add_on_first.id, add_on_second.id])
   end
 
   context "when a fee has no amount" do
@@ -183,9 +174,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         }
       )
 
-      expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-        expect(payload[:input].first["fees"].map { |fee| fee["item_id"] }).to eq([add_on_first.id])
-      end
+      expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee["item_id"] }).to eq([add_on_first.id])
     end
   end
 
@@ -219,9 +208,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         }
       )
 
-      expect(lago_client).to have_received(:post_with_response) do |payload, _headers|
-        expect(payload[:input].first["fees"].map { |fee| fee["item_id"] }).to eq([add_on_first.id])
-      end
+      expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee["item_id"] }).to eq([add_on_first.id])
     end
   end
 
@@ -264,10 +251,8 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       )
     end
 
-    before { allow(lago_client).to receive(:post_with_response).and_raise(error) if error }
-
     context "when the provider answers 502" do
-      let(:error) { LagoHttpClient::HttpError.new(502, "Bad Gateway", endpoint) }
+      before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
 
       it "returns a third party error naming the provider" do
         response = result["errors"].first["extensions"]
@@ -280,8 +265,20 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       end
     end
 
+    context "when the provider answers 503" do
+      before { stub_nango_action_failing_with(Integrations::Aggregator::ServerError) }
+
+      it "returns a third party error naming the provider" do
+        response = result["errors"].first["extensions"]
+
+        expect(response["status"]).to eq(422)
+        expect(response["code"]).to eq("third_party_error")
+        expect(response["details"]).to eq("error" => "anrok:  - The tax provider is temporarily unavailable. Try again later.")
+      end
+    end
+
     context "when the provider request times out" do
-      let(:error) { Net::ReadTimeout.new }
+      before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
 
       it "returns a third party error naming the provider" do
         response = result["errors"].first["extensions"]
@@ -293,9 +290,7 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     end
 
     context "when the provider request limit is reached" do
-      let(:error) do
-        LagoHttpClient::HttpError.new(429, {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json, endpoint)
-      end
+      before { stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError) }
 
       it "returns a third party error naming the provider" do
         response = result["errors"].first["extensions"]
@@ -309,8 +304,6 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     end
 
     context "when the provider is throttled" do
-      let(:error) { nil }
-
       before do
         allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
       end
@@ -323,14 +316,15 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["details"]).to eq(
           "error" => "anrok:  - The tax provider is temporarily unavailable. Try again later."
         )
-        expect(lago_client).not_to have_received(:post_with_response)
+        expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
       end
     end
 
     context "when the customer uses Avalara" do
       let(:integration) { create(:avalara_integration, organization:) }
       let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
-      let(:error) { LagoHttpClient::HttpError.new(502, "Bad Gateway", endpoint) }
+
+      before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
 
       it "returns a third party error naming the provider" do
         response = result["errors"].first["extensions"]

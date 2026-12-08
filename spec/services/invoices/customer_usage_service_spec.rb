@@ -441,7 +441,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       end
 
       context "when the provider fails with a transient error" do
-        before { stub_request(:post, endpoint).to_return(status: 502, body: "Bad Gateway") }
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
 
         it "raises the error so that the jobs retry it" do
           expect { usage_service.call }.to raise_error(Integrations::Aggregator::BadGatewayError)
@@ -460,8 +460,28 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         end
       end
 
+      context "when the provider answers 503" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::ServerError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::ServerError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
       context "when the provider does not answer in time" do
-        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+        before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
 
         it "raises the error so that the jobs retry it" do
           expect { usage_service.call }.to raise_error(Integrations::Aggregator::TimeoutError)
@@ -482,7 +502,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
       context "when the provider request limit is exceeded" do
         before do
-          stub_request(:post, endpoint).to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+          stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError)
         end
 
         it "raises the error so that the jobs retry it" do
@@ -513,7 +533,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
           expect(result.error).to have_attributes(provider_name: :anrok)
-          expect(WebMock).not_to have_requested(:post, endpoint)
+          expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
         end
 
         context "when the caller asks for tax provider errors as failures" do
@@ -535,7 +555,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         end
 
         before do
-          stub_request(:post, endpoint).to_return(status: 502, body: "Bad Gateway")
+          stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError)
           allow(Fees::ProjectionService).to receive(:call!).and_call_original
         end
 
@@ -561,7 +581,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
 
         let(:rescue_tax_provider_errors) { true }
 
-        before { stub_request(:post, endpoint).to_return(status: 502, body: "Bad Gateway") }
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
 
         it "returns a failure of the provider" do
           result = usage_service.call

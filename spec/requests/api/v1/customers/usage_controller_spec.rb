@@ -146,7 +146,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
         before do
           integration_customer
-          stub_request(:post, "https://api.nango.dev/action/trigger").to_return(status: 502, body: "Bad Gateway")
+          stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError)
         end
 
         it "returns a third party error naming the provider" do
@@ -164,7 +164,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
         before do
           integration_customer
-          stub_request(:post, "https://api.nango.dev/action/trigger").to_raise(Net::ReadTimeout)
+          stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError)
         end
 
         it "returns a third party error naming the provider" do
@@ -182,7 +182,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
         before do
           integration_customer
-          stub_request(:post, "https://api.nango.dev/action/trigger").to_return(status: 502, body: "Bad Gateway")
+          stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError)
         end
 
         it "returns a third party error naming the provider" do
@@ -200,8 +200,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
         before do
           integration_customer
-          stub_request(:post, "https://api.nango.dev/action/trigger")
-            .to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+          stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError)
         end
 
         it "returns a too many provider requests error naming the provider" do
@@ -209,7 +208,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
           expect(response).to have_http_status(:too_many_requests)
           expect(json[:code]).to eq("too_many_provider_requests")
-          expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: https://api.nango.dev/action/trigger.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
+          expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: #{nango_action_endpoint}.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
         end
       end
 
@@ -222,7 +221,7 @@ RSpec.describe Api::V1::Customers::UsageController do
 
         before do
           integration_customer
-          stub_request(:post, "https://api.nango.dev/action/trigger").to_return(status: 200, body:)
+          stub_nango_action(status: 200, body:)
         end
 
         it "returns a tax error" do

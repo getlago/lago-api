@@ -181,12 +181,11 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
       context "when the anrok provider fails" do
         let(:integration) { create(:anrok_integration, organization:) }
         let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
-        let(:nango_stub) { stub_request(:post, "https://api.nango.dev/action/trigger") }
 
         before { integration_customer }
 
         context "with a transient error" do
-          before { nango_stub.to_return(status: 502, body: "Bad Gateway") }
+          before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
 
           it "returns a third party error naming the provider" do
             travel_to(Time.parse("2025-07-03T10:00:00Z")) do
@@ -200,7 +199,7 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
         end
 
         context "with a timeout" do
-          before { nango_stub.to_raise(Net::ReadTimeout) }
+          before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
 
           it "returns a third party error naming the provider" do
             travel_to(Time.parse("2025-07-03T10:00:00Z")) do
@@ -214,7 +213,7 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
         end
 
         context "with an exceeded request limit" do
-          before { nango_stub.to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json) }
+          before { stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError) }
 
           it "returns a too many provider requests error naming the provider" do
             travel_to(Time.parse("2025-07-03T10:00:00Z")) do
@@ -222,7 +221,7 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
 
               expect(response).to have_http_status(:too_many_requests)
               expect(json[:code]).to eq("too_many_provider_requests")
-              expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: https://api.nango.dev/action/trigger.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
+              expect(json[:error_details]).to eq(provider_name: "anrok", message: "HTTP 429 - URI: #{nango_action_endpoint}.\nError: {\"error\":{\"code\":\"SSS_REQUEST_LIMIT_EXCEEDED\"}}\nResponse headers: {}")
             end
           end
         end
