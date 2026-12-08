@@ -467,7 +467,7 @@ RSpec.describe CreditNote do
       end
 
       context "with integration customer" do
-        let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
+        let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
         let(:integration) { create(:netsuite_integration, organization:, sync_credit_notes:) }
 
         let_it_be(:customer) { create_default(:customer, organization:) }
@@ -495,7 +495,7 @@ RSpec.describe CreditNote do
         let(:integration) { create(:quickbooks_integration, organization:, sync_credit_notes:) }
         let(:customer) { create(:customer, organization:) }
 
-        before { create(:quickbooks_customer, integration:, customer:) }
+        before { create(:quickbooks_customer, integration:, customer:, is_default: true) }
 
         context "when sync credit notes is true" do
           let(:sync_credit_notes) { true }
@@ -519,7 +519,7 @@ RSpec.describe CreditNote do
 
         before do
           create(:quickbooks_integration, organization:, sync_credit_notes: true)
-          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:, is_default: true)
         end
 
         it "returns false" do
@@ -532,11 +532,11 @@ RSpec.describe CreditNote do
 
         before do
           integration = create(:netsuite_integration, organization:, sync_credit_notes: true)
-          create(:netsuite_customer, integration:, customer:)
+          create(:netsuite_customer, integration:, customer:, is_default: true)
           create(:invoice_connection, invoice: credit_note.invoice, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
-        it "ignores the customer's live accounting connection" do
+        it "returns false" do
           expect(method_call).to eq(false)
         end
       end

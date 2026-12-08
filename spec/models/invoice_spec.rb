@@ -1018,7 +1018,7 @@ RSpec.describe Invoice do
       end
 
       context "with integration customer" do
-        let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
+        let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
         let(:integration) { create(:netsuite_integration, organization:, sync_invoices:) }
         let(:customer) { create(:customer, organization:) }
 
@@ -1054,7 +1054,7 @@ RSpec.describe Invoice do
         let(:integration) { create(:quickbooks_integration, organization:, sync_invoices:) }
         let(:customer) { create(:customer, organization:) }
 
-        before { create(:quickbooks_customer, integration:, customer:) }
+        before { create(:quickbooks_customer, integration:, customer:, is_default: true) }
 
         context "when sync invoices is true" do
           let(:sync_invoices) { true }
@@ -1095,7 +1095,7 @@ RSpec.describe Invoice do
           create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
-        it "ignores the customer's live accounting connection" do
+        it "returns false" do
           expect(method_call).to eq(false)
         end
       end
@@ -1107,7 +1107,7 @@ RSpec.describe Invoice do
       let(:invoice) { create(:invoice, customer:, organization:, invoice_type:, status: :finalized) }
       let(:integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
 
-      before { create(:netsuite_customer, integration:, customer:) }
+      before { create(:netsuite_customer, integration:, customer:, is_default: true) }
 
       context "when the invoice is a contract invoice" do
         let(:invoice_type) { :contract }
@@ -1138,7 +1138,7 @@ RSpec.describe Invoice do
 
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
-    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:netsuite_customer) { create(:netsuite_customer, customer:, is_default: true) }
     let(:xero_customer) { create(:xero_customer, customer:) }
 
     context "without accounting connection" do
@@ -1161,17 +1161,17 @@ RSpec.describe Invoice do
       context "when the customer has several accounting connections" do
         before do
           netsuite_customer
-          xero_customer.update!(is_default: true)
+          xero_customer
         end
 
         it "returns the default one" do
-          expect(method_call).to eq(xero_customer)
+          expect(method_call).to eq(netsuite_customer)
         end
       end
 
       context "when the customer has several accounting connections and no default" do
         before do
-          netsuite_customer
+          netsuite_customer.update(is_default: false)
           xero_customer
         end
 
