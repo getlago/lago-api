@@ -46,6 +46,45 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
 
   let(:original_fee) { original_invoice.fees.first }
 
+  # Runs two regenerations of the invoice. The first one pauses before creating its replacement,
+  # holding its locks, and resumes only once the second one waits on a row lock.
+  def regenerate_concurrently(voided_invoice_id, params)
+    first_call = Queue.new
+    first_call << true
+    paused = Queue.new
+    resume = Queue.new
+
+    allow(Invoices::CreateGeneratingService).to receive(:call!).and_wrap_original do |original, *args, **kwargs, &block|
+      if first_call.pop(timeout: 0)
+        paused << true
+        resume.pop
+      end
+
+      original.call(*args, **kwargs, &block)
+    end
+
+    regenerate = lambda do
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          Invoices::RegenerateFromVoidedService.call(voided_invoice: Invoice.find(voided_invoice_id), fees_params: params)
+        end
+      end
+    end
+
+    Timeout.timeout(30) do
+      first = regenerate.call
+      paused.pop
+      second = regenerate.call
+      begin
+        Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+      ensure
+        resume << true
+      end
+
+      [first.value, second.value]
+    end
+  end
+
   describe "#call" do
     before do
       stub_request(:post, organization.webhook_endpoints.first.webhook_url).to_return(status: 200, body: "")
@@ -126,40 +165,7 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
     context "with two concurrent regenerations of the same voided invoice", transaction: false do
       it "creates one replacement and refuses the other" do
         voided_invoice_id = voided_invoice.id
-
-        # The first request pauses after its checks, holding the invoice row lock, so the second
-        # one starts while the first replacement is not committed yet.
-        first_call = Queue.new
-        first_call << true
-        checked = Queue.new
-        resume = Queue.new
-
-        allow(Invoices::CreateGeneratingService).to receive(:call!).and_wrap_original do |original, *args, **kwargs, &block|
-          if first_call.pop(timeout: 0)
-            checked << true
-            resume.pop
-          end
-
-          original.call(*args, **kwargs, &block)
-        end
-
-        regenerate = lambda do
-          Thread.new do
-            ActiveRecord::Base.connection_pool.with_connection do
-              Invoices::RegenerateFromVoidedService.call(voided_invoice: Invoice.find(voided_invoice_id), fees_params:)
-            end
-          end
-        end
-
-        results = Timeout.timeout(30) do
-          first = regenerate.call
-          checked.pop
-          second = regenerate.call
-          sleep 0.5
-          resume << true
-
-          [first.value, second.value]
-        end
+        results = regenerate_concurrently(voided_invoice_id, fees_params)
 
         expect(results.count(&:success?)).to eq(1)
         expect(results.reject(&:success?).map { |r| [r.error.class, r.error.code] })
@@ -495,6 +501,43 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
             end
 
             expect(Invoice.where(voided_invoice_id: voided_invoice.id)).to be_empty
+          end
+        end
+
+        context "when the voided invoice was already regenerated" do
+          subject(:result) { Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+
+          let(:first_replacement) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:).invoice }
+
+          before { first_replacement }
+
+          it "refuses a second replacement without adding anything" do
+            expect { result }
+              .to not_change(Invoice, :count)
+              .and not_change(Fee, :count)
+              .and not_change(AdjustedFee, :count)
+              .and not_change(InvoiceSubscription, :count)
+
+            expect(result).to be_failure
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+            expect(result.error.code).to eq("invoice_already_regenerated")
+            expect(Invoice.where(voided_invoice_id: voided_invoice.id)).to eq([first_replacement])
+          end
+        end
+
+        context "with two concurrent regenerations of the same voided invoice", transaction: false do
+          # Without a wait on the subscription lock, a second request that reached it while the
+          # first one holds it would answer a lock failure instead of the refusal.
+          before { stub_const("Subscriptions::LockService::ACQUIRE_LOCK_TIMEOUT", 0) }
+
+          it "waits on the invoice row lock and refuses the second one" do
+            voided_invoice_id = voided_invoice.id
+            results = regenerate_concurrently(voided_invoice_id, fees_params)
+
+            expect(results.first).to be_success
+            expect([results.last.error.class, results.last.error.code])
+              .to eq([BaseService::ForbiddenFailure, "invoice_already_regenerated"])
+            expect(Invoice.where(voided_invoice_id:).count).to eq(1)
           end
         end
 
