@@ -40,6 +40,8 @@ module Credits
         fee.precise_coupons_amount_cents = fee.amount_cents if fee.amount_cents < fee.precise_coupons_amount_cents
         fee.save!
       end
+      # Limited fees are separate instances: callers that loaded invoice.fees would tax stale coupon amounts
+      invoice.fees.reset if coupon.limited_billable_metrics? || coupon.limited_plans?
 
       decrement_frequency_duration_remaining if applied_coupon.recurring?
 
