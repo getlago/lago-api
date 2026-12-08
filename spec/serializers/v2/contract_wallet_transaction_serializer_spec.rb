@@ -49,6 +49,14 @@ describe V2::ContractWalletTransactionSerializer do
     expect(payload).to eq(top_up_payload)
   end
 
+  context "when the application sets default money formatting rules" do
+    before { allow(Money).to receive(:default_formatting_rules).and_return(no_cents_if_whole: true, sign_positive: true) }
+
+    it "renders the credit amounts with the currency's decimals and no sign" do
+      expect(payload).to eq(top_up_payload)
+    end
+  end
+
   context "when the top-up waits for its payment" do
     let(:invoice) { create(:invoice, organization:, customer:) }
     let(:wallet_transaction) do
