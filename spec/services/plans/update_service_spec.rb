@@ -1370,6 +1370,49 @@ RSpec.describe Plans::UpdateService do
       end
     end
 
+    [nil, 5, true].each do |invalid_interval|
+      context "when interval is #{invalid_interval.inspect}" do
+        let(:update_args) { {interval: invalid_interval} }
+
+        it "returns an error and keeps the interval" do
+          result = plans_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:interval]).to eq(["value_is_invalid"])
+          expect(plan.reload.interval).to eq("monthly")
+        end
+      end
+    end
+
+    context "when interval is the index of an enum value" do
+      # 1 is the index of monthly in Plan::INTERVALS
+      let(:plan) { create(:plan, organization:, interval: :weekly) }
+      let(:update_args) { {interval: 1} }
+
+      it "returns an error and does not save it as monthly" do
+        result = plans_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages[:interval]).to eq(["value_is_invalid"])
+        expect(plan.reload.interval).to eq("weekly")
+      end
+    end
+
+    context "when attached to a subscription and interval is a number" do
+      let(:update_args) { {interval: 5} }
+
+      before { create(:subscription, plan:) }
+
+      it "ignores the interval" do
+        result = plans_service.call
+
+        expect(result).to be_success
+        expect(plan.reload.interval).to eq("monthly")
+      end
+    end
+
     context "with bill_charges_monthly functionality" do
       context "when the plan is semiannual and the update sends neither interval nor the flags" do
         let(:plan) do
