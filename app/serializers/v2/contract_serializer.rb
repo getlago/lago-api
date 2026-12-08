@@ -13,6 +13,7 @@ module V2
     # Read with_discarded, so that a deleted customer expands with its deleted_at.
     expandable :customer, serializer: ::V2::CustomerSerializer
     expandable :invoice_custom_sections, serializer: ::V2::InvoiceCustomSectionSerializer
+    expandable :entitlements, serializer: ::V2::ContractEntitlementSerializer
 
     def serialize
       {
@@ -47,5 +48,9 @@ module V2
     def invoice_custom_sections
       model.selected_invoice_custom_sections.merge(::Contract::AppliedInvoiceCustomSection.order(::CursorPagination::DEFAULT_SORT))
     end
+
+    # As GET /api/v2/contracts/{external_id}/entitlements lists them: plan values merged with the
+    # contract's overrides, not the override rows of the `entitlements` association.
+    def entitlements = ::Entitlement::SubscriptionEntitlement.for_contract(model)
   end
 end

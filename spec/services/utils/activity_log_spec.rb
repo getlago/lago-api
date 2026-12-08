@@ -701,12 +701,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             )
           end
 
-          before { create(:contract_rate_card, organization:, contract:) }
-
-          it "serializes the contract, without the count of its rate cards" do
-            produce
-
-            expect(produced_payload[:activity_object]).to eq(
+          let(:contract_activity_object) do
+            {
               lago_id: contract.id,
               external_id: "acme-2023",
               code: "default",
@@ -726,7 +722,30 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               skip_invoice_custom_sections: false,
               created_at: timestamp,
               updated_at: timestamp
-            )
+            }
+          end
+
+          before { create(:contract_rate_card, organization:, contract:) }
+
+          it "serializes the contract, without the count of its rate cards" do
+            produce
+
+            expect(produced_payload[:activity_object]).to eq(contract_activity_object)
+          end
+
+          context "with entitlements" do
+            before do
+              feature = create(:feature, organization:, code: "seats")
+              privilege = create(:privilege, :integer_type, organization:, feature:, code: "max")
+              entitlement = create(:entitlement, :contract, organization:, contract:, feature:)
+              create(:entitlement_value, organization:, entitlement:, privilege:, value: "50")
+            end
+
+            it "does not serialize the entitlements of the contract" do
+              produce
+
+              expect(produced_payload[:activity_object]).to eq(contract_activity_object)
+            end
           end
         end
 

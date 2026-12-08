@@ -35,6 +35,50 @@ RSpec.describe Webhooks::Contracts::StartedService do
     )
   end
 
+  let(:expected_payload) do
+    {
+      "webhook_type" => "contract.started",
+      "object_type" => "contract",
+      "organization_id" => contract.organization_id,
+      "contract" => {
+        "lago_id" => contract.id,
+        "external_id" => "contract_external_id",
+        "code" => contract.code,
+        "lago_customer_id" => contract.customer_id,
+        "external_customer_id" => contract.customer.external_id,
+        "name" => "Annual agreement",
+        "plan_code" => nil,
+        "status" => "active",
+        "consolidate_invoice" => false,
+        "purchase_order_number" => "PO-123",
+        "billing_anchor_date" => "2026-01-01",
+        "effective_billing_anchor_date" => "2026-01-01",
+        "started_at" => "2026-01-01T00:00:00Z",
+        "ended_at" => nil,
+        "terminated_at" => nil,
+        "canceled_at" => nil,
+        "skip_invoice_custom_sections" => true,
+        "created_at" => contract.created_at.iso8601,
+        "updated_at" => contract.updated_at.iso8601,
+        "applied_rate_cards" => [{
+          "lago_id" => applied_rate_card.id,
+          "external_contract_id" => "contract_external_id",
+          "rate_card_code" => "standard",
+          "product_code" => "platform",
+          "product_filter_code" => nil,
+          "units" => "2.0",
+          "effective_date" => "2026-01-01",
+          "billing_anchor_date" => "2026-01-01",
+          "billing_scope" => "cycle",
+          "next_billing_at" => "2026-02-01T00:00:00Z",
+          "created_at" => applied_rate_card.created_at.iso8601,
+          "updated_at" => applied_rate_card.updated_at.iso8601,
+          "deleted_at" => nil
+        }]
+      }
+    }
+  end
+
   before do
     allow(contract.organization).to receive(:product_catalog_enabled?).and_return(true)
     applied_rate_card
@@ -44,48 +88,17 @@ RSpec.describe Webhooks::Contracts::StartedService do
     it "creates a webhook with every serialized contract field" do
       webhook_service.call
 
-      webhook = Webhook.order(created_at: :desc).first
-      expect(webhook.payload).to eq(
-        "webhook_type" => "contract.started",
-        "object_type" => "contract",
-        "organization_id" => contract.organization_id,
-        "contract" => {
-          "lago_id" => contract.id,
-          "external_id" => "contract_external_id",
-          "code" => contract.code,
-          "lago_customer_id" => contract.customer_id,
-          "external_customer_id" => contract.customer.external_id,
-          "name" => "Annual agreement",
-          "plan_code" => nil,
-          "status" => "active",
-          "consolidate_invoice" => false,
-          "purchase_order_number" => "PO-123",
-          "billing_anchor_date" => "2026-01-01",
-          "effective_billing_anchor_date" => "2026-01-01",
-          "started_at" => "2026-01-01T00:00:00Z",
-          "ended_at" => nil,
-          "terminated_at" => nil,
-          "canceled_at" => nil,
-          "skip_invoice_custom_sections" => true,
-          "created_at" => contract.created_at.iso8601,
-          "updated_at" => contract.updated_at.iso8601,
-          "applied_rate_cards" => [{
-            "lago_id" => applied_rate_card.id,
-            "external_contract_id" => "contract_external_id",
-            "rate_card_code" => "standard",
-            "product_code" => "platform",
-            "product_filter_code" => nil,
-            "units" => "2.0",
-            "effective_date" => "2026-01-01",
-            "billing_anchor_date" => "2026-01-01",
-            "billing_scope" => "cycle",
-            "next_billing_at" => "2026-02-01T00:00:00Z",
-            "created_at" => applied_rate_card.created_at.iso8601,
-            "updated_at" => applied_rate_card.updated_at.iso8601,
-            "deleted_at" => nil
-          }]
-        }
-      )
+      expect(Webhook.order(created_at: :desc).first.payload).to eq(expected_payload)
+    end
+
+    context "when the contract has an entitlement" do
+      include_context "with a contract entitlement"
+
+      it "sends the same payload, without the entitlements of the contract" do
+        webhook_service.call
+
+        expect(Webhook.order(created_at: :desc).first.payload).to eq(expected_payload)
+      end
     end
   end
 end
