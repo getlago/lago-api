@@ -10,11 +10,14 @@ describe V2::ContractWalletSerializer do
   let_it_be(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro", code: "acme-pro-2026") }
 
   let(:contract_wallet) do
-    create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", name: "AI credits",
-      invoice_display_name: "Prepaid credits", currency: "USD", tax_application: "tax_on_purchase", priority: 10,
+    create(:catalog_wallet, organization:, customer: wallet_customer, contract: wallet_contract, code: "ai_credits", name: "AI credits",
+      invoice_display_name: "Prepaid credits", currency:, tax_application: "tax_on_purchase", priority: 10,
       top_up_min_amount_cents: 1000, top_up_max_amount_cents: 50_000, balance_cents:, ongoing_balance_cents:,
       last_ongoing_balance_sync_at:, terminated_at:, deleted_at:)
   end
+  let(:wallet_customer) { customer }
+  let(:wallet_contract) { contract }
+  let(:currency) { "USD" }
   let(:balance_cents) { 43_000 }
   let(:ongoing_balance_cents) { 41_500 }
   let(:last_ongoing_balance_sync_at) { Time.zone.parse("2026-09-30 08:30:00") }
@@ -79,28 +82,42 @@ describe V2::ContractWalletSerializer do
   end
 
   context "when the currency has no decimals" do
-    let(:contract_wallet) do
-      create(:catalog_wallet, organization:, customer: yen_customer, contract: yen_contract, code: "ai_credits", currency: "JPY",
-        balance_cents: 430, ongoing_balance_cents: 415)
-    end
-    let(:yen_customer) { create(:customer, organization:, external_id: "tanaka", currency: "JPY") }
-    let(:yen_contract) { create(:contract, organization:, customer: yen_customer, external_id: "tanaka-pro", code: "tanaka-pro-2026") }
+    let(:wallet_customer) { create(:customer, organization:, external_id: "tanaka", currency: "JPY") }
+    let(:wallet_contract) { create(:contract, organization:, customer: wallet_customer, external_id: "tanaka-pro", code: "tanaka-pro-2026") }
+    let(:currency) { "JPY" }
+    let(:balance_cents) { 430 }
+    let(:ongoing_balance_cents) { 415 }
 
     it "renders whole credits" do
-      expect(payload).to include(currency: "JPY", balance_cents: 430, ongoing_balance_cents: 415, credits_balance: "430", credits_ongoing_balance: "415")
+      expect(payload).to eq(flat_payload.merge(
+        lago_contract_id: wallet_contract.id, external_contract_id: "tanaka-pro", contract_code: "tanaka-pro-2026",
+        external_customer_id: "tanaka", currency: "JPY", balance_cents: 430, ongoing_balance_cents: 415,
+        credits_balance: "430", credits_ongoing_balance: "415"
+      ))
     end
   end
 
   context "when the currency has three decimals" do
-    let(:contract_wallet) do
-      create(:catalog_wallet, organization:, customer: dinar_customer, contract: dinar_contract, code: "ai_credits", currency: "KWD",
-        balance_cents: 430_000, ongoing_balance_cents: 415_000)
-    end
-    let(:dinar_customer) { create(:customer, organization:, external_id: "alsabah", currency: "KWD") }
-    let(:dinar_contract) { create(:contract, organization:, customer: dinar_customer, external_id: "alsabah-pro", code: "alsabah-pro-2026") }
+    let(:wallet_customer) { create(:customer, organization:, external_id: "alsabah", currency: "KWD") }
+    let(:wallet_contract) { create(:contract, organization:, customer: wallet_customer, external_id: "alsabah-pro", code: "alsabah-pro-2026") }
+    let(:currency) { "KWD" }
+    let(:balance_cents) { 430_000 }
+    let(:ongoing_balance_cents) { 415_000 }
 
     it "renders credits with three decimals" do
-      expect(payload).to include(currency: "KWD", balance_cents: 430_000, ongoing_balance_cents: 415_000, credits_balance: "430.000", credits_ongoing_balance: "415.000")
+      expect(payload).to eq(flat_payload.merge(
+        lago_contract_id: wallet_contract.id, external_contract_id: "alsabah-pro", contract_code: "alsabah-pro-2026",
+        external_customer_id: "alsabah", currency: "KWD", balance_cents: 430_000, ongoing_balance_cents: 415_000,
+        credits_balance: "430.000", credits_ongoing_balance: "415.000"
+      ))
+    end
+  end
+
+  context "when the application sets default money formatting rules" do
+    before { allow(Money).to receive(:default_formatting_rules).and_return(no_cents_if_whole: true, sign_positive: true) }
+
+    it "renders the credits with the currency's decimals and no sign" do
+      expect(payload).to eq(flat_payload)
     end
   end
 

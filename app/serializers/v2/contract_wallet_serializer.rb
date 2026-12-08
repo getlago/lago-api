@@ -39,6 +39,6 @@ module V2
     # The kept taxes, latest linked first.
     def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
 
-    def credits(cents) = Money.from_cents(cents, model.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".")
+    def credits(cents) = Money.from_cents(cents, model.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".", ignore_defaults: true)
   end
 end

@@ -727,6 +727,23 @@ describe Api::V2::ContractWalletsController do
       end
     end
 
+    it "soft deletes the wallet" do
+      freeze_time do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract_wallet]).to include(
+          lago_id: contract_wallet.id,
+          balance_cents: 0,
+          ongoing_balance_cents: 0,
+          credits_balance: "0.00",
+          credits_ongoing_balance: "0.00",
+          deleted_at: Time.current.iso8601(6)
+        )
+        expect(contract.wallets).to be_empty
+      end
+    end
+
     context "when usage has spent past the balance" do
       let(:contract_wallet) do
         create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", ongoing_balance_cents: -1_250)
