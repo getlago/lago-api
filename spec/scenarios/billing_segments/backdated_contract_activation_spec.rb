@@ -3,7 +3,8 @@
 require "rails_helper"
 
 # A contract created with a start in the past owes every cycle that is already due at
-# activation, the current advance cycle included, without waiting for the hourly clock.
+# activation, the current advance cycle included. The schedule job that activation
+# enqueues bills them right after the request, without waiting for the hourly clock.
 describe "A backdated contract bills every due cycle on activation" do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "backdated-customer") }

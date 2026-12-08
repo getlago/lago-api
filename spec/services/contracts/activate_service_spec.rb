@@ -36,7 +36,7 @@ RSpec.describe Contracts::ActivateService do
     it "returns a concurrency failure and leaves the contract pending" do
       expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
       expect(contract.reload).to be_pending
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
     end
   end
 
@@ -127,32 +127,7 @@ RSpec.describe Contracts::ActivateService do
     it "sets the future close date without creating an operation" do
       expect { result }.not_to change(BillingOperation, :count)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 10, 30))
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
-    end
-
-    context "when activating exactly when a later cycle closes" do
-      let(:timestamp) { Time.utc(2026, 11, 30) }
-
-      it "includes the cycle closing now" do
-        result
-
-        expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:reason, :billing_at, :target_cycle_started_at)).to eq([
-          ["contract_activation", Time.utc(2026, 10, 30), started_at],
-          ["periodic_continuation", Time.utc(2026, 11, 30), Time.utc(2026, 10, 30)]
-        ])
-      end
-    end
-
-    context "when activating one second before a later cycle closes" do
-      let(:timestamp) { Time.utc(2026, 11, 30) - 1.second }
-
-      it "stops at the cycle already closed" do
-        result
-
-        expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:reason, :billing_at, :target_cycle_started_at)).to eq([
-          ["contract_activation", Time.utc(2026, 10, 30), started_at]
-        ])
-      end
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
     end
 
     it "builds one schedule for resetting the cursor" do
@@ -236,7 +211,7 @@ RSpec.describe Contracts::ActivateService do
       let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
 
       it "persists an operation for the current cycle at activation" do
-        expect { result }.to have_enqueued_job_after_commit(BillingOperations::ProcessJob).with(customer.id)
+        expect { result }.to have_enqueued_job_after_commit(BillingOperations::ScheduleJob).with(customer.id)
 
         expect(contract_rate_card.billing_operations.sole).to have_attributes(
           action_type: "renew_fixed_advance", reason: "contract_activation",
@@ -247,106 +222,74 @@ RSpec.describe Contracts::ActivateService do
       context "when several cycles have started since the start" do
         let(:timestamp) { Time.utc(2026, 12, 7, 10) }
 
-        before { allow(Billing::RateCards::BuildScheduleService).to receive(:call).and_call_original }
+        around { |example| travel_to(timestamp) { example.run } }
 
-        it "persists every due cycle up to the current one from one schedule" do
-          expect { result }.to have_enqueued_job_after_commit(BillingOperations::ProcessJob).with(customer.id)
+        def saved_operations
+          contract_rate_card.billing_operations.order(:billing_at)
+            .map { it.slice(:reason, :billing_at, :target_cycle_started_at).symbolize_keys }
+        end
 
-          # Monthly advance cycles from Sep 30; the Nov 30 cycle contains Dec 7.
-          expect(contract_rate_card.billing_operations.order(:billing_at).map { it.slice(:reason, :billing_at, :target_cycle_started_at).symbolize_keys }).to eq([
+        it "saves only the initial operation and leaves the later cycles to the schedule job" do
+          expect { result }.to have_enqueued_job_after_commit(BillingOperations::ScheduleJob).with(customer.id)
+
+          expect(saved_operations).to eq([{reason: "contract_activation", billing_at: started_at, target_cycle_started_at: started_at}])
+          expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+        end
+
+        it "lets the schedule job save every due cycle up to the current one, once" do
+          result
+          perform_enqueued_jobs(only: BillingOperations::ScheduleJob)
+
+          # Monthly advance cycles from Sep 30: the Nov 30 cycle contains Dec 7, so it is already due.
+          expect(saved_operations).to eq([
             {reason: "contract_activation", billing_at: started_at, target_cycle_started_at: started_at},
             {reason: "periodic_continuation", billing_at: Time.utc(2026, 10, 30), target_cycle_started_at: Time.utc(2026, 10, 30)},
             {reason: "periodic_continuation", billing_at: Time.utc(2026, 11, 30), target_cycle_started_at: Time.utc(2026, 11, 30)}
           ])
-          expect(contract_rate_card.reload.next_billing_at).to eq(started_at)
-          expect(Billing::RateCards::BuildScheduleService).to have_received(:call).once
-          expect(BillingOperations::ProcessJob).to have_been_enqueued.with(customer.id).once
+          expect(BillingOperations::ProcessJob).to have_been_enqueued.with(customer.id)
+
+          expect { BillingOperations::ScheduleJob.perform_now(customer.id) }.not_to change(BillingOperation, :count)
         end
 
-        it "saves the planned coverage and segments of each cycle, as the clock does" do
-          result
-
-          rate_id = rate_card.rates.sole.id
-          # Each full monthly cycle is one segment of the single rate, unprorated.
-          expect(contract_rate_card.billing_operations.order(:billing_at).map { [it.coverage_started_at, it.coverage_ended_at] }).to eq([
-            [Time.utc(2026, 9, 30), Time.utc(2026, 10, 30)],
-            [Time.utc(2026, 10, 30), Time.utc(2026, 11, 30)],
-            [Time.utc(2026, 11, 30), Time.utc(2026, 12, 30)]
-          ])
-          expect(contract_rate_card.billing_operations.order(:billing_at).map { it.segments.pluck(:position, :started_at, :ended_at, :rate_card_rate_id, :rate_override_id, :proration_ratio) }).to eq([
-            [[0, Time.utc(2026, 9, 30), Time.utc(2026, 10, 30), rate_id, nil, 1]],
-            [[0, Time.utc(2026, 10, 30), Time.utc(2026, 11, 30), rate_id, nil, 1]],
-            [[0, Time.utc(2026, 11, 30), Time.utc(2026, 12, 30), rate_id, nil, 1]]
-          ])
-        end
-
-        context "with a second card whose first cycle has not closed" do
-          let(:yearly_rate) do
+        context "with a yearly arrears card whose first cycle has not closed" do
+          let(:yearly_rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears") }
+          let(:yearly_card) do
             create(
-              :rate_card_rate, organization:, rate_card: create(:rate_card, organization:, product:, billing_timing: "arrears"),
-              effective_from: started_at, billing_interval_count: 1, billing_interval_unit: "year"
+              :contract_rate_card, organization:, contract:, rate_card: yearly_rate_card,
+              effective_date: started_at.to_date, billing_anchor_date: started_at.to_date
             )
           end
-          let(:yearly_card) do
-            create(:contract_rate_card, organization:, contract:, rate_card: yearly_rate.rate_card,
-              effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+
+          before do
+            yearly_card
+            create(:rate_card_rate, organization:, rate_card: yearly_rate_card, effective_from: started_at, billing_interval_count: 1, billing_interval_unit: "year")
           end
 
-          before { yearly_card }
+          context "when activating exactly at the start of a later cycle" do
+            let(:timestamp) { Time.utc(2026, 11, 30) }
 
-          it "catches up each card on its own schedule" do
-            result
+            it "lets the schedule job save the cycle starting at that instant" do
+              result
+              perform_enqueued_jobs(only: BillingOperations::ScheduleJob)
 
-            expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:reason, :billing_at)).to eq([
-              ["contract_activation", started_at],
-              ["periodic_continuation", Time.utc(2026, 10, 30)],
-              ["periodic_continuation", Time.utc(2026, 11, 30)]
-            ])
-            expect(contract_rate_card.reload.next_billing_at).to eq(started_at)
-            # Its first yearly cycle closes on Sep 30, 2027.
-            expect(yearly_card.billing_operations).to be_empty
-            expect(yearly_card.reload.next_billing_at).to eq(Time.utc(2027, 9, 30))
+              expect(saved_operations.map { it[:billing_at] }).to eq([started_at, Time.utc(2026, 10, 30), Time.utc(2026, 11, 30)])
+              expect(yearly_card.billing_operations).to be_empty
+              expect(yearly_card.reload.next_billing_at).to eq(Time.utc(2027, 9, 30))
+            end
           end
-        end
-      end
 
-      context "when activating exactly at the start of the current cycle" do
-        let(:timestamp) { Time.utc(2026, 11, 30) }
+          context "when activating one second before the start of a later cycle" do
+            let(:timestamp) { Time.utc(2026, 11, 30) - 1.second }
 
-        it "includes the cycle starting now" do
-          result
+            it "lets the schedule job save only the cycles already started" do
+              result
+              perform_enqueued_jobs(only: BillingOperations::ScheduleJob)
 
-          expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:billing_at)).to eq([started_at, Time.utc(2026, 10, 30), Time.utc(2026, 11, 30)])
-        end
-      end
-
-      context "when activating one second before the current cycle starts" do
-        let(:timestamp) { Time.utc(2026, 11, 30) - 1.second }
-
-        it "stops at the previous cycle" do
-          result
-
-          expect(contract_rate_card.billing_operations.order(:billing_at).pluck(:billing_at)).to eq([started_at, Time.utc(2026, 10, 30)])
-        end
-      end
-
-      context "when a periodic operation is already pending" do
-        let(:timestamp) { Time.utc(2026, 12, 7, 10) }
-        let(:pending_operation) do
-          create(
-            :billing_operation, :with_plan, organization:, contract_rate_card:, reason: :periodic_continuation,
-            billing_at: Time.utc(2026, 10, 30), target_cycle_started_at: Time.utc(2026, 10, 30)
-          )
-        end
-
-        before { pending_operation }
-
-        it "keeps the saved operation without planning the due cycles again" do
-          expect { result }.not_to change(BillingOperation, :count)
-
-          expect(contract_rate_card.billing_operations).to eq([pending_operation])
-          expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 10, 30))
-          expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+              expect(saved_operations.map { it[:billing_at] }).to eq([started_at, Time.utc(2026, 10, 30)])
+              expect(yearly_card.billing_operations).to be_empty
+              expect(yearly_card.reload.next_billing_at).to eq(Time.utc(2027, 9, 30))
+            end
+          end
         end
       end
     end
@@ -391,7 +334,7 @@ RSpec.describe Contracts::ActivateService do
         expect(contract.reload).to be_pending
         expect(contract_rate_card.reload.next_billing_at).to eq(previous_cursor)
         expect(contract_rate_card.billing_operations).to be_empty
-        expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+        expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
       end
     end
 
@@ -425,7 +368,7 @@ RSpec.describe Contracts::ActivateService do
         expect { result }
           .to not_have_enqueued_job(SendWebhookJob)
           .and not_change { [contract_rate_card.reload.next_billing_at, failure_card.reload.next_billing_at] }
-        expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+        expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
         expect(result).not_to be_success
         expect(contract.reload).to be_pending
         expect(BillingOperation.where(contract_rate_card_id: [contract_rate_card.id, failure_card.id])).to be_empty
@@ -528,18 +471,15 @@ RSpec.describe Contracts::ActivateService do
       create(:rate_phase, :contract_level, organization:, contract_rate_card:)
     end
 
-    # The first weekly period remains anchored to the card's original effective date,
-    # and the Oct 7-14 period that closed before Oct 20 is due as well.
+    # The first weekly period remains anchored to the card's original effective date.
     it "resolves the original target cycle from the current cadence" do
       result
 
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.zone.parse("2026-10-07"))
-      expect(contract_rate_card.billing_operations.order(:billing_at).map { it.slice(:action_type, :reason, :billing_at, :target_cycle_started_at).symbolize_keys }).to eq([
-        {action_type: "close_metered_arrears", reason: "contract_activation",
-         billing_at: Time.zone.parse("2026-10-07"), target_cycle_started_at: Time.zone.parse("2026-09-30")},
-        {action_type: "close_metered_arrears", reason: "periodic_continuation",
-         billing_at: Time.zone.parse("2026-10-14"), target_cycle_started_at: Time.zone.parse("2026-10-07")}
-      ])
+      expect(contract_rate_card.billing_operations.sole).to have_attributes(
+        action_type: "close_metered_arrears", reason: "contract_activation",
+        billing_at: Time.zone.parse("2026-10-07"), target_cycle_started_at: Time.zone.parse("2026-09-30")
+      )
     end
   end
 
@@ -550,7 +490,7 @@ RSpec.describe Contracts::ActivateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
       expect(contract.reload).to be_pending
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
     end
   end
@@ -562,7 +502,7 @@ RSpec.describe Contracts::ActivateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
       expect(contract.reload).to be_pending
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
     end
   end
@@ -574,7 +514,7 @@ RSpec.describe Contracts::ActivateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
       expect(contract.reload).to be_canceled
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
     end
   end
@@ -587,7 +527,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).not_to be_success
       expect(result.error.messages[:external_id]).to eq(["active_contract_exists"])
       expect(contract.reload).to be_pending
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
     end
   end

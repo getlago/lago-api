@@ -66,33 +66,29 @@ module Contracts
 
     # A clock was set from the schedule its card had when seeded; phases and
     # rates edited while the contract was pending can change the cadence since.
-    # A late activation saves every obligation already due, the current advance
-    # cycle included, so processing bills them without waiting for the clock.
+    # A card never billed yet waits for its first billing date, so a late
+    # activation still bills the periods elapsed since the start.
     def schedule_initial_billing
       start_day = contract.default_rate_card_lifecycle[:effective_date]
       created_operation = false
       cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         reseed_stale_rate_card(card) if card.effective_date != start_day
-        reset = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:)
-        planned_operation = reset.planned_operation
+        planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
         if planned_operation && planned_operation.billing_at <= timestamp
-          initial_operation = BillingOperations::CreateService.call!(
+          BillingOperations::CreateService.call!(
             contract_rate_card: card,
             action_type: card.periodic_billing_action,
             reason: BillingOperation::REASONS.fetch(:contract_activation),
             planned_operation:
-          ).operation
-          # Only after the initial operation: without it, the catch-up would replan
-          # from the start and duplicate a pending operation saved before.
-          BillingOperations::Schedule::DueOperationsService.call!(
-            contract_rate_card: card, schedule: reset.schedule, timestamp:, previous_operation: initial_operation
           )
           created_operation = true
         end
         # Transaction records can retain the card after this batch.
         card.rate_card.rates.reset
       end
-      BillingOperations::ProcessJob.perform_after_commit(contract.customer_id) if created_operation
+      # The request saves one operation per card; the schedule job saves the later
+      # due cycles, the current one included, then queues processing.
+      BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id) if created_operation
     end
 
     def cards_for_activation

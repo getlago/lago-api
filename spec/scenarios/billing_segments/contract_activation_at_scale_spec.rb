@@ -85,7 +85,7 @@ describe "Activate a multi-card contract through API v2" do
       expect(operations).to be_empty
       expect(contract.applied_rate_cards.pluck(:next_billing_at).tally).to eq(started_at => advance_count, first_month_end => arrears_count)
       expect { Clock::ActivateContractsJob.perform_now }.not_to have_enqueued_job(Contracts::ActivateJob)
-      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
 
       travel_to(started_at + 5.minutes)
       expect_planning_work("scheduled activation", cards: card_count, catalog_batches: activation_batches) do
@@ -126,12 +126,20 @@ describe "Activate a multi-card contract through API v2" do
   context "when the contract is created three months after its start" do
     let(:activated_at) { started_at + 3.months + 5.minutes }
 
-    it "saves every due obligation in the request with one schedule and clock reset per card" do
+    it "saves one operation per card in the request and leaves the later cycles to the schedule job" do
       expect_catalog_size
       travel_to(activated_at)
 
       expect_planning_work("backdated create", cards: card_count, catalog_batches: activation_batches + 1, new_cards: card_count) { create_contract }
       expect(json[:contract][:status]).to eq("active")
+      # Advance cards first bill on Jan 1, arrears cards at the end of the first month.
+      expect(operations.group(:reason, :billing_at).count).to eq(
+        ["contract_activation", started_at] => advance_count, ["contract_activation", first_month_end] => arrears_count
+      )
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id).once
+      expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+
+      perform_enqueued_jobs(only: BillingOperations::ScheduleJob)
 
       advance_ids = catalog_rates.select { |rate| rate.rate_card.advance? }.map(&:rate_card_id)
       advance_card_ids = contract.applied_rate_cards.where(rate_card_id: advance_ids).ids
@@ -144,7 +152,7 @@ describe "Activate a multi-card contract through API v2" do
       arrears_billing = [first_month_end, Time.utc(2027, 3, 1, 5), Time.utc(2027, 4, 1, 4)]
       reasons = ->(count) { ["contract_activation"] + ["periodic_continuation"] * (count - 1) }
 
-      # 26 advance cards * 4 + 25 arrears cards * 3 = 179 operations, all from the one create request.
+      # 26 advance cards * 4 + 25 arrears cards * 3 = 179 operations after the schedule job.
       expect(operations.count).to eq(advance_count * advance_billing.size + arrears_count * arrears_billing.size)
       saved = operations.order(:billing_at).pluck(:contract_rate_card_id, :billing_at, :reason)
         .group_by(&:first).transform_values { |rows| rows.map { |row| row.drop(1) } }
@@ -201,7 +209,7 @@ describe "Activate a multi-card contract through API v2" do
           segment.started_at, segment.ended_at, segment.proration_ratio]
       end
     end).to match_array(expected_segments)
-    expect(BillingOperations::ProcessJob).to have_been_enqueued.with(customer.id).once
+    expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id).once
     expect(customer.invoices).to be_empty
   end
 
