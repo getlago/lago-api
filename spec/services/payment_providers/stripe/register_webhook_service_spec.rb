@@ -60,12 +60,35 @@ RSpec.describe PaymentProviders::Stripe::RegisterWebhookService do
           PaymentProviders::StripeProvider.find(payment_provider.id).update!(secret_key: "sk_test_newer", webhook_id: "we_newer")
           original.call(*args)
         end
+        stub_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/#{created_id}")
+          .and_return(status: delete_status, body: delete_body.to_json)
       end
+
+      let(:created_id) { JSON.parse(stripe_api_response)["id"] }
+      let!(:old_key) { payment_provider.secret_key }
+      let(:delete_status) { 200 }
+      let(:delete_body) { {id: created_id, deleted: true} }
 
       it "leaves the endpoint of the newer key" do
         expect(provider_service.call).to be_success
 
         expect(payment_provider.reload.webhook_id).to eq("we_newer")
+      end
+
+      it "deletes the endpoint it made, with the key that made it" do
+        provider_service.call
+
+        expect(a_request(:delete, "https://api.stripe.com/v1/webhook_endpoints/#{created_id}")
+          .with(headers: {"Authorization" => "Bearer #{old_key}"})).to have_been_made.once
+      end
+
+      context "when that endpoint is already gone" do
+        let(:delete_status) { 404 }
+        let(:delete_body) { {error: {type: "invalid_request_error", code: "resource_missing", message: "No such webhook endpoint"}} }
+
+        it "succeeds" do
+          expect(provider_service.call).to be_success
+        end
       end
     end
 

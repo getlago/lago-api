@@ -37,8 +37,7 @@ module PaymentProviders
       rescue ::Stripe::AuthenticationError
         nil
       # A restricted key of the same account may lack read access: registering would leave the stored endpoint sending
-      # events signed with a secret Lago no longer holds, so it is kept and the error reported. Only this lookup is
-      # covered, so a failure while disconnecting a sandbox from live mode still fails the job.
+      # events signed with a secret Lago no longer holds, so it is kept and the error reported.
       rescue ::Stripe::PermissionError => e
         deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         :unreadable
