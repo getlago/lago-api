@@ -126,8 +126,9 @@ module Entitlement
       result.single_validation_failure!(field: path, error_code: "value_is_invalid").raise_if_error!
     end
 
-    # One activity log and one webhook per entitlement of the body whose values that apply changed (value, plan value
-    # or source). An entitlement left as it was gets none. A feature granted back after its removal is created.
+    # One activity log and one webhook per entitlement of the body whose rendered values changed (value, plan value or
+    # source), plan values removed for the contract included. An entitlement left as it was gets none. A feature
+    # granted back after its removal is created.
     def send_entitlement_events(entitlements_before, entitlements_after)
       feature_codes = entitlements_params.keys
       before = render_by_code(entitlements_before.select { feature_codes.include?(it.code) })

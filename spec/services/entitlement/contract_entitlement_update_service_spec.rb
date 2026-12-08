@@ -111,6 +111,19 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
       end
 
+      context "when the write changes nothing on a feature with a removed plan value" do
+        let(:entitlements_params) { {"seats" => {"max" => 50}} }
+
+        before { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_sso) }
+
+        it "logs nothing and sends no webhook" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+        end
+      end
+
       context "when the same write runs again" do
         before { described_class.call(contract:, entitlements_params:) }
 
@@ -402,6 +415,19 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         it "accepts them" do
           expect(result).to be_success
           expect(effective_values("seats").size).to eq(50)
+        end
+      end
+
+      context "with 51 values on a feature after the write, one of them a plan value removed from the contract" do
+        let(:extra_privilege_count) { 49 }
+        let(:body_value_count) { 49 } # max and sso of the catalog plan, plus 49, minus sso removed
+
+        before { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_sso) }
+
+        it "accepts them, as the removed value does not count" do
+          expect(result).to be_success
+          expect(effective_values("seats").size).to eq(50)
+          expect(result.entitlements.find { it.code == "seats" }.removed_privileges.map(&:code)).to eq(["sso"])
         end
       end
 
@@ -1167,8 +1193,12 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"])
         end
 
+        # sso (created after max) is the plan value left out, so it shows removed, newest first.
         it "grants it back with the values sent only and sends one created event" do
-          values = [{privilege_code: "max", value: 60, plan_value: 50, source: "contract"}]
+          values = [
+            {privilege_code: "sso", value: nil, plan_value: true, source: "contract"},
+            {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+          ]
           contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values:}
 
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
@@ -1193,7 +1223,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
             {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
             {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
           ]
-          values_after = [{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}]
+          # sso, left out of the body, is removed: it keeps its place with its plan value and a null value.
+          values_after = [
+            {privilege_code: "sso", value: nil, plan_value: true, source: "contract"},
+            {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+          ]
           contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: values_after}
 
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
