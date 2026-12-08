@@ -6,10 +6,10 @@ module Integrations
     include SecretsStorable
     include SettingsStorable
 
-    self.table_name = "integrations"
-
-    INTEGRATION_ACCOUNTING_TYPES = %w[Integrations::NetsuiteIntegration Integrations::XeroIntegration].freeze
+    INTEGRATION_ACCOUNTING_TYPES = %w[Integrations::NetsuiteIntegration Integrations::XeroIntegration Integrations::QuickbooksIntegration].freeze
     INTEGRATION_TAX_TYPES = %w[Integrations::AnrokIntegration Integrations::AvalaraIntegration].freeze
+
+    self.table_name = "integrations"
 
     belongs_to :organization
 
@@ -31,11 +31,6 @@ module Integrations
     validates :code, uniqueness: {scope: :organization_id}
     validates :name, presence: true
 
-    # Returns the short provider key, e.g. "netsuite", "anrok".
-    def provider_key
-      type.demodulize.delete_suffix("Integration").underscore
-    end
-
     def self.integration_type(type)
       case type
       when "netsuite"
@@ -50,13 +45,22 @@ module Integrations
         "Integrations::AvalaraIntegration"
       when "xero"
         "Integrations::XeroIntegration"
+      when "quickbooks"
+        "Integrations::QuickbooksIntegration"
       when "hubspot"
         "Integrations::HubspotIntegration"
       when "salesforce"
         "Integrations::SalesforceIntegration"
+      when "agent_storefront"
+        "Integrations::AgentStorefrontIntegration"
       else
         raise(NotImplementedError)
       end
+    end
+
+    # Returns the short provider key, e.g. "netsuite", "anrok".
+    def provider_key
+      type.demodulize.delete_suffix("Integration").underscore
     end
 
     def external_id_key
@@ -82,8 +86,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

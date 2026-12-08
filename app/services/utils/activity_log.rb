@@ -3,14 +3,15 @@
 module Utils
   class ActivityLog
     IGNORED_FIELDS = %i[updated_at].freeze
-    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard].freeze
+    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet].freeze
     MAX_SERIALIZED_FEES = 25
     MAX_SERIALIZED_CHARGES = 50
     MAX_SERIALIZED_CHARGE_FILTERS = 100
 
     SERIALIZED_INCLUDED_OBJECTS = {
       billing_entity: %i[taxes],
-      catalog_plan: %i[taxes],
+      catalog_plan: %i[taxes metadata],
+      catalog_wallet: %i[taxes metadata],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
       contract_rate_card: %i[rate_phases],
@@ -19,6 +20,7 @@ module Utils
       invoice: %i[customer integration_customers billing_periods subscriptions fees credits metadata applied_taxes error_details applied_invoice_custom_sections],
       plan: %i[charges usage_thresholds taxes minimum_commitment],
       plan_rate_card: %i[rate_phases],
+      plan_wallet: %i[taxes metadata],
       quote: %i[owners],
       # content is an unbounded rich-text document and produce serializes the record three times
       # per log, so only the billing state is auditable here.
@@ -40,17 +42,23 @@ module Utils
     # This method is used to produce an activity log after a commit.
     #
     # It is meant to avoid race-conditions where a asynchronous post-processing run before changes are commited to the DB.
-    def self.produce_after_commit(object, activity_type, activity_id: nil, &)
-      kwargs = {after_commit: true, activity_id:}.compact
+    def self.produce_after_commit(object, activity_type, activity_id: nil, changes: nil, activity_object: nil, &)
+      kwargs = {after_commit: true, activity_id:, changes:, activity_object:}.compact
       produce(object, activity_type, **kwargs, &)
     end
 
-    def initialize(object, activity_type, activity_id: SecureRandom.uuid, after_commit: false, &block)
+    # changes: a diff the caller computed, logged as given for any activity type, in place of the one
+    # a block computes from the object.
+    # activity_object: a render the caller built, logged in place of the object serialized when the log is sent,
+    # for a record whose state at that time is not the one to log (a deleted record with its last values).
+    def initialize(object, activity_type, activity_id: SecureRandom.uuid, after_commit: false, changes: nil, activity_object: nil, &block)
       @object = object
       @activity_type = activity_type
       @activity_id = activity_id
       @block = block
       @after_commit = after_commit
+      @given_changes = changes
+      @given_activity_object = activity_object
     end
 
     def produce
@@ -58,18 +66,21 @@ module Utils
 
       changes = {}
       if block
-        before_attrs = object_serialized
+        before_attrs = object_serialized if computes_changes?
         result = block.call
         return result if result.failure?
 
         # NOTE: This will cause any unsaved changes to be lost. So if `object` is used in `result`, the service `result`
         #       will not contain the unsaved changes.
         object.reload
-        after_attrs = object_serialized
 
-        changes = before_attrs.each_with_object({}) do |(key, before), result|
-          after = after_attrs[key]
-          result[key] = [before, after] if before != after
+        if computes_changes?
+          after_attrs = object_serialized
+
+          changes = before_attrs.each_with_object({}) do |(key, before), result|
+            after = after_attrs[key]
+            result[key] = [before, after] if before != after
+          end
         end
       end
 
@@ -80,7 +91,15 @@ module Utils
 
     private
 
-    attr_reader :object, :activity_type, :activity_id, :block, :after_commit
+    attr_reader :object, :activity_type, :activity_id, :block, :after_commit, :given_changes, :given_activity_object
+
+    # Serializing the object around the block is only worth it for a diff that is logged:
+    # object_changes keeps it for updates only, and nothing is logged without Kafka.
+    def computes_changes?
+      return @computes_changes if defined?(@computes_changes)
+
+      @computes_changes = self.class.available? && given_changes.nil? && activity_type.include?("updated")
+    end
 
     def run_maybe_after_commit(&block)
       if after_commit
@@ -109,7 +128,7 @@ module Utils
           resource_id: resource.id,
           resource_type: resource.class.name,
           organization_id: organization_id,
-          activity_object: object_serialized,
+          activity_object: given_activity_object || object_serialized,
           activity_object_changes: object_changes(changes),
           external_customer_id: external_customer_id,
           external_subscription_id: external_subscription_id
@@ -135,7 +154,9 @@ module Utils
       # Applied-card model names differ from their public V2 serializer names.
       serializer = case object
       when PlanRateCard then V2::PlanRateCardSerializer
+      when ::Entitlement::Entitlement then V2::PlanEntitlementSerializer
       when ContractRateCard then V2::ContractAppliedRateCardSerializer
+      when CatalogWallet then V2::ContractWalletSerializer
       # A catalog invoice logs the body its webhooks send.
       when Invoice then object.product_catalog? ? V2::InvoiceSerializer : V1::InvoiceSerializer
       else
@@ -157,7 +178,7 @@ module Utils
         end
       when :invoice
         if object.product_catalog?
-          V2::InvoiceSerializer.webhook_includes
+          V2::InvoiceSerializer.new(object).webhook_includes
         elsif object.fees.count > MAX_SERIALIZED_FEES
           SERIALIZED_INCLUDED_OBJECTS[:invoice] - [:fees]
         else
@@ -181,6 +202,7 @@ module Utils
     end
 
     def object_changes(changes)
+      return given_changes if given_changes
       return {} unless activity_type.include?("updated")
 
       changes.except(*IGNORED_FIELDS, *IGNORED_FIELDS.map(&:to_s))
@@ -207,6 +229,9 @@ module Utils
         # The quote lifecycle events are named quote.*: anchor them on the quote so a single
         # resource carries the whole timeline, while activity_object keeps the version payload.
         object.quote
+      when "Entitlement::Entitlement"
+        # A plan entitlement change is filed under its catalog plan, while activity_object keeps the entitlement.
+        object.catalog_plan
       else
         object
       end

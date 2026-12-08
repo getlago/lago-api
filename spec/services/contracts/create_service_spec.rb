@@ -13,6 +13,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     {
       external_customer_id: customer.external_id,
       external_id: "contract-1",
+      code: "initial",
       plan_code: catalog_plan.code
     }
   end
@@ -34,11 +35,212 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       customer:,
       catalog_plan:,
       external_id: "contract-1",
-      status: "active",
-      billing_time: "calendar"
+      code: "initial",
+      status: "active"
     )
     expect(contract.started_at).to be_within(5.seconds).of(Time.current)
-    expect(contract.applied_rate_cards.sole).to have_attributes(rate_card:, units: 5)
+    expect(contract.applied_rate_cards.sole.rate_card).to eq(rate_card)
+    expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(5)
+    expect(contract.applied_rate_cards.sole.billing_operations).to be_empty
+  end
+
+  context "when the billing schedule is locked" do
+    before { allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock) }
+
+    it "returns a concurrency failure without creating a contract" do
+      expect { result }.not_to change(Contract, :count)
+      expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+    end
+  end
+
+  context "when creating an active contract with a priced rate card" do
+    let(:product) { create(:product, :fixed, organization:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
+
+    before do
+      plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
+      create(:rate_phase, organization:, plan_rate_card:, position: 1)
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
+    end
+
+    it "persists the initial operation and cursor atomically" do
+      expect { result }.to change(BillingOperation, :count).by(1)
+      expect(result.contract.applied_rate_cards.sole.next_billing_at).to be_present
+      expect(result.contract.applied_rate_cards.sole.billing_operations.sole.reason).to eq("contract_activation")
+    end
+  end
+
+  context "when immediately activating a plan with several priced rate cards" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "UTC") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+    let(:started_at) { Time.utc(2026, 9, 1) }
+    let(:params) { super().merge(started_at: started_at.iso8601) }
+    let(:fixed_product) { create(:product, :fixed, organization:) }
+    let(:advance_card) { create(:rate_card, :advance, organization:, product: fixed_product) }
+    let(:advance_rate) { create(:rate_card_rate, organization:, rate_card: advance_card, effective_from: started_at) }
+    let(:arrears_rates) do
+      Array.new(2) do
+        rate_card = create(:rate_card, organization:)
+        create(:rate_card_rate, organization:, rate_card:, effective_from: started_at)
+      end
+    end
+    let(:rates) { [advance_rate, *arrears_rates] }
+
+    around { |example| travel_to(started_at + 12.hours) { example.run } }
+
+    before do
+      params
+      rates.each do |rate|
+        plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card: rate.rate_card, units: 5)
+        cadence = (rate == advance_rate) ? "week" : "month"
+        rate_override = create(:rate_override, organization:, billing_interval_count: 1, billing_interval_unit: cadence)
+        create(:rate_phase, organization:, plan_rate_card:, rate_override:)
+      end
+
+      allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
+      allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_call_original
+    end
+
+    it "builds and initializes each schedule once, persisting only the due operation" do
+      expect { result }.to change(BillingOperation, :count).by(1)
+      expect(result.contract).to be_active
+
+      cards = result.contract.applied_rate_cards.index_by(&:rate_card_id)
+      rates.each do |rate|
+        card = cards.fetch(rate.rate_card_id)
+        expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).with(contract_rate_card: card).once
+        expect(ContractRateCards::ResetBillingClockService).to have_received(:call!).with(hash_including(contract_rate_card: card)).once
+      end
+
+      card = cards.fetch(advance_card.id)
+      expect(card.next_billing_at).to eq(started_at)
+      operation = card.billing_operations.sole
+      expect(operation).to have_attributes(
+        reason: "contract_activation", action_type: "renew_fixed_advance", billing_at: started_at,
+        target_cycle_started_at: started_at, coverage_started_at: started_at, coverage_ended_at: Time.utc(2026, 9, 8)
+      )
+      expect(operation.segments.sole).to have_attributes(
+        position: 0, rate_card_rate: advance_rate, rate_override: card.rate_phases.sole.rate_override,
+        started_at:, ended_at: Time.utc(2026, 9, 8), proration_ratio: 1
+      )
+      arrears_rates.each do |rate|
+        arrears_card = cards.fetch(rate.rate_card_id)
+        expect(arrears_card.next_billing_at).to eq(Time.utc(2026, 10, 1))
+        expect(arrears_card.billing_operations).to be_empty
+      end
+    end
+
+    it "loads scheduling associations in batches rather than once per card" do
+      table_loads = Hash.new(0)
+      capture_loads = lambda do |_name, _start, _finish, _id, payload|
+        next if payload[:cached] || payload[:name] == "SCHEMA"
+
+        table = payload[:sql][/SELECT .*? FROM "([^"]+)"/m, 1]
+        table_loads[table] += 1 if table
+      end
+
+      ActiveSupport::Notifications.subscribed(capture_loads, "sql.active_record") do
+        ActiveRecord::Base.uncached { expect(result).to be_success }
+      end
+
+      # Each stage can load the catalog associations once. Activation reloads the
+      # contract, so allow one customer/entity lookup before, during and after that lock.
+      %w[rate_cards rate_card_rates products billable_metrics].each do |table|
+        expect(table_loads[table]).to be_between(1, 2), "#{table} loads: #{table_loads[table]}"
+      end
+      %w[customers billing_entities].each do |table|
+        expect(table_loads[table]).to be_between(1, 3), "#{table} loads: #{table_loads[table]}"
+      end
+    end
+  end
+
+  context "when initial cursor persistence fails" do
+    let(:invalid_contract) { organization.contracts.new(customer:) }
+    let(:operation_writes) { [] }
+    let(:first_product) { create(:product, :fixed, organization:) }
+    let(:first_rate_card) { create(:rate_card, organization:, product: first_product, billing_timing: "advance") }
+    let(:second_product) { create(:product, :fixed, organization:) }
+    let(:second_rate_card) { create(:rate_card, organization:, product: second_product, billing_timing: "advance") }
+    let(:rate_cards) { [first_rate_card, second_rate_card] }
+
+    before do
+      rate_cards.each do |rate_card|
+        plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+        create(:rate_phase, organization:, plan_rate_card:, position: 1)
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
+      end
+
+      allow(ContractRateCards::ResetBillingClockService).to receive(:call!).and_wrap_original do |original, **attributes|
+        operation_writes << attributes
+        raise ActiveRecord::RecordInvalid.new(invalid_contract) if operation_writes.size == 2
+
+        original.call(**attributes)
+      end
+    end
+
+    it "rolls back the contract and its cards" do
+      expect { result }.not_to change(Contract, :count)
+      expect(BillingOperation.count).to eq(0)
+      expect(result).not_to be_success
+    end
+  end
+
+  context "when creating a pending contract with a priced rate card" do
+    let(:params) { super().merge(started_at: 1.month.from_now.iso8601) }
+    let(:product) { create(:product, :fixed, organization:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+
+    around { |example| travel_to(Time.utc(2026, 9, 1, 12)) { example.run } }
+
+    before do
+      plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
+      create(:rate_phase, organization:, plan_rate_card:, position: 1)
+    end
+
+    it "seeds the clock without creating operations before activation" do
+      expect { result }.not_to change(BillingOperation, :count)
+      expect(result.contract).to be_pending
+      expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 11, 1))
+    end
+
+    context "when the start arrives during materialization" do
+      let(:started_at) { Time.utc(2026, 9, 2) }
+      let(:params) { super().merge(started_at: started_at.iso8601) }
+
+      before do
+        allow(Contracts::MaterializeRateCardsService).to receive(:call!).and_wrap_original do |original, **attributes|
+          materialization = original.call(**attributes)
+          travel_to(started_at)
+          materialization
+        end
+      end
+
+      it "activates the new contract at the end of creation" do
+        expect(result).to be_success
+        expect(result.contract).to be_active
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 2))
+      end
+    end
+
+    context "when the start has arrived but the contract is not eligible to activate" do
+      let(:params) { super().merge(started_at: "2026-09-01T00:00:00Z") }
+
+      before do
+        allow(organization.contracts).to receive(:new).and_wrap_original do |original, attributes|
+          contract = original.call(attributes)
+          allow(contract).to receive(:activation_due?).and_return(false)
+          contract
+        end
+      end
+
+      it "initializes the clock without activating the contract" do
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result).to be_success
+        expect(result.contract).to be_pending
+        expect(result.contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 10, 1))
+      end
+    end
   end
 
   it "publishes created and started with the same post-materialization snapshot when immediately active" do
@@ -108,6 +310,19 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(result.contract.selected_invoice_custom_sections).to eq([section])
       expect(result.contract.skip_invoice_custom_sections).to be(false)
     end
+
+    context "when attaching a section violates another unique index" do
+      before do
+        allow(InvoiceCustomSections::AttachToResourceService).to receive(:call!).and_wrap_original do |original, **arguments|
+          original.call(**arguments)
+          create(:contract_applied_invoice_custom_section, contract: arguments[:resource], invoice_custom_section: section)
+        end
+      end
+
+      it "does not hide the database error" do
+        expect { result }.to raise_error(ActiveRecord::RecordNotUnique, /index_contracts_invoice_custom_sections_unique/)
+      end
+    end
   end
 
   context "when skipping invoice custom sections" do
@@ -130,8 +345,53 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  context "when the plan has a wallet template" do
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits") }
+
+    before { create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:) }
+
+    it "creates the contract without a wallet" do
+      expect { result }.not_to change(CatalogWallet, :count)
+      expect(result).to be_success
+    end
+
+    context "when the organization has contract wallets enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+      it "gives the contract its own copy of the wallet" do
+        expect { result }.to change(CatalogWallet, :count).by(1)
+
+        wallet = result.contract.wallets.sole
+        expect(wallet).to have_attributes(code: "ai_credits", customer:)
+        expect(wallet.selectors.sole).to have_attributes(selector_type: "fee_type", fee_type: "metered", plan_wallet_id: nil)
+      end
+
+      context "when the wallet template has an alert" do
+        let(:alert_template) { create(:plan_wallet_alert, organization:, plan_wallet:, code: "low_balance") }
+
+        before { create(:catalog_wallet_alert_threshold, :template, organization:, plan_wallet_alert: alert_template, value: 2_000) }
+
+        it "gives the contract's wallet its own copy of the alert" do
+          alert = result.contract.wallets.sole.alerts.sole
+
+          expect(alert).to have_attributes(code: "low_balance", previous_value: nil)
+          expect(alert.thresholds.sole.value).to eq(2_000)
+        end
+      end
+
+      context "when the contract starts in the future" do
+        let(:params) { super().merge(started_at: 1.month.from_now.iso8601) }
+
+        it "gives the pending contract its wallet" do
+          expect(result.contract).to be_pending
+          expect(result.contract.wallets.sole.code).to eq("ai_credits")
+        end
+      end
+    end
+  end
+
   context "without a plan" do
-    let(:params) { {external_customer_id: customer.external_id, external_id: "contract-1"} }
+    let(:params) { super().except(:plan_code) }
 
     it "creates a plan-less contract with no rate cards" do
       expect { result }.to change(Contract, :count).by(1)
@@ -156,6 +416,90 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
       expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(result.contract, "contract.created")
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+    end
+  end
+
+  context "when creating a draft" do
+    let(:params) { super().merge(status: "draft", started_at:) }
+    let(:started_at) { 1.month.ago.iso8601 }
+    let(:product) { create(:product, :fixed, organization:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
+
+    around { |example| travel_to(Time.utc(2026, 10, 1, 12)) { example.run } }
+
+    before do
+      plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
+      create(:rate_phase, organization:, plan_rate_card:, position: 1)
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01"), billing_interval_count: 1, billing_interval_unit: "month")
+    end
+
+    it "keeps a draft whose start has passed out of billing, with the plan's cards" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.created", anything)
+        .and not_change(BillingOperation, :count)
+
+      contract = result.contract
+      expect(contract).to be_draft
+      expect(contract.applied_rate_cards.sole.rate_card).to eq(rate_card)
+      expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(5)
+      expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
+      expect(contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 9, 1))
+      expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
+      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
+      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+    end
+
+    context "when it starts now" do
+      let(:started_at) { Time.current.iso8601 }
+
+      it "keeps the draft out of billing" do
+        expect { result }.not_to change(BillingOperation, :count)
+        expect(result.contract).to be_draft
+      end
+    end
+
+    context "when it starts in the future" do
+      let(:started_at) { 1.month.from_now.iso8601 }
+
+      it "keeps a draft rather than a pending contract" do
+        expect(result.contract).to be_draft
+      end
+    end
+
+    context "when an active contract already uses the external id" do
+      before { create(:contract, organization:, customer:, external_id: "contract-1") }
+
+      it "returns a validation failure, as the per-status unique index would not catch it" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(external_id: ["value_already_exists"])
+      end
+    end
+
+    context "without a start date" do
+      let(:started_at) { nil }
+
+      it "requires one, as a draft would otherwise bill from its creation once published" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(started_at: ["value_is_mandatory"])
+      end
+    end
+  end
+
+  context "with a null status" do
+    let(:params) { super().merge(status: nil) }
+
+    it "creates the contract as when the status is omitted" do
+      expect(result.contract).to be_active
+    end
+  end
+
+  %w[pending active terminated canceled].each do |status|
+    context "with the #{status} status" do
+      let(:params) { super().merge(status:) }
+
+      it "refuses it, as only a draft is chosen by the caller" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(status: ["value_is_invalid"])
+      end
     end
   end
 
@@ -238,7 +582,31 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   end
 
   context "when a live contract already uses the external id" do
-    before { create(:contract, organization:, customer:, external_id: "contract-1") }
+    before { create(:contract, :pending, organization:, customer:, external_id: "contract-1") }
+
+    it "returns a validation failure" do
+      expect(result).not_to be_success
+      expect(result.error.messages[:external_id]).to eq(["value_already_exists"])
+    end
+
+    context "when only the database catches the duplicate" do
+      let(:live_contracts) { organization.contracts.where(status: Contract::LIVE_STATUSES, external_id: params[:external_id]) }
+
+      before do
+        allow(organization.contracts).to receive(:where)
+          .with(status: Contract::LIVE_STATUSES, external_id: params[:external_id]).and_return(live_contracts)
+        allow(live_contracts).to receive(:exists?).and_return(false)
+      end
+
+      it "returns the same validation error instead of raising" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(external_id: ["value_already_exists"])
+      end
+    end
+  end
+
+  context "when a draft contract already uses the external id" do
+    before { create(:contract, :draft, organization:, customer:, external_id: "contract-1") }
 
     it "returns a validation failure" do
       expect(result).not_to be_success
@@ -254,21 +622,41 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
-  context "with an invalid billing_time" do
-    let(:params) { super().merge(billing_time: "weekly") }
-
-    it "returns a validation failure" do
-      expect(result).not_to be_success
-      expect(result.error.messages[:billing_time]).to be_present
-    end
-  end
-
   context "without an external_id" do
     let(:params) { super().merge(external_id: nil) }
 
     it "returns a validation failure" do
       expect(result).not_to be_success
       expect(result.error.messages[:external_id]).to be_present
+    end
+  end
+
+  context "without a code" do
+    let(:params) { super().except(:code) }
+
+    it "requires a user-provided code without generating one" do
+      expect { result }.not_to change(Contract, :count)
+      expect(result.error.messages[:code]).to eq(["value_is_mandatory"])
+    end
+  end
+
+  context "when a historical contract already uses the external id and code" do
+    before { create(:contract, :terminated, organization:, customer:, external_id: "contract-1", code: "initial") }
+
+    it "returns a validation error without creating a contract" do
+      expect { result }.not_to change(Contract, :count)
+      expect(result.error.messages[:code]).to eq(["value_already_exist"])
+    end
+
+    context "when only the database catches the duplicate" do
+      let(:uniqueness_validator) { Contract.validators_on(:code).find { |validator| validator.kind == :uniqueness } }
+
+      before { allow(uniqueness_validator).to receive(:validate_each) }
+
+      it "returns the same validation error instead of raising" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages[:code]).to eq(["value_already_exist"])
+      end
     end
   end
 
@@ -279,6 +667,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       {
         external_customer_id: customer.external_id,
         external_id: "contract-1",
+        code: "initial",
         billing_entity_id: billing_entity.id,
         consolidate_invoice: false,
         purchase_order_number: "PO-42",

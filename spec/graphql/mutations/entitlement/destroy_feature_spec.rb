@@ -40,6 +40,33 @@ RSpec.describe Mutations::Entitlement::DestroyFeature, :premium do
     expect(result_data["description"]).to eq(feature.description)
   end
 
+  context "when the feature has removals of every owner" do
+    let(:privilege) { create(:privilege, feature:) }
+    let(:contract) { create(:contract, organization:) }
+    let(:feature_removal) { create(:subscription_feature_removal, :contract, contract:, feature:) }
+    let(:privilege_removal) { create(:subscription_feature_removal, :contract, contract:, privilege:) }
+    let(:other_feature_removal) { create(:subscription_feature_removal, :contract, contract:, feature: create(:feature, organization:)) }
+    let(:subscription_removal) { create(:subscription_feature_removal, feature:) }
+    let(:subscription_privilege_removal) { create(:subscription_feature_removal, privilege:) }
+
+    before do
+      feature_removal
+      privilege_removal
+      other_feature_removal
+      subscription_removal
+      subscription_privilege_removal
+    end
+
+    it "discards the removals of every owner of the feature and of its privileges" do
+      result = subject
+
+      expect(result["errors"]).to be_nil
+      expect(Entitlement::SubscriptionFeatureRemoval.where(contract:)).to eq([other_feature_removal])
+      expect(subscription_removal.reload.deleted_at).to be_present
+      expect(subscription_privilege_removal.reload.deleted_at).to be_present
+    end
+  end
+
   context "when feature does not exist" do
     let(:input) { {id: "non-existent-id"} }
 

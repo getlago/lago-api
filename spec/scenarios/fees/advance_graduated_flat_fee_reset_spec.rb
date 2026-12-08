@@ -8,6 +8,7 @@ RSpec.describe "Graduated flat fees and filter buckets across a rate change" do
       api_call(perform_jobs: false) do
         post_with_token(organization, "/api/v2/contracts", {contract: {
           external_id: "flat-reset-contract", external_customer_id: customer.external_id,
+          code: "default",
           plan_code: "flat-reset-plan", started_at: cycle_started_at.iso8601
         }})
       end
@@ -20,15 +21,15 @@ RSpec.describe "Graduated flat fees and filter buckets across a rate change" do
 
     timeline.sort_by(&:first).each do |timestamp, properties|
       travel_to(timestamp) do
-        BillingSegments::ScheduleService.call!(customer:)
         if properties
           create_event({
             external_contract_id: contract.external_id, code: billable_metric.code,
             timestamp: timestamp.utc.strftime("%s.%6N"), properties:
           }, perform_jobs: false)
-          perform_all_enqueued_jobs(except: [BillingSegments::ScheduleJob, BillingSegments::ProcessJob])
+          perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
         else
-          BillingSegments::ProcessService.call!(customer:)
+          BillingOperations::ScheduleJob.perform_now(customer.id)
+          perform_all_enqueued_jobs(only: [BillingOperations::ProcessJob])
         end
       end
     end
@@ -162,13 +163,14 @@ RSpec.describe "Graduated flat fees and filter buckets across a rate change" do
   context "with arrears billing" do
     let(:billing_timing) { "arrears" }
 
-    it "invoices the old segment at the rate change and resets tiers for the new segment" do
+    it "invoices both segments at the cycle close while resetting tiers at the rate change" do
       expect(fees.map { |fee| [fee.rate_card_rate, fee.units, fee.amount_cents] }).to eq([
         [first_rate, 80, 8_000], [second_rate, 40, 13_000]
       ])
       expect(fees.last.properties["from_datetime"]).to eq(rate_changed_at.iso8601(6))
       expect(fees.last.properties["charges_from_datetime"]).to eq(rate_changed_at.iso8601(6))
-      expect(fees.map { |fee| fee.invoice.created_at }).to eq([rate_changed_at, cycle_ended_at])
+      expect(fees.map { |fee| fee.invoice.created_at }).to eq([cycle_ended_at, cycle_ended_at])
+      expect(fees.map(&:invoice_id).uniq).to eq([fees.first.invoice_id])
     end
   end
 

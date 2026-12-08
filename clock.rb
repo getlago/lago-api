@@ -49,6 +49,12 @@ module Clockwork
       .perform_later
   end
 
+  every(subscription_activity_processing_interval.to_i.seconds, "schedule:process_contract_activity") do
+    Clock::ProcessAllContractActivitiesJob
+      .set(sentry: {"slug" => "lago_process_contract_activity", "cron" => "#{subscription_activity_processing_interval} interval"})
+      .perform_later
+  end
+
   if Utils::DedicatedWorkerConfig.any?
     every(Utils::DedicatedWorkerConfig.refresh_interval, "schedule:process_dedicated_orgs_subscription_activities") do
       Clock::ProcessDedicatedOrgsSubscriptionActivitiesJob.perform_later
@@ -94,23 +100,16 @@ module Clockwork
       .perform_later
   end
 
-  every(1.hour, "schedule:create_billing_segments", at: "*:12") do
-    Clock::CreateBillingSegmentsJob
-      .set(sentry: {"slug" => "lago_create_billing_segments", "cron" => "12 */1 * * *"})
-      .perform_later
-  end
-
   every(1.hour, "schedule:api_keys_track_usage", at: "*:15") do
     Clock::ApiKeys::TrackUsageJob
       .set(sentry: {"slug" => "lago_api_keys_track_usage", "cron" => "15 */1 * * *"})
       .perform_later
   end
 
-  # Five minutes behind the producer, so a card that comes due is invoiced in the same hour.
-  # A fan-out that runs long only defers its stragglers to the next tick; nothing is lost.
-  every(1.hour, "schedule:process_billing_segments", at: "*:17") do
-    Clock::ProcessBillingSegmentsJob
-      .set(sentry: {"slug" => "lago_process_billing_segments", "cron" => "17 */1 * * *"})
+  # Schedule due billing operations before dispatching persisted work for processing.
+  every(1.hour, "schedule:process_billing_operations", at: "*:17") do
+    Clock::ScheduleBillingOperationsJob
+      .set(sentry: {"slug" => "lago_process_billing_operations", "cron" => "17 */1 * * *"})
       .perform_later
   end
 
@@ -238,6 +237,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:expire_pending_top_ups", at: "*:50") do
+    Clock::ExpirePendingTopUpsJob
+      .set(sentry: {"slug" => "lago_expire_pending_top_ups", "cron" => "50 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:process_dunning_campaigns", at: "*:45") do
     Clock::ProcessDunningCampaignsJob
       .set(sentry: {"slug" => "lago_process_dunning_campaigns", "cron" => "45 */1 * * *"})
@@ -273,6 +278,12 @@ module Clockwork
     every(10.seconds, "schedule:refresh_flagged_subscriptions") do
       Clock::ConsumeSubscriptionRefreshedQueueJob
         .set(sentry: {"slug" => "lago_refresh_flagged_subscriptions"})
+        .perform_later
+    end
+
+    every(10.seconds, "schedule:refresh_flagged_contracts") do
+      Clock::ConsumeContractRefreshedQueueJob
+        .set(sentry: {"slug" => "lago_refresh_flagged_contracts"})
         .perform_later
     end
   end

@@ -35,7 +35,33 @@ RSpec.describe Payment do
       .backed_by_column_of_type(:enum)
   end
 
+  it do
+    expect(subject)
+      .to define_enum_for(:payable_payment_status)
+      .with_values(pending: "pending", processing: "processing", succeeded: "succeeded", failed: "failed")
+      .backed_by_column_of_type(:enum)
+      .validating(allowing_nil: true)
+  end
+
+  describe "constants" do
+    it "defines the payment types" do
+      expect(described_class::PAYMENT_TYPES).to eq(provider: "provider", manual: "manual", x402: "x402")
+    end
+  end
+
   describe "attributes" do
+    describe "payment_type" do
+      it "defaults to provider" do
+        expect(described_class.new.payment_type).to eq("provider")
+      end
+    end
+
+    describe "amount" do
+      it "returns amount_cents as money in the payment currency" do
+        expect(payment.amount).to eq(Money.new(200, "EUR"))
+      end
+    end
+
     describe "amount_currency" do
       before { payment.update(amount_currency: "BRL") }
 
@@ -414,6 +440,20 @@ RSpec.describe Payment do
     end
   end
 
+  describe "invoice_number ransacker" do
+    let(:payable) { create(:invoice, number: "INV-RANSACK-001") }
+    let(:other_payment) { create(:payment, payable: create(:invoice, number: "INV-RANSACK-002")) }
+
+    before do
+      payment.save!
+      other_payment
+    end
+
+    it "finds payments by the number of their invoice" do
+      expect(described_class.ransack(invoice_number_cont: "RANSACK-001").result).to eq([payment])
+    end
+  end
+
   describe "#invoice_numbers" do
     context "when payable is an invoice" do
       let(:payable) { create(:invoice) }
@@ -630,6 +670,42 @@ RSpec.describe Payment do
           end
         end
       end
+
+      context "with a QuickBooks integration customer only" do
+        let(:integration) { create(:quickbooks_integration, organization:, sync_payments:) }
+        let(:customer) { create(:customer, organization:) }
+
+        before { create(:quickbooks_customer, integration:, customer:) }
+
+        context "when sync payments is true" do
+          let(:sync_payments) { true }
+
+          it "returns true" do
+            expect(method_call).to eq(true)
+          end
+        end
+
+        context "when sync payments is false" do
+          let(:sync_payments) { false }
+
+          it "returns false" do
+            expect(method_call).to eq(false)
+          end
+        end
+      end
+
+      context "with a non-accounting integration customer only" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          create(:quickbooks_integration, organization:, sync_payments: true)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
     end
   end
 
@@ -647,6 +723,80 @@ RSpec.describe Payment do
 
     it "returns false" do
       expect(method_call).to eq(false)
+    end
+  end
+
+  describe "#should_sync_payment? for a payment request" do
+    subject(:method_call) { payment.should_sync_payment? }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, customer:, organization:, status: :finalized) }
+    let(:payment_request) { create(:payment_request, customer:, organization:) }
+    let(:payment) { create(:payment, payable: payment_request, payable_payment_status: :succeeded) }
+
+    before { create(:payment_request_applied_invoice, payment_request:, invoice:) }
+
+    context "when the customer's accounting integration is QuickBooks" do
+      before do
+        integration = create(:quickbooks_integration, organization:, sync_payments: true)
+        create(:quickbooks_customer, integration:, customer:)
+      end
+
+      it "returns true" do
+        expect(method_call).to eq(true)
+      end
+
+      context "when an invoice of the request is not finalized" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :draft) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+
+      context "when an invoice of the request is a catalog invoice" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, invoice_type: :contract) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+
+      context "when the payment has not succeeded" do
+        let(:payment) { create(:payment, payable: payment_request, payable_payment_status: :pending) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
+
+    context "when the QuickBooks integration does not sync payments" do
+      before do
+        integration = create(:quickbooks_integration, organization:, sync_payments: false)
+        create(:quickbooks_customer, integration:, customer:)
+      end
+
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
+    end
+
+    context "when the customer has no accounting integration" do
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
+    end
+
+    context "when the customer's accounting integration is Xero" do
+      before do
+        integration = create(:xero_integration, organization:, sync_payments: true)
+        create(:xero_customer, integration:, customer:)
+      end
+
+      it "returns false" do
+        expect(method_call).to eq(false)
+      end
     end
   end
 

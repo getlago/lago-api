@@ -31,18 +31,22 @@ module Events
       def preceding_filters
         selected_precedence = target_filter.filter_precedence(target_filter.selected_filter)
 
+        # Overlap first: a segment's precedence is a new array per call, and few filters overlap.
         other_filters.filter_map do |filter|
-          next unless (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
-
           child = target_filter.filter_values(filter)
-          child if overlapping?(child)
+          next unless overlapping?(child)
+
+          child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
         end
       end
 
       def overlapping?(child)
-        child.all? do |key, values|
-          !result.matching_filters.key?(key) || values.intersect?(result.matching_filters[key])
+        child.each_pair do |key, values|
+          selected_values = result.matching_filters[key]
+          return false if selected_values && !values.intersect?(selected_values)
         end
+
+        true
       end
     end
   end

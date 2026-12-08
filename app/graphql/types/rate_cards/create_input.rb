@@ -3,6 +3,8 @@
 module Types
   module RateCards
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create rate card input arguments"
 
       argument :code, String, required: true

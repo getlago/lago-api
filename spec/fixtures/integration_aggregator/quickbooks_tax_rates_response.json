@@ -1,0 +1,80 @@
+{
+  "records": [
+    {
+      "Id": "1",
+      "Name": "Lago Zero",
+      "Description": "Lago Zero",
+      "Active": true,
+      "RateValue": 0,
+      "AgencyRef": {
+        "value": "1"
+      },
+      "SpecialTaxType": "NONE",
+      "DisplayType": "ReadOnly",
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      }
+    },
+    {
+      "Id": "2",
+      "Name": "Exempt",
+      "Description": "Exempt",
+      "Active": true,
+      "RateValue": 0.0,
+      "AgencyRef": {
+        "value": "1"
+      },
+      "SpecialTaxType": "NONE",
+      "DisplayType": "ReadOnly",
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      }
+    },
+    {
+      "Id": "3",
+      "Name": "NY State",
+      "Description": "NY State",
+      "Active": true,
+      "RateValue": 4,
+      "AgencyRef": {
+        "value": "1"
+      },
+      "SpecialTaxType": "NONE",
+      "DisplayType": "ReadOnly",
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      }
+    },
+    {
+      "Id": "4",
+      "Name": "NYC",
+      "Description": "NYC",
+      "Active": true,
+      "RateValue": 4.375,
+      "AgencyRef": {
+        "value": "1"
+      },
+      "SpecialTaxType": "NONE",
+      "DisplayType": "ReadOnly",
+      "domain": "QBO",
+      "sparse": false,
+      "SyncToken": "0",
+      "MetaData": {
+        "CreateTime": "2026-01-01T00:00:00-08:00",
+        "LastUpdatedTime": "2026-01-01T00:00:00-08:00"
+      }
+    }
+  ]
+}

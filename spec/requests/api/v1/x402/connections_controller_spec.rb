@@ -66,13 +66,16 @@ describe Api::V1::X402::ConnectionsController, :premium do
       end
     end
 
-    context "when the API log is produced" do
-      before { allow(Utils::ApiLog).to receive(:produce) }
+    context "when the API log is produced", :capture_kafka_messages do
+      include_context "with API log infrastructure"
 
       it "filters the CDP credentials out of the logged params" do
         subject
-        expect(Utils::ApiLog).to have_received(:produce)
-          .with(anything, anything, organization:, filtered_params: [:secret, :_key])
+
+        expect(api_log_payload["request_body"]["x402_connection"]).to include(
+          "code" => "my_cdp", "cdp_api_key_id" => "[FILTERED]", "cdp_api_key_secret" => "[FILTERED]"
+        )
+        expect(api_log_payload["request_response"]["x402_connection"]["code"]).to eq("my_cdp")
       end
     end
 
@@ -147,6 +150,26 @@ describe Api::V1::X402::ConnectionsController, :premium do
         subject
         expect(response).to have_http_status(:unprocessable_content)
         expect(json[:error_details]).to eq(networks: ["environment_not_enabled"])
+      end
+    end
+
+    context "with a sandbox whose production runs on mainnet" do
+      let(:organization) { create(:organization, :sandbox, feature_flags: ["x402_payments", "x402_mainnet"]) }
+
+      it "creates the testnet connection" do
+        expect { subject }.to change { organization.x402_connections.count }.by(1)
+
+        expect(response).to have_http_status(:ok)
+      end
+
+      context "with a mainnet network" do
+        let(:params) { super().merge(networks: ["eip155:8453"]) }
+
+        it "returns a validation error" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(networks: ["environment_not_enabled"])
+        end
       end
     end
 

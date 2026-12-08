@@ -3,13 +3,13 @@
 class IntegrationResource < ApplicationRecord
   include PaperTrailTraceable
 
+  RESOURCE_TYPES = %i[invoice sales_order_deprecated payment credit_note subscription refund_receipt].freeze
+
+  enum :resource_type, RESOURCE_TYPES
+
   belongs_to :syncable, polymorphic: true
   belongs_to :integration, class_name: "Integrations::BaseIntegration"
   belongs_to :organization
-
-  RESOURCE_TYPES = %i[invoice sales_order_deprecated payment credit_note subscription].freeze
-
-  enum :resource_type, RESOURCE_TYPES
 end
 
 # == Schema Information

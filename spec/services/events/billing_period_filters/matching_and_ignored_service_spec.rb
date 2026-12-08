@@ -259,6 +259,34 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
         expect(service_result.ignored_filters).to eq([{"size" => ["512"]}, {"steps" => ["25"]}])
       end
     end
+
+    context "with filters that do not overlap the selected one" do
+      let(:current_filter) { create_filter }
+      let(:disjoint_filter) { create_filter }
+      let(:overlapping_filter) { create_filter }
+      let(:ranked_filter_ids) { [] }
+      let(:target_filter) do
+        ranked = ranked_filter_ids
+        Class.new(SimpleDelegator) do
+          define_method(:filter_precedence) do |filter|
+            ranked << filter.id
+            __getobj__.filter_precedence(filter)
+          end
+        end.new(build_target(current_filter))
+      end
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(disjoint_filter, size_filter, ["1024"])
+        create_filter_values(overlapping_filter, size_filter, ["512"])
+        create_filter_values(overlapping_filter, steps_filter, ["25"])
+      end
+
+      it "ranks only the filters it overlaps" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        expect(ranked_filter_ids).to contain_exactly(current_filter.id, overlapping_filter.id)
+      end
+    end
   end
 
   context "with a charge target" do
@@ -451,7 +479,7 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
     let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
     let(:billing_segment) do
-      create(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:)
+      build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:)
     end
 
     def create_filter(**attributes)
@@ -466,13 +494,13 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
     end
 
     def build_target(filter, reload: false, preload: false)
-      source = if preload
-        BillingSegment.includes(contract_rate_card: {product: {filters: {values: :billable_metric_filter}}})
-          .find(billing_segment.id)
+      source = billing_segment.dup
+      source.contract_rate_card = if preload
+        ContractRateCard.includes(product: {filters: {values: :billable_metric_filter}}).find(contract_rate_card.id)
       elsif reload
-        BillingSegment.find(billing_segment.id)
+        ContractRateCard.find(contract_rate_card.id)
       else
-        billing_segment
+        contract_rate_card
       end
       Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment: source, filter:)
     end

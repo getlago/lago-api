@@ -12,7 +12,8 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       filters:,
       bypass_aggregation:,
       initial_value:,
-      initial_period:
+      initial_period:,
+      initial_snapshots:
     )
   end
 
@@ -60,6 +61,7 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
   let(:charges_duration) { 31 }
   let(:initial_value) { nil }
   let(:initial_period) { closed_period(initial_value.first&.to_datetime || from_datetime - 1.second) unless initial_value.nil? }
+  let(:initial_snapshots) { nil }
 
   let(:events_values) do
     [
@@ -75,6 +77,10 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
 
   def closed_period(to_datetime)
     RecurringAggregationSnapshots::FetchService::Period.new(to_datetime:, watermark: to_datetime)
+  end
+
+  def stale_snapshots
+    -> { RecurringAggregationSnapshots::FetchService::Result.new.tap { it.stale = true } }
   end
 
   def snapshot(units:, grouped_by: {}, presentation_breakdowns: [], to_datetime: from_datetime - 1.second)
@@ -214,6 +220,40 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       expect(result.recurring_updated_at).to eq(from_datetime)
     end
 
+    context "when the snapshot is stale" do
+      let(:initial_snapshots) { stale_snapshots }
+      let(:presentation_by) { ["region"] }
+      let(:events_values) do
+        [
+          {timestamp: from_datetime - 40.days, value: 7, region: "eu"},
+          {timestamp: from_datetime - 10.days, value: 5, region: "us"}
+        ]
+      end
+
+      it "reads the level from the events rather than the persisted recurring value" do
+        result = aggregator.aggregate
+
+        # 7 + 5 from the history, not the 1000 cached before the change that made the snapshot stale
+        expect(result.total_aggregated_units).to eq(12)
+        expect(result.recurring_units).to eq(12)
+        expect(result.breakdowns).to match_array(
+          [{groups: {"region" => "eu"}, value: 7.to_d}, {groups: {"region" => "us"}, value: 5.to_d}]
+        )
+      end
+
+      context "with events of an earlier subscription on the same external id" do
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription:, customer:,
+            timestamp: subscription.started_at - 1.day, properties: {value: 100, region: "eu"})
+        end
+
+        it "reads the history from the subscription start" do
+          # 7 + 5, the 100 dated before the subscription started is not its own
+          expect(aggregator.aggregate.total_aggregated_units).to eq(12)
+        end
+      end
+    end
+
     context "with a snapshot of the previous period" do
       let(:initial_value) { [snapshot(units: 400)] }
 
@@ -237,10 +277,75 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       end
 
       context "when the snapshot closes an older period" do
-        let(:initial_value) { [snapshot(units: 400, to_datetime: from_datetime - 1.month)] }
+        let(:snapshot_to_datetime) { from_datetime - 1.month - 1.second }
+        let(:initial_value) do
+          [snapshot(units: 400, to_datetime: snapshot_to_datetime, presentation_breakdowns: [{"groups" => {"region" => "eu"}, "value" => "400.0"}])]
+        end
+        let(:events_values) do
+          [
+            {timestamp: snapshot_to_datetime, value: 7, region: "eu"},
+            {timestamp: from_datetime - 10.days, value: 5, region: "eu"},
+            {timestamp: from_datetime - 5.days, value: 2, region: "us"}
+          ]
+        end
 
-        it "uses the persisted recurring value as initial value" do
-          expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
+        it "adds the events dated after the snapshot period, as the invoice of the unbilled period will" do
+          # 400 + 5 + 2, the event dated at the snapshot period end is in the snapshot
+          expect(aggregator.aggregate.total_aggregated_units).to eq(407)
+        end
+
+        context "with ClickHouse events", clickhouse: true do
+          let(:event_store_class) { Events::Stores::ClickhouseStore }
+          let(:organization) { create(:organization, clickhouse_events_store: true) }
+          let(:subscription) { create(:subscription, organization:, started_at: DateTime.parse("2023-04-01 22:22:22")) }
+          let(:events_values) { [] }
+
+          before do
+            {snapshot_to_datetime => 7, from_datetime - 0.001.seconds => 5, from_datetime => 2}.each do |timestamp, value|
+              create(:clickhouse_events_enriched, organization:, subscription:, customer:, billable_metric:,
+                timestamp:, value: value.to_s, decimal_value: value)
+            end
+          end
+
+          it "reads each event once across the snapshot, the unbilled period and this one" do
+            # 400 + 5 dated a millisecond before this period + 2 dated at its start; the 7 is in the snapshot
+            expect(aggregator.aggregate.total_aggregated_units).to eq(407)
+          end
+        end
+
+        context "when an invoice closed a later period" do
+          before do
+            create(:invoice_subscription, subscription:, invoicing_reason: :subscription_periodic,
+              charges_from_datetime: from_datetime - 1.month, charges_to_datetime: from_datetime - 1.second)
+          end
+
+          it "uses the persisted recurring value of that invoice" do
+            expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
+          end
+        end
+
+        # An upgrade whose terminating invoice skipped the charge kept by the new plan: the new
+        # subscription has no invoice of its own, so no invoice tells the snapshot is outdated
+        context "when the snapshot is the previous subscription's" do
+          let(:initial_period) do
+            RecurringAggregationSnapshots::FetchService::Period.new(
+              to_datetime: snapshot_to_datetime, watermark: snapshot_to_datetime, inherited: true
+            )
+          end
+
+          it "uses the persisted recurring value, as without snapshots" do
+            expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
+          end
+        end
+
+        context "when using presentation_by" do
+          let(:presentation_by) { ["region"] }
+
+          it "adds them to the snapshot presentation breakdowns" do
+            expect(aggregator.aggregate.breakdowns).to match_array(
+              [{groups: {"region" => "eu"}, value: 405.to_d}, {groups: {"region" => "us"}, value: 2.to_d}]
+            )
+          end
         end
       end
 
@@ -263,11 +368,105 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
         end
 
         context "when the period is older" do
-          let(:initial_period) { closed_period(from_datetime - 1.month) }
+          let(:initial_period) { closed_period(from_datetime - 1.month - 1.second) }
+          let(:events_values) { [{timestamp: from_datetime - 10.days, value: 5, region: "eu"}] }
 
-          it "uses the persisted recurring value as initial value" do
-            expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
+          it "starts from the events dated after it" do
+            result = aggregator.aggregate
+
+            expect([result.total_aggregated_units, result.breakdowns]).to eq([5, [{groups: {"region" => "eu"}, value: 5.to_d}]])
           end
+        end
+      end
+    end
+
+    context "when the previous period is closed but not invoiced yet" do
+      let(:billed_to_datetime) { from_datetime - 1.month - 1.second }
+      let(:cached_aggregation) do
+        create(:cached_aggregation, charge:, organization:, external_subscription_id: subscription.external_id,
+          timestamp: billed_to_datetime - 5.days, current_aggregation: 1000, created_at: cached_at)
+      end
+      # Written by the invoice of the period it closes, after that period ends
+      let(:cached_at) { billed_to_datetime + 10.minutes }
+      let(:events_values) do
+        [
+          # Dated in the invoiced period, after its last event: ignored as a late event
+          {timestamp: billed_to_datetime - 1.day, value: 7},
+          {timestamp: from_datetime - 10.days, value: 5}
+        ]
+      end
+
+      before do
+        create(:invoice_subscription, subscription:, invoicing_reason: :subscription_periodic,
+          charges_from_datetime: billed_to_datetime.beginning_of_month, charges_to_datetime: billed_to_datetime)
+      end
+
+      it "adds the events of the unbilled period to the persisted recurring value" do
+        expect(aggregator.aggregate.total_aggregated_units).to eq(1005)
+      end
+
+      context "when only a progressive billing invoice covers the previous period" do
+        before do
+          create(:invoice_subscription, subscription:, invoicing_reason: :progressive_billing,
+            charges_from_datetime: from_datetime - 1.month, charges_to_datetime: from_datetime - 1.second)
+          # Written by the progressive billing invoice: 1000 + 5, at its last event
+          create(:cached_aggregation, charge:, organization:, external_subscription_id: subscription.external_id,
+            timestamp: from_datetime - 10.days, current_aggregation: 1005, created_at: from_datetime - 5.days)
+        end
+
+        it "starts from the invoiced period and adds its events once" do
+          # 1000 at the last invoiced period + 5 dated in the unbilled one
+          expect(aggregator.aggregate.total_aggregated_units).to eq(1005)
+        end
+
+        context "when the last invoiced period wrote no cached aggregation" do
+          let(:cached_aggregation) {}
+
+          it "starts from zero and adds the events of the unbilled period" do
+            # No level before the progressive billing invoice + 5 dated in the unbilled period
+            expect(aggregator.aggregate.total_aggregated_units).to eq(5)
+          end
+
+          context "when the subscription comes from a plan change" do
+            let(:previous_subscription) do
+              create(:subscription, :terminated, started_at: DateTime.parse("2022-01-01 22:22:22"),
+                terminated_at: DateTime.parse("2023-04-01 22:22:21"))
+            end
+            let(:customer) { previous_subscription.customer }
+            let(:subscription) do
+              create(:subscription, started_at: DateTime.parse("2023-04-01 22:22:22"), previous_subscription:,
+                customer:, external_id: previous_subscription.external_id)
+            end
+
+            before do
+              create(:event, organization_id: organization.id, code: billable_metric.code, subscription: previous_subscription,
+                customer:, timestamp: Time.zone.parse("2023-03-01 22:22:22"), properties: {value: 10})
+            end
+
+            it "reads the history of the external id, as the coming invoice will" do
+              # 10 from the previous subscription + 7 and 5 of this one, unbilled period included
+              expect(aggregator.aggregate.total_aggregated_units).to eq(22)
+            end
+          end
+        end
+      end
+
+      context "when the previous period is invoiced" do
+        before do
+          create(:invoice_subscription, subscription:, invoicing_reason: :subscription_periodic,
+            charges_from_datetime: from_datetime - 1.month, charges_to_datetime: from_datetime - 1.second)
+        end
+
+        it "uses the persisted recurring value as initial value" do
+          expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
+        end
+      end
+
+      context "when the cached aggregation was written after the period started" do
+        let(:cached_at) { from_datetime + 10.minutes }
+
+        it "takes it for the invoice of the previous period and adds no event" do
+          expect(aggregator.aggregate.total_aggregated_units).to eq(1000)
         end
       end
     end
@@ -521,6 +720,204 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
         expect(result.variation).to eq(0)
         expect(result.total_aggregated_units).to eq(1000)
         expect(result.recurring_updated_at).to eq("2023-08-01 05:30:00")
+      end
+    end
+
+    context "when the period starts inside a millisecond" do
+      let(:from_datetime) { Time.zone.parse("2023-08-01 10:00:00.977438") }
+      let(:boundary) { Time.zone.parse("2023-08-01 10:00:00.977") }
+      let(:cached_aggregation) {}
+      let(:events_values) { [{timestamp: boundary, value: 20, region: "eu"}] }
+
+      let(:recomputed_aggregator) do
+        described_class.new(
+          event_store: event_store_class.new(code: billable_metric.code, billing_context:, boundaries:, filters:),
+          metered_item:,
+          billing_context:,
+          boundaries:,
+          filters:,
+          bypass_aggregation:,
+          initial_value:,
+          initial_period:
+        )
+      end
+
+      # As Fees::ChargeService#persist_recurring_value does after each computation
+      def persist_recurring_value(result)
+        create(
+          :cached_aggregation,
+          charge:,
+          organization:,
+          external_subscription_id: subscription.external_id,
+          timestamp: result.recurring_updated_at,
+          current_aggregation: result.total_aggregated_units,
+          presentation_breakdowns: result.recurring_breakdowns || []
+        )
+      end
+
+      it "counts the start millisecond event once when the period is computed again" do
+        first = aggregator.aggregate
+        persist_recurring_value(first)
+        second = recomputed_aggregator.aggregate
+
+        expect(first.total_aggregated_units).to eq(20)
+        expect(first.recurring_updated_at).to eq(boundary)
+        expect(second.total_aggregated_units).to eq(20)
+        expect(second.aggregation).to eq(first.aggregation)
+      end
+
+      context "when using presentation_by" do
+        let(:presentation_by) { ["region"] }
+
+        it "counts the start millisecond event once in the breakdowns" do
+          first = aggregator.aggregate
+          persist_recurring_value(first)
+          second = recomputed_aggregator.aggregate
+
+          expect(first.recurring_breakdowns).to eq([{groups: {"region" => "eu"}, value: 20}])
+          expect(second.recurring_breakdowns).to eq([{groups: {"region" => "eu"}, value: 20}])
+        end
+      end
+
+      context "when the latest cached aggregation is dated before the start millisecond" do
+        let(:cached_aggregation) do
+          create(
+            :cached_aggregation,
+            charge:,
+            organization:,
+            external_subscription_id: subscription.external_id,
+            timestamp: boundary - 0.001.seconds,
+            current_aggregation: 5
+          )
+        end
+
+        it "uses it as initial value" do
+          result = aggregator.aggregate
+
+          expect(result.total_aggregated_units).to eq(25) # cached 5 + start millisecond event 20
+        end
+      end
+
+      context "when the period starts on a whole millisecond" do
+        let(:from_datetime) { boundary }
+        let(:cached_aggregation) do
+          create(
+            :cached_aggregation,
+            charge:,
+            organization:,
+            external_subscription_id: subscription.external_id,
+            timestamp: boundary - 0.001.seconds,
+            current_aggregation: 5
+          )
+        end
+
+        it "uses the cached aggregation of the previous millisecond as initial value" do
+          result = aggregator.aggregate
+
+          expect(result.total_aggregated_units).to eq(25) # cached 5 + start millisecond event 20
+        end
+      end
+
+      context "with ClickHouse events", clickhouse: true do
+        let(:event_store_class) { Events::Stores::ClickhouseStore }
+        let(:organization) { create(:organization, clickhouse_events_store: true) }
+        let(:subscription) { create(:subscription, organization:, started_at: DateTime.parse("2023-04-01 22:22:22")) }
+        let(:events_values) { [] }
+
+        before do
+          create(:clickhouse_events_enriched, organization:, subscription:, customer:, billable_metric:,
+            timestamp: boundary, value: "20", decimal_value: 20)
+        end
+
+        it "counts the start millisecond event once when the period is computed again" do
+          first = aggregator.aggregate
+          persist_recurring_value(first)
+          second = recomputed_aggregator.aggregate
+
+          expect(first.total_aggregated_units).to eq(20)
+          expect(second.total_aggregated_units).to eq(20)
+        end
+      end
+
+      context "when the external id was used by an earlier subscription" do
+        let(:earlier_subscription) do
+          create(:subscription, :terminated, started_at: DateTime.parse("2022-01-01 22:22:22"), terminated_at: from_datetime - 1.day)
+        end
+        let(:customer) { earlier_subscription.customer }
+        let(:subscription) do
+          create(:subscription, started_at: from_datetime, customer:, external_id: earlier_subscription.external_id)
+        end
+
+        before do
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription: earlier_subscription,
+            customer:, timestamp: from_datetime - 2.days, properties: {value: 10})
+        end
+
+        it "opens the recomputed period as the first computation did" do
+          first = aggregator.aggregate
+          persist_recurring_value(first)
+          second = recomputed_aggregator.aggregate
+
+          expect(first.total_aggregated_units).to eq(20)
+          expect(second.total_aggregated_units).to eq(20)
+        end
+      end
+
+      context "when the subscription comes from a plan change" do
+        let(:previous_subscription) do
+          create(:subscription, :terminated, started_at: DateTime.parse("2022-01-01 22:22:22"), terminated_at: from_datetime)
+        end
+        let(:customer) { previous_subscription.customer }
+        let(:subscription) do
+          create(:subscription, started_at: from_datetime, previous_subscription:, customer:,
+            external_id: previous_subscription.external_id)
+        end
+        let(:events_values) { [] }
+
+        def create_previous_event(timestamp:, value:)
+          create(:event, organization_id: organization.id, code: billable_metric.code, subscription: previous_subscription,
+            customer:, timestamp:, properties: {value:})
+        end
+
+        context "when the previous subscription's cached aggregation is dated in the start millisecond" do
+          let(:cached_aggregation) do
+            [
+              create(:cached_aggregation, charge:, organization:, external_subscription_id: subscription.external_id,
+                timestamp: from_datetime - 3.hours, current_aggregation: 0),
+              create(:cached_aggregation, charge:, organization:, external_subscription_id: subscription.external_id,
+                timestamp: boundary, current_aggregation: 15)
+            ]
+          end
+
+          before do
+            create_previous_event(timestamp: from_datetime - 2.hours, value: 5)
+            create_previous_event(timestamp: from_datetime - 1.hour, value: 3)
+            create_previous_event(timestamp: boundary, value: 7)
+          end
+
+          it "keeps the previous subscription's last events and counts the start millisecond event once" do
+            result = aggregator.aggregate
+
+            expect(result.variation).to eq(7)
+            expect(result.total_aggregated_units).to eq(15) # history 5 + 3, start millisecond event 7
+          end
+        end
+
+        context "when an event has microseconds in the start millisecond" do
+          let(:cached_aggregation) {}
+
+          before do
+            create_previous_event(timestamp: from_datetime - 1.day, value: 10)
+            create_previous_event(timestamp: Time.zone.parse("2023-08-01 10:00:00.977100"), value: 4)
+          end
+
+          it "counts it in the period only" do
+            result = aggregator.aggregate
+
+            expect(result.variation).to eq(4)
+            expect(result.total_aggregated_units).to eq(14) # history 10, start millisecond event 4
+          end
+        end
       end
     end
   end
@@ -789,6 +1186,32 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
         end
       end
 
+      context "when the snapshots are stale" do
+        let(:initial_snapshots) { stale_snapshots }
+        let(:presentation_by) { ["region"] }
+        let(:events_values) do
+          [
+            {timestamp: from_datetime - 40.days, value: 7, agent_name: "aragorn", region: "eu"},
+            {timestamp: from_datetime - 10.days, value: 5, agent_name: "frodo", region: "us"}
+          ]
+        end
+
+        it "reads each group's level from the events rather than the persisted recurring values" do
+          result = aggregator.aggregate
+
+          # from the history, not the 1000 cached per group before the change that made the snapshots stale
+          expect(result.aggregations.map { [it.grouped_by, it.total_aggregated_units, it.recurring_units] }).to match_array(
+            [[{"agent_name" => "aragorn"}, 7, 7], [{"agent_name" => "frodo"}, 5, 5]]
+          )
+          expect(result.breakdowns).to match_array(
+            [
+              {groups: {"agent_name" => "aragorn", "region" => "eu"}, value: 7.to_d},
+              {groups: {"agent_name" => "frodo", "region" => "us"}, value: 5.to_d}
+            ]
+          )
+        end
+      end
+
       context "with snapshots of the previous period" do
         let(:initial_value) do
           [snapshot(units: 400, grouped_by: {"agent_name" => "aragorn"}), snapshot(units: 600, grouped_by: {"agent_name" => "frodo"})]
@@ -851,12 +1274,43 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
         end
 
         context "when the snapshots close an older period" do
+          let(:snapshot_to_datetime) { from_datetime - 1.month - 1.second }
           let(:initial_value) do
-            [snapshot(units: 400, grouped_by: {"agent_name" => "aragorn"}, to_datetime: from_datetime - 1.month)]
+            [
+              snapshot(
+                units: 400,
+                grouped_by: {"agent_name" => "aragorn"},
+                to_datetime: snapshot_to_datetime,
+                presentation_breakdowns: [{"groups" => {"region" => "eu"}, "value" => "400.0"}]
+              )
+            ]
+          end
+          let(:events_values) do
+            [
+              {timestamp: from_datetime - 10.days, value: 3, agent_name: "aragorn", region: "eu"},
+              {timestamp: from_datetime - 5.days, value: 5, agent_name: "frodo", region: "us"}
+            ]
           end
 
-          it "uses the persisted recurring values as initial values" do
-            expect(aggregator.aggregate.aggregations.map(&:total_aggregated_units)).to eq([1000, 1000])
+          it "adds the events dated after the snapshot period to each group" do
+            # aragorn: 400 snapshot + 3 unbilled; frodo: no snapshot + 5 unbilled
+            expect(aggregator.aggregate.aggregations.map { [it.grouped_by, it.total_aggregated_units] }).to match_array(
+              [[{"agent_name" => "aragorn"}, 403], [{"agent_name" => "frodo"}, 5]]
+            )
+          end
+
+          context "when using presentation_by" do
+            let(:presentation_by) { ["region"] }
+
+            it "adds them to the snapshot presentation breakdowns" do
+              # aragorn/eu: 400 + 3, frodo/us: 0 + 5
+              expect(aggregator.aggregate.recurring_breakdowns).to match_array(
+                [
+                  {groups: {"agent_name" => "aragorn", "region" => "eu"}, value: 403},
+                  {groups: {"agent_name" => "frodo", "region" => "us"}, value: 5}
+                ]
+              )
+            end
           end
         end
 
@@ -880,6 +1334,57 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
               [
                 [{"agent_name" => "aragorn"}, 402, 402, 402],
                 [{"agent_name" => nil}, 605, 605, 605]
+              ]
+            )
+          end
+        end
+      end
+
+      context "when the previous period is closed but not invoiced yet" do
+        let(:events_values) { [{timestamp: from_datetime - 10.days, value: 3, agent_name: "aragorn", region: "eu"}] }
+        let(:cached_aggregations) do
+          {"aragorn" => "eu", "frodo" => "us"}.map do |agent_name, region|
+            create(:cached_aggregation, organization:, charge:, external_subscription_id: subscription.external_id,
+              timestamp: from_datetime - 1.month - 1.day, current_aggregation: 1000, grouped_by: {"agent_name" => agent_name},
+              presentation_breakdowns: [{"groups" => {"region" => region}, "value" => "1000.0"}],
+              created_at: from_datetime - 1.month + 10.minutes)
+          end
+        end
+
+        before do
+          create(:invoice_subscription, subscription:, invoicing_reason: :subscription_periodic,
+            charges_from_datetime: from_datetime - 2.months, charges_to_datetime: from_datetime - 1.month - 1.second)
+        end
+
+        context "when only a progressive billing invoice wrote cached aggregations" do
+          let(:cached_aggregations) do
+            create(:cached_aggregation, organization:, charge:, external_subscription_id: subscription.external_id,
+              timestamp: from_datetime - 10.days, current_aggregation: 3, grouped_by: {"agent_name" => "aragorn"},
+              created_at: from_datetime - 5.days)
+          end
+
+          it "starts every group from zero and adds the events of the unbilled period" do
+            # aragorn: no invoiced level + 3 unbilled, already in the progressive row
+            expect(aggregator.aggregate.aggregations.map { [it.grouped_by, it.total_aggregated_units] })
+              .to eq([[{"agent_name" => "aragorn"}, 3]])
+          end
+        end
+
+        it "adds the events of the unbilled period to each group" do
+          # aragorn: 1000 cached + 3 unbilled; frodo: 1000 cached
+          expect(aggregator.aggregate.aggregations.map { [it.grouped_by, it.total_aggregated_units] }).to match_array(
+            [[{"agent_name" => "aragorn"}, 1003], [{"agent_name" => "frodo"}, 1000]]
+          )
+        end
+
+        context "when using presentation_by" do
+          let(:presentation_by) { ["region"] }
+
+          it "adds them to the cached presentation breakdowns" do
+            expect(aggregator.aggregate.recurring_breakdowns).to match_array(
+              [
+                {groups: {"agent_name" => "aragorn", "region" => "eu"}, value: 1003},
+                {groups: {"agent_name" => "frodo", "region" => "us"}, value: 1000}
               ]
             )
           end
@@ -1058,6 +1563,106 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
                 ]
               )
             end
+          end
+        end
+      end
+
+      context "when the period starts inside a millisecond" do
+        let(:from_datetime) { Time.zone.parse("2023-08-01 10:00:00.977438") }
+        let(:boundary) { Time.zone.parse("2023-08-01 10:00:00.977") }
+        let(:cached_aggregations) {}
+        let(:events_values) do
+          [
+            {timestamp: boundary, value: 20, agent_name: "aragorn", region: "eu"},
+            {timestamp: boundary, value: 3, agent_name: "frodo", region: "us"},
+            {timestamp: from_datetime + 1.hour, value: 2, agent_name: "frodo", region: "us"}
+          ]
+        end
+
+        let(:recomputed_aggregator) do
+          described_class.new(
+            event_store: event_store_class.new(code: billable_metric.code, billing_context:, boundaries:, filters:),
+            metered_item:,
+            billing_context:,
+            boundaries:,
+            filters:,
+            bypass_aggregation:,
+            initial_value:,
+            initial_period:
+          )
+        end
+
+        # As Fees::ChargeService#persist_recurring_value does after each computation
+        def persist_recurring_values(result)
+          result.aggregations.each do |aggregation|
+            breakdowns = (result.recurring_breakdowns || [])
+              .select { it[:groups].slice(*grouped_by) == aggregation.grouped_by }
+              .map { {groups: it[:groups].except(*grouped_by), value: it[:value]} }
+
+            create(
+              :cached_aggregation,
+              charge:,
+              organization:,
+              external_subscription_id: subscription.external_id,
+              grouped_by: aggregation.grouped_by,
+              timestamp: aggregation.recurring_updated_at,
+              current_aggregation: aggregation.total_aggregated_units,
+              presentation_breakdowns: breakdowns
+            )
+          end
+        end
+
+        def total_units(result)
+          result.aggregations.to_h { [it.grouped_by["agent_name"], it.total_aggregated_units] }
+        end
+
+        # frodo's row is dated after the start millisecond, but aragorn's sits in it
+        it "counts the start millisecond events once when the period is computed again" do
+          first = aggregator.aggregate
+          persist_recurring_values(first)
+          second = recomputed_aggregator.aggregate
+
+          expect(total_units(first)).to eq("aragorn" => 20, "frodo" => 5)
+          expect(total_units(second)).to eq("aragorn" => 20, "frodo" => 5)
+        end
+
+        context "when using presentation_by" do
+          let(:presentation_by) { ["region"] }
+
+          it "counts the start millisecond events once in the breakdowns" do
+            first = aggregator.aggregate
+            persist_recurring_values(first)
+            second = recomputed_aggregator.aggregate
+
+            expected = [
+              {groups: {"agent_name" => "aragorn", "region" => "eu"}, value: 20},
+              {groups: {"agent_name" => "frodo", "region" => "us"}, value: 5}
+            ]
+            expect(first.recurring_breakdowns).to match_array(expected)
+            expect(second.recurring_breakdowns).to match_array(expected)
+          end
+        end
+
+        context "with ClickHouse events", clickhouse: true do
+          let(:event_store_class) { Events::Stores::ClickhouseStore }
+          let(:organization) { create(:organization, clickhouse_events_store: true) }
+          let(:subscription) { create(:subscription, organization:, started_at: DateTime.parse("2023-04-01 22:22:22")) }
+
+          before do
+            events_values.each do |values|
+              create(:clickhouse_events_enriched, organization:, subscription:, customer:, billable_metric:,
+                timestamp: values[:timestamp], properties: {agent_name: values[:agent_name], region: values[:region]},
+                value: values[:value].to_s, decimal_value: values[:value])
+            end
+          end
+
+          it "counts the start millisecond events once when the period is computed again" do
+            first = aggregator.aggregate
+            persist_recurring_values(first)
+            second = recomputed_aggregator.aggregate
+
+            expect(total_units(first)).to eq("aragorn" => 20, "frodo" => 5)
+            expect(total_units(second)).to eq("aragorn" => 20, "frodo" => 5)
           end
         end
       end

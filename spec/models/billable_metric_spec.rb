@@ -19,14 +19,42 @@ RSpec.describe BillableMetric do
       expect(subject).to have_many(:fees).through(:charges)
       expect(subject).to have_many(:subscriptions).through(:plans)
       expect(subject).to have_many(:invoices).through(:fees)
-      expect(subject).to have_many(:filters).dependent(:delete_all)
+      expect(subject).to have_many(:coupon_targets)
+      expect(subject).to have_many(:coupons).through(:coupon_targets)
+      expect(subject).to have_many(:groups).dependent(:delete_all)
+      expect(subject).to have_many(:filters).order(:key).dependent(:delete_all).class_name("BillableMetricFilter")
       expect(subject).to have_many(:product_filter_values).through(:filters)
       expect(subject).to have_many(:netsuite_mappings).dependent(:destroy)
     end
   end
 
   describe "Clickhouse associations", clickhouse: true do
-    it { is_expected.to have_many(:activity_logs).class_name("Clickhouse::ActivityLog") }
+    it do
+      expect(subject).to have_many(:activity_logs).class_name("Clickhouse::ActivityLog").order(logged_at: :desc)
+      expect(described_class.reflect_on_association(:activity_logs).options).to include(as: :resource)
+    end
+  end
+
+  describe "Scopes" do
+    describe ".with_expression" do
+      it "returns the metrics with an expression" do
+        with_expression = create(:billable_metric, expression: "1 + event.timestamp")
+        create(:billable_metric, expression: "")
+        create(:billable_metric, expression: nil)
+
+        expect(described_class.with_expression).to eq([with_expression])
+      end
+    end
+  end
+
+  describe "soft deletion" do
+    it "hides discarded metrics behind the default scope" do
+      discarded = create(:billable_metric, :discarded)
+
+      expect(described_class.discard_column).to eq(:deleted_at)
+      expect(described_class.all).not_to include(discarded)
+      expect(described_class.with_discarded).to include(discarded)
+    end
   end
 
   it { validate_presence_of(:field_name) }
@@ -140,6 +168,35 @@ RSpec.describe BillableMetric do
 
       (described_class::AGGREGATION_TYPES.keys - described_class::AGGREGATION_TYPES_PAYABLE_IN_ADVANCE).each do |agg|
         expect(build(:billable_metric, aggregation_type: agg)).not_to be_payable_in_advance
+      end
+    end
+  end
+
+  describe "#pay_in_advance_value_valid?" do
+    subject(:billable_metric) { build(:billable_metric, aggregation_type:, field_name: "units") }
+
+    let(:aggregation_type) { "sum_agg" }
+
+    it "accepts a missing or numeric value" do
+      expect(billable_metric.pay_in_advance_value_valid?(nil)).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "-1.5"})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => 12})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => 0.5})).to be(true)
+    end
+
+    it "refuses a value that is not a finite number" do
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "test_001"})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => ""})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "Infinity"})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => {"nested" => 1}})).to be(false)
+    end
+
+    context "when the metric is not a sum" do
+      let(:aggregation_type) { "unique_count_agg" }
+
+      it "accepts any value" do
+        expect(billable_metric.pay_in_advance_value_valid?({"units" => "test_001"})).to be(true)
       end
     end
   end

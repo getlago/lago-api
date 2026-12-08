@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class CreateInvoiceInput < BaseInputObject
+      graphql_name "CreateInvoiceInput"
+
       description "Create Invoice input arguments"
 
       argument :billing_entity_id, ID, required: false
@@ -11,6 +13,7 @@ module Types
       argument :fees, [Types::Invoices::FeeInput], required: true
       argument :invoice_custom_section, Types::InvoiceCustomSections::ReferenceInput, required: false
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
+      argument :payment_term, Types::PaymentTerms::Input, required: false
       argument :purchase_order_number, String, required: false
       argument :voided_invoice_id, ID, required: false
     end

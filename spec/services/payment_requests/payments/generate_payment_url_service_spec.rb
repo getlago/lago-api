@@ -27,6 +27,18 @@ RSpec.describe PaymentRequests::Payments::GeneratePaymentUrlService do
       expect(result.payment_url).to eq("https://example55.com")
     end
 
+    context "when the stripe customer only uses a shared payment token" do
+      let(:provider_customer) { create(:stripe_customer, payment_provider:, customer:, provider_payment_methods: %w[shared_payment_token]) }
+
+      it "refuses before calling Stripe" do
+        result = generate_payment_url_service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:base]).to eq(["payment_url_not_available_for_shared_payment_token"])
+        expect(::Stripe::Checkout::Session).not_to have_received(:create)
+      end
+    end
+
     context "when payment provider is blank" do
       let(:provider) { nil }
 
@@ -92,6 +104,27 @@ RSpec.describe PaymentRequests::Payments::GeneratePaymentUrlService do
     end
   end
 
+  context "when the customer has no payment provider code and the organization has several providers of its type" do
+    let(:code) { nil }
+    let(:payment_provider) { nil }
+    let(:provider_customer) { nil }
+
+    before do
+      create(:stripe_provider, code: "stripe_1", organization:)
+      create(:stripe_provider, code: "stripe_2", organization:)
+    end
+
+    it "returns its own result without a payment url" do
+      result = generate_payment_url_service.call
+
+      expect(result).to be_a(described_class::Result)
+      expect(result).not_to be_success
+      expect(result.payment_url).to be_nil
+      expect(result.error).to be_a(BaseService::ServiceFailure)
+      expect(result.error.code).to eq("payment_provider_code_missing")
+    end
+  end
+
   context "when provider service return a third party error" do
     let(:provider) { "cashfree" }
     let(:code) { "cashfree_1" }
@@ -138,7 +171,13 @@ RSpec.describe PaymentRequests::Payments::GeneratePaymentUrlService do
     it "returns a third party error" do
       result = generate_payment_url_service.call
 
-      expect(result).to eq(error_result)
+      expect(result).to be_a(described_class::Result)
+      expect(result).not_to be_success
+      expect(result.payment_url).to be_nil
+      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.third_party).to eq(error_result.error.third_party)
+      expect(result.error.error_code).to eq(error_result.error.error_code)
+      expect(result.error.error_message).to eq(error_result.error.error_message)
     end
   end
 
@@ -167,7 +206,12 @@ RSpec.describe PaymentRequests::Payments::GeneratePaymentUrlService do
     it "returns an error" do
       result = generate_payment_url_service.call
 
-      expect(result).to eq(error_result)
+      expect(result).to be_a(described_class::Result)
+      expect(result).not_to be_success
+      expect(result.payment_url).to be_nil
+      expect(result.error).to be_a(BaseService::ServiceFailure)
+      expect(result.error.code).to eq(error_result.error.code)
+      expect(result.error.error_message).to eq(error_result.error.error_message)
     end
   end
 end

@@ -97,7 +97,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
@@ -300,6 +300,34 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result.invoice.applied_taxes.count).to eq(2)
         end
 
+        context "with the last billing of a terminated contract" do
+          let(:contract) { create(:contract, :terminated, organization:, customer:) }
+          let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card) }
+
+          before do
+            invoice.update!(invoice_type: :contract)
+            contract_rate_card.update!(next_billing_at: nil)
+            create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
+              action_type: "close_metered_arrears", processed_at: Time.current)
+            create(:contract_recurring_aggregation_snapshot, organization:, contract:, product: usage_product)
+          end
+
+          it "deletes the contract's recurring snapshots once the invoice is finalized" do
+            expect(pull_taxes_service.call.invoice).to be_finalized
+            expect(ContractRecurringAggregationSnapshot.where(contract:)).to be_empty
+          end
+
+          context "when the invoice is a draft" do
+            before { invoice.update!(status: :draft) }
+
+            it "keeps them for its refreshes" do
+              pull_taxes_service.call
+
+              expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+            end
+          end
+        end
+
         context "when the invoice is a draft" do
           before { invoice.update!(status: :draft) }
 
@@ -423,6 +451,92 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             expect(result.invoice.taxes_amount_cents).to eq(350)
             expect(result.invoice.total_amount_cents).to eq(3_350)
             expect(result.invoice.credits.count).to eq(0)
+          end
+        end
+      end
+
+      context "when the customer has a payment provider and a wallet" do
+        let(:customer) { create(:customer, organization:, billing_entity:, payment_provider: "stripe") }
+        let(:wallet) do
+          create(:wallet, :with_inbound_transaction, organization:, customer:, balance_cents: 500, credits_balance: 5.0)
+        end
+
+        before { wallet }
+
+        context "when the invoice is a regenerated advance_charges invoice" do
+          let(:voided_invoice) do
+            create(:invoice, :voided, organization:, customer:, billing_entity:, invoice_type: :advance_charges)
+          end
+
+          before do
+            invoice.update!(invoice_type: :advance_charges, voided_invoice_id: voided_invoice.id)
+            allow(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to receive(:call).and_call_original
+            allow(Integrations::Aggregator::Taxes::Invoices::CreateService).to receive(:call).and_call_original
+          end
+
+          it "computes the taxes without committing them and charges the payment provider without the wallet" do
+            result = pull_taxes_service.call
+
+            expect(result).to be_success
+            expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService)
+              .to have_received(:call).with(invoice:, fees: invoice.fees)
+            expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
+            expect(result.invoice).to have_attributes(
+              status: "finalized",
+              prepaid_credit_amount_cents: 0,
+              total_amount_cents: 3_350, # 2000 + 1000 fees + 350 provider taxes, no wallet deducted
+              payment_status: "pending"
+            )
+            expect(WalletTransaction.where(invoice:)).to be_empty
+            expect(wallet.reload.balance_cents).to eq(500)
+            expect(Invoices::Payments::CreateJob).to have_been_enqueued
+              .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+            expect(Payments::ManualCreateJob).not_to have_been_enqueued
+          end
+
+          context "when credit-note credit covers the whole total" do
+            let(:credit_note) do
+              create(:credit_note, organization:, customer:, invoice: voided_invoice,
+                credit_amount_cents: 4_000, balance_amount_cents: 4_000)
+            end
+
+            before { credit_note }
+
+            it "settles the invoice with the credit note" do
+              result = pull_taxes_service.call
+
+              expect(result).to be_success
+              expect(result.invoice).to have_attributes(
+                status: "finalized",
+                credit_notes_amount_cents: 3_350, # the whole 2000 + 1000 fees + 350 provider taxes
+                total_amount_cents: 0,
+                payment_status: "succeeded"
+              )
+              expect(credit_note.reload.balance_amount_cents).to eq(650) # 4000 - 3350
+              expect(Payments::ManualCreateJob).not_to have_been_enqueued
+            end
+          end
+        end
+
+        context "when the invoice is not a regenerated advance_charges invoice" do
+          before do
+            allow(Integrations::Aggregator::Taxes::Invoices::CreateService).to receive(:call).and_call_original
+          end
+
+          it "commits the taxes, applies the wallet and charges the payment provider" do
+            result = pull_taxes_service.call
+
+            expect(result).to be_success
+            expect(Integrations::Aggregator::Taxes::Invoices::CreateService)
+              .to have_received(:call).with(invoice:, fees: invoice.fees)
+            expect(result.invoice).to have_attributes(
+              prepaid_credit_amount_cents: 500,
+              total_amount_cents: 2_850, # 2000 + 1000 fees + 350 provider taxes - 500 wallet
+              payment_status: "pending"
+            )
+            expect(WalletTransaction.where(invoice:).count).to eq(1)
+            expect(Invoices::Payments::CreateJob).to have_been_enqueued
+              .with(invoice:, payment_provider: :stripe, payment_method_params: {})
           end
         end
       end

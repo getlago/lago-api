@@ -71,6 +71,21 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "when the customer has no payment provider code and the organization has several stripe connections" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: nil) }
+
+      before do
+        create(:stripe_provider, organization:, code: "stripe_a")
+        create(:stripe_provider, organization:, code: "stripe_b")
+      end
+
+      it "creates the invoice" do
+        subject
+
+        expect(response).to have_http_status(:success)
+      end
+    end
+
     context "when add_on does not exist" do
       let(:create_params) do
         {
@@ -139,6 +154,43 @@ RSpec.describe Api::V1::InvoicesController do
 
         expect(response).to have_http_status(:success)
         expect(json[:invoice][:purchase_order_number]).to eq("PO-12345")
+      end
+    end
+
+    context "with a payment_term" do
+      let(:payment_term) { {term_type: "day_of_month", day_of_month: 10, month_offset: 1} }
+      let(:create_params) do
+        {
+          external_customer_id: customer_external_id,
+          currency: "EUR",
+          payment_term:,
+          fees: [
+            {
+              add_on_code: add_on_first.code,
+              unit_amount_cents: 1200,
+              units: 2
+            }
+          ]
+        }
+      end
+
+      it "creates an invoice with the given term" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:payment_term]).to eq(term_type: "day_of_month", day_of_month: 10, month_offset: 1)
+        expect(Invoice.find(json[:invoice][:lago_id]).payment_term_source).to eq("invoice")
+      end
+
+      context "when the payment_term is not an object" do
+        let(:payment_term) { "net 30" }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:payment_term]).to eq(["invalid_format"])
+        end
       end
     end
 
@@ -270,6 +322,42 @@ RSpec.describe Api::V1::InvoicesController do
         expect(metadata.first[:key]).to eq("Hello")
         expect(metadata.first[:value]).to eq("Hi")
       end
+
+      context "when the database refuses a key that a concurrent update has just added" do
+        let(:invoice) { create(:invoice, customer:, organization:, payment_status: :pending) }
+        let(:invoice_metadata) { create(:invoice_metadata, invoice:, key: "test", value: "1") }
+        let(:update_params) do
+          {
+            payment_status: "succeeded",
+            metadata: [
+              {id: invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        end
+
+        before do
+          # The concurrent request committed between the uniqueness check and the insert:
+          # only the unique index can refuse the key.
+          uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+            .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+          allow(uniqueness_validator).to receive(:validate_each)
+        end
+
+        it "returns a validation error on key without updating the invoice" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            status: 422,
+            error: "Unprocessable Entity",
+            code: "validation_errors",
+            error_details: {key: ["value_already_exist"]}
+          )
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice.metadata.pluck(:key, :value)).to eq([["test", "1"]])
+        end
+      end
     end
   end
 
@@ -302,6 +390,26 @@ RSpec.describe Api::V1::InvoicesController do
         applied_invoice_custom_sections: []
       )
       expect(json[:invoice][:fees].first).to include(lago_charge_filter_id: charge_filter.id)
+    end
+
+    context "when a progressive billing credit was applied to a charge fee" do
+      let(:charge_fee) do
+        create(:charge_fee, invoice:, precise_coupons_amount_cents: 2000, progressive_billing_credit_amount_cents: 1500)
+      end
+      let(:subscription_fee) { create(:fee, invoice:) }
+
+      before do
+        charge_fee
+        subscription_fee
+      end
+
+      it "returns the progressive billing credit amount of each fee" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:fees].to_h { [it[:lago_id], it[:progressive_billing_credit_amount_cents]] })
+          .to eq(charge_fee.id => 1500, subscription_fee.id => 0)
+      end
     end
 
     context "when the invoice has a product fee" do
@@ -1220,11 +1328,9 @@ RSpec.describe Api::V1::InvoicesController do
     let(:payment_params) { {} }
     let(:invoice) { create(:invoice, customer:, organization:) }
     let(:invoice_id) { invoice.id }
-    let(:retry_service) { instance_double(Invoices::Payments::RetryService) }
 
     before do
-      allow(Invoices::Payments::RetryService).to receive(:new).and_return(retry_service)
-      allow(retry_service).to receive(:call).and_return(Invoices::Payments::RetryService::Result.new)
+      allow(Invoices::Payments::RetryService).to receive(:call).and_return(Invoices::Payments::RetryService::Result.new)
     end
 
     include_examples "requires API permission", "invoice", "write"
@@ -1233,7 +1339,7 @@ RSpec.describe Api::V1::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(retry_service).to have_received(:call)
+      expect(Invoices::Payments::RetryService).to have_received(:call).with(hash_including(invoice:))
     end
 
     context "with payment method" do
@@ -1249,7 +1355,7 @@ RSpec.describe Api::V1::InvoicesController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(retry_service).to have_received(:call)
+        expect(Invoices::Payments::RetryService).to have_received(:call).with(hash_including(invoice:))
       end
     end
 
@@ -1278,14 +1384,12 @@ RSpec.describe Api::V1::InvoicesController do
 
     let!(:invoice) { create(:invoice, customer:, organization:) }
     let(:invoice_id) { invoice.id }
-    let(:retry_service) { instance_double(Invoices::RetryService) }
     let(:result) { Invoices::RetryService::Result.new }
 
     before do
       result.invoice = invoice
 
-      allow(Invoices::RetryService).to receive(:new).and_return(retry_service)
-      allow(retry_service).to receive(:call).and_return(result)
+      allow(Invoices::RetryService).to receive(:call).and_return(result)
     end
 
     include_examples "requires API permission", "invoice", "write"
@@ -1294,7 +1398,7 @@ RSpec.describe Api::V1::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(retry_service).to have_received(:call)
+      expect(Invoices::RetryService).to have_received(:call).with(invoice:)
     end
 
     context "when invoice does not exist" do

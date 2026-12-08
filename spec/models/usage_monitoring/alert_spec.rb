@@ -24,15 +24,27 @@ RSpec.describe UsageMonitoring::Alert do
       expect(subject).to belong_to(:billable_metric).optional
       expect(subject).to belong_to(:wallet).optional
       expect(subject).to have_many(:thresholds).class_name("UsageMonitoring::AlertThreshold")
-        .with_foreign_key(:usage_monitoring_alert_id).dependent(:delete_all)
+        .with_foreign_key(:usage_monitoring_alert_id).dependent(:delete_all).inverse_of(:alert)
       expect(subject).to have_many(:triggered_alerts).class_name("UsageMonitoring::TriggeredAlert")
         .with_foreign_key(:usage_monitoring_alert_id).conditions(kind: "triggered")
       expect(subject).to have_many(:all_triggered_alerts).class_name("UsageMonitoring::TriggeredAlert")
-        .with_foreign_key(:usage_monitoring_alert_id)
+        .with_foreign_key(:usage_monitoring_alert_id).inverse_of(:alert)
     end
   end
 
+  it { expect(described_class).to be_soft_deletable }
+
+  it "stores the alert type in the inheritance column" do
+    expect(described_class.inheritance_column).to eq("alert_type")
+    expect(described_class.find(alert.id)).to be_a(UsageMonitoring::CurrentUsageAmountAlert)
+  end
+
   describe "validations" do
+    it do
+      expect(subject).to validate_presence_of(:code)
+      expect(subject).to validate_inclusion_of(:alert_type).in_array(described_class::STI_MAPPING.keys)
+    end
+
     context "when type requires billable_metric_id" do
       it do
         alert = build(:billable_metric_current_usage_amount_alert, billable_metric_id: nil)

@@ -3,25 +3,26 @@
 module V2
   class ContractAppliedRateCardSerializer < ModelSerializer
     timestamps :next_billing_at, :created_at, :updated_at, :deleted_at
+    expandable :rate_phases, serializer: ::V2::RatePhaseSerializer
 
     def serialize
       {
         lago_id: model.id,
         external_contract_id: model.contract.external_id,
         rate_card_code: model.rate_card.code,
-        units: model.units,
+        product_code: model.rate_card.product.code,
+        product_filter_code: model.rate_card.product_filter&.code,
+        units: model.terms.first&.units,
         effective_date: format_date(model.effective_date),
         billing_anchor_date: format_date(model.billing_anchor_date),
-        **(include?(:rate_phases) ? {rate_phases: rate_phases} : {})
+        billing_scope: model.billing_scope
       }
     end
 
     private
 
     def rate_phases
-      model.rate_phases.order(:position).map do |phase|
-        ::V2::RatePhaseSerializer.new(phase).serialize
-      end
+      model.rate_phases.includes(:rate_override)
     end
   end
 end

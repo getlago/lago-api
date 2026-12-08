@@ -3,10 +3,10 @@
 module Billing
   module RateCards
     class CycleWalker
-      attr_reader :current_cycle
+      attr_reader :current_cycle, :ordered_rates
 
       def initialize(rates:, phases:, starts_at:, anchor_date:, timezone:, ends_at: nil)
-        @rates = rates.sort_by(&:effective_from)
+        @ordered_rates = rates.sort_by.with_index { |rate, index| [rate.effective_from, index] }
         @phases = phases
         @starts_at = starts_at.in_time_zone(timezone).beginning_of_day
         @ends_at = ends_at
@@ -23,10 +23,16 @@ module Billing
       def advance
         return nil unless current_cycle
 
-        @current_cycle = build_cycle(
-          index: current_cycle.index + 1,
-          started_at: current_cycle.ended_at,
-          previous_calendar: current_cycle.calendar
+        @current_cycle = cycle_after(current_cycle)
+      end
+
+      def cycle_after(cycle)
+        return unless cycle
+
+        build_cycle(
+          index: cycle.index + 1,
+          started_at: cycle.ended_at,
+          previous_calendar: cycle.calendar
         )
       end
 
@@ -67,20 +73,20 @@ module Billing
 
       private
 
-      attr_reader :rates, :phases, :starts_at, :ends_at, :anchor_date, :timezone
+      attr_reader :phases, :starts_at, :ends_at, :anchor_date, :timezone
 
       def validate!(raw_starts_at:)
-        raise ArgumentError, "at least one rate is required to determine the billing interval" if rates.empty?
+        raise ArgumentError, "at least one rate is required to determine the billing interval" if ordered_rates.empty?
         raise ArgumentError, "ends_at #{ends_at} precedes starts_at #{raw_starts_at}" if ends_at && ends_at < raw_starts_at
         raise ArgumentError, "at least one phase is required" if phases.empty?
         raise ArgumentError, "the last phase must run to the end of the card" unless phases.last.unbounded?
         raise ArgumentError, "only the last phase may run to the end of the card" if phases[0...-1].any?(&:unbounded?)
 
-        rates.each { |rate| Interval.from(rate) }
+        ordered_rates.each { |rate| Interval.from(rate) }
         phases.each do |phase|
           if phase.rate_override
             # The base rate supplies any interval fields the override leaves unchanged.
-            Interval.from(rates.first, override: phase.rate_override)
+            Interval.from(ordered_rates.first, override: phase.rate_override)
           end
         end
       end
@@ -103,7 +109,7 @@ module Billing
           phase_start_index - current_cycle.index
         end
 
-        next_rate = rates.find { |rate| rate.effective_from > started_at }
+        next_rate = ordered_rates.bsearch { |rate| rate.effective_from > started_at }
         steps_to_rate_change = if next_rate
           boundary = calendar.boundary_at_or_after(next_rate.effective_from)
           calendar.intervals_between(started_at, boundary)
@@ -168,7 +174,12 @@ module Billing
       def rate_for_cycle(timestamp)
         # Before the first rate takes effect, use its interval to build the cycle.
         # This does not price the period before its effective date.
-        rates.rfind { |candidate| candidate.effective_from <= timestamp } || rates.first
+        next_index = ordered_rates.bsearch_index { |candidate| candidate.effective_from > timestamp }
+        if next_index
+          ordered_rates[[next_index - 1, 0].max]
+        else
+          ordered_rates.last
+        end
       end
     end
   end

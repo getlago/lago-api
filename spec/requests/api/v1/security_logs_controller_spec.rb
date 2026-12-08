@@ -56,6 +56,33 @@ RSpec.describe Api::V1::SecurityLogsController, clickhouse: true do
         end
       end
 
+      context "when a log has NULL map values" do
+        let(:null_value_log) do
+          create(
+            :clickhouse_security_log,
+            organization:,
+            logged_at: 30.minutes.ago,
+            created_at: 30.minutes.ago,
+            log_type: "api_key",
+            log_event: "api_key.rotated",
+            api_key:,
+            resources: {"name" => nil, "value_ending" => '{"deleted":"A","added":"B"}'},
+            device_info: {"os" => nil, "browser" => "Chrome"}
+          )
+        end
+
+        before { null_value_log }
+
+        it "returns the log with null for the NULL values" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          entry = json[:security_logs].find { |l| l[:log_id] == null_value_log.log_id }
+          expect(entry[:resources]).to eq({name: nil, value_ending: {deleted: "A", added: "B"}})
+          expect(entry[:device_info]).to eq({os: nil, browser: "Chrome"})
+        end
+      end
+
       context "when to_date is missing" do
         let(:params) { {} }
 
@@ -64,6 +91,61 @@ RSpec.describe Api::V1::SecurityLogsController, clickhouse: true do
 
           expect(response).to have_http_status(:unprocessable_content)
           expect(json[:error_details]).to include(:to_date)
+        end
+      end
+
+      context "when to_date is missing and from_date is invalid" do
+        let(:params) { {from_date: "nope"} }
+
+        it "returns the value_is_mandatory validation error on to_date" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(to_date: ["value_is_mandatory"])
+        end
+      end
+
+      context "when from_date is invalid" do
+        let(:params) { {from_date: "nope", to_date: Time.current.iso8601} }
+
+        it "returns the invalid_date validation error on from_date" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
+      context "when from_date is an empty string" do
+        let(:params) { {from_date: "", to_date: Time.current.iso8601} }
+
+        it "returns the invalid_date validation error on from_date" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
+      context "when to_date is invalid" do
+        let(:params) { {to_date: "nope"} }
+
+        it "returns the invalid_date validation error on to_date" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(to_date: ["invalid_date"])
+        end
+      end
+
+      context "when from_date and to_date are both invalid" do
+        let(:params) { {from_date: "nope", to_date: "nope"} }
+
+        it "returns the invalid_date validation error on from_date only" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
         end
       end
 

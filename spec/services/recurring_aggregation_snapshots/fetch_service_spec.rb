@@ -4,12 +4,13 @@ require "rails_helper"
 
 RSpec.describe RecurringAggregationSnapshots::FetchService do
   subject(:fetch_service) do
-    described_class.new(subscription:, charge:, charge_filter:, grouped_by_keys:, from_datetime:, grouped_by_values:)
+    described_class.new(key:, filter: charge_filter, grouped_by_keys:, from_datetime:, grouped_by_values:)
   end
 
   let(:organization) { create(:organization) }
   let(:charge) { create(:standard_charge, organization:) }
   let(:subscription) { create(:subscription, organization:, plan: charge.plan) }
+  let(:key) { RecurringAggregationSnapshots::SubscriptionKey.new(subscription:, charge:) }
   let(:charge_filter) { nil }
   let(:grouped_by_keys) { nil }
   let(:grouped_by_values) { nil }
@@ -37,6 +38,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
         expect(result).to be_success
         expect(result.snapshots).to be_nil
         expect(result.period).to be_nil
+        expect(result.stale).to be(false)
       end
     end
 
@@ -69,6 +71,78 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       end
     end
 
+    context "with a contract key" do
+      let(:contract) { create(:contract, organization:, customer: create(:customer, organization:)) }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:, created_at: watermark - 1.month) }
+      let(:key) { RecurringAggregationSnapshots::ContractKey.new(contract:, product:, product_filter:) }
+      let(:charge_filter) { product_filter }
+
+      def create_contract_snapshot(**attributes)
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, product_filter:, watermark:, **attributes)
+      end
+
+      before do
+        create_contract_snapshot(to_datetime: previous_to_datetime - 1.month, units: 4)
+        create_contract_snapshot(to_datetime: previous_to_datetime, units: 10)
+        create_contract_snapshot(to_datetime: previous_to_datetime + 1.second, units: 99, product_filter: nil)
+      end
+
+      it "returns the latest period of the product filter's bucket, marked by its own snapshot" do
+        result = fetch_service.call
+
+        expect(result.period).to eq(described_class::Period.new(to_datetime: previous_to_datetime, watermark:))
+        expect(result.snapshots.map(&:units)).to eq([10])
+      end
+
+      context "when the period was closed with other priced filters" do
+        subject(:fetch_service) do
+          described_class.new(
+            key:, filter: charge_filter, grouped_by_keys:, from_datetime:, period_attributes: {priced_product_filter_ids: []}
+          )
+        end
+
+        before { ContractRecurringAggregationSnapshot.find_each { it.update!(priced_product_filter_ids: [product_filter.id]) } }
+
+        it "returns no snapshot, as stale" do
+          result = fetch_service.call
+
+          expect(result.period).to be_nil
+          expect(result.stale).to be(true)
+        end
+      end
+
+      context "when a filter of the product was created since the snapshot" do
+        before { create(:product_filter, organization:, product:, created_at: watermark + 1.minute) }
+
+        it "returns no snapshot, as stale" do
+          result = fetch_service.call
+
+          expect(result.period).to be_nil
+          expect(result.stale).to be(true)
+        end
+      end
+
+      context "without product filter" do
+        let(:product_filter) { nil }
+
+        it "returns the latest period of the bucket without filter, marked by its own snapshot" do
+          result = fetch_service.call
+
+          expect(result.period).to eq(described_class::Period.new(to_datetime: previous_to_datetime, watermark:))
+          expect(result.snapshots.map(&:units)).to eq([10])
+        end
+      end
+
+      context "when read with another filter's bucket" do
+        let(:charge_filter) { create(:product_filter, organization:, product:, created_at: watermark - 1.month) }
+
+        it "refuses it rather than read the key's period with no snapshot" do
+          expect { fetch_service.call }.to raise_error(ArgumentError)
+        end
+      end
+    end
+
     context "with a snapshot of another organization" do
       before { create_snapshot(to_datetime: previous_to_datetime, units: 10, organization: create(:organization)) }
 
@@ -93,24 +167,24 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
       context "with all_buckets: false" do
         subject(:fetch_service) do
-          described_class.new(subscription:, charge:, charge_filter:, grouped_by_keys:, from_datetime:, all_buckets: false)
+          described_class.new(key:, filter: charge_filter, grouped_by_keys:, from_datetime:, all_buckets: false)
         end
 
         before { allow(RecurringAggregationSnapshots::ChargePeriod).to receive(:new).and_call_original }
 
         it "loads only the bucket of the charge filter" do
           expect(fetch_service.call.snapshots.map(&:units)).to eq([4])
-          expect(RecurringAggregationSnapshots::ChargePeriod).to have_received(:new).with(hash_including(charge_filter_ids: [charge_filter.id]))
+          expect(RecurringAggregationSnapshots::ChargePeriod).to have_received(:new).with(hash_including(filter_ids: [charge_filter.id]))
         end
       end
 
       context "with a charge period of only some buckets" do
         subject(:fetch_service) do
-          described_class.new(subscription:, charge:, charge_filter:, grouped_by_keys:, from_datetime:, charge_period:)
+          described_class.new(key:, filter: charge_filter, grouped_by_keys:, from_datetime:, charge_period:)
         end
 
         let(:charge_period) do
-          RecurringAggregationSnapshots::ChargePeriod.new(subscription:, charge:, from_datetime:, charge_filter_ids: [charge_filter.id])
+          RecurringAggregationSnapshots::ChargePeriod.new(key:, from_datetime:, filter_ids: [charge_filter.id])
         end
 
         before do
@@ -144,6 +218,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
             expect(result.snapshots).to be_nil
             expect(result.period).to be_nil
+            expect(result.stale).to be(true)
           end
         end
       end
@@ -175,6 +250,7 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
           expect(result.snapshots).to be_nil
           expect(result.period).to be_nil
+          expect(result.stale).to be(true)
         end
       end
 
@@ -299,11 +375,12 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       context "when the charge filter is grouped on other keys than its snapshot" do
         let(:grouped_by_keys) { %w[region] }
 
-        it "returns no snapshot" do
+        it "returns no snapshot, as stale" do
           result = fetch_service.call
 
           expect(result.snapshots).to be_nil
           expect(result.period).to be_nil
+          expect(result.stale).to be(true)
         end
       end
 
@@ -323,8 +400,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
       context "without the marker of the default bucket" do
         before { RecurringAggregationSnapshot.where(charge_filter_id: nil).delete_all }
 
-        it "returns no snapshot" do
-          expect(fetch_service.call.snapshots).to be_nil
+        it "returns no snapshot, as no period was closed" do
+          result = fetch_service.call
+
+          expect(result.snapshots).to be_nil
+          expect(result.stale).to be(false)
         end
       end
     end
@@ -439,16 +519,43 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
 
       before { create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3) }
 
-      it "returns no snapshot" do
-        expect(fetch_service.call.snapshots).to be_nil
+      it "returns no snapshot, as stale" do
+        result = fetch_service.call
+
+        expect(result.snapshots).to be_nil
+        expect(result.stale).to be(true)
       end
     end
 
-    context "when the charge is no longer grouped" do
-      before { create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3) }
+    context "when read without the grouped_by keys of the snapshots" do
+      before do
+        create_snapshot(
+          to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 3, events_count: 1,
+          presentation_breakdowns: [{"groups" => {"cloud" => "aws"}, "value" => "3.0"}]
+        )
+        create_snapshot(
+          to_datetime: previous_to_datetime, grouped_by: {"region" => "us"}, units: 4, events_count: 2,
+          presentation_breakdowns: [{"groups" => {"cloud" => "aws"}, "value" => "1.5"}, {"groups" => {"cloud" => "gcp"}, "value" => "2.5"}]
+        )
+      end
 
-      it "returns no snapshot" do
-        expect(fetch_service.call.snapshots).to be_nil
+      it "returns the sum of the groups, as an ungrouped read counts them together" do
+        result = fetch_service.call
+
+        expect(result.period).to eq(described_class::Period.new(to_datetime: previous_to_datetime, watermark:))
+        expect(result.snapshots).to eq(
+          [
+            described_class::Snapshot.new(
+              grouped_by: {},
+              units: 7, # 3 eu + 4 us
+              events_count: 3,
+              # aws: 3.0 eu + 1.5 us, gcp: 2.5 us
+              presentation_breakdowns: [{groups: {"cloud" => "aws"}, value: "4.5"}, {groups: {"cloud" => "gcp"}, value: "2.5"}],
+              to_datetime: previous_to_datetime,
+              watermark:
+            )
+          ]
+        )
       end
     end
 
@@ -473,14 +580,17 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
           create_previous_snapshot(to_datetime: termination_datetime, units: 7, events_count: 2)
         end
 
-        it "returns the latest snapshot of the previous subscription" do
-          expect(fetch_service.call.snapshots).to eq(
+        it "returns the latest snapshot of the previous subscription, in a period marked as inherited" do
+          result = fetch_service.call
+
+          expect(result.snapshots).to eq(
             [
               described_class::Snapshot.new(
                 grouped_by: {}, units: 7, events_count: 2, to_datetime: termination_datetime, watermark:
               )
             ]
           )
+          expect(result.period).to eq(described_class::Period.new(to_datetime: termination_datetime, watermark:, inherited: true))
         end
 
         context "when a filter of the previous charge was removed after its snapshot" do
@@ -488,8 +598,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
             create(:charge_filter, charge: previous_charge, created_at: watermark - 1.month, deleted_at: watermark + 1.minute)
           end
 
-          it "returns no snapshot, as the previous buckets no longer hold the same events" do
-            expect(fetch_service.call.snapshots).to be_nil
+          it "returns no snapshot, without a period of its own to call stale" do
+            result = fetch_service.call
+
+            expect(result.snapshots).to be_nil
+            expect(result.stale).to be(false)
           end
         end
       end
@@ -542,8 +655,11 @@ RSpec.describe RecurringAggregationSnapshots::FetchService do
           create_snapshot(to_datetime: previous_to_datetime, grouped_by: {"region" => "eu"}, units: 10)
         end
 
-        it "returns no snapshot" do
-          expect(fetch_service.call.snapshots).to be_nil
+        it "returns the sum of its own groups rather than the previous subscription's period" do
+          result = fetch_service.call
+
+          expect(result.snapshots.map { [it.grouped_by, it.units] }).to eq([[{}, 10]])
+          expect(result.period.inherited).to be(false)
         end
       end
 

@@ -3,6 +3,9 @@
 module Mutations
   module Entitlement
     class CreateOrUpdateSubscriptionEntitlement < BaseMutation
+      graphql_name "CreateOrUpdateSubscriptionEntitlement"
+
+      include ForbidsLegacyBilling
       include AuthenticableApiUser
       include RequiredOrganization
 

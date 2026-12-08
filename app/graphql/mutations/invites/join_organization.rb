@@ -3,6 +3,8 @@
 module Mutations
   module Invites
     class JoinOrganization < BaseMutation
+      graphql_name "JoinOrganization"
+
       include AuthenticableApiUser
 
       description "Joins the organization of an Invite as the authenticated user"

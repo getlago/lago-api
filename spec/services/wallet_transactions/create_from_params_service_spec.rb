@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletTransactions::CreateFromParamsService do
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let(:currency) { "EUR" }
   let(:subscription) { create(:subscription, customer:) }
   let(:wallet) do
@@ -318,6 +318,55 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
           expect(transaction.payment_method_type).to eq("provider")
         end
       end
+
+      context "with a shared payment token" do
+        let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+        let(:provider_payment_methods) { %w[shared_payment_token] }
+        let(:params) do
+          {
+            wallet_id: wallet.id,
+            paid_credits:,
+            payment_method: {payment_method_type: "provider", shared_payment_token: "spt_abc_123"}
+          }
+        end
+
+        before do
+          customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+          create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1", provider_payment_methods:)
+        end
+
+        it "pays the purchased credits with a payment method row holding the token" do
+          expect(result).to be_success
+
+          row = customer.payment_methods.sole
+          expect(row).to have_attributes(provider_method_type: "shared_payment_token", provider_method_id: "spt_abc_123", is_default: false)
+          expect(result.wallet_transactions.sole).to have_attributes(payment_method_id: row.id, payment_method_type: "provider")
+        end
+
+        context "when the organization has used hosted checkout" do
+          before { create(:payment_intent, invoice: create(:invoice, organization:, customer: create(:customer, organization:))) }
+
+          it "charges the top-up without the checkout delay" do
+            freeze_time do
+              result
+
+              expect { perform_enqueued_jobs(only: BillPaidCreditJob) }
+                .to have_enqueued_job(Invoices::Payments::CreateJob).at(:no_wait)
+            end
+          end
+        end
+
+        context "when the Stripe connection also accepts cards" do
+          let(:provider_payment_methods) { %w[card] }
+
+          it "returns an error without creating anything" do
+            expect(result).not_to be_success
+            expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+            expect(WalletTransaction.where(wallet_id: wallet.id)).to be_empty
+            expect(customer.payment_methods).to be_empty
+          end
+        end
+      end
     end
 
     context "with validation error" do
@@ -483,6 +532,76 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
       it "creates wallet transaction with rounded value" do
         expect(result.wallet_transactions.first.credit_amount).to eq(4)
         expect(result.wallet_transactions.first.amount).to eq(4)
+      end
+    end
+
+    context "when connections param exists" do
+      let(:params) do
+        {
+          wallet_id: wallet.id,
+          paid_credits:,
+          granted_credits:,
+          connections: {payment: {code: "stripe_us"}, tax: {behavior: "skip"}}
+        }
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "returns a forbidden failure and creates no transaction" do
+          expect { result }.not_to change(WalletTransaction, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        context "when the code does not resolve" do
+          it "fails without creating a transaction or billing the top-up" do
+            expect { result }.not_to change(WalletTransaction, :count)
+
+            expect(result).not_to be_success
+            expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+            expect(BillPaidCreditJob).not_to have_been_enqueued
+          end
+        end
+
+        context "when the code resolves" do
+          let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us") }
+
+          before { stripe_connection }
+
+          it "pins the connections on all transactions" do
+            paid_transaction = result.wallet_transactions.find(&:purchased?)
+            granted_transaction = result.wallet_transactions.find(&:granted?)
+
+            expect(paid_transaction.billing_object_connections.pluck(:category, :behavior))
+              .to match_array([%w[payment specific], %w[tax skip]])
+            expect(paid_transaction.effective_payment_connection).to eq(stripe_connection)
+            expect(paid_transaction.effective_tax_connection).to be_nil
+
+            expect(granted_transaction.billing_object_connections.pluck(:category, :behavior))
+              .to match_array([%w[payment specific], %w[tax skip]])
+            expect(granted_transaction.effective_payment_connection).to eq(stripe_connection)
+            expect(granted_transaction.effective_tax_connection).to be_nil
+          end
+        end
+
+        context "when a connections param is invalid" do
+          let(:params) do
+            {
+              wallet_id: wallet.id,
+              paid_credits:,
+              connections: {unknown: {behavior: "skip"}}
+            }
+          end
+
+          it "returns a validation failure" do
+            expect(result).not_to be_success
+            expect(result.error.messages[:connections]).to eq(["invalid_connection_category"])
+          end
+        end
       end
     end
 
