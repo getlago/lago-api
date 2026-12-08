@@ -368,6 +368,36 @@ RSpec.describe Mutations::Wallets::Create, :premium do
     end
   end
 
+  context "when fee types contain add_on" do
+    it "returns an error and creates no wallet" do
+      result = nil
+
+      expect do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: membership.organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {
+            input: {
+              customerId: customer.id,
+              name: "My Wallet",
+              priority: 9,
+              rateAmount: "1",
+              paidCredits: "0.00",
+              grantedCredits: "0.00",
+              currency: "EUR",
+              appliesTo: {feeTypes: %w[add_on]}
+            }
+          }
+        )
+      end.not_to change(Wallet, :count)
+
+      expect(result["errors"].first["extensions"]["status"]).to eq(422)
+      expect_unprocessable_entity(result, details: {appliesTo: ["invalid_limitations"], allowedFeeTypes: ["invalid_fee_types"]})
+    end
+  end
+
   context "when transaction_name is not provided" do
     it "creates a wallet with null transaction_name" do
       result = execute_graphql(

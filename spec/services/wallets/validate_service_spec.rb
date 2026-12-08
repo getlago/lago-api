@@ -207,7 +207,55 @@ RSpec.describe Wallets::ValidateService do
 
       it "returns false and result has errors if fee type is invalid" do
         expect(validate_service).not_to be_valid
-        expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+        expect(result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+      end
+
+      context "with add_on fee type" do
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+        end
+      end
+
+      context "with valid and add_on fee types" do
+        let(:limitations) do
+          {
+            fee_types: %w[charge add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+        end
+      end
+
+      context "with add_on fee type and an invalid billable metric" do
+        let(:billable_metric) { create(:billable_metric, organization:) }
+        let(:billable_metric_identifiers) { [billable_metric.id, "invalid"] }
+        let(:limitations) do
+          {
+            fee_types: %w[add_on],
+            billable_metric_ids: billable_metric_identifiers
+          }
+        end
+
+        before do
+          result.billable_metrics = [billable_metric]
+          result.billable_metric_identifiers = billable_metric_identifiers
+        end
+
+        # Create names allowed_fee_types only; billable metric errors stay folded into applies_to.
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"], allowed_fee_types: ["invalid_fee_types"])
+        end
       end
 
       context "with billable metric limitations" do
@@ -226,7 +274,7 @@ RSpec.describe Wallets::ValidateService do
 
         it "returns false and result has errors if BM is invalid" do
           expect(validate_service).not_to be_valid
-          expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 

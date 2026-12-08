@@ -111,6 +111,13 @@ module Wallets
       return true if Wallets::ValidateLimitationsService.new(result, **args).valid?
 
       add_error(field: :applies_to, error_code: "invalid_limitations")
+
+      # Clients read applies_to; allowed_fee_types names the field to fix, as update answers.
+      if result.error.messages.key?(:allowed_fee_types)
+        add_error(field: :allowed_fee_types, error_code: "invalid_fee_types")
+      end
+
+      false
     end
 
     def valid_payment_method?

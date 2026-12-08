@@ -961,6 +961,35 @@ RSpec.describe Wallets::UpdateService do
         end
       end
 
+      context "when fee type is add_on" do
+        let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[subscription]) }
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns an error and keeps the wallet fee types" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(wallet.reload.allowed_fee_types).to eq(%w[subscription])
+          expect(SendWebhookJob).not_to have_been_enqueued.with("wallet.updated", Wallet)
+        end
+      end
+
+      context "when fee types are charge and subscription" do
+        let(:limitations) do
+          {
+            fee_types: %w[charge subscription]
+          }
+        end
+
+        it "updates the fee limitations" do
+          expect(result).to be_success
+          expect(result.wallet.reload.allowed_fee_types).to eq(%w[charge subscription])
+        end
+      end
+
       context "with new billable metric limitations" do
         let(:billable_metric) { create(:billable_metric, organization:) }
         let(:billable_metric_second) { create(:billable_metric, organization:) }
