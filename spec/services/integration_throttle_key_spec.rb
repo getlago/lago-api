@@ -11,7 +11,7 @@ RSpec.describe IntegrationThrottleKey do
 
   let(:realm_id) { "1111111111" }
   let(:integration) { quickbooks_integration(realm_id:) }
-  let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+  let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: true) }
   let(:integration_gid) { integration.to_gid.to_s }
 
   let(:invoice_args) { Integrations::Aggregator::Invoices::CreateJob.new(invoice:).serialize["arguments"] }
@@ -113,6 +113,8 @@ RSpec.describe IntegrationThrottleKey do
         let(:netsuite_integration) { create(:netsuite_integration, organization:) }
 
         context "when the NetSuite link is the default, so the record jobs sync to NetSuite" do
+          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+
           before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: true) }
 
           it "returns no limit for the jobs of a record" do
@@ -135,6 +137,8 @@ RSpec.describe IntegrationThrottleKey do
         end
 
         context "when neither link is the default, so the record jobs do not sync" do
+          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+
           before { create(:netsuite_customer, integration: netsuite_integration, customer:) }
 
           it "returns no limit for the jobs of a record" do
@@ -147,7 +151,7 @@ RSpec.describe IntegrationThrottleKey do
 
       context "when the invoice snapshotted its accounting connection" do
         let(:netsuite_integration) { create(:netsuite_integration, organization:) }
-        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: true) }
+        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:) }
 
         context "when the snapshot is the QuickBooks link" do
           before do
@@ -221,7 +225,7 @@ RSpec.describe IntegrationThrottleKey do
         let(:other_args) { Integrations::Aggregator::Invoices::CreateJob.new(invoice: other_invoice).serialize["arguments"] }
 
         before do
-          create(:quickbooks_customer, integration: other_integration, customer: other_customer)
+          create(:quickbooks_customer, integration: other_integration, customer: other_customer, is_default: true)
         end
 
         context "when it is connected to another company" do
@@ -347,7 +351,7 @@ RSpec.describe IntegrationThrottleKey do
     %i[netsuite xero hubspot anrok avalara].each do |provider|
       context "when the customer is connected to a #{provider} integration" do
         let(:integration) { create(:"#{provider}_integration", organization:) }
-        let(:integration_customer) { create(:"#{provider}_customer", integration:, customer:) }
+        let(:integration_customer) { create(:"#{provider}_customer", integration:, customer:, is_default: true) }
         let(:integration_gid) { integration.to_gid.to_s }
 
         before { integration_customer }
