@@ -17391,16 +17391,21 @@ input UpdateAddOnInput {
 }
 
 """
-Update input arguments
+Adyen update input arguments
 """
 input UpdateAdyenPaymentProviderInput {
+  apiKey: String
+
   """
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
   code: String
   flowId: String
+  hmacKey: String
   id: ID!
+  livePrefix: String
+  merchantAccount: String
   name: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
@@ -18442,7 +18447,7 @@ input UpdateSalesforceIntegrationInput {
 }
 
 """
-Update input arguments
+Stripe update input arguments
 """
 input UpdateStripePaymentProviderInput {
   """
@@ -18454,6 +18459,7 @@ input UpdateStripePaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  secretKey: String
   sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
