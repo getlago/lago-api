@@ -207,7 +207,33 @@ RSpec.describe Wallets::ValidateService do
 
       it "returns false and result has errors if fee type is invalid" do
         expect(validate_service).not_to be_valid
-        expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+        expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+      end
+
+      context "with add_on fee type" do
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+        end
+      end
+
+      context "with valid and add_on fee types" do
+        let(:limitations) do
+          {
+            fee_types: %w[charge add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+        end
       end
 
       context "with billable metric limitations" do
@@ -226,7 +252,7 @@ RSpec.describe Wallets::ValidateService do
 
         it "returns false and result has errors if BM is invalid" do
           expect(validate_service).not_to be_valid
-          expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 
