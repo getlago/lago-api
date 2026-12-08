@@ -82,6 +82,35 @@ RSpec.describe Mutations::BillableMetrics::Update do
       expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "weighted_sum_agg")
     end
 
+    it "ignores the other locked fields and updates the name and description" do
+      result = execute_query(
+        query: mutation,
+        input: {
+          id: billable_metric.id,
+          name: "New Metric",
+          code: "new_code",
+          description: "New metric description",
+          aggregationType: "weighted_sum_agg",
+          roundingFunction: "ceil",
+          roundingPrecision: 2,
+          expression: "event.properties.value * 2"
+        }
+      )
+
+      result_data = result["data"]["updateBillableMetric"]
+
+      expect(result_data).to include("name" => "New Metric", "code" => billable_metric.code)
+      expect(billable_metric.reload).to have_attributes(
+        name: "New Metric",
+        description: "New metric description",
+        code: billable_metric.code,
+        aggregation_type: "weighted_sum_agg",
+        rounding_function: nil,
+        rounding_precision: nil,
+        expression: ""
+      )
+    end
+
     it "ignores the fields that depend on the aggregation type with it" do
       result = execute_query(
         query: mutation,

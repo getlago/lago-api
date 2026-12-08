@@ -418,14 +418,129 @@ RSpec.describe Api::V2::BillableMetricsController do
 
       context "when the metric is attached to a Product" do
         let(:attributes) { super().merge(aggregation_type: "sum_agg", field_name: "units") }
+        let(:product) { create(:product, organization:, billable_metric: metric) }
 
-        before { create(:product, organization:, billable_metric: metric) }
+        before { product }
 
         it "refuses the aggregation type change without updating the metric" do
           expect { request }.not_to change { metric.reload.attributes }
 
           expect(response).to have_http_status(:unprocessable_content)
-          expect(json[:details]).to eq([{code: "attached_to_product", field: "aggregation_type", meta: {}}])
+          expect(json[:details]).to eq(%w[aggregation_type field_name].map { {code: "attached_to_product", field: it, meta: {}} })
+        end
+
+        context "when recurring and weighted interval change on a weighted sum metric" do
+          let(:metric) { create(:weighted_sum_billable_metric, organization:, code: "api.requests") }
+          let(:attributes) { {name: "Updated requests", weighted_interval: nil, recurring: true} }
+
+          it "refuses each changed locked field without updating the metric" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([
+              {code: "attached_to_product", field: "weighted_interval", meta: {}},
+              {code: "attached_to_product", field: "recurring", meta: {}}
+            ])
+          end
+        end
+
+        context "when the only Product is discarded" do
+          let(:attributes) { {name: "Updated requests", code: "changed", rounding_function: "round"} }
+
+          before { product.discard! }
+
+          it "refuses each changed locked field without updating the metric" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq(%w[code rounding_function].map { {code: "attached_to_product", field: it, meta: {}} })
+          end
+        end
+
+        context "when the Product has a rate card used by a plan and a contract" do
+          let(:attributes) { {name: "Updated requests", code: "changed", rounding_precision: 3} }
+          let(:rate_card) { create(:rate_card, organization:, product:) }
+
+          before do
+            create(:plan_rate_card, organization:, rate_card:)
+            create(:contract_rate_card, organization:, rate_card:)
+          end
+
+          it "refuses each changed locked field without updating the metric" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq(%w[code rounding_precision].map { {code: "attached_to_product", field: it, meta: {}} })
+          end
+        end
+
+        context "when the metric is also attached to a v1 plan" do
+          let(:attributes) { {name: "Updated requests", code: "changed", expression: "event.properties.units"} }
+
+          before { create(:standard_charge, organization:, billable_metric: metric) }
+
+          it "refuses each changed locked field as attached to the plan" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq(%w[code expression].map { {code: "attached_to_plan", field: it, meta: {}} })
+          end
+        end
+
+        context "when a locked field changes with the name, description and filters" do
+          let(:attributes) do
+            {
+              name: "Updated requests",
+              description: "Updated description",
+              code: "changed",
+              filters: [{key: "cloud", values: %w[aws]}]
+            }
+          end
+
+          before { create(:billable_metric_filter, organization:, billable_metric: metric, key: "region", values: %w[us eu]) }
+
+          it "persists nothing" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "attached_to_product", field: "code", meta: {}}])
+            expect(metric.filters.map { [it.key, it.values] }).to eq([["region", %w[us eu]]])
+          end
+        end
+
+        context "when every locked field is sent back unchanged" do
+          let(:attributes) do
+            {
+              name: "Updated requests",
+              description: "Updated description",
+              code: "api.requests",
+              aggregation_type: "count_agg",
+              weighted_interval: nil,
+              field_name: nil,
+              recurring: false,
+              rounding_function: nil,
+              rounding_precision: nil,
+              expression: ""
+            }
+          end
+
+          it "updates the editable fields" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(metric.reload).to have_attributes(name: "Updated requests", description: "Updated description", code: "api.requests")
+          end
+        end
+
+        context "when the other locked fields change" do
+          let(:attributes) { {name: "Updated requests", code: "changed", field_name: "units", expression: "event.properties.units", rounding_function: "round", rounding_precision: 2} }
+
+          it "refuses each changed locked field without updating the metric" do
+            expect { request }.not_to change { metric.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq(%w[code field_name rounding_function rounding_precision expression].map { {code: "attached_to_product", field: it, meta: {}} })
+          end
         end
 
         context "when the aggregation type is sent back unchanged" do

@@ -195,49 +195,52 @@ RSpec.describe Api::V1::BillableMetricsController do
     end
 
     context "when billable metric is attached to a product" do
+      let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+      let(:stored_locked_attributes) do
+        {
+          code: billable_metric.code,
+          aggregation_type: "weighted_sum_agg",
+          weighted_interval: "seconds",
+          field_name: "value",
+          recurring: false,
+          rounding_function: nil,
+          rounding_precision: nil,
+          expression: ""
+        }
+      end
+      let(:update_params) do
+        {
+          name: "BM1",
+          description: "description",
+          code: "BM1_code",
+          aggregation_type: "sum_agg",
+          weighted_interval: nil,
+          field_name: "amount_sum",
+          recurring: true,
+          rounding_function: "ceil",
+          rounding_precision: 2,
+          expression: "event.properties.amount * 2"
+        }
+      end
+
       before { create(:product, organization:, billable_metric:) }
 
-      it "keeps the aggregation type and updates the other fields" do
+      it "keeps every locked field and updates the name and description" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:billable_metric]).to include(
-          name: "BM1",
-          code: "BM1_code",
-          description: "description",
-          aggregation_type: "count_agg"
-        )
-        expect(billable_metric.reload).to have_attributes(
-          name: "BM1",
-          code: "BM1_code",
-          description: "description",
-          aggregation_type: "count_agg"
-        )
+        expect(json[:billable_metric]).to include(name: "BM1", description: "description", **stored_locked_attributes)
+        expect(billable_metric.reload).to have_attributes(name: "BM1", description: "description", **stored_locked_attributes)
       end
 
-      context "when the request also sends the fields that depend on the aggregation type" do
-        let(:billable_metric) { create(:latest_billable_metric, organization:) }
-        let(:update_params) do
-          {
-            name: "BM1",
-            aggregation_type: "sum_agg",
-            field_name: "amount_sum",
-            recurring: true,
-            expression: "event.properties.amount * 2"
-          }
-        end
+      context "when the locked fields are sent back unchanged" do
+        let(:update_params) { {name: "BM1", description: "description"}.merge(stored_locked_attributes) }
 
-        it "ignores them with the aggregation type" do
+        it "updates the name and description" do
           subject
 
           expect(response).to have_http_status(:success)
-          expect(billable_metric.reload).to have_attributes(
-            name: "BM1",
-            aggregation_type: "latest_agg",
-            field_name: "item_id",
-            recurring: false,
-            expression: ""
-          )
+          expect(billable_metric.reload).to have_attributes(name: "BM1", description: "description", **stored_locked_attributes)
         end
       end
     end
