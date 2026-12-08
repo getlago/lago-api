@@ -25,6 +25,14 @@ module Mutations
         )
 
         result.success? ? result.fees : validation_error(messages: {tax_error: [result.error.code]})
+      rescue *::Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+        failure = ::Integrations::Aggregator::Taxes::ProviderFailures.fail!(
+          result: BaseService::Result.new,
+          error:,
+          provider: customer.tax_customer.integration.provider_key,
+          request_limit: :third_party
+        )
+        result_error(failure)
       end
 
       private

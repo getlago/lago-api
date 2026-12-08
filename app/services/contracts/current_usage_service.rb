@@ -237,13 +237,8 @@ module Contracts
       else
         fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:) }
       end
-    rescue BaseService::ThrottlingError => error
-      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:) }
-    rescue Integrations::Aggregator::RequestLimitError => error
-      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: tax_provider, error:) }
-    # The tax jobs retry on these transient errors, which a request cannot wait for.
-    rescue *Integrations::Aggregator::BaseService.retryable_errors => error
-      tax_provider_failure { result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message) }
+    rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+      tax_provider_failure { Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider) }
     end
 
     # The provider fails before any fee is taxed, so the fees are left untaxed as they are.
