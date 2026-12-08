@@ -50,6 +50,61 @@ describe Invoices::CloseCreditPurchaseService do
       expect(invoice.error_details.tax_error.map(&:details)).to eq(
         [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
       )
+      expect(customer.error_details.tax_error).to be_empty
+    end
+  end
+
+  context "when the provider cannot resolve the customer's address" do
+    subject(:result) { described_class.call(invoice:, error_code:, error_message:) }
+
+    let(:error_code) { Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID }
+    let(:error_message) { "Service failure" }
+
+    it "closes the purchase and records a tax error on the customer" do
+      expect(result).to be_success
+      expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+      expect(wallet_transaction.reload).to be_failed
+      expect(customer.error_details.tax_error.sole).to have_attributes(
+        organization:,
+        details: {"tax_error" => "customerAddressCouldNotResolve", "tax_error_message" => "Service failure"}
+      )
+    end
+
+    context "when the code comes in the message" do
+      let(:error_code) { "validationError" }
+      let(:error_message) { "customerAddressCouldNotResolve: Customer address could not resolve" }
+
+      it "records a tax error on the customer" do
+        expect { result }.to change { customer.error_details.tax_error.count }.from(0).to(1)
+      end
+    end
+
+    context "when the customer already has a tax error" do
+      before { create(:error_detail, owner: customer, organization:, error_code: "tax_error") }
+
+      it "records no second one" do
+        expect { result }.not_to change { customer.error_details.tax_error.count }.from(1)
+        expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+      end
+    end
+
+    context "when the purchase was already closed by an earlier call" do
+      before { described_class.call!(invoice: Invoice.find(invoice.id), error_code: "invalidAddress") }
+
+      it "records no tax error on the customer" do
+        expect { result }.not_to change { customer.error_details.tax_error.count }.from(0)
+      end
+    end
+
+    context "when failing the entry raises" do
+      before do
+        allow(CatalogWallets::Ledger::FailService).to receive(:call!).and_raise(ActiveRecord::RecordInvalid)
+      end
+
+      it "rolls the customer's tax error back" do
+        expect { result }.to raise_error(ActiveRecord::RecordInvalid)
+        expect(customer.error_details.tax_error).to be_empty
+      end
     end
   end
 

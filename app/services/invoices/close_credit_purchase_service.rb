@@ -29,6 +29,7 @@ module Invoices
           next unless invoice.credit_purchase_awaiting_taxes?
 
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(invoice:, code: error_code, message: error_message)
+          record_customer_tax_error if record_customer_tax_error?
           invoice.update!(status: :closed, tax_status: :failed)
           CatalogWallets::Ledger::FailService.call!(wallet_transaction:)
           deliver_tax_error_webhook if notify_customer
@@ -41,6 +42,27 @@ module Invoices
     private
 
     attr_reader :invoice, :error_code, :error_message, :notify_customer
+
+    # As the wallet refresh does: automatic top-ups and the refresh skip the customer until an address change
+    # deletes this error. The customer's wallet lock keeps two purchases from recording it twice.
+    def record_customer_tax_error?
+      address_refused = [error_code, error_message].any? do
+        it.to_s.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID)
+      end
+
+      address_refused && !invoice.customer.error_details.tax_error.exists?
+    end
+
+    def record_customer_tax_error
+      ErrorDetails::CreateService.call!(
+        owner: invoice.customer,
+        organization: invoice.organization,
+        params: {
+          error_code: :tax_error,
+          details: {tax_error: error_code, tax_error_message: error_message}.compact
+        }
+      )
+    end
 
     def deliver_tax_error_webhook
       SendWebhookJob.perform_after_commit(
