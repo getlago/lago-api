@@ -247,40 +247,86 @@ RSpec.describe BillableMetrics::UpdateService do
 
     context "when billable metric is attached to a product" do
       let(:product) { create(:product, organization:, billable_metric:) }
-      let(:params) { {name: "New Metric", aggregation_type: "sum_agg", field_name: "amount"} }
 
       before { product }
 
       context "when locked changes are rejected" do
         subject(:result) { described_class.call(billable_metric:, params:, reject_locked_changes: true) }
 
-        it "refuses the aggregation type change without updating the metric" do
+        it "refuses each changed locked field without updating the metric" do
           expect { result }.not_to change { billable_metric.reload.attributes }
 
           expect(result).not_to be_success
-          expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+          expect(result.error.messages).to eq(
+            code: ["attached_to_product"],
+            aggregation_type: ["attached_to_product"],
+            field_name: ["attached_to_product"],
+            rounding_function: ["attached_to_product"],
+            rounding_precision: ["attached_to_product"],
+            expression: ["attached_to_product"]
+          )
         end
 
-        context "when the aggregation type is sent back unchanged" do
-          let(:params) { {name: "New Metric", description: "New description", aggregation_type: "count_agg"} }
+        {
+          code: "new_code",
+          aggregation_type: "sum_agg",
+          weighted_interval: "seconds",
+          field_name: "amount",
+          recurring: true,
+          rounding_function: "floor",
+          rounding_precision: 3,
+          expression: "event.properties.amount * 2"
+        }.each do |field, value|
+          context "when only #{field} changes, next to an editable field" do
+            let(:params) { {:name => "New Metric", field => value} }
+
+            it "refuses it without updating the metric" do
+              expect { result }.not_to change { billable_metric.reload.attributes }
+
+              expect(result.error.messages).to eq(field => ["attached_to_product"])
+            end
+          end
+        end
+
+        context "when the locked fields are sent back unchanged" do
+          let(:params) do
+            {
+              name: "New Metric",
+              description: "New description",
+              code: billable_metric.code,
+              aggregation_type: "count_agg",
+              weighted_interval: nil,
+              field_name: nil,
+              recurring: false,
+              rounding_function: nil,
+              rounding_precision: nil,
+              expression: ""
+            }
+          end
 
           it "updates the editable fields" do
             expect(result).to be_success
-            expect(billable_metric.reload).to have_attributes(
-              name: "New Metric",
-              description: "New description",
-              aggregation_type: "count_agg"
-            )
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", description: "New description")
+          end
+        end
+
+        context "when a blank field name or expression is sent against another blank value" do
+          let(:billable_metric) { create(:billable_metric, organization:, field_name: nil, expression: "") }
+          let(:params) { {name: "New Metric", field_name: "", expression: nil} }
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", field_name: nil, expression: "")
           end
         end
 
         context "when the only product is discarded" do
           before { product.discard! }
 
-          it "still refuses the aggregation type change" do
+          it "still refuses the locked fields" do
             expect { result }.not_to change { billable_metric.reload.attributes }
 
-            expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+            expect(result.error.messages.values.uniq).to eq([["attached_to_product"]])
           end
         end
 
@@ -292,10 +338,10 @@ RSpec.describe BillableMetrics::UpdateService do
             create(:contract_rate_card, organization:, rate_card:)
           end
 
-          it "refuses the aggregation type change" do
+          it "refuses the locked fields" do
             expect { result }.not_to change { billable_metric.reload.attributes }
 
-            expect(result.error.messages).to eq(aggregation_type: ["attached_to_product"])
+            expect(result.error.messages.values.uniq).to eq([["attached_to_product"]])
           end
         end
 
@@ -319,87 +365,39 @@ RSpec.describe BillableMetrics::UpdateService do
       context "when locked changes are ignored" do
         subject(:result) { described_class.call(billable_metric:, params:) }
 
-        let(:params) do
+        let(:billable_metric) { create(:billable_metric, organization:, code: "requests") }
+        let(:params) { super().merge(weighted_interval: "seconds", recurring: true) }
+        let(:stored_locked_fields) do
           {
-            name: "New Metric",
-            code: "new_code",
-            description: "New description",
-            aggregation_type: "sum_agg",
-            field_name: "amount"
+            code: "requests",
+            aggregation_type: "count_agg",
+            weighted_interval: nil,
+            field_name: nil,
+            recurring: false,
+            rounding_function: nil,
+            rounding_precision: nil,
+            expression: ""
           }
         end
 
-        it "keeps the aggregation type and updates the other fields" do
+        before { allow(BillableMetrics::ExpressionCacheService).to receive(:expire_cache) }
+
+        it "keeps every locked field and updates the name and description" do
           expect(result).to be_success
           expect(billable_metric.reload).to have_attributes(
             name: "New Metric",
-            code: "new_code",
-            description: "New description",
-            aggregation_type: "count_agg"
+            description: "New metric description",
+            **stored_locked_fields
           )
+          expect(BillableMetrics::ExpressionCacheService).not_to have_received(:expire_cache)
         end
 
         context "when the only product is discarded" do
           before { product.discard! }
 
-          it "keeps the aggregation type" do
+          it "keeps every locked field" do
             expect(result).to be_success
-            expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "count_agg")
-          end
-        end
-
-        context "when the request also sends the fields that depend on the aggregation type" do
-          let(:billable_metric) { create(:latest_billable_metric, organization:) }
-          let(:params) do
-            {
-              name: "New Metric",
-              aggregation_type: "sum_agg",
-              field_name: "amount",
-              weighted_interval: "seconds",
-              recurring: true,
-              expression: "event.properties.amount * 2",
-              rounding_function: "ceil",
-              rounding_precision: 2
-            }
-          end
-
-          before { allow(BillableMetrics::ExpressionCacheService).to receive(:expire_cache) }
-
-          it "ignores them with the aggregation type and applies the other fields" do
-            expect(result).to be_success
-            expect(billable_metric.reload).to have_attributes(
-              name: "New Metric",
-              aggregation_type: "latest_agg",
-              field_name: "item_id",
-              weighted_interval: nil,
-              recurring: false,
-              expression: "",
-              rounding_function: "ceil",
-              rounding_precision: 2
-            )
-            expect(BillableMetrics::ExpressionCacheService).not_to have_received(:expire_cache)
-          end
-        end
-
-        context "when the aggregation type is sent back unchanged" do
-          let(:billable_metric) { create(:sum_billable_metric, organization:) }
-          let(:params) do
-            {
-              aggregation_type: "sum_agg",
-              field_name: "amount",
-              recurring: true,
-              expression: "event.properties.amount * 2"
-            }
-          end
-
-          it "applies the fields that depend on it" do
-            expect(result).to be_success
-            expect(billable_metric.reload).to have_attributes(
-              aggregation_type: "sum_agg",
-              field_name: "amount",
-              recurring: true,
-              expression: "event.properties.amount * 2"
-            )
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", **stored_locked_fields)
           end
         end
       end

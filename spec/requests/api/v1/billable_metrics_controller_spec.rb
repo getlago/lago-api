@@ -195,50 +195,42 @@ RSpec.describe Api::V1::BillableMetricsController do
     end
 
     context "when billable metric is attached to a product" do
+      let(:update_params) do
+        {
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "sum_agg",
+          field_name: "amount_sum",
+          weighted_interval: "seconds",
+          recurring: true,
+          rounding_function: "floor",
+          rounding_precision: 3,
+          expression: "event.properties.amount * 2"
+        }
+      end
+
+      let(:billable_metric) { create(:billable_metric, organization:, code: "requests") }
+
       before { create(:product, organization:, billable_metric:) }
 
-      it "keeps the aggregation type and updates the other fields" do
+      it "keeps every locked field and updates the name and description" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:billable_metric]).to include(
-          name: "BM1",
-          code: "BM1_code",
-          description: "description",
-          aggregation_type: "count_agg"
-        )
+        expect(json[:billable_metric]).to include(name: "BM1", code: "requests", aggregation_type: "count_agg")
         expect(billable_metric.reload).to have_attributes(
           name: "BM1",
-          code: "BM1_code",
           description: "description",
-          aggregation_type: "count_agg"
+          code: "requests",
+          aggregation_type: "count_agg",
+          weighted_interval: nil,
+          field_name: nil,
+          recurring: false,
+          rounding_function: nil,
+          rounding_precision: nil,
+          expression: ""
         )
-      end
-
-      context "when the request also sends the fields that depend on the aggregation type" do
-        let(:billable_metric) { create(:latest_billable_metric, organization:) }
-        let(:update_params) do
-          {
-            name: "BM1",
-            aggregation_type: "sum_agg",
-            field_name: "amount_sum",
-            recurring: true,
-            expression: "event.properties.amount * 2"
-          }
-        end
-
-        it "ignores them with the aggregation type" do
-          subject
-
-          expect(response).to have_http_status(:success)
-          expect(billable_metric.reload).to have_attributes(
-            name: "BM1",
-            aggregation_type: "latest_agg",
-            field_name: "item_id",
-            recurring: false,
-            expression: ""
-          )
-        end
       end
     end
   end

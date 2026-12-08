@@ -61,51 +61,45 @@ RSpec.describe Mutations::BillableMetrics::Update do
   end
 
   context "when the billable metric is attached to a product" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:, code: "requests") }
+
     before { create(:product, organization:, billable_metric:) }
 
-    it "keeps the aggregation type and updates the other fields" do
+    it "keeps every locked field and updates the name" do
       result = execute_query(
         query: mutation,
         input: {
           id: billable_metric.id,
           name: "New Metric",
-          code: billable_metric.code,
-          description: "New metric description",
-          aggregationType: "count_agg"
-        }
-      )
-
-      result_data = result["data"]["updateBillableMetric"]
-
-      expect(result_data["name"]).to eq("New Metric")
-      expect(result_data["aggregationType"]).to eq("weighted_sum_agg")
-      expect(billable_metric.reload).to have_attributes(name: "New Metric", aggregation_type: "weighted_sum_agg")
-    end
-
-    it "ignores the fields that depend on the aggregation type with it" do
-      result = execute_query(
-        query: mutation,
-        input: {
-          id: billable_metric.id,
-          name: "New Metric",
-          code: billable_metric.code,
+          code: "new_metric",
           description: "New metric description",
           aggregationType: "sum_agg",
           fieldName: "amount",
           weightedInterval: nil,
-          recurring: true
+          recurring: true,
+          roundingFunction: "floor",
+          roundingPrecision: 3,
+          expression: "event.properties.amount * 2"
         }
       )
 
-      result_data = result["data"]["updateBillableMetric"]
-
-      expect(result_data).to include("aggregationType" => "weighted_sum_agg", "weightedInterval" => "seconds", "recurring" => false)
+      expect(result["data"]["updateBillableMetric"]).to include(
+        "name" => "New Metric",
+        "code" => "requests",
+        "aggregationType" => "weighted_sum_agg",
+        "weightedInterval" => "seconds",
+        "recurring" => false
+      )
       expect(billable_metric.reload).to have_attributes(
         name: "New Metric",
+        code: "requests",
         aggregation_type: "weighted_sum_agg",
-        field_name: "value",
         weighted_interval: "seconds",
-        recurring: false
+        field_name: "value",
+        recurring: false,
+        rounding_function: nil,
+        rounding_precision: nil,
+        expression: ""
       )
     end
   end
