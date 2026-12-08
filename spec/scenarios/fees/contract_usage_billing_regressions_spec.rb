@@ -135,18 +135,14 @@ RSpec.describe "Contract usage billing behavior" do
       context "when checking usage after the rebound" do
         let(:values) { [-5, 5] }
 
-        it "reports the renewal units as both usage and aggregation" do
+        it "shows the renewal units in the current usage" do
           event_fees
-          event = Event.where(organization:, external_subscription_id: contract.external_id).order(:timestamp).last
-          selection = Events::PayInAdvanceMeteredItemsResolver.call!(event:).selections.sole
-          item = selection.metered_item
-          usage = BillableMetrics::AggregationFactory.new_instance(
-            metered_item: item, billing_context: selection.billing_context,
-            boundaries: item.aggregation_boundaries, current_usage: true
-          ).aggregate(options: {is_current_usage: true, is_pay_in_advance: true})
+          usage = api_call(perform_jobs: false) do
+            get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage")
+          end
 
-          # 10 - 5 + 5 = 10 units; aggregation = total 10 - cached current 0 + cached max 0 = 10, i.e. 10 x 10 USD.
-          expect(usage).to have_attributes(current_usage_units: 10, aggregation: 10)
+          # 10 - 5 + 5 = 10 units, the 10 billed at renewal: 10 x 10 USD.
+          expect(usage[:current_usage][:rate_cards].sole).to include(units: "10.0", amount_cents: 10_000)
         end
       end
 
@@ -233,6 +229,10 @@ RSpec.describe "Contract usage billing behavior" do
           end
         end
       end
+
+      # The threads leave their connections idle in the pools. A later example can be handed one of them,
+      # outside its DatabaseCleaner transaction, and then commit its events into the next examples.
+      after { [ApplicationRecord, EventsRecord].each { it.connection_pool.disconnect! } }
 
       it "counts both events in the persisted state and the current usage" do
         expect(event_fees.map(&:amount_cents)).to eq([100, 100])
