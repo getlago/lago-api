@@ -14,8 +14,8 @@ module Events
         @values = filters.map { |filter| target_filter.filter_values(filter) }
       end
 
-      # Same rule as `EventMatchingService`: every key of the filter is a property of the event
-      # whose value, as a string, is one the filter allows.
+      # An event matches a filter when every key of the filter is a property of the event whose
+      # value, as a string, is one the filter allows.
       def matching_filters(properties)
         properties = properties.slice(*metric_keys)
 
@@ -49,7 +49,7 @@ module Events
       end
 
       def event_values
-        @event_values ||= values.map { |filter_values| filter_values.transform_values { |allowed| allowed.to_set(&:to_s) } }
+        @event_values ||= values.map { |filter_values| filter_values.transform_values { |allowed| allowed.map(&:to_s) } }
       end
 
       def sorted_positions(positions)
@@ -101,8 +101,8 @@ module Events
       end
 
       def key_cardinality(all_values)
-        all_values.each_with_object(Hash.new { |hash, key| hash[key] = Set.new }) do |filter_values, distinct|
-          filter_values.each { |key, allowed| distinct[key].merge(allowed) }
+        all_values.each_with_object(Hash.new { |hash, key| hash[key] = {} }) do |filter_values, distinct|
+          filter_values.each { |key, allowed| allowed.each { distinct[key][it] = true } }
         end.transform_values(&:size)
       end
     end

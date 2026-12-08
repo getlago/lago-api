@@ -166,13 +166,20 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
         )
       end
 
-      it "indexes the filters once per product" do
-        allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
+      it "matches each event combination once per product" do
+        indexes = []
+        allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_wrap_original do |original, *args|
+          original.call(*args).tap do |index|
+            allow(index).to receive(:matching_filters).and_call_original
+            indexes << index
+          end
+        end
 
         filter_targets
 
-        # first product: 2 cards; second product: 1 card
-        expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).twice
+        # first product: 2 cards, 1 combination; second product: 1 card, 1 combination
+        expect(indexes.size).to eq(2)
+        expect(indexes).to all(have_received(:matching_filters).once)
       end
     end
 

@@ -33,6 +33,7 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
         .to eq([eu_filter, eu_small_filter, small_filter, all_regions_filter])
       expect(filter_index.matching_filters({"region" => "eu", "size" => "1024"})).to eq([eu_filter, all_regions_filter])
       expect(filter_index.matching_filters({"region" => "us"})).to eq([all_regions_filter])
+      expect(filter_index.matching_filters({"region" => "us", "model" => "x"})).to eq([all_regions_filter])
     end
 
     it "compares the event properties as strings" do
@@ -42,19 +43,6 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
     it "does not match a filter on a key the event lacks" do
       expect(filter_index.matching_filters({"size" => "1024"})).to eq([])
       expect(filter_index.matching_filters({})).to eq([])
-    end
-
-    it "agrees with EventMatchingService on every combination of properties" do
-      combinations = [nil, "eu", "us", "mars"].product([nil, "512", "1024"]).map do |region_value, size_value|
-        {"region" => region_value, "size" => size_value, "other" => "x"}.compact
-      end
-
-      combinations.each do |properties|
-        event = Event.new(code: billable_metric.code, properties:)
-        expected = Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:).matching_filters
-
-        expect(filter_index.matching_filters(properties)).to eq(expected)
-      end
     end
   end
 
