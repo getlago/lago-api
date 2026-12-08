@@ -38,7 +38,7 @@ module Integrations
         if changed_credentials.any?
           nango_result = Integrations::Aggregator::UpdateConnectionCredentialsService.call(
             integration:,
-            credentials: nango_credential_fields(changed_credentials).index_with { integration.public_send(it) }
+            credentials: nango_credentials(changed_credentials)
           )
           return result.fail_with_error!(nango_result.error) unless nango_result.success?
         end
@@ -93,8 +93,12 @@ module Integrations
         end
       end
 
-      def nango_credential_fields(changed_credentials)
-        changed_credentials.include?(:account_id) ? CREDENTIAL_FIELDS : CREDENTIAL_FIELDS - [:account_id]
+      # Nango holds the account id as typed at creation, while Lago stores it lowercased: a changed id is sent as
+      # typed, so a realm such as 1234567_SB1 keeps its case, and an unchanged one is not sent at all.
+      def nango_credentials(changed_credentials)
+        credentials = (CREDENTIAL_FIELDS - [:account_id]).index_with { integration.public_send(it) }
+        credentials[:account_id] = params[:account_id].to_s.strip if changed_credentials.include?(:account_id)
+        credentials
       end
 
       def new_secret_sent?(field)

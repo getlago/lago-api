@@ -14,6 +14,7 @@ module PaymentProviders
         return result if payment_provider.discarded?
 
         endpoint = stored_endpoint
+        return result if endpoint == :unreadable
 
         if endpoint
           PaymentProviders::Stripe::RefreshWebhookService.call!(payment_provider)
@@ -22,11 +23,6 @@ module PaymentProviders
           PaymentProviders::Stripe::RegisterWebhookService.call!(payment_provider)
         end
 
-        result
-      rescue ::Stripe::PermissionError => e
-        # Only the lookup lets it through. A restricted key of the same account may lack read access: registering
-        # would leave the stored endpoint sending events signed with a secret Lago no longer holds, so it is kept.
-        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
         result
       end
 
@@ -40,6 +36,12 @@ module PaymentProviders
         ::Stripe::WebhookEndpoint.retrieve(payment_provider.webhook_id, {api_key:})
       rescue ::Stripe::AuthenticationError
         nil
+      # A restricted key of the same account may lack read access: registering would leave the stored endpoint sending
+      # events signed with a secret Lago no longer holds, so it is kept and the error reported. Only this lookup is
+      # covered, so a failure while disconnecting a sandbox from live mode still fails the job.
+      rescue ::Stripe::PermissionError => e
+        deliver_error_webhook(action: "payment_provider.register_webhook", message: e.message, code: e.code)
+        :unreadable
       rescue ::Stripe::InvalidRequestError => e
         raise if e.code != "resource_missing"
 

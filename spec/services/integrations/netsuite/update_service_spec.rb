@@ -128,7 +128,7 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               .to_return(status: nango_status, body: {connection_id: "nango-connection"}.to_json, headers: {"Content-Type" => "application/json"})
           end
 
-          def nango_body(credentials, account_id_changed)
+          def nango_body(credentials, account_id_as_typed)
             body = {
               provider_config_key: "netsuite-tba",
               connection_id: "nango-connection",
@@ -139,7 +139,7 @@ RSpec.describe Integrations::Netsuite::UpdateService do
                 config_override: {client_id: credentials[:client_id], client_secret: credentials[:client_secret]}
               }
             }
-            body[:connection_config] = {accountId: credentials[:account_id]} if account_id_changed
+            body[:connection_config] = {accountId: account_id_as_typed} if account_id_as_typed
             body.to_json
           end
 
@@ -150,7 +150,7 @@ RSpec.describe Integrations::Netsuite::UpdateService do
               expect(result).to be_success
               # The account id goes to Nango only when it changed: Lago's copy is lowercased.
               expect(WebMock).to have_requested(:post, connections_url)
-                .with(body: nango_body(stored_credentials.merge(expected_changes), expected_changes.key?(:account_id))).once
+                .with(body: nango_body(stored_credentials.merge(expected_changes), (update_args[:account_id].strip if expected_changes.key?(:account_id)))).once
 
               integration.reload
               expect(integration.connection_id).to eq("nango-connection")
@@ -203,6 +203,12 @@ RSpec.describe Integrations::Netsuite::UpdateService do
             let(:update_args) { {account_id: " ACC 67890 "} }
 
             it_behaves_like "a credential rotation", {account_id: "acc-67890"}
+          end
+
+          context "with a new sandbox account id" do
+            let(:update_args) { {account_id: "1234567_SB1"} }
+
+            it_behaves_like "a credential rotation", {account_id: "1234567_sb1"}
           end
 
           context "with the stored account id in another case" do

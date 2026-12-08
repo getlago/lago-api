@@ -132,6 +132,20 @@ RSpec.describe PaymentProviders::Stripe::RotateKeyWebhookService do
     end
   end
 
+  context "when disconnecting a sandbox from live mode is refused" do
+    let_it_be(:sandbox) { create(:organization, :sandbox) }
+    let(:payment_provider) { create(:stripe_provider, organization: sandbox, webhook_id: "we_123456", secret_key: "sk_test_new") }
+
+    before do
+      stub_retrieve(livemode: true)
+      allow(PaymentProviders::Stripe::DisconnectLiveModeService).to receive(:call!).and_raise(::Stripe::PermissionError.new("Not allowed"))
+    end
+
+    it "fails instead of reporting it as an unreadable endpoint" do
+      expect { service.call }.to raise_error(::Stripe::PermissionError)
+    end
+  end
+
   context "when a sandbox organization keeps its endpoint in test mode" do
     let_it_be(:sandbox) { create(:organization, :sandbox) }
     let(:payment_provider) { create(:stripe_provider, organization: sandbox, webhook_id: "we_123456", secret_key: "sk_test_new") }
