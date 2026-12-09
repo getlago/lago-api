@@ -58,6 +58,10 @@ class CatalogWalletTransaction < ApplicationRecord
   def settles_at_finalization?
     invoice_requires_successful_payment == false
   end
+
+  def automatic_paid?
+    inbound? && allocation_type_ongoing_balance? && purchase_amount_cents.to_i.positive?
+  end
 end
 
 # == Schema Information

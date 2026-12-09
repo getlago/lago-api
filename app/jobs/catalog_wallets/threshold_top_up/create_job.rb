@@ -22,7 +22,7 @@ module CatalogWallets
       retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
       retry_on CatalogWallets::ThresholdTopUp::CreateService::RefreshPendingError, wait: :polynomially_longer, attempts: 10
 
-      def perform(catalog_wallet_id)
+      def perform(catalog_wallet_id, _failed_transaction_id = nil)
         wallet = CatalogWallet.find_by(id: catalog_wallet_id)
 
         if wallet
