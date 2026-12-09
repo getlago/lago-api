@@ -554,6 +554,10 @@ class Invoice < ApplicationRecord
     credit_purchase? && !finalized?
   end
 
+  def credit_purchase_settles_at_finalization?
+    credit_purchase? && purchased_catalog_wallet_transaction&.settles_at_finalization? == true
+  end
+
   def voidable?
     if payment_dispute_lost_at? || total_paid_amount_cents > 0 || has_non_voided_credit_notes?
       return false

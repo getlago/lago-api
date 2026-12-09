@@ -2571,6 +2571,52 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#credit_purchase_settles_at_finalization?" do
+    subject(:credit_purchase_settles_at_finalization?) { invoice.credit_purchase_settles_at_finalization? }
+
+    let(:invoice) { create(:invoice, :credit_purchase, status: :open) }
+    let(:invoice_requires_successful_payment) { false }
+
+    before do
+      create(
+        :catalog_wallet_transaction,
+        :pending,
+        organization: invoice.organization,
+        invoice:,
+        invoice_requires_successful_payment:,
+        purchase_amount_cents: 8_000
+      )
+    end
+
+    it { is_expected.to be(true) }
+
+    context "when the entry leaves the payment requirement unset" do
+      let(:invoice_requires_successful_payment) { nil }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the entry requires the payment" do
+      let(:invoice_requires_successful_payment) { true }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is not a purchase" do
+      let(:invoice) { create(:invoice, :subscription, status: :open) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "without an entry" do
+      subject(:credit_purchase_settles_at_finalization?) { other_invoice.credit_purchase_settles_at_finalization? }
+
+      let(:other_invoice) { create(:invoice, :credit_purchase, status: :open) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
 
