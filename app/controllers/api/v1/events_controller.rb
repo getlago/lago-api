@@ -83,7 +83,7 @@ module Api
               result.events,
               ::V1::EventSerializer,
               collection_name: "events",
-              meta: pagination_metadata(result.events)
+              meta: cached_pagination_metadata(result.events, key: "events")
             )
           )
         else
@@ -109,7 +109,7 @@ module Api
               result.events,
               ::V1::EventEnrichedSerializer,
               collection_name: "events",
-              meta: pagination_metadata(result.events)
+              meta: cached_pagination_metadata(result.events, key: "events_enriched")
             )
           )
         else
@@ -211,6 +211,11 @@ module Api
           :timestamp_from,
           :timestamp_to
         )
+      end
+
+      # COUNT(*) over an organization's events is the slowest part of the list: cache it as invoices do.
+      def cached_pagination_metadata(events, key:)
+        pagination_metadata(events, key:, organization_id: current_organization.id, params: index_filters)
       end
 
       def event_metadata
