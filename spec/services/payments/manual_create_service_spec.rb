@@ -105,6 +105,78 @@ RSpec.describe Payments::ManualCreateService do
         end
       end
 
+      context "when invoice is a credit purchase" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, customer:, organization:, status: :open, total_amount_cents: 10000, tax_status:)
+        end
+        let(:tax_status) { "succeeded" }
+
+        context "when its taxes are pending" do
+          let(:tax_status) { "pending" }
+
+          before { create(:anrok_customer, customer:) }
+
+          it "returns a forbidden failure without writing anything" do
+            result = nil
+            expect { result = service.call }.not_to change { invoice.reload.attributes }
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+            expect(result.error.code).to eq("invoice_taxes_pending")
+            expect(Payment.where(payable: invoice)).to be_empty
+          end
+        end
+
+        context "when the amount does not cover the whole invoice" do
+          let(:amount_cents) { 4000 }
+
+          it "returns a validation failure without writing anything" do
+            result = nil
+            expect { result = service.call }.not_to change { invoice.reload.attributes }
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages[:amount_cents]).to eq(["invalid_amount"])
+            expect(Payment.where(payable: invoice)).to be_empty
+          end
+        end
+
+        context "when the amount covers the whole invoice" do
+          it "creates a payment" do
+            result = service.call
+
+            expect(result).to be_success
+            expect(Payment.where(payable: invoice)).to eq([result.payment])
+            expect(result.payment).to have_attributes(payment_type: "manual", amount_cents: 10000)
+            expect(invoice.reload.payment_status).to eq("succeeded")
+          end
+        end
+
+        context "when the organization issues receipts" do
+          let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+          let(:customer) { create(:customer, organization:) }
+
+          it "enqueues a payment receipt job" do
+            result = nil
+
+            expect { result = service.call }.to have_enqueued_job(PaymentReceipts::CreateJob).with(Payment.last).exactly(:once)
+            expect(result.payment).to eq(Payment.last)
+          end
+        end
+
+        context "when it is taxed by Lago" do
+          let(:tax_status) { nil }
+
+          it "creates a payment" do
+            result = service.call
+
+            expect(result).to be_success
+            expect(result.payment.amount_cents).to eq(10000)
+            expect(invoice.reload.payment_status).to eq("succeeded")
+          end
+        end
+      end
+
       context "when invoice's payment request is succeeded" do
         let(:payment_request) { create(:payment_request, payment_status: "succeeded") }
 
