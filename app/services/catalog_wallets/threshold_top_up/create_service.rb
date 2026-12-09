@@ -10,8 +10,9 @@ module CatalogWallets
 
       class RefreshPendingError < StandardError; end
 
-      def initialize(wallet:)
+      def initialize(wallet:, failed_transaction_id: nil)
         @wallet = wallet
+        @failed_transaction_id = failed_transaction_id
         super
       end
 
@@ -60,7 +61,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :wallet
+      attr_reader :wallet, :failed_transaction_id
 
       def contract
         @contract ||= wallet.contract
@@ -81,7 +82,14 @@ module CatalogWallets
       end
 
       def checked?(eligibility)
-        eligibility.live? && !wallet.customer.error_details.tax_error.exists?
+        eligibility.live? && !failed_again? && !wallet.customer.error_details.tax_error.exists?
+      end
+
+      def failed_again?
+        return false if failed_transaction_id.nil?
+
+        last_failed_id = wallet.transactions.automatic_paid.failed.order(failed_at: :desc, id: :desc).pick(:id)
+        last_failed_id != failed_transaction_id
       end
 
       def settled_since_refresh?
