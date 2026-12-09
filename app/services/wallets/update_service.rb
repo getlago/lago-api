@@ -160,7 +160,7 @@ module Wallets
     def valid_limitations?
       result.billable_metrics = billable_metrics
       result.billable_metric_identifiers = billable_metric_identifiers
-      Wallets::ValidateLimitationsService.new(result, **params).valid?
+      Wallets::ValidateLimitationsService.new(result, stored_fee_types: wallet.allowed_fee_types, **params).valid?
     end
 
     def valid_payment_method?

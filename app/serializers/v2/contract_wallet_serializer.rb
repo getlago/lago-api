@@ -3,6 +3,7 @@
 module V2
   class ContractWalletSerializer < ModelSerializer
     include WalletAppliesTo
+    include WalletCredits
 
     timestamps :last_ongoing_balance_sync_at, :terminated_at, :created_at, :updated_at, :deleted_at
 
@@ -28,7 +29,9 @@ module V2
         top_up_min_amount_cents: model.top_up_min_amount_cents,
         top_up_max_amount_cents: model.top_up_max_amount_cents,
         balance_cents: model.balance_cents,
-        ongoing_balance_cents: model.ongoing_balance_cents
+        ongoing_balance_cents: model.ongoing_balance_cents,
+        credits_balance: credits(model.balance_cents, model.currency),
+        credits_ongoing_balance: credits(model.ongoing_balance_cents, model.currency)
       }
     end
 

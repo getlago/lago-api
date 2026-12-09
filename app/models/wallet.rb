@@ -10,7 +10,7 @@ class Wallet < ApplicationRecord
 
   REFRESH_RELEVANT_ATTRIBUTES = %w[code priority allowed_fee_types].freeze
 
-  LIMITATION_FEE_TYPES = (Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s).freeze
+  LIMITATION_FEE_TYPES = (Fee::FEE_TYPES - %i[credit_purchase add_on]).map(&:to_s).freeze
 
   STATUSES = [
     :active,

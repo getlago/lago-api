@@ -2,6 +2,8 @@
 
 module V2
   class ContractWalletTransactionSerializer < ModelSerializer
+    include WalletCredits
+
     timestamps :settled_at, :failed_at, :created_at, :updated_at
 
     expandable :metadata, serializer: ::V1::MetadataSerializer
@@ -22,20 +24,18 @@ module V2
         status: model.status,
         reason: model.reason,
         allocation_type: model.allocation_type,
-        currency: model.catalog_wallet.currency,
+        currency:,
         purchase_amount_cents: model.purchase_amount_cents,
         credit_amount_cents: model.credit_amount_cents,
-        credit_amount: credit_amount(model.credit_amount_cents),
+        credit_amount: credits(model.credit_amount_cents, currency),
         remaining_credit_amount_cents: model.remaining_credit_amount_cents,
-        remaining_credit_amount: model.remaining_credit_amount_cents&.then { credit_amount(it) },
+        remaining_credit_amount: model.remaining_credit_amount_cents&.then { credits(it, currency) },
         priority: model.inbound? ? model.priority : nil
       }
     end
 
     private
 
-    def credit_amount(cents)
-      Money.from_cents(cents, model.catalog_wallet.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".", ignore_defaults: true)
-    end
+    def currency = model.catalog_wallet.currency
   end
 end

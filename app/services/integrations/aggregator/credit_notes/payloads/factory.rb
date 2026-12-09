@@ -11,6 +11,8 @@ module Integrations
               Integrations::Aggregator::CreditNotes::Payloads::Netsuite.new(integration_customer:, credit_note:)
             when "Integrations::XeroIntegration"
               Integrations::Aggregator::CreditNotes::Payloads::Xero.new(integration_customer:, credit_note:)
+            when "Integrations::QuickbooksIntegration"
+              Integrations::Aggregator::CreditNotes::Payloads::Quickbooks.new(integration_customer:, credit_note:)
             when "Integrations::AnrokIntegration"
               Integrations::Aggregator::CreditNotes::Payloads::Anrok.new(integration_customer:, credit_note:)
             else

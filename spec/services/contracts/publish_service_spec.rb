@@ -81,6 +81,8 @@ RSpec.describe Contracts::PublishService do
         action_type: "renew_fixed_advance", reason: "contract_activation",
         billing_at: started_at, target_cycle_started_at: started_at
       )
+      # The schedule job saves the later elapsed cycles after the commit.
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id)
     end
 
     it "activates it once when the publication is retried" do
@@ -89,6 +91,7 @@ RSpec.describe Contracts::PublishService do
       expect { described_class.call(contract: Contract.find(contract.id)) }.not_to have_enqueued_job(SendWebhookJob)
       expect(contract.reload).to be_active
       expect(BillingOperation.count).to eq(1)
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id).once
       expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published").once
     end
 

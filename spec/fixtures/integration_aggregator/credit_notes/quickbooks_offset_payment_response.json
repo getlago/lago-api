@@ -1,0 +1,30 @@
+{
+  "id": "2390",
+  "customer_id": "324",
+  "customer_name": "Example Co",
+  "total_amount": 0,
+  "lines": [
+    {
+      "amount": 5,
+      "linked_transactions": [
+        {
+          "txn_id": "2383",
+          "txn_type": "Invoice"
+        }
+      ]
+    },
+    {
+      "amount": 5,
+      "linked_transactions": [
+        {
+          "txn_id": "2389",
+          "txn_type": "CreditMemo"
+        }
+      ]
+    }
+  ],
+  "private_note": "Lago Credit Note Offset: 7f3c2a1e-9b8d-4c6e-a5f4-3e2d1c0b9a87",
+  "txn_date": "2026-12-03",
+  "created_at": "2026-12-03T08:58:46-08:00",
+  "updated_at": "2026-12-03T08:58:46-08:00"
+}

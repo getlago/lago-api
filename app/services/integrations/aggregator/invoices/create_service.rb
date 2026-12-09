@@ -6,9 +6,9 @@ module Integrations
       class CreateService < BaseService
         Result = BaseResult[:invoice_id, :external_id]
 
+        CREDIT_NOTE_MISSING = "credit_note_missing"
+
         INVALID_LOGIN_ATTEMPT = "INVALID_LOGIN_ATTEMPT"
-        QUICKBOOKS_FAULT_CODE = "Validation error"
-        QUICKBOOKS_VALIDATION_FAULT = "ValidationFault"
         QUICKBOOKS_FAILURE_LOG = "QuickBooks invoice sync failed"
 
         def initialize(invoice:, find_first: false)
@@ -30,7 +30,7 @@ module Integrations
         def call
           return result unless integration
           return result unless integration.sync_invoices
-          return result unless invoice.finalized?
+          return result if !invoice.finalized? && !(invoice.voided? && provider == "quickbooks")
           return result if invoice.product_catalog?
           return result if payload.integration_invoice
           return sync_to_quickbooks if provider == "quickbooks"
@@ -78,7 +78,14 @@ module Integrations
 
           result.non_retryable_failure!(code:, message:)
         rescue Integrations::Aggregator::BasePayload::Failure => e
+          raise if e.code == CREDIT_NOTE_MISSING
+
           non_retryable_failure(e.code, e.code.humanize)
+        end
+
+        # Sent once the job stops waiting for the credit memos of the credit notes this invoice uses.
+        def deliver_credit_note_missing_webhook
+          deliver_error_webhook(customer:, code: CREDIT_NOTE_MISSING, message: "A credit note this invoice uses is not in QuickBooks")
         end
 
         def call_async
@@ -107,7 +114,13 @@ module Integrations
         # An invoice already holding the number is looked up first: the one marked with the Lago note is linked,
         # any other is a conflict. Otherwise quickbooks-create-invoice creates the invoice with its tax in one call.
         def sync_to_quickbooks
+          return link_voided_quickbooks_invoice if invoice.voided?
+
           body = payload.body
+          check_quickbooks_auto_apply_credit!
+
+          # The credit memos are synced by their own job: wait for them rather than send the invoice without them.
+          raise Integrations::Aggregator::BasePayload::Failure.new(nil, code: CREDIT_NOTE_MISSING) if payload.credit_memos_pending?
 
           existing = find_quickbooks_invoice
           return result if result.failure?
@@ -115,9 +128,41 @@ module Integrations
           result.external_id = existing ? existing["Id"].to_s : create_quickbooks_invoice(body)
           return result if result.failure?
 
+          apply_quickbooks_credits
+          return result if result.failure?
+
           create_integration_resource
+          queue_quickbooks_payments
+          # NOTE: The invoice was voided while it was being created, so the void found nothing to void.
+          Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if Invoice.voided.exists?(id: invoice.id)
 
           result
+        end
+
+        # A create retried after the Lago invoice was voided: an earlier attempt may have created the QuickBooks invoice
+        # without recording the link. That invoice is linked and voided. None is created.
+        def link_voided_quickbooks_invoice
+          existing = find_quickbooks_invoice
+          return result if result.failure? || !existing
+
+          result.external_id = existing["Id"].to_s
+          create_integration_resource
+          Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:)
+
+          result
+        end
+
+        # A payment that succeeded before the invoice was linked was not sent: it is sent now. A payment request
+        # payment is sent once the last of its invoices is linked.
+        def queue_quickbooks_payments
+          return unless integration.sync_payments
+
+          synced_payment_ids = IntegrationResource.where(integration:, syncable_type: "Payment", resource_type: "payment")
+            .select(:syncable_id)
+          payments = Payment.where(payable: invoice).or(Payment.where(payable: invoice.payment_requests))
+          payments.succeeded.where.not(id: synced_payment_ids).find_each do |payment|
+            Integrations::Aggregator::Payments::CreateJob.perform_later(payment:)
+          end
         end
 
         # Returns the QuickBooks invoice marked with the note of this Lago invoice, nil when no invoice holds the
@@ -134,6 +179,25 @@ module Integrations
           return if records.empty?
 
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
+        end
+
+        # The QuickBooks credit memo of each credit note credit this invoice uses, by credit. Nil when one is not
+        # synced yet: the invoice is not sent, so its credits are never left out.
+        # Each credit is applied once: the invoice link is recorded only after every credit is applied, so a retry
+        # finds the applications already made by their notes.
+        def apply_quickbooks_credits
+          payload.credits_to_apply.each do |credit, credit_memo_id|
+            input = payload.credit_application_body(credit:, invoice_id: result.external_id, credit_memo_id:)
+
+            throttle!(:quickbooks)
+            next if existing_quickbooks_payment_id(input, lookup_failure_code: "credit_application_lookup_failed")
+
+            throttle!(:quickbooks)
+            response = JSON.parse(trigger_action(input, action_name: "create-payment").body)
+            next if response.is_a?(Hash) && response["id"].present?
+
+            return non_retryable_failure("credit_application_id_missing", "QuickBooks returned no credit application id")
+          end
         end
 
         def quickbooks_invoice_query
@@ -154,27 +218,6 @@ module Integrations
         def non_retryable_failure(code, message)
           deliver_error_webhook(customer:, code:, message:)
           result.non_retryable_failure!(code:, message:)
-        end
-
-        # The messages of the QuickBooks ValidationFault that Nango returns when QuickBooks refuses the invoice,
-        # such as a currency the customer does not use. Sending it again cannot succeed, even when the fault
-        # carries no message. Nil for every other fault, such as a SystemFault, which is left to the retry.
-        def quickbooks_fault_messages(http_error)
-          return unless provider == "quickbooks" && http_error.error_code.to_i.between?(400, 499)
-
-          fault = quickbooks_fault(http_error)
-          return unless fault&.dig("type") == QUICKBOOKS_VALIDATION_FAULT
-
-          Array(fault["Error"]).filter_map { |error| quickbooks_error_message(error) if error.is_a?(Hash) }
-        end
-
-        # "Message: Detail" when the detail adds the reason.
-        def quickbooks_error_message(error)
-          message = error["Message"].presence
-          detail = error["Detail"].presence
-          return message || detail unless message && detail && detail != message
-
-          "#{message}: #{detail}"
         end
 
         def create_integration_resource
