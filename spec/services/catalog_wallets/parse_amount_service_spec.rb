@@ -13,6 +13,7 @@ describe CatalogWallets::ParseAmountService do
     it "returns the amount in cents" do
       expect(result).to be_success
       expect(result.amount_cents).to eq(expected_cents)
+      expect(result.amount_cents).to be_an(Integer)
     end
   end
 
@@ -153,14 +154,25 @@ describe CatalogWallets::ParseAmountService do
     let(:amount) { "1" * 30 }
 
     it_behaves_like "a refused amount", "value_is_invalid"
-    it_behaves_like "a refusal before any conversion"
 
     context "with a fractional part" do
       let(:amount) { "12345678901234567890.5" }
 
       it_behaves_like "a refused amount", "value_is_invalid"
-      it_behaves_like "a refusal before any conversion"
     end
+  end
+
+  context "with a valid amount longer than 64 characters" do
+    let(:amount) { "0" * 64 + "1" } # 65 characters, otherwise one cent
+
+    it_behaves_like "a refused amount", "value_is_invalid"
+    it_behaves_like "a refusal before any conversion"
+  end
+
+  context "with a valid amount of 64 characters" do
+    let(:amount) { "0" * 63 + "1" }
+
+    it_behaves_like "an accepted amount", 100
   end
 
   context "with a nil amount" do
