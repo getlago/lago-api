@@ -3,6 +3,7 @@
 module V2
   class ContractWalletSerializer < ModelSerializer
     include WalletAppliesTo
+    include WalletCredits
 
     timestamps :last_ongoing_balance_sync_at, :terminated_at, :created_at, :updated_at, :deleted_at
 
@@ -29,8 +30,8 @@ module V2
         top_up_max_amount_cents: model.top_up_max_amount_cents,
         balance_cents: model.balance_cents,
         ongoing_balance_cents: model.ongoing_balance_cents,
-        credits_balance: credits(model.balance_cents),
-        credits_ongoing_balance: credits(model.ongoing_balance_cents)
+        credits_balance: credits(model.balance_cents, model.currency),
+        credits_ongoing_balance: credits(model.ongoing_balance_cents, model.currency)
       }
     end
 
@@ -38,7 +39,5 @@ module V2
 
     # The kept taxes, latest linked first.
     def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
-
-    def credits(cents) = Money.from_cents(cents, model.currency).format(symbol: false, thousands_separator: "", decimal_mark: ".", ignore_defaults: true)
   end
 end
