@@ -632,11 +632,13 @@ class Invoice < ApplicationRecord
   end
 
   def hubspot_integration_customer
-    @hubspot_integration_customer ||= crm_integration_customer(IntegrationCustomers::HubspotCustomer)
+    integration_customer = crm_integration_customer
+    integration_customer if integration_customer.is_a?(IntegrationCustomers::HubspotCustomer)
   end
 
   def salesforce_integration_customer
-    @salesforce_integration_customer ||= crm_integration_customer(IntegrationCustomers::SalesforceCustomer)
+    integration_customer = crm_integration_customer
+    integration_customer if integration_customer.is_a?(IntegrationCustomers::SalesforceCustomer)
   end
 
   def document_invoice_name
@@ -695,12 +697,11 @@ class Invoice < ApplicationRecord
 
   private
 
-  def crm_integration_customer(klass)
+  def crm_integration_customer
     if crm_connection
-      crm_connection.integration_customer if crm_connection.integration_customer.is_a?(klass)
+      crm_connection.integration_customer
     else
-      # Backward compability & contract invoices ?
-      customer&.integration_customers&.find_by(type: klass.name, is_default: true)
+      customer.default_connection(:crm)
     end
   end
 
