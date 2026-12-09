@@ -45,6 +45,15 @@ RSpec.describe PlanRateCards::UpdateService do
     end
   end
 
+  context "with a billing scope" do
+    let(:params) { super().merge(billing_scope: "segment") }
+
+    it "stores the scope and supplied units" do
+      expect(result).to be_success
+      expect(plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 12)
+    end
+  end
+
   context "with an invalid billing scope" do
     let(:params) { super().merge(billing_scope: "unknown") }
 

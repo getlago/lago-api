@@ -42,6 +42,15 @@ RSpec.describe PlanRateCards::CreateService do
     expect(rate_phase.contract_rate_card_id).to be_nil
   end
 
+  context "with a billing scope" do
+    let(:params) { super().merge(billing_scope: "segment") }
+
+    it "stores the scope and supplied units" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 10)
+    end
+  end
+
   context "with an invalid billing scope" do
     let(:params) { super().merge(billing_scope: "unknown") }
 
