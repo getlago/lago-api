@@ -30,7 +30,6 @@ module V2
       values = DETAILS_KEYS.index_with { stored[it.to_s]&.to_s }
 
       values.merge(
-        type: values[:type] || model.provider_method_type,
         expiration_month: expiration_month(values[:expiration_month]),
         expiration_year: expiration_year(values[:expiration_year])
       )

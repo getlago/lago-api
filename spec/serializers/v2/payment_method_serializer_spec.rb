@@ -20,7 +20,7 @@ RSpec.describe V2::PaymentMethodSerializer do
       "payment_provider_type" => payment_method.payment_provider_type,
       "provider_method_id" => "pm_123",
       "details" => {
-        "type" => "card", # no stored type: provider_method_type of the factory
+        "type" => nil,
         "brand" => "Visa",
         "last4" => "9876",
         "expiration_month" => nil,
@@ -59,7 +59,6 @@ RSpec.describe V2::PaymentMethodSerializer do
         :payment_method,
         organization:,
         customer:,
-        provider_method_type: "card",
         # Moneyhash sends a null card type, which is compacted away before saving
         details: {
           brand: "Visa",
@@ -72,9 +71,9 @@ RSpec.describe V2::PaymentMethodSerializer do
       )
     end
 
-    it "takes the type from the payment method, expands the year and leaves the holder name and issuer out" do
+    it "renders a null type, expands the year and leaves the holder name and issuer out" do
       expect(result["details"]).to eq(
-        "type" => "card", # no stored type: provider_method_type
+        "type" => nil, # Moneyhash stores no type
         "brand" => "Visa",
         "last4" => "0000",
         "expiration_month" => "02",
@@ -90,7 +89,7 @@ RSpec.describe V2::PaymentMethodSerializer do
 
     it "zero-pads the month and keeps the year" do
       expect(result["details"]).to eq(
-        "type" => "card", # provider_method_type
+        "type" => nil,
         "brand" => nil,
         "last4" => nil,
         "expiration_month" => "05", # stored "5"
@@ -102,28 +101,14 @@ RSpec.describe V2::PaymentMethodSerializer do
   context "without details, as on rows created before they were stored" do
     let(:payment_method) { create(:payment_method, organization:, customer:, details: {}) }
 
-    it "renders the payment method type and null for the other details" do
+    it "renders every detail as null" do
       expect(result["details"]).to eq(
-        "type" => "card", # provider_method_type
+        "type" => nil,
         "brand" => nil,
         "last4" => nil,
         "expiration_month" => nil,
         "expiration_year" => nil
       )
-    end
-
-    context "when the payment method has no type either" do
-      let(:payment_method) { create(:payment_method, organization:, customer:, details: {}, provider_method_type: nil) }
-
-      it "renders every detail as null" do
-        expect(result["details"]).to eq(
-          "type" => nil,
-          "brand" => nil,
-          "last4" => nil,
-          "expiration_month" => nil,
-          "expiration_year" => nil
-        )
-      end
     end
   end
 
