@@ -60,8 +60,8 @@ describe "Contract wallet top-ups" do
     expect(wallet_balance_cents).to eq(10_050) # 100.50 USD in cents
     expect(wallet_transactions.sole).to include(
       lago_id: entry[:lago_id], direction: "inbound", reason: "top_up", status: "settled",
-      external_id: free_external_id, purchase_amount_cents: 0, amount_cents: 10_050, credit_amount: "100.50",
-      remaining_amount_cents: 10_050, remaining_credit_amount: "100.50", lago_invoice_id: nil
+      external_id: free_external_id, purchase_amount_cents: 0, credit_amount_cents: 10_050, credit_amount: "100.50",
+      remaining_credit_amount_cents: 10_050, remaining_credit_amount: "100.50", lago_invoice_id: nil
     )
   end
 
@@ -73,14 +73,14 @@ describe "Contract wallet top-ups" do
 
     it "leaves the balance untouched until the credit purchase invoice is paid" do
       expect(paid_entry).to include(
-        status: "pending", external_id: paid_external_id, purchase_amount_cents: 5_000, amount_cents: 10_000, credit_amount: "100.00"
+        status: "pending", external_id: paid_external_id, purchase_amount_cents: 5_000, credit_amount_cents: 10_000, credit_amount: "100.00"
       )
       expect(wallet_balance_cents).to eq(10_050)
 
       listed = wallet_transactions.find { it[:lago_id] == paid_entry[:lago_id] }
       expect(listed).to include(
         direction: "inbound", reason: "top_up", status: "pending",
-        external_id: paid_external_id, purchase_amount_cents: 5_000, amount_cents: 10_000, credit_amount: "100.00",
+        external_id: paid_external_id, purchase_amount_cents: 5_000, credit_amount_cents: 10_000, credit_amount: "100.00",
         lago_invoice_id: be_present
       )
 
