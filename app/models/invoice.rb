@@ -112,6 +112,10 @@ class Invoice < ApplicationRecord
   has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
   has_many :credits
   has_many :wallet_transactions
+  has_one :purchased_catalog_wallet_transaction,
+    -> { inbound.where(purchase_amount_cents: 1..) },
+    class_name: "CatalogWalletTransaction",
+    inverse_of: :invoice
   has_many :invoice_subscriptions
   has_many :billing_operations
   has_many :contracts, -> { distinct }, through: :contract_fees
@@ -896,6 +900,7 @@ class Invoice < ApplicationRecord
     status_changed?(from: "draft", to: "finalized") ||
       status_changed?(from: "generating", to: "finalized") ||
       status_changed?(from: "open", to: "finalized") ||
+      (credit_purchase? && status_changed?(from: "closed", to: "finalized")) ||
       status_changed?(from: "failed", to: "finalized") ||
       status_changed?(from: "pending", to: "finalized")
   end
