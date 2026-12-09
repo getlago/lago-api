@@ -42,6 +42,36 @@ RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesService do
     end
   end
 
+  context "when the organization left the product catalog after its contracts were tracked" do
+    subject(:result) { described_class.call(organization: other_organization) }
+
+    let(:other_organization) { create(:organization, feature_flags: []) }
+    let(:waiting) { create(:contract_activity, organization: other_organization) }
+    let(:already_enqueued) { create(:contract_activity, organization: other_organization, enqueued: true, enqueued_at: 1.minute.ago) }
+    let(:other_organization_waiting) { create(:contract_activity, organization:) }
+
+    before do
+      waiting
+      already_enqueued
+      other_organization_waiting
+    end
+
+    it "enqueues no job and drops the contract activities waiting, so the clock stops picking it up" do
+      expect { result }.not_to have_enqueued_job(UsageMonitoring::ProcessContractActivityJob)
+
+      expect(result).to be_success
+      expect(result.nb_jobs_enqueued).to eq(0)
+      expect(UsageMonitoring::ContractActivity.where(id: waiting.id)).not_to exist
+      expect(UsageMonitoring::ContractActivity.where(enqueued: false).pluck(:organization_id)).to eq([organization.id])
+    end
+
+    it "leaves the contract activity already enqueued to its job" do
+      result
+
+      expect(already_enqueued.reload).to have_attributes(enqueued: true, enqueued_at: 1.minute.ago)
+    end
+  end
+
   context "without contract activities waiting" do
     before { create(:contract_activity, organization:, enqueued: true, enqueued_at: 1.minute.ago) }
 

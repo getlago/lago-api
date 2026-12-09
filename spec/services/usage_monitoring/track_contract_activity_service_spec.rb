@@ -113,6 +113,18 @@ RSpec.describe UsageMonitoring::TrackContractActivityService, :premium do
     end
   end
 
+  context "when the organization is not on the product catalog" do
+    let(:contract) do
+      other_organization = create(:organization, feature_flags: [])
+      create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization))
+    end
+
+    it "does not track it" do
+      expect(result).to be_success
+      expect(UsageMonitoring::ContractActivity.count).to eq(0)
+    end
+  end
+
   context "without a premium license", premium: false do
     it "does not track it" do
       expect(result).to be_success
