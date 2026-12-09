@@ -45,6 +45,27 @@ RSpec.describe PlanRateCards::UpdateService do
     end
   end
 
+  context "with an invalid billing scope" do
+    let(:params) { super().merge(billing_scope: "unknown") }
+
+    it "rolls back changes to the scope and units" do
+      plan_rate_card
+      expect(result).to be_failure
+      expect(result.error.messages[:billing_scope]).to eq(["value_is_invalid"])
+      expect(plan_rate_card.reload).to have_attributes(billing_scope: "cycle", units: 5)
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, units: 5, billing_scope: "segment") }
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "preserves the scope and updates the units" do
+      expect(result).to be_success
+      expect(plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 12)
+    end
+  end
+
   it "publishes plan_rate_card.updated with the post-write hierarchy" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 

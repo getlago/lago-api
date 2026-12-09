@@ -17,7 +17,7 @@ RSpec.describe Mutations::PlanAppliedRateCards::Update do
   let(:membership) { create(:membership) }
   let(:organization) { membership.organization }
   let(:plan_rate_card) { create(:plan_rate_card, organization:, units: 5) }
-  let(:input) { {id: plan_rate_card.id, units: 20} }
+  let(:input) { {id: plan_rate_card.id, units: 20, billingScope: "segment"} }
 
   let(:mutation) do
     <<~GQL
@@ -25,6 +25,7 @@ RSpec.describe Mutations::PlanAppliedRateCards::Update do
         updatePlanAppliedRateCard(input: $input) {
           id
           units
+          billingScope
         }
       }
     GQL
@@ -34,11 +35,38 @@ RSpec.describe Mutations::PlanAppliedRateCards::Update do
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "plans:update"
 
-  it "updates the units" do
+  it "updates the units and billing scope" do
     response = execution["data"]["updatePlanAppliedRateCard"]
 
-    expect(response).to eq("id" => plan_rate_card.id, "units" => 20.0)
+    expect(response).to eq("id" => plan_rate_card.id, "units" => 20.0, "billingScope" => "segment")
     expect(plan_rate_card.reload.units).to eq(20)
+    expect(plan_rate_card.billing_scope).to eq("segment")
+  end
+
+  context "with a null billing scope" do
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, units: 5, billing_scope: "segment") }
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "keeps segment billing and updates the supplied units" do
+      expect(execution["data"]["updatePlanAppliedRateCard"]).to include("billingScope" => "segment", "units" => 20.0)
+      expect(plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 20)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:input) { super().merge(billingScope: "unknown") }
+
+    before { create(:rate_phase, organization:, plan_rate_card:) }
+
+    it "fails input validation without changing the card or phases or enqueuing a webhook" do
+      expect { execution }
+        .to not_change { plan_rate_card.reload.attributes }
+        .and not_change { plan_rate_card.rate_phases.order(:id).map(&:attributes) }
+        .and not_have_enqueued_job(SendWebhookJob)
+
+      expect(execution["data"]).to be_nil
+      expect(execution.dig("errors", 0, "extensions", "problems")).to contain_exactly(a_hash_including("path" => ["billingScope"]))
+    end
   end
 
   context "when units are cleared" do
@@ -53,10 +81,11 @@ RSpec.describe Mutations::PlanAppliedRateCards::Update do
   context "when the plan already has contracts" do
     before { create(:contract, organization:, catalog_plan: plan_rate_card.catalog_plan) }
 
-    it "rejects the change as locked" do
+    it "rejects the change as locked and preserves the billing scope" do
       expect_unprocessable_entity(execution, details: {plan: ["plan_locked"]})
 
       expect(plan_rate_card.reload.units).to eq(5)
+      expect(plan_rate_card.billing_scope).to eq("cycle")
     end
   end
 

@@ -9,6 +9,17 @@ RSpec.describe PlanRateCard do
 
   it { expect(described_class).to be_soft_deletable }
 
+  describe "enums" do
+    it do
+      expect(plan_rate_card).to define_enum_for(:billing_scope)
+        .backed_by_column_of_type(:enum)
+        .with_values(cycle: "cycle", segment: "segment")
+        .with_default(:cycle)
+        .with_prefix
+        .validating
+    end
+  end
+
   describe "associations" do
     it do
       expect(plan_rate_card).to belong_to(:organization)
@@ -20,6 +31,26 @@ RSpec.describe PlanRateCard do
   end
 
   describe "validations" do
+    describe "billing_scope validation" do
+      subject(:plan_rate_card) { build(:plan_rate_card, billing_scope:) }
+
+      let(:billing_scope) { "invalid" }
+
+      it "rejects an unknown scope without raising on assignment" do
+        expect(plan_rate_card).not_to be_valid
+        expect(plan_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+      end
+
+      context "when the scope is nil" do
+        let(:billing_scope) { nil }
+
+        it "requires a scope" do
+          expect(plan_rate_card).not_to be_valid
+          expect(plan_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+        end
+      end
+    end
+
     describe "uniqueness of (catalog_plan, rate_card)" do
       it "rejects a duplicate catalog_plan / rate_card pair" do
         existing = create(:plan_rate_card)
