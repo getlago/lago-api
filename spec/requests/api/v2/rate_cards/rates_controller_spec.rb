@@ -99,11 +99,209 @@ RSpec.describe Api::V2::RateCards::RatesController do
     context "when effective_from is omitted" do
       before { create_params.delete(:effective_from) }
 
-      it "returns value_is_mandatory" do
+      it "starts the first rate of an empty card at the minimum date" do
         subject
 
-        expect(response).to have_http_status(:unprocessable_entity)
-        expect(json[:details]).to eq([{code: "value_is_mandatory", field: "effective_from", meta: {}}])
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("1970-01-01T00:00:00.000000Z")
+      end
+
+      context "when the card already has a rate" do
+        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01")) }
+
+        it "returns value_is_mandatory" do
+          expect { subject }.not_to change(RateCardRate, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_mandatory", field: "effective_from", meta: {}}])
+        end
+      end
+
+      context "when the empty card already bills a contract" do
+        before { create(:contract_rate_card, organization:, rate_card:) }
+
+        it "returns value_is_mandatory" do
+          expect { subject }.not_to change(RateCardRate, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_mandatory", field: "effective_from", meta: {}}])
+        end
+      end
+    end
+
+    context "when effective_from is null" do
+      before { create_params[:effective_from] = nil }
+
+      it "starts the first rate of an empty card at the minimum date" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("1970-01-01T00:00:00.000000Z")
+      end
+    end
+
+    context "when effective_from is blank" do
+      before { create_params[:effective_from] = "" }
+
+      it "starts the first rate of an empty card at the minimum date" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("1970-01-01T00:00:00.000000Z")
+      end
+    end
+
+    context "when effective_from is the minimum date" do
+      before { create_params[:effective_from] = "1970-01-01" }
+
+      it "keeps it as sent" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("1970-01-01T00:00:00.000000Z")
+      end
+    end
+
+    context "when effective_from is before the minimum date" do
+      before { create_params[:effective_from] = "1969-12-31" }
+
+      it "returns must_not_be_before_minimum_date" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "must_not_be_before_minimum_date", field: "effective_from", meta: {}}])
+      end
+    end
+
+    # The clock stands at 2026-11-01: 2026-01-01 is months back, 2026-10-31 is yesterday.
+    [["months in the past", "2026-01-01"], ["yesterday", "2026-10-31"]].each do |label, date|
+      context "when the first rate of an empty arrears card starts #{label}" do
+        before { create_params[:effective_from] = date }
+
+        it "creates it with that date, which a show then returns" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:rate][:effective_from]).to eq("#{date}T00:00:00.000000Z")
+
+          get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{json[:rate][:code]}")
+
+          expect(response).to have_http_status(:success)
+          expect(json[:rate][:effective_from]).to eq("#{date}T00:00:00.000000Z")
+        end
+      end
+
+      context "when the first rate of an empty advance card starts #{label}" do
+        let(:rate_card) { create(:rate_card, organization:, billing_timing: "advance") }
+
+        before { create_params[:effective_from] = "#{date}T17:00:00Z" }
+
+        it "creates it with that datetime, which a show then returns" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:rate][:effective_from]).to eq("#{date}T17:00:00.000000Z")
+
+          get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{json[:rate][:code]}")
+
+          expect(response).to have_http_status(:success)
+          expect(json[:rate][:effective_from]).to eq("#{date}T17:00:00.000000Z")
+        end
+      end
+    end
+
+    context "when a past first rate has rate_properties that do not match its model" do
+      before { create_params.merge!(effective_from: "2026-01-01", rate_properties: {}) }
+
+      it "returns the validation error and creates no rate" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "invalid_amount", field: "rate_properties", meta: {}}])
+      end
+    end
+
+    context "when the card has an active rate" do
+      let(:active_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01")) }
+
+      before { active_rate }
+
+      ["2026-10-15", "2025-12-01"].each do |date|
+        context "with a past effective_from of #{date}" do
+          before { create_params[:effective_from] = date }
+
+          it "returns must_not_be_before_today and leaves the rates unchanged" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "must_not_be_before_today", field: "effective_from", meta: {}}])
+            expect(rate_card.rates.reload).to eq([active_rate])
+          end
+        end
+      end
+
+      context "with today as effective_from" do
+        before { create_params[:effective_from] = "2026-11-01" }
+
+        it "creates the rate" do
+          expect { subject }.to change(RateCardRate, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(json[:rate][:effective_from]).to eq("2026-11-01T00:00:00.000000Z")
+        end
+      end
+    end
+
+    context "when the card has only pending rates" do
+      before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-12-15")) }
+
+      context "with a past effective_from" do
+        before { create_params[:effective_from] = "2026-10-15" }
+
+        it "returns must_not_be_before_today" do
+          expect { subject }.not_to change(RateCardRate, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "must_not_be_before_today", field: "effective_from", meta: {}}])
+        end
+      end
+    end
+
+    context "when the empty card already bills a contract" do
+      before do
+        create(:contract_rate_card, organization:, rate_card:)
+        create_params[:effective_from] = "2026-01-01"
+      end
+
+      it "returns must_not_be_before_today" do
+        expect { subject }.not_to change(RateCardRate, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "must_not_be_before_today", field: "effective_from", meta: {}}])
+      end
+
+      context "with a future effective_from" do
+        before { create_params[:effective_from] = "2026-12-01" }
+
+        it "creates the rate" do
+          expect { subject }.to change(RateCardRate, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
+    context "when the empty card only bills canceled contracts" do
+      before do
+        create(:contract_rate_card, organization:, rate_card:, contract: create(:contract, :canceled, organization:))
+        create_params[:effective_from] = "2026-01-01"
+      end
+
+      it "creates the past first rate" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("2026-01-01T00:00:00.000000Z")
       end
     end
 

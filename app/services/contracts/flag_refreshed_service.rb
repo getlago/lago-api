@@ -12,7 +12,6 @@ module Contracts
 
     def call
       return result unless organization&.product_catalog_enabled?
-      return result unless organization.feature_flag_enabled?(:contract_alerts)
 
       contract = organization.contracts.active.find_by(external_id: external_contract_id)
       UsageMonitoring::TrackContractActivityService.call!(contract:) if contract

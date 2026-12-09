@@ -284,4 +284,32 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
   end
+
+  context "when a QuickBooks invoice waits for a credit memo" do
+    let(:failure) { Integrations::Aggregator::BasePayload::Failure.new(nil, code: "credit_note_missing") }
+    let(:service) { instance_double(Integrations::Aggregator::Invoices::CreateService, deliver_credit_note_missing_webhook: nil) }
+
+    before do
+      allow(Integrations::Aggregator::Invoices::CreateService).to receive(:call).and_raise(failure)
+      allow(Integrations::Aggregator::Invoices::CreateService).to receive(:new).with(invoice:).and_return(service)
+    end
+
+    it "retries later without a webhook" do
+      expect { described_class.perform_now(invoice:) }.to have_enqueued_job(described_class).with(invoice:)
+
+      expect(service).not_to have_received(:deliver_credit_note_missing_webhook)
+    end
+
+    context "when the retries run out" do
+      subject(:create_job) { described_class.new(invoice:) }
+
+      before { create_job.exception_executions = {"[Integrations::Aggregator::BasePayload::Failure]" => 9} }
+
+      it "sends the error webhook and stops" do
+        expect { create_job.perform_now }.not_to have_enqueued_job(described_class)
+
+        expect(service).to have_received(:deliver_credit_note_missing_webhook)
+      end
+    end
+  end
 end

@@ -12,9 +12,12 @@ module Invoices
 
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
-      return result if !invoice.pending? && !invoice.subscription_gated?
+      return result if !invoice.pending? && !invoice.gated?
       return result unless invoice.tax_pending?
-      return result if customer.tax_customer
+      if customer.tax_customer
+        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:) if invoice.credit_purchase_awaiting_taxes?
+        return result
+      end
       return result if customer.vies_check_in_progress?
 
       ActiveRecord::Base.transaction do
@@ -22,7 +25,8 @@ module Invoices
         invoice.payment_due_date = payment_due_date
 
         Invoices::ComputeAmountsFromFees.call(invoice:)
-        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:)
+        # The purchase builder applied the contract's sections; this service only adds more.
+        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
         create_credit_note_credit if should_create_credit_note_credit?
         create_applied_prepaid_credit if should_create_applied_prepaid_credit?
@@ -40,7 +44,7 @@ module Invoices
         result.invoice = invoice
       end
 
-      if invoice.subscription_gated?
+      if invoice.gated?
         after_commit { create_payment }
       elsif invoice.finalized?
         after_commit do
@@ -95,15 +99,16 @@ module Invoices
     end
 
     def should_create_credit_note_credit?
-      !invoice.one_off?
+      invoice.applies_customer_credits?
     end
 
     # A regenerated advance_charges invoice does not use the wallets of the customer.
     def should_create_applied_prepaid_credit?
-      return false if invoice.one_off?
-      return false if invoice.regenerated_advance_charges?
-
-      invoice.total_amount_cents&.positive?
+      if !invoice.applies_customer_credits? || invoice.regenerated_advance_charges?
+        false
+      else
+        invoice.total_amount_cents&.positive?
+      end
     end
 
     def create_credit_note_credit
