@@ -1148,7 +1148,7 @@ RSpec.describe Invoice do
 
     context "when the invoice skipped the CRM connection" do
       before do
-        create(:salesforce_customer, customer:, is_default: true)
+        create(:salesforce_customer, customer:)
         create(:invoice_connection, invoice:, category: :crm, payment_provider_customer: nil, integration_customer: nil)
       end
 
@@ -1159,7 +1159,7 @@ RSpec.describe Invoice do
 
     context "with default integration salesforce customer" do
       before do
-        create(:salesforce_customer, customer:, is_default: true)
+        create(:salesforce_customer, customer:)
       end
 
       it "retursn true" do
@@ -1308,7 +1308,7 @@ RSpec.describe Invoice do
       let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
       let(:integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
 
-      before { create(:hubspot_customer, integration:, customer:, is_default: true) }
+      before { create(:hubspot_customer, integration:, customer:) }
 
       it "returns true" do
         expect(method_call).to eq(true)
@@ -1458,8 +1458,8 @@ RSpec.describe Invoice do
 
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
-    let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: true) }
-    let(:salesforce_customer) { create(:salesforce_customer, customer:) }
+    let(:hubspot_customer) { create(:hubspot_customer, customer:) }
+    let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: false) }
 
     before { hubspot_customer }
 
@@ -1505,8 +1505,8 @@ RSpec.describe Invoice do
 
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
-    let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: true) }
-    let(:hubspot_customer) { create(:hubspot_customer, customer:) }
+    let(:salesforce_customer) { create(:salesforce_customer, customer:) }
+    let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
 
     before { salesforce_customer }
 

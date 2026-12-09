@@ -67,6 +67,7 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::HubspotCustomer" }
     external_customer_id { SecureRandom.uuid }
+    is_default { true }
 
     settings do
       {
@@ -83,6 +84,7 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::SalesforceCustomer" }
     external_customer_id { SecureRandom.uuid }
+    is_default { true }
     settings { {} }
   end
 end
