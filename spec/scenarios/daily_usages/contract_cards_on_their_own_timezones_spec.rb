@@ -49,7 +49,7 @@ RSpec.describe "Contract daily usage on each card's timezone", :premium do
 
   def run_daily_usage(at)
     travel_to(at) do
-      DailyUsages::ComputeAllService.call!(timestamp: Time.current)
+      Clock::ComputeAllDailyUsagesJob.perform_now
       perform_all_enqueued_jobs
     end
   end
@@ -114,7 +114,7 @@ RSpec.describe "Contract daily usage on each card's timezone", :premium do
     expect(rows).to eq([
       # The UTC card's Feb 9, read at its end: the Feb 10 event is not in it.
       [utc_card.id, Date.new(2027, 2, 9), 600, "2027-03-01"], # 3 units at 2 USD
-      # The Tokyo card's Feb 10 ends at 15:00 UTC, before the 16:00 event.
+      # Feb 10 ends at 15:00 UTC, before the 16:00 event. The issuing date is March 1 in Tokyo, Feb 28 in UTC.
       [local_card.id, Date.new(2027, 2, 10), 1_500, "2027-03-01"], # (10 + 5) units at 1 USD
       [utc_card.id, Date.new(2027, 2, 10), 1_400, "2027-03-01"] # (3 + 4) units at 2 USD
     ])

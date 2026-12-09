@@ -105,6 +105,25 @@ RSpec.describe CreditNoteProductCatalogHelper do
       end
     end
 
+    context "when the cards fall back to the customer's billing entity timezone" do
+      let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/New_York") }
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+      let(:second_fee) { product_fee(product:, amount_cents: 400) }
+      let(:credits) { [[parent_fee, 300], [second_fee, 125]] }
+
+      it "labels the credited periods without querying after the section is loaded" do
+        section = block.sections.sole
+
+        queries = capture_sql do
+          labels = described_class.detail_rows(section, "EUR").select { it.kind == :segment }.map(&:label)
+
+          expect(labels).to eq(["From 30 Sep to 31 Oct 2026"] * 2)
+        end
+
+        expect(queries).to be_empty
+      end
+    end
+
     context "when only the true-up is credited" do
       let(:credits) { [[true_up_fee, 50]] }
 

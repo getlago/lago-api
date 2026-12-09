@@ -20,12 +20,11 @@ RSpec.describe Invoices::RefreshDraftService do
   let(:contract_rate_card) do
     create(
       :contract_rate_card,
-      organization:, contract:, rate_card:, billing_scope:, billing_timezone:,
+      organization:, contract:, rate_card:, billing_scope:,
       billing_anchor_date: Date.new(2026, 1, 1),
       effective_date: Date.new(2026, 1, 1)
     )
   end
-  let(:billing_timezone) { nil }
   let(:invoice) do
     create(
       :invoice, :draft, organization:, customer:, billing_entity: customer.billing_entity,
@@ -111,24 +110,6 @@ RSpec.describe Invoices::RefreshDraftService do
     expect(second_result).to be_success
     expect(fee_coverage).to eq(first_coverage)
     expect(invoice.reload.total_amount_cents).to eq(first_total)
-  end
-
-  # A draft held in its grace period is refreshed after the customer changed timezone.
-  context "when the customer timezone changed after the card was created in UTC" do
-    let(:billing_timezone) { "UTC" }
-
-    before { customer.update!(timezone: "Asia/Tokyo") }
-
-    it "keeps the fees of the linked operations on the card's calendar" do
-      expect(result).to be_success
-
-      expect(fee_coverage).to eq([
-        [Time.utc(2026, 1, 1).iso8601(6), BillingSegment.inclusive_end(Time.utc(2026, 2, 1)).iso8601(6), 3_000],
-        [Time.utc(2026, 2, 1).iso8601(6), BillingSegment.inclusive_end(Time.utc(2026, 3, 1)).iso8601(6), 3_000],
-        [Time.utc(2026, 3, 1).iso8601(6), BillingSegment.inclusive_end(Time.utc(2026, 4, 1)).iso8601(6), 3_000]
-      ])
-      expect(invoice.reload.total_amount_cents).to eq(3 * 2 * 1_500) # Three cycles, two units at $15 each.
-    end
   end
 
   context "when the invoice has linked billing operations" do

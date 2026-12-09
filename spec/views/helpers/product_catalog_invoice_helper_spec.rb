@@ -192,6 +192,23 @@ RSpec.describe ProductCatalogInvoiceHelper do
         expect(rows.first.amount).to eq(MoneyHelper.format(Money.new(1_800, "EUR")))
         expect(rows.fourth.amount).to eq(MoneyHelper.format(Money.new(1_500, "EUR")))
       end
+
+      context "when the cards fall back to the customer's billing entity timezone" do
+        let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/New_York") }
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+
+        it "labels the periods without querying after the section is loaded" do
+          section
+
+          queries = capture_sql do
+            labels = rows.select { it.kind == :segment }.map(&:label)
+
+            expect(labels).to eq(["From 30 Sep to 31 Oct 2026"] * 3)
+          end
+
+          expect(queries).to be_empty
+        end
+      end
     end
 
     context "with standalone products" do

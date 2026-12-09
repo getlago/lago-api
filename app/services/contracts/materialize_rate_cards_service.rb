@@ -20,19 +20,19 @@ module Contracts
       return result unless contract.catalog_plan
 
       materialized = []
-      billing_timezone = contract.customer.applicable_timezone
       ActiveRecord::Base.transaction do
         # Locked so a concurrent phase edit (FOR UPDATE on the card) waits for
         # this contract to commit and then hits plan_locked, instead of landing a
         # phase the copy missed. FOR SHARE lets contracts on one plan run in parallel.
         plan_rate_cards = contract.catalog_plan.applied_rate_cards.lock("FOR SHARE")
           .preload(rate_card: {product: :billable_metric}, rate_phases: {rate_override: :organization})
+        creation_attributes = nil
         plan_rate_cards.find_each do |plan_rate_card|
+          creation_attributes ||= contract.rate_card_creation_attributes
           card = contract.applied_rate_cards.create!(
             organization: contract.organization,
             rate_card: plan_rate_card.rate_card,
-            billing_timezone:,
-            **contract.default_rate_card_lifecycle(timezone: billing_timezone)
+            **creation_attributes
           )
           if plan_rate_card.units.present?
             card.terms.create!(organization: contract.organization, units: plan_rate_card.units, effective_date: card.effective_date)

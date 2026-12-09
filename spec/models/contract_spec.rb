@@ -286,6 +286,7 @@ RSpec.describe Contract do
       contract = build(:contract, billing_anchor_date: Date.new(2026, 1, 1), started_at: Time.zone.parse("2026-02-15"))
 
       expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 1, 1))
+      expect(contract.effective_billing_anchor_date(timezone: "America/Los_Angeles")).to eq(Date.new(2026, 1, 1))
     end
 
     it "falls back to the day the contract starts" do
@@ -307,6 +308,14 @@ RSpec.describe Contract do
       )
 
       expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 9, 30))
+    end
+
+    context "without a start or a signed anchor" do
+      let(:contract) { build(:contract, billing_anchor_date: nil, started_at: nil) }
+
+      it "has no fallback" do
+        expect(contract.effective_billing_anchor_date).to be_nil
+      end
     end
   end
 
@@ -515,8 +524,8 @@ RSpec.describe Contract do
       expect(lifecycle[:next_billing_at]).to eq(contract.started_at)
     end
 
-    it "prefers an explicit anchor" do
-      contract = build(:contract, started_at: Time.zone.parse("2026-02-15"))
+    it "prefers a card anchor over the contract's signed anchor" do
+      contract = build(:contract, started_at: Time.zone.parse("2026-02-15"), billing_anchor_date: Date.new(2026, 2, 1))
 
       expect(contract.default_rate_card_lifecycle(billing_anchor_date: Date.new(2026, 3, 1))[:billing_anchor_date]).to eq(Date.new(2026, 3, 1))
     end

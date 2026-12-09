@@ -433,14 +433,17 @@ RSpec.describe DailyUsages::ComputeContractService do
       create(:contract_rate_card, organization:, contract:, rate_card: tokyo_rate_card, billing_timezone: "Asia/Tokyo",
         effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
     end
+    let(:tokyo_event_timestamps) { [Time.utc(2027, 2, 5, 10)] }
     # Feb 11, 00:05 in Tokyo, still Feb 10 in UTC.
     let(:timestamp) { Time.zone.parse("2027-02-10 15:05:00") }
 
     before do
       create(:rate_card_rate, organization:, rate_card: tokyo_rate_card, effective_from: Time.zone.parse("2027-01-01"),
         rate_properties: {"amount" => "2"})
-      create(:event, organization:, customer:, external_subscription_id: contract.external_id,
-        code: tokyo_metric.code, timestamp: Time.zone.parse("2027-02-05 10:00:00"))
+      tokyo_event_timestamps.each do |event_timestamp|
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: tokyo_metric.code, timestamp: event_timestamp)
+      end
       tokyo_card
     end
 
@@ -449,6 +452,26 @@ RSpec.describe DailyUsages::ComputeContractService do
         contract_rate_card.id => Date.new(2027, 2, 9),
         tokyo_card.id => Date.new(2027, 2, 10)
       )
+    end
+
+    context "when the contract terminated at UTC midnight during Tokyo's usage date" do
+      let(:terminated_at) { Time.utc(2027, 2, 10) } # Feb 10, 09:00 in Tokyo.
+      let(:timestamp) { Time.utc(2027, 2, 11, 0, 5) }
+      let(:tokyo_event_timestamps) { [terminated_at - 1.hour, terminated_at + 1.hour] }
+
+      before { contract.update!(status: :terminated, terminated_at:) }
+
+      it "records only the Tokyo card's last day, with usage before termination" do
+        expect { result }.to change(DailyUsage, :count).by(1)
+
+        daily_usage = result.daily_usages.sole.reload
+        expect(daily_usage).to have_attributes(
+          contract_rate_card_id: tokyo_card.id,
+          usage_date: Date.new(2027, 2, 10),
+          to_datetime: BillingSegment.inclusive_end(terminated_at)
+        )
+        expect(daily_usage.usage["amount_cents"]).to eq(200) # Only the pre-cutoff event at 2 EUR.
+      end
     end
 
     context "when one card's day was already recorded" do

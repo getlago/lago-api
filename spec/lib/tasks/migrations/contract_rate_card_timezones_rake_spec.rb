@@ -43,6 +43,24 @@ RSpec.describe "migrations:contract_rate_card_timezones" do # rubocop:disable RS
     expect(card.reload.billing_timezone).to be_nil
   end
 
+  context "with a malformed organization ID" do
+    let(:organization_id) { "not-a-uuid" }
+
+    it "rejects the request without writing" do
+      expect { run_task }.to raise_error(ArgumentError, "ORGANIZATION_ID must identify an existing organization")
+      expect(card.reload.billing_timezone).to be_nil
+    end
+  end
+
+  context "with an unknown organization ID" do
+    let(:organization_id) { SecureRandom.uuid }
+
+    it "rejects the request without writing" do
+      expect { run_task }.to raise_error(ArgumentError, "ORGANIZATION_ID must identify an existing organization")
+      expect(card.reload.billing_timezone).to be_nil
+    end
+  end
+
   context "without a mapping file" do
     let(:mapping) { nil }
     let(:rate) { create(:rate_card_rate, rate_card: card.rate_card, organization:) }
@@ -67,6 +85,43 @@ RSpec.describe "migrations:contract_rate_card_timezones" do # rubocop:disable RS
 
   context "when applying a reviewed mapping" do
     let(:dry_run) { "false" }
+
+    context "without a mapping file" do
+      let(:mapping) { nil }
+
+      it "requires a mapping before applying changes" do
+        expect { run_task }.to raise_error(ArgumentError, "MAPPING_FILE is required with DRY_RUN=false")
+        expect(card.reload.billing_timezone).to be_nil
+      end
+    end
+
+    context "with a mapping that is not a JSON object" do
+      let(:mapping) { [[card.id, timezone]] }
+
+      it "rejects the mapping without writing" do
+        expect { run_task }.to raise_error(ArgumentError, /must be a JSON object mapping card UUIDs/)
+        expect(card.reload.billing_timezone).to be_nil
+      end
+    end
+
+    context "with a non-UUID mapping key" do
+      let(:mapping) { super().merge("not-a-uuid" => timezone) }
+
+      it "rejects the whole mapping without writing" do
+        expect { run_task }.to raise_error(ArgumentError, /must be a JSON object mapping card UUIDs/)
+        expect(card.reload.billing_timezone).to be_nil
+      end
+    end
+
+    context "with the same card UUID in different cases" do
+      let(:card) { create(:contract_rate_card, id: "ab000000-0000-4000-8000-000000000001", contract:, organization:) }
+      let(:mapping) { super().merge(card.id.upcase => "UTC") }
+
+      it "rejects the duplicate without writing" do
+        expect { run_task }.to raise_error(ArgumentError, "MAPPING_FILE contains duplicate card IDs")
+        expect(card.reload.billing_timezone).to be_nil
+      end
+    end
 
     context "with a discarded card and a kept replacement for the same rate card" do
       let(:replacement) do
@@ -121,6 +176,36 @@ RSpec.describe "migrations:contract_rate_card_timezones" do # rubocop:disable RS
       it "leaves the card unresolved" do
         expect { expect { run_task }.to raise_error(ContractRateCardTimezonesBackfill::UnresolvedCard) }
           .to output(/BLOCKED card=#{card.id}: operation #{operation.id} target cycle does not match/).to_stdout
+        expect(card.reload.billing_timezone).to be_nil
+      end
+
+      context "with another mapped card later in the batch" do
+        let(:cards) { create_list(:contract_rate_card, 2, contract:, organization:).sort_by(&:id) }
+        let(:card) { cards.first }
+        let(:other_card) { cards.last }
+        let(:mapping) { super().merge(other_card.id => timezone) }
+
+        it "backfills the valid card and reports the blocked one" do
+          expect do
+            expect { run_task }.to raise_error(ContractRateCardTimezonesBackfill::UnresolvedCard, /1 mapped cards/)
+          end.to output(/BLOCKED card=#{card.id}:.*\nBACKFILL card=#{other_card.id} timezone=#{timezone}\n/).to_stdout
+          expect(card.reload.billing_timezone).to be_nil
+          expect(other_card.reload.billing_timezone).to eq(timezone)
+        end
+      end
+    end
+
+    context "with a late-payment operation" do
+      let(:operation) do
+        create(:billing_operation, organization:, contract_rate_card: card, reason: :late_payment,
+          target_cycle_started_at: Time.utc(2026, 1, 1, 5))
+      end
+
+      before { operation }
+
+      it "blocks the write even when the cycle starts at local midnight" do
+        expect { expect { run_task }.to raise_error(ContractRateCardTimezonesBackfill::UnresolvedCard) }
+          .to output(/BLOCKED card=#{card.id}: unsupported historical operation #{operation.id}/).to_stdout
         expect(card.reload.billing_timezone).to be_nil
       end
     end
