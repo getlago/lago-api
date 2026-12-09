@@ -30,6 +30,14 @@ FactoryBot.define do
       source_cycle_started_at { Time.current.beginning_of_month }
     end
 
+    trait :ongoing_balance do
+      reason { "credit_allocation" }
+      allocation_type { "ongoing_balance" }
+      purchase_amount_cents { 8_000 }
+      invoice_requires_successful_payment { true }
+      credit_allocation { association(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:) }
+    end
+
     trait :invoice_application do
       direction { "outbound" }
       reason { "invoice_application" }

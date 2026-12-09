@@ -122,6 +122,11 @@ class Contract < ApplicationRecord
     [ended_at, terminated_at].compact.min
   end
 
+  # The clock terminates an ended contract every few minutes: its end date counts before that.
+  def open_for_wallet_credit?
+    BILLABLE_STATUSES.include?(status) && (billing_ends_at.nil? || billing_ends_at > Time.current)
+  end
+
   # Terminated, with every obligation processed and no invoice left whose fees can be computed again
   # (a generating one, or a draft that refreshes before it is finalized).
   def billing_finished?

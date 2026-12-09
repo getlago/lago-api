@@ -63,7 +63,7 @@ module ContractWallets
             next
           end
 
-          next result.forbidden_failure!(code: "contract_not_active") unless contract_open?
+          next result.forbidden_failure!(code: "contract_not_active") unless contract.open_for_wallet_credit?
 
           unless ignore_top_up_limits?
             next below_minimum_failure if below_minimum?
@@ -104,12 +104,6 @@ module ContractWallets
     attr_reader :contract_wallet, :params, :credit_amount_cents
 
     delegate :contract, :organization, to: :contract_wallet
-
-    # The clock terminates an ended contract every few minutes: its end date counts before that.
-    def contract_open?
-      Contract::BILLABLE_STATUSES.include?(contract.status) &&
-        (contract.billing_ends_at.nil? || contract.billing_ends_at > Time.current)
-    end
 
     def external_id
       params[:external_id]

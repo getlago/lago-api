@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+module CatalogWallets
+  module ThresholdTopUp
+    class CreateService < BaseService
+      Result = BaseResult[:wallet_transaction]
+
+      class RefreshPendingError < StandardError; end
+
+      def initialize(wallet:)
+        @wallet = wallet
+        super
+      end
+
+      def call
+        # Same lock order as Contracts::TerminateService and CatalogWallets::Ledger: contract, customer, wallet.
+        # requires_new so a failure rolls back this block even inside a caller's transaction.
+        contract.with_lock("FOR NO KEY UPDATE", requires_new: true) do
+          Customers::LockService.call(customer_id: wallet.customer_id, scope: :catalog_wallet) do
+            wallet.lock!("FOR NO KEY UPDATE")
+            eligibility = Eligibility.new(wallet:)
+            next unless eligibility.live?
+            raise RefreshPendingError if settled_since_refresh?
+            next unless eligibility.due?
+
+            wallet_transaction = create_wallet_transaction(eligibility.credit_allocation)
+
+            if wallet_transaction.purchase_amount_cents.zero?
+              CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+            else
+              Invoices::CreateCreditPurchaseService.call!(wallet_transaction:)
+            end
+
+            result.wallet_transaction = wallet_transaction.reload
+          end
+        end
+
+        result
+      rescue BaseLockService::FailedToAcquireLock => e
+        result.lock_acquisition_failure!(message: e.message, error: e)
+      rescue ActiveRecord::RecordNotUnique => e
+        # The locks above serialize this service: only a writer that skips them reaches the index.
+        if violated_unique_index(e) == "index_catalog_wallet_transactions_one_pending_ongoing_balance"
+          result
+        else
+          raise
+        end
+      rescue BaseService::FailedResult => e
+        result.fail_with_error!(e.result.error)
+      end
+
+      private
+
+      attr_reader :wallet
+
+      def contract
+        @contract ||= wallet.contract
+      end
+
+      def settled_since_refresh?
+        CatalogWalletTransaction
+          .where(
+            organization_id: wallet.organization_id,
+            catalog_wallet_id: CatalogWallet.where(contract_id: wallet.contract_id).select(:id)
+          )
+          .inbound
+          .settled
+          .where(CatalogWalletTransaction.arel_table[:settled_at].gt(wallet.last_ongoing_balance_sync_at))
+          .exists?
+      end
+
+      def create_wallet_transaction(credit_allocation)
+        wallet.transactions.create!(
+          organization_id: wallet.organization_id,
+          direction: :inbound,
+          status: :pending,
+          reason: :credit_allocation,
+          allocation_type: :ongoing_balance,
+          credit_allocation:,
+          credit_amount_cents: credit_allocation.credit_amount_cents,
+          purchase_amount_cents: credit_allocation.purchase_amount_cents,
+          priority: credit_allocation.priority,
+          invoice_requires_successful_payment: credit_allocation.invoice_requires_successful_payment,
+          remaining_credit_amount_cents: 0
+        )
+      end
+    end
+  end
+end

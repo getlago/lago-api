@@ -345,6 +345,52 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#open_for_wallet_credit?" do
+    subject(:contract) { build(:contract, status:, ended_at:, terminated_at:) }
+
+    let(:status) { :active }
+    let(:ended_at) { nil }
+    let(:terminated_at) { nil }
+
+    around { |example| freeze_time { example.run } }
+
+    it "is true while the contract is active and open-ended" do
+      expect(contract.open_for_wallet_credit?).to be(true)
+    end
+
+    context "with a pending contract" do
+      let(:status) { :pending }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+
+    context "with a planned end a second ahead" do
+      let(:ended_at) { 1.second.from_now }
+
+      it "is true" do
+        expect(contract.open_for_wallet_credit?).to be(true)
+      end
+    end
+
+    context "with a planned end now" do
+      let(:ended_at) { Time.current }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+
+    context "with a termination a minute ago and no planned end" do
+      let(:terminated_at) { 1.minute.ago }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+  end
+
   describe "#editable?" do
     it "is true only while the contract is draft or pending" do
       expect(build(:contract, :draft).editable?).to be(true)
