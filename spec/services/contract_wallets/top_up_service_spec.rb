@@ -288,6 +288,12 @@ describe ContractWallets::TopUpService do
           expect(result.error).to be_a(BaseService::ForbiddenFailure)
           expect(result.error.code).to eq("wallet_transaction_not_pending")
         end
+
+        context "when the caller holds a transaction" do
+          subject(:result) { ApplicationRecord.transaction { described_class.call(contract_wallet:, params:) } }
+
+          it_behaves_like "a refused top-up"
+        end
       end
     end
 
@@ -469,6 +475,23 @@ describe ContractWallets::TopUpService do
       end
     end
 
+    context "when the contract has passed its end date" do
+      let(:contract) { create(:contract, organization:, customer:, ended_at: 1.minute.ago) }
+
+      it_behaves_like "a refused top-up"
+
+      it "refuses it" do
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("contract_not_active")
+      end
+    end
+
+    context "when the contract ends later" do
+      let(:contract) { create(:contract, organization:, customer:, ended_at: 1.day.from_now) }
+
+      it_behaves_like "an accepted top-up"
+    end
+
     context "when the contract has ended since the wallet was loaded" do
       before { Contract.find(contract.id).update!(status: :terminated, terminated_at: Time.current) }
 
@@ -558,7 +581,7 @@ describe ContractWallets::TopUpService do
           locked.pop
 
           destroyer = destroy(wallet_id)
-          expect(destroyer.join(0.5)).to be_nil
+          sleep(0.01) until lock_waits.positive?
 
           release << true
           expect(top_up_thread.value).to be_success
@@ -589,7 +612,7 @@ describe ContractWallets::TopUpService do
           locked.pop
 
           top_up_thread = top_up(wallet_id)
-          expect(top_up_thread.join(0.5)).to be_nil
+          sleep(0.01) until lock_waits.positive?
 
           release << true
           expect(destroyer.value).to be_success
