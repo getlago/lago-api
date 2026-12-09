@@ -98,7 +98,7 @@ RSpec.describe Organizations::CreateSelfServeService do
       expect(settings).to eq([
         [
           %w[
-            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+            product_catalog catalog_wallets charge_filters_single_scan incremental_charge_cache persisted_recurring_values
             recurring_aggregation_snapshots usage_prefilter_incremental
           ],
           %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics],
@@ -139,7 +139,7 @@ RSpec.describe Organizations::CreateSelfServeService do
           "USD",
           %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta],
           %w[
-            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+            product_catalog catalog_wallets charge_filters_single_scan incremental_charge_cache persisted_recurring_values
             recurring_aggregation_snapshots usage_prefilter_incremental order_forms
           ]
         ]
