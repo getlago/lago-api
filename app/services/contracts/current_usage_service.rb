@@ -35,10 +35,10 @@ module Contracts
       result.rate_card_usages = if (contract.active? || contract.terminated?) && !past_contract_end?
         cards = selected_cards
         preload_schedule_inputs(cards)
-        obligations = cards.filter_map { |card| obligation_for(card) }
-        preload_pricing_inputs(obligations)
+        obligations_by_card = cards.index_with { |card| obligation_for(card) }.compact
+        preload_pricing_inputs(obligations_by_card.keys)
 
-        obligations
+        obligations_by_card
           .map { |card, obligation| rate_card_usage(card, obligation) }
           .sort_by { |usage| usage_order(usage) }
       else
@@ -62,7 +62,7 @@ module Contracts
     delegate :customer, to: :contract
 
     def past_contract_end?
-      ends_at = [contract.ended_at, contract.terminated_at].compact.min
+      ends_at = contract.billing_ends_at
       ends_at.present? && timestamp > ends_at
     end
 
@@ -79,8 +79,7 @@ module Contracts
       end
     end
 
-    def preload_pricing_inputs(obligations)
-      cards = obligations.map(&:first)
+    def preload_pricing_inputs(cards)
       if cards.any?
         ActiveRecord::Associations::Preloader.new(records: cards, associations: [:organization, {product: [:billable_metric, :product_category]}]).call
         metered_cards, fixed_cards = cards.partition { |card| card.product.metered? }
@@ -112,34 +111,30 @@ module Contracts
 
     def matches_filters?(card)
       rate_card = card.rate_card
-      return false if filters[:product_ids].present? && filters[:product_ids].exclude?(rate_card.product.id)
-      return false unless matches_category?(rate_card.product)
-      return false unless matches_product_filter?(rate_card)
+      product = rate_card.product
+      return false if filters[:product_ids].present? && filters[:product_ids].exclude?(product.id)
+      return false unless matches_optional_id?(product.product_category_id,
+        ids: filters[:product_category_ids], include_missing: filters[:without_product_category])
+      return false unless matches_optional_id?(rate_card.product_filter_id,
+        ids: filters[:product_filter_ids], include_missing: filters[:without_product_filter])
 
       values = {
         rate_card_code: rate_card.code,
-        product_code: rate_card.product.code,
+        product_code: product.code,
         product_filter_code: rate_card.product_filter&.code,
-        product_type: rate_card.product.product_type
+        product_type: product.product_type
       }
 
       values.all? { |name, value| filters[name].blank? || filters[name] == value }
     end
 
-    # OR within the dimension (a category match or the standalone flag both admit), no constraint
-    # across the whole dimension when neither key is set - mirrors rate_card_list_filtering.rb.
-    def matches_category?(product)
-      return true if filters[:product_category_ids].blank? && filters[:without_product_category].blank?
-
-      (filters[:without_product_category].present? && product.product_category_id.nil?) ||
-        Array(filters[:product_category_ids]).include?(product.product_category_id)
-    end
-
-    def matches_product_filter?(rate_card)
-      return true if filters[:product_filter_ids].blank? && filters[:without_product_filter].blank?
-
-      (filters[:without_product_filter].present? && rate_card.product_filter_id.nil?) ||
-        Array(filters[:product_filter_ids]).include?(rate_card.product_filter_id)
+    # Within each dimension, a listed ID or the missing-ID flag can admit a card.
+    def matches_optional_id?(id, ids:, include_missing:)
+      if ids.blank? && include_missing.blank?
+        true
+      else
+        (include_missing.present? && id.nil?) || Array(ids).include?(id)
+      end
     end
 
     def matches_search?(card)
@@ -152,15 +147,9 @@ module Contracts
     end
 
     def obligation_for(card)
-      return if card.rate_card.rates.empty?
-
-      schedule = Billing::RateCards::BuildScheduleService.call!(
-        contract_rate_card: card
-      ).schedule
-      obligation = schedule.obligation_at(timestamp)
-      return unless obligation
-
-      [card, obligation]
+      if card.rate_card.rates.any?
+        Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule.obligation_at(timestamp)
+      end
     end
 
     def rate_card_usage(card, obligation)
@@ -169,7 +158,7 @@ module Contracts
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
       end
-      cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments: billing_segments, obligation:).cycle_usage_tracker
+      cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments: billing_segments, obligation:, timestamp:).cycle_usage_tracker
       segments = billing_segments.map do |billing_segment|
         RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation))
       end
@@ -246,11 +235,16 @@ module Contracts
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
     def apply_provider_taxes(taxable_fees)
       taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees)
-      return taxes_result unless taxes_result.success?
+      return taxes_result if !taxes_result.success? || taxable_fees.empty?
 
+      taxes_by_item_key = taxes_result.fees.each_with_object({}) do |item, index|
+        key = item.item_key
+        # Preserve numeric equality when the provider echoes an integer key as a JSON float.
+        key = key.to_i if key.is_a?(Float) && key.finite? && key == key.to_i
+        index[key] ||= item
+      end
       taxable_fees.each do |fee|
-        fee_taxes = taxes_result.fees.find { |item| item.item_key == fee.item_key }
-        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes:)
+        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_item_key[fee.item_key])
       end
 
       taxes_result

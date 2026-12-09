@@ -31,7 +31,7 @@ module V1
       def charge_usage
         fees = model.fees
         {
-          **usage_data(fees, units: model.units, events_count: model.events_count, total_aggregated_units: model.total_aggregated_units),
+          **usage_data(fees, **model.quantity_totals),
           amount_currency: rate_card.currency,
           contract_rate_card: {lago_id: contract_rate_card.id},
           rate_card: {

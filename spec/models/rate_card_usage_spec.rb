@@ -62,6 +62,7 @@ RSpec.describe RateCardUsage do
       expect(usage.units).to eq(BigDecimal(0))
       expect(usage.units).to be_a(BigDecimal)
       expect(usage).to have_attributes(events_count: 0, amount_cents: 0, taxes_amount_cents: 0)
+      expect(usage.quantity_totals).to eq(units: BigDecimal(0), events_count: 0, total_aggregated_units: BigDecimal(0))
       expect(usage.grouped_quantities).to eq({})
     end
   end
@@ -71,6 +72,29 @@ RSpec.describe RateCardUsage do
 
     it "names the override as its rate source" do
       expect(usage.rate_source).to eq("phase_override")
+    end
+  end
+
+  context "with deferred cycle closing pricing and fees on both segments" do
+    let(:billable_metric) { build_stubbed(:max_billable_metric) }
+    let(:product) { build_stubbed(:product, billable_metric:) }
+    let(:rate_card) { build_stubbed(:rate_card, product:) }
+    let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:) }
+    let(:region) { {"region" => "EU"} }
+    let(:fees) do
+      [
+        Fee.new(units: 10, total_aggregated_units: 10, events_count: 2, amount_cents: 1000, grouped_by: region),
+        Fee.new(units: 10, total_aggregated_units: 10, events_count: 1, amount_cents: 100, grouped_by: region)
+      ]
+    end
+
+    it "reports the closing quantity once but retains both fees and their observations" do
+      expect(usage.fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] }).to eq([[10, 2, 1000], [10, 1, 100]])
+      expect(usage).to have_attributes(units: BigDecimal(10), total_aggregated_units: BigDecimal(10),
+        events_count: 2 + 1, amount_cents: 1000 + 100)
+      expect(usage.grouped_quantities).to eq(
+        region => {units: BigDecimal(10), total_aggregated_units: BigDecimal(10), events_count: 2 + 1}
+      )
     end
   end
 

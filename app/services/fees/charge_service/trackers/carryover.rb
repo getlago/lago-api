@@ -55,6 +55,8 @@ module Fees
 
         def apply_carry_over? = false
 
+        def aggregate_only?(_segment) = false
+
         def each_opening_balance(metered_item:, groups:, &block)
           segment = metered_item.billing_segment
           action = action_by_segment.fetch(segment) { return }

@@ -160,6 +160,39 @@ RSpec.describe BillableMetric do
     end
   end
 
+  describe "#recurring_balance?" do
+    let(:billable_metric) { build(:billable_metric, organization:, aggregation_type:, recurring:) }
+    let(:recurring) { true }
+
+    {
+      count_agg: false,
+      sum_agg: true,
+      max_agg: false,
+      unique_count_agg: true,
+      weighted_sum_agg: true,
+      latest_agg: false,
+      custom_agg: false
+    }.each do |aggregation, supports_balance|
+      context "with #{aggregation}" do
+        let(:aggregation_type) { aggregation }
+
+        it "classifies the recurring balance without changing the recurring flag" do
+          expect(billable_metric.recurring_balance?).to be(supports_balance)
+          expect(billable_metric.recurring?).to be(true)
+        end
+
+        context "when not recurring" do
+          let(:recurring) { false }
+
+          it "does not have a recurring balance" do
+            expect(billable_metric.recurring_balance?).to be(false)
+            expect(billable_metric.recurring?).to be(false)
+          end
+        end
+      end
+    end
+  end
+
   describe "#payable_in_advance?" do
     it do
       described_class::AGGREGATION_TYPES_PAYABLE_IN_ADVANCE.each do |agg|

@@ -48,6 +48,7 @@ module Fees
       init_metered_items_fees
       return result if options.current_usage?
       return result unless result.success?
+      return result if aggregate_only?(metered_item)
 
       if options.snapshot_backfill?
         persist_recurring_snapshots
@@ -108,7 +109,7 @@ module Fees
         return if fees.nil?
       end
 
-      if fees.empty? && skip_caching_of_non_persistable_fee?
+      if fees.empty? && skip_caching_of_non_persistable_fee? && !aggregate_only?(selected_metered_item)
         fees = hydrate_non_persistable_fees(selected_metered_item:)
       end
 
@@ -171,6 +172,7 @@ module Fees
         result.fail_with_error!(aggregation_result.error)
         return
       end
+      return [] if aggregate_only?(selected_metered_item)
 
       charge_model_result = apply_charge_model(aggregation_result:, selected_metered_item:)
       unless charge_model_result.success?
@@ -205,6 +207,8 @@ module Fees
 
       filter_non_persistable_fees_for_caching(charge_fees)
     end
+
+    def aggregate_only?(item) = @cycle_usage_tracker.aggregate_only?(item.billing_segment)
 
     def skip_caching_of_non_persistable_fee?
       options.current_usage?

@@ -28,24 +28,6 @@ module Billing
       segments.find { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
     end
 
-    def recurring?
-      metric = billable_metric
-      !!(metric&.recurring? && (metric.sum_agg? || metric.unique_count_agg? || metric.weighted_sum_agg?))
-    end
-
-    # Reporting selects quantity and balance sources without changing which segments are priced.
-    def quantity_segments_at(timestamp)
-      if recurring? && !billable_metric.weighted_sum_agg?
-        [segment_at(timestamp)].compact
-      else
-        segments
-      end
-    end
-
-    def balance_segments_at(timestamp)
-      recurring? ? [segment_at(timestamp)].compact : segments
-    end
-
     def starts_on_or_after?(timestamp)
       coverage_started_at >= timestamp
     end

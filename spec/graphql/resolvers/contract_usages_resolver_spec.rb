@@ -87,6 +87,45 @@ RSpec.describe Resolvers::ContractUsagesResolver do
     end
   end
 
+  %i[max_agg latest_agg].each do |aggregation_type|
+    context "with cycle-scoped #{aggregation_type} across a rate change" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type:, field_name: "quantity") }
+      let(:query) do
+        <<~GQL
+          query($contractId: ID!) {
+            contractUsages(contractId: $contractId) {
+              collection { units eventsCount amountCents }
+            }
+          }
+        GQL
+      end
+
+      before do
+        contract_rate_card
+        rate
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-07"),
+          rate_properties: {"amount" => "5"})
+        [["2027-02-05", 10], ["2027-02-08", 6]].each do |date, quantity|
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: Time.zone.parse(date), properties: {quantity:})
+        end
+      end
+
+      it "reports one cycle quantity and closing-rate amount, but counts both observations" do
+        result = execute_graphql(
+          current_user: membership.user, current_organization: organization,
+          permissions: required_permission, query:, variables: {contractId: contract.id}
+        )
+        units = (aggregation_type == :max_agg) ? 10 : 6
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["contractUsages"]["collection"]).to eq([
+          {"units" => units.to_f, "eventsCount" => 2, "amountCents" => (units * 500).to_s}
+        ]) # Max retains 10; Latest decreases to 6. Only the closing EUR 5 rate applies.
+      end
+    end
+  end
+
   context "with a priced rate card" do
     before do
       contract_rate_card

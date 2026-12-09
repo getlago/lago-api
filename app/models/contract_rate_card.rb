@@ -69,6 +69,14 @@ class ContractRateCard < ApplicationRecord
     effective_date.in_time_zone(contract.customer.applicable_timezone)
   end
 
+  def cycle_closing_units?
+    return false unless billing_scope_cycle?
+    return false unless rate_card.arrears? && rate_card.product.metered?
+
+    metric = rate_card.product.billable_metric
+    metric.max_agg? || metric.latest_agg?
+  end
+
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
   # would have inherited follows the contract, any other was set on the card.

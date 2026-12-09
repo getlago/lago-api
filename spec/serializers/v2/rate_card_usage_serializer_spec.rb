@@ -82,6 +82,24 @@ RSpec.describe V2::RateCardUsageSerializer do
     expect(payload).to eq(flat_payload)
   end
 
+  context "when reading card totals and segment usage" do
+    let(:units_reads) { [] }
+
+    before do
+      segment_fees.flatten.each do |fee|
+        allow(fee).to receive(:units).and_wrap_original do |original|
+          units_reads << fee
+          original.call
+        end
+      end
+    end
+
+    it "reads fee units once for the card and once for its segment" do
+      expect(payload).to eq(flat_payload)
+      expect(units_reads).to eq(segment_fees.flatten * 2)
+    end
+  end
+
   context "with multiple priced segments" do
     let(:segments) do
       [
