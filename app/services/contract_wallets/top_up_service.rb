@@ -20,7 +20,12 @@ module ContractWallets
       if missing_external_id?
         return result.single_validation_failure!(field: :external_id, error_code: "value_is_mandatory")
       end
-      return invalid_failure(:external_id) unless valid_external_id?
+      return invalid_failure(:external_id) unless external_id.is_a?(String)
+      if external_id.length > MAX_EXTERNAL_ID_LENGTH
+        return result.single_validation_failure!(
+          field: :external_id, error_code: "value_is_too_long", meta: {max_length: MAX_EXTERNAL_ID_LENGTH}
+        )
+      end
 
       parsed = CatalogWallets::ParseAmountService.call(
         amount: params[:credit_amount],
@@ -37,7 +42,8 @@ module ContractWallets
       return invalid_failure(:metadata) if malformed_metadata?(metadata)
 
       # Same lock order as Contracts::TerminateService and CatalogWallets::Ledger: contract, customer, wallet.
-      contract.with_lock("FOR NO KEY UPDATE") do
+      # requires_new so a failure rolls back this block even inside a caller's transaction.
+      contract.with_lock("FOR NO KEY UPDATE", requires_new: true) do
         Customers::LockService.call(customer_id: contract_wallet.customer_id, scope: :catalog_wallet) do
           contract_wallet.lock!("FOR NO KEY UPDATE")
           next result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
@@ -57,7 +63,7 @@ module ContractWallets
             next
           end
 
-          next result.forbidden_failure!(code: "contract_not_active") unless Contract::BILLABLE_STATUSES.include?(contract.status)
+          next result.forbidden_failure!(code: "contract_not_active") unless contract_open?
 
           unless ignore_top_up_limits?
             next below_minimum_failure if below_minimum?
@@ -99,16 +105,18 @@ module ContractWallets
 
     delegate :contract, :organization, to: :contract_wallet
 
+    # The clock terminates an ended contract every few minutes: its end date counts before that.
+    def contract_open?
+      Contract::BILLABLE_STATUSES.include?(contract.status) &&
+        (contract.billing_ends_at.nil? || contract.billing_ends_at > Time.current)
+    end
+
     def external_id
       params[:external_id]
     end
 
     def missing_external_id?
       external_id.nil? || (external_id.is_a?(String) && external_id.blank?)
-    end
-
-    def valid_external_id?
-      external_id.is_a?(String) && external_id.length <= MAX_EXTERNAL_ID_LENGTH
     end
 
     def request_digest

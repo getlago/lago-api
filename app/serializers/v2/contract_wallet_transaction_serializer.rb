@@ -24,9 +24,9 @@ module V2
         allocation_type: model.allocation_type,
         currency: model.catalog_wallet.currency,
         purchase_amount_cents: model.purchase_amount_cents,
-        amount_cents: model.credit_amount_cents,
+        credit_amount_cents: model.credit_amount_cents,
         credit_amount: credit_amount(model.credit_amount_cents),
-        remaining_amount_cents: model.remaining_credit_amount_cents,
+        remaining_credit_amount_cents: model.remaining_credit_amount_cents,
         remaining_credit_amount: model.remaining_credit_amount_cents&.then { credit_amount(it) },
         priority: model.inbound? ? model.priority : nil
       }

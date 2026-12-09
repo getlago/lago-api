@@ -6,7 +6,8 @@ module CatalogWallets
 
     DECIMAL = /\A\d+(\.\d+)?\z/
     BIGINT_MAX = 2**63 - 1
-    MAX_INTEGER_DIGITS = BIGINT_MAX.digits.size
+    # Far above the longest valid amount, so an oversized string is refused before any scan.
+    MAX_LENGTH = 64
 
     def initialize(amount:, currency:, field:)
       @amount = amount
@@ -33,13 +34,8 @@ module CatalogWallets
 
     attr_reader :amount, :currency, :field
 
-    # The digit count is checked before BigDecimal so an oversized string costs nothing to parse.
     def well_formed?
-      amount.is_a?(String) && DECIMAL.match?(amount) && integer_digits <= MAX_INTEGER_DIGITS
-    end
-
-    def integer_digits
-      amount.split(".", 2).first.sub(/\A0+(?=\d)/, "").length
+      amount.is_a?(String) && amount.bytesize <= MAX_LENGTH && DECIMAL.match?(amount)
     end
 
     def invalid_failure

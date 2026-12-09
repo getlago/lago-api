@@ -80,8 +80,9 @@ module Api
           TOP_UP_PARAMS.select { top_up.key?(it) }.index_with { unfiltered(top_up[it]) }
         end
 
+        # A contract wallet's entries take the contract wallet's permissions, not those of a customer wallet.
         def resource_name
-          "wallet_transaction"
+          "contract_wallet"
         end
       end
     end

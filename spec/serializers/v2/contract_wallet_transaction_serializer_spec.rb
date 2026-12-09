@@ -33,9 +33,9 @@ describe V2::ContractWalletTransactionSerializer do
       allocation_type: nil,
       currency: "USD",
       purchase_amount_cents: 5000,
-      amount_cents: 10_000,
+      credit_amount_cents: 10_000,
       credit_amount: "100.00",
-      remaining_amount_cents: 7500,
+      remaining_credit_amount_cents: 7500,
       remaining_credit_amount: "75.00",
       priority: 10,
       settled_at: "2026-09-30T08:30:00Z",
@@ -67,7 +67,7 @@ describe V2::ContractWalletTransactionSerializer do
     it "renders it pending, with its purchase invoice" do
       expect(payload).to eq(
         top_up_payload.merge(
-          external_id: nil, lago_invoice_id: invoice.id, status: "pending", remaining_amount_cents: 10_000,
+          external_id: nil, lago_invoice_id: invoice.id, status: "pending", remaining_credit_amount_cents: 10_000,
           remaining_credit_amount: "100.00", settled_at: nil
         )
       )
@@ -83,7 +83,7 @@ describe V2::ContractWalletTransactionSerializer do
     it "renders it failed, with the time it failed" do
       expect(payload).to eq(
         top_up_payload.merge(
-          external_id: nil, status: "failed", remaining_amount_cents: 10_000, remaining_credit_amount: "100.00", settled_at: nil,
+          external_id: nil, status: "failed", remaining_credit_amount_cents: 10_000, remaining_credit_amount: "100.00", settled_at: nil,
           failed_at: "2026-10-01T09:00:00Z"
         )
       )
@@ -139,9 +139,9 @@ describe V2::ContractWalletTransactionSerializer do
           direction: "outbound",
           reason: "invoice_application",
           purchase_amount_cents: nil,
-          amount_cents: 2500,
+          credit_amount_cents: 2500,
           credit_amount: "25.00",
-          remaining_amount_cents: nil,
+          remaining_credit_amount_cents: nil,
           remaining_credit_amount: nil,
           priority: nil
         )
@@ -176,20 +176,20 @@ describe V2::ContractWalletTransactionSerializer do
     ["USD", 123_456_789, "1234567.89"],
     ["JPY", 100, "100"],
     ["KWD", 1250, "1.250"]
-  ].each do |currency, amount_cents, credit_amount|
-    context "when the wallet is in #{currency} and the entry holds #{amount_cents} cents" do
+  ].each do |currency, credit_amount_cents, credit_amount|
+    context "when the wallet is in #{currency} and the entry holds #{credit_amount_cents} cents" do
       let(:contract_wallet) do
         wallet_customer = create(:customer, organization:, currency:)
         create(:catalog_wallet, organization:, customer: wallet_customer, contract: create(:contract, organization:, customer: wallet_customer),
           code: "ai_credits", currency:)
       end
       let(:wallet_transaction) do
-        create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, credit_amount_cents: amount_cents)
+        create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, credit_amount_cents: credit_amount_cents)
       end
 
       it "renders the money in cents and the credits with the currency's exponent" do
         expect(payload).to include(
-          currency:, amount_cents:, credit_amount:, remaining_amount_cents: amount_cents, remaining_credit_amount: credit_amount
+          currency:, credit_amount_cents:, credit_amount:, remaining_credit_amount_cents: credit_amount_cents, remaining_credit_amount: credit_amount
         )
       end
     end
@@ -224,7 +224,7 @@ describe V2::ContractWalletTransactionSerializer do
     end
 
     it "renders a zero remaining credit" do
-      expect(payload).to include(amount_cents: 1000, credit_amount: "1000", remaining_amount_cents: 0, remaining_credit_amount: "0")
+      expect(payload).to include(credit_amount_cents: 1000, credit_amount: "1000", remaining_credit_amount_cents: 0, remaining_credit_amount: "0")
     end
   end
 

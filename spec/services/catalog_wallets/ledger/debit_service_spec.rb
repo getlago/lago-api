@@ -176,7 +176,7 @@ describe CatalogWallets::Ledger::DebitService do
       end
 
       context "when another kind of entry of the wallet has that external id" do
-        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, external_id:) }
+        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, external_id:, request_digest:) }
 
         it "fails on the external id and writes nothing" do
           expect { result }.not_to change {

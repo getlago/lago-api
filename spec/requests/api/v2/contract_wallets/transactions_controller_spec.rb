@@ -18,7 +18,7 @@ describe Api::V2::ContractWallets::TransactionsController do
   let(:keys) do
     %i[
       lago_id external_id lago_wallet_id wallet_code lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
-      direction status reason allocation_type currency purchase_amount_cents amount_cents credit_amount remaining_amount_cents
+      direction status reason allocation_type currency purchase_amount_cents credit_amount_cents credit_amount remaining_credit_amount_cents
       remaining_credit_amount priority settled_at failed_at created_at updated_at
     ]
   end
@@ -144,7 +144,7 @@ describe Api::V2::ContractWallets::TransactionsController do
       create(:catalog_wallet_transaction, organization:, catalog_wallet: create(:catalog_wallet, organization:, customer:, contract:))
     end
 
-    include_examples "requires API permission", "wallet_transaction", "read"
+    include_examples "requires API permission", "contract_wallet", "read"
     include_examples "requires the catalog_wallets flag"
     include_examples "requires the contract wallet"
 
@@ -161,29 +161,29 @@ describe Api::V2::ContractWallets::TransactionsController do
     it "renders null purchase and remaining amounts on the outbound ones" do
       subject
 
-      fields = %i[direction reason allocation_type purchase_amount_cents remaining_amount_cents remaining_credit_amount]
+      fields = %i[direction reason allocation_type purchase_amount_cents remaining_credit_amount_cents remaining_credit_amount]
       expect(json[:wallet_transactions].map { it.slice(*fields) })
         .to eq([
-          {direction: "inbound", reason: "top_up", allocation_type: nil, purchase_amount_cents: 5000, remaining_amount_cents: 7500,
+          {direction: "inbound", reason: "top_up", allocation_type: nil, purchase_amount_cents: 5000, remaining_credit_amount_cents: 7500,
            remaining_credit_amount: "75.00"},
-          {direction: "inbound", reason: "top_up", allocation_type: nil, purchase_amount_cents: 0, remaining_amount_cents: 10_000,
+          {direction: "inbound", reason: "top_up", allocation_type: nil, purchase_amount_cents: 0, remaining_credit_amount_cents: 10_000,
            remaining_credit_amount: "100.00"},
           {direction: "inbound", reason: "credit_allocation", allocation_type: "billing_cycle", purchase_amount_cents: 0,
-           remaining_amount_cents: 10_000, remaining_credit_amount: "100.00"},
+           remaining_credit_amount_cents: 10_000, remaining_credit_amount: "100.00"},
           {direction: "outbound", reason: "invoice_application", allocation_type: nil, purchase_amount_cents: nil,
-           remaining_amount_cents: nil, remaining_credit_amount: nil}
+           remaining_credit_amount_cents: nil, remaining_credit_amount: nil}
         ])
     end
 
     it "renders each entry's external id, null when written without one" do
       subject
 
-      expect(json[:wallet_transactions].map { it.slice(:lago_id, :external_id, :amount_cents, :credit_amount) })
+      expect(json[:wallet_transactions].map { it.slice(:lago_id, :external_id, :credit_amount_cents, :credit_amount) })
         .to eq([
-          {lago_id: wallet_transaction.id, external_id: "top-up-42", amount_cents: 10_000, credit_amount: "100.00"},
-          {lago_id: pending_top_up.id, external_id: nil, amount_cents: 10_000, credit_amount: "100.00"},
-          {lago_id: grant.id, external_id: nil, amount_cents: 10_000, credit_amount: "100.00"},
-          {lago_id: invoice_application.id, external_id: nil, amount_cents: 10_000, credit_amount: "100.00"}
+          {lago_id: wallet_transaction.id, external_id: "top-up-42", credit_amount_cents: 10_000, credit_amount: "100.00"},
+          {lago_id: pending_top_up.id, external_id: nil, credit_amount_cents: 10_000, credit_amount: "100.00"},
+          {lago_id: grant.id, external_id: nil, credit_amount_cents: 10_000, credit_amount: "100.00"},
+          {lago_id: invoice_application.id, external_id: nil, credit_amount_cents: 10_000, credit_amount: "100.00"}
         ])
     end
 
@@ -335,7 +335,7 @@ describe Api::V2::ContractWallets::TransactionsController do
 
     before { contract_wallet }
 
-    include_examples "requires API permission", "wallet_transaction", "read"
+    include_examples "requires API permission", "contract_wallet", "read"
     include_examples "requires the catalog_wallets flag"
     include_examples "requires the contract wallet"
 
@@ -358,9 +358,9 @@ describe Api::V2::ContractWallets::TransactionsController do
         allocation_type: nil,
         currency: "USD",
         purchase_amount_cents: 5000,
-        amount_cents: 10_000,
+        credit_amount_cents: 10_000,
         credit_amount: "100.00",
-        remaining_amount_cents: 7500,
+        remaining_credit_amount_cents: 7500,
         remaining_credit_amount: "75.00",
         priority: 10,
         settled_at: wallet_transaction.settled_at.iso8601(6),
@@ -383,7 +383,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         expect(response).to have_http_status(:success)
         expect(json[:wallet_transaction]).to include(
           lago_invoice_id: invoice.id, direction: "outbound", status: "settled", reason: "invoice_application", allocation_type: nil,
-          external_id: nil, purchase_amount_cents: nil, amount_cents: 2500, credit_amount: "25.00", remaining_amount_cents: nil,
+          external_id: nil, purchase_amount_cents: nil, credit_amount_cents: 2500, credit_amount: "25.00", remaining_credit_amount_cents: nil,
           remaining_credit_amount: nil
         )
       end
@@ -504,7 +504,7 @@ describe Api::V2::ContractWallets::TransactionsController do
       other_wallet
     end
 
-    include_examples "requires API permission", "wallet_transaction", "write"
+    include_examples "requires API permission", "contract_wallet", "write"
     include_examples "requires the catalog_wallets flag"
     include_examples "requires the contract wallet"
 
@@ -551,9 +551,9 @@ describe Api::V2::ContractWallets::TransactionsController do
         currency: "USD",
         external_id: top_up_external_id,
         purchase_amount_cents: 0,
-        amount_cents: 10_050,
+        credit_amount_cents: 10_050,
         credit_amount: "100.50",
-        remaining_amount_cents: 10_050,
+        remaining_credit_amount_cents: 10_050,
         remaining_credit_amount: "100.50",
         priority: 50,
         failed_at: nil
@@ -613,7 +613,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         subject
 
         expect(response).to have_http_status(:ok)
-        expect(json[:wallet_transaction]).to include(status: "settled", amount_cents: 10_050, credit_amount: "100.50")
+        expect(json[:wallet_transaction]).to include(status: "settled", credit_amount_cents: 10_050, credit_amount: "100.50")
       end
     end
 
@@ -630,7 +630,7 @@ describe Api::V2::ContractWallets::TransactionsController do
           status: "pending",
           external_id: top_up_external_id,
           purchase_amount_cents: 5000,
-          amount_cents: 10_000,
+          credit_amount_cents: 10_000,
           credit_amount: "100.00",
           settled_at: nil,
           lago_invoice_id: customer.invoices.where(invoice_type: :credit_purchase).sole.id
@@ -658,7 +658,7 @@ describe Api::V2::ContractWallets::TransactionsController do
 
         expect(response).to have_http_status(:ok)
         expect(json[:wallet_transaction]).to include(
-          currency: "JPY", amount_cents: 100, credit_amount: "100", remaining_amount_cents: 100, remaining_credit_amount: "100"
+          currency: "JPY", credit_amount_cents: 100, credit_amount: "100", remaining_credit_amount_cents: 100, remaining_credit_amount: "100"
         )
       end
     end
@@ -717,7 +717,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         ["external_id is missing", {external_id: :absent}, "external_id", "value_is_mandatory", {}],
         ["external_id is null", {external_id: nil}, "external_id", "value_is_mandatory", {}],
         ["external_id is blank", {external_id: ""}, "external_id", "value_is_mandatory", {}],
-        ["external_id is 256 characters", {external_id: "a" * 256}, "external_id", "value_is_invalid", {}],
+        ["external_id is 256 characters", {external_id: "a" * 256}, "external_id", "value_is_too_long", {max_length: 255}],
         ["external_id is a number", {external_id: 1234}, "external_id", "value_is_invalid", {}],
         ["external_id is a list", {external_id: ["top-up-1"]}, "external_id", "value_is_invalid", {}],
         ["external_id is an object", {external_id: {id: "top-up-1"}}, "external_id", "value_is_invalid", {}],
@@ -786,7 +786,7 @@ describe Api::V2::ContractWallets::TransactionsController do
               expect { subject }.to change(contract_wallet.transactions, :count).by(1)
 
               expect(response).to have_http_status(:ok)
-              expect(json[:wallet_transaction]).to include(purchase_amount_cents:, amount_cents: 10_050, credit_amount: "100.50")
+              expect(json[:wallet_transaction]).to include(purchase_amount_cents:, credit_amount_cents: 10_050, credit_amount: "100.50")
             end
           end
         end
