@@ -43,6 +43,8 @@ class CatalogWalletTransaction < ApplicationRecord
   has_one :metadata, class_name: "Metadata::ItemMetadata", as: :owner, dependent: :destroy
 
   scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
+  scope :paid, -> { where(arel_table[:purchase_amount_cents].gt(0)) }
+  scope :automatic_paid, -> { inbound.allocation_type_ongoing_balance.paid }
   scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
 
   validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
