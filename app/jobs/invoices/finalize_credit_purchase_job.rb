@@ -2,13 +2,7 @@
 
 module Invoices
   class FinalizeCreditPurchaseJob < ApplicationJob
-    queue_as do
-      if ActiveModel::Type::Boolean.new.cast(ENV["SIDEKIQ_BILLING"])
-        :billing
-      else
-        :invoices
-      end
-    end
+    queue_as "high_priority"
 
     unique :until_executed, on_conflict: :log
 
