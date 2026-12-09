@@ -15,6 +15,28 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
     )
   end
   let(:customer_path) { "/api/v2/customers/#{customer.external_id}" }
+  let(:expected_payload) do
+    {
+      lago_id: payment_method.id,
+      lago_customer_id: customer.id,
+      external_customer_id: customer.external_id,
+      is_default: false,
+      payment_provider_code: payment_method.payment_provider.code,
+      payment_provider_name: payment_method.payment_provider.name,
+      payment_provider_type: "stripe",
+      provider_method_id: "ext_123",
+      details: {
+        type: "card",
+        brand: "visa",
+        last4: "4242",
+        expiration_month: "02", # stored 2
+        expiration_year: "2030" # stored 2030
+      },
+      created_at: payment_method.created_at.iso8601(6),
+      updated_at: payment_method.updated_at.iso8601(6),
+      deleted_at: nil
+    }
+  end
 
   describe "GET /api/v2/customers/:external_id/payment_methods" do
     subject { get_with_token(organization, "#{customer_path}/payment_methods", params) }
@@ -32,26 +54,7 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_methods].sole).to eq(
-        lago_id: payment_method.id,
-        lago_customer_id: customer.id,
-        external_customer_id: customer.external_id,
-        is_default: false,
-        payment_provider_code: payment_method.payment_provider.code,
-        payment_provider_name: payment_method.payment_provider.name,
-        payment_provider_type: "stripe",
-        provider_method_id: "ext_123",
-        details: {
-          type: "card",
-          brand: "visa",
-          last4: "4242",
-          expiration_month: "02",
-          expiration_year: "2030"
-        },
-        created_at: payment_method.created_at.iso8601(6),
-        updated_at: payment_method.updated_at.iso8601(6),
-        deleted_at: nil
-      )
+      expect(json[:payment_methods].sole).to eq(expected_payload)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
@@ -120,7 +123,8 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_method]).to include(lago_id: payment_method.id, is_default: true)
+      payment_method.reload
+      expect(json[:payment_method]).to eq(expected_payload.merge(is_default: true))
     end
 
     context "with a payment method of another customer" do
@@ -145,9 +149,8 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_method][:lago_id]).to eq(payment_method.id)
-      expect(json[:payment_method][:deleted_at]).to be_present
       expect(payment_method.reload).to be_discarded
+      expect(json[:payment_method]).to eq(expected_payload.merge(deleted_at: payment_method.deleted_at.iso8601(6)))
     end
 
     context "with a payment method of another customer" do

@@ -23,15 +23,16 @@ module V2
 
     private
 
-    # Renders only the stored keys of an allow-list: a payment method that is not a card has no card keys,
-    # and internal or personal values of the column stay out. Providers store the expiry differently
-    # (Stripe: 2 and 2027, Moneyhash: "02" and "26"), so it renders as "MM" and "YYYY" whatever the provider.
+    # The allow-list keeps internal and personal values out; providers store the expiry in different formats.
     def details
       stored = model.details || {}
 
       DETAILS_KEYS.each_with_object({}) do |key, details|
-        value = stored[key.to_s]&.to_s
-        next if value.nil?
+        value = stored[key.to_s]
+        next unless value.is_a?(String) || value.is_a?(Integer)
+
+        value = value.to_s
+        next if value.blank?
 
         details[key] = case key
         when :expiration_month then expiration_month(value)
