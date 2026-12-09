@@ -6,7 +6,10 @@ require "rails_helper"
 describe "Credit purchase waiting for its payment", :premium do
   include_context "with webhook tracking"
 
-  let(:organization) { create(:organization, :with_static_values, feature_flags: %w[product_catalog catalog_wallets]) }
+  let(:premium_integrations) { [] }
+  let(:organization) do
+    create(:organization, :with_static_values, feature_flags: %w[product_catalog catalog_wallets], premium_integrations:)
+  end
   let(:customer) { organization.customers.find_by!(external_id: "acme") }
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
   let(:wallet) { contract.wallets.find_by!(code: "credits") }
@@ -105,6 +108,18 @@ describe "Credit purchase waiting for its payment", :premium do
           a_request(:post, "#{payment_intents_url}/pi_purchase")
             .with(body: hash_including("description" => "ACM-8924-001-001"))
         ).to have_been_made.once
+      end
+
+      context "when the organization issues receipts" do
+        let(:premium_integrations) { %w[issue_receipts] }
+
+        it "issues one receipt for the payment of the finalized invoice" do
+          invoice = customer.invoices.sole
+
+          expect(invoice).to have_attributes(status: "finalized", number: "ACM-8924-001-001")
+          expect(PaymentReceipt.where(payment: invoice.payments.sole).count).to eq(1)
+          expect(webhook_types.count("payment_receipt.created")).to eq(1)
+        end
       end
     end
 

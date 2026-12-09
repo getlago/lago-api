@@ -85,6 +85,48 @@ describe "Credit purchase settled at finalization", :premium do
     )
   end
 
+  context "when the customer is linked to a tax provider" do
+    let(:tax_integration) { create(:anrok_integration, organization:) }
+    let(:charged_amount_cents) { 8_800 }
+
+    before do
+      create(:anrok_customer, integration: tax_integration, customer:)
+      create(
+        :anrok_collection_mapping,
+        integration: tax_integration,
+        organization:,
+        mapping_type: :prepaid_credit,
+        settings: {external_id: "prepaid-credit"}
+      )
+
+      # The provider taxes each fee it receives at 10%
+      stub_nango_action(anrok_draft_taxes_answer(rate: 0.1))
+    end
+
+    it "finalizes the invoice once the provider taxes land, settles the credits, then charges the total" do
+      invoice = purchase
+
+      expect(fetch_invoice(invoice)).to include(
+        invoice_type: "credit_purchase",
+        status: "finalized",
+        number: "ACM-8924-001-001", # the first number of the customer, never ACM-8924-DRAFT
+        fees_amount_cents: 8_000,
+        taxes_amount_cents: 800, # the provider's 10% of 8_000, not the wallet's 20%
+        total_amount_cents: 8_800, # 8_000 + 800
+        payment_status: "succeeded"
+      )
+      expect(fetch_wallet).to include(balance_cents: 10_000) # the 10_000 credits
+      expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "settled")
+      # The draft estimate, then the final report once the invoice has its number
+      expect(nango_action_payloads.pluck("action_name"))
+        .to eq(%w[anrok-create-ephemeral-transaction anrok-create-or-update-transaction])
+      expect(
+        a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8800", "currency" => "eur"))
+      ).to have_been_made.once
+      expect(invoice.payments.sole).to have_attributes(amount_cents: 8_800, payable_payment_status: "succeeded")
+    end
+  end
+
   context "when the wallet is taxed on consumption" do
     let(:tax_application) { "tax_on_consumption" }
     let(:charged_amount_cents) { 8_000 }
