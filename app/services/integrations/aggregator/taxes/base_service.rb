@@ -59,9 +59,14 @@ module Integrations
             raise Integrations::Aggregator::OutOfMemoryError if message.include?(OUT_OF_MEMORY_ERROR)
             raise Integrations::Aggregator::ServerContentionError, message if server_contention_error?(message)
 
-            deliver_tax_error_webhook(customer:, code:, message:) if customer.persisted? # Do not send this webhook in preview mode
+            deliver_tax_error_webhook(customer:, code:, message:) if notify_tax_error?
             result.service_failure!(code:, message:)
           end
+        end
+
+        # A preview customer is not persisted and gets no webhook.
+        def notify_tax_error?
+          customer.persisted?
         end
 
         def tax_breakdown(breakdown, taxes_to_pay)
