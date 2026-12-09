@@ -3658,7 +3658,8 @@ CREATE TABLE public.contract_rate_cards (
     deleted_at timestamp without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL
+    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
+    billing_timezone character varying
 );
 
 
@@ -19284,6 +19285,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261203081845'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),

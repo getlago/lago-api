@@ -2,9 +2,8 @@
 
 module RecurringAggregationSnapshots
   # Writes, for each recurring rate card of a contract, the snapshots of the latest slice it closed, aggregated
-  # as its close operation did, so reads need not wait for a slice to close with writes on. Slices are not
-  # stored: those of the card's latest processed close operation are rebuilt from the schedule, and only the
-  # last one is written, as a read only starts from the latest period.
+  # as its close operation did, so reads need not wait for a slice to close with writes on. Only the last
+  # saved slice is used because a read starts from the latest period.
   class ContractBackfillService < BaseService
     Result = BaseResult[:written_rate_cards, :skipped_rate_cards, :failed_rate_cards]
 
@@ -58,6 +57,7 @@ module RecurringAggregationSnapshots
       end
 
       metered_item = Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: segment)
+      billing_context = Billing::Context.for_contract_rate_card(contract_rate_card)
       unless RecurringAggregationSnapshot.eligible?(metered_item:, billing_context:)
         result.skipped_rate_cards << contract_rate_card
         return
@@ -72,7 +72,7 @@ module RecurringAggregationSnapshots
 
       if charge_result.failure?
         result.failed_rate_cards << contract_rate_card
-      elsif marker_written?(metered_item, since: started_at)
+      elsif marker_written?(metered_item, billing_context:, since: started_at)
         result.written_rate_cards << contract_rate_card
       else
         result.skipped_rate_cards << contract_rate_card
@@ -91,10 +91,6 @@ module RecurringAggregationSnapshots
       BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments.max_by(&:ended_at)
     end
 
-    def billing_context
-      @billing_context ||= Billing::Context.from(contract:)
-    end
-
     def rate_cards
       self.class.backfillable_rate_cards(contract.organization)
         .where(contract_id: contract.id)
@@ -103,7 +99,7 @@ module RecurringAggregationSnapshots
     end
 
     # A slice without recurring units leaves its key without snapshots (see Fees::ChargeService)
-    def marker_written?(metered_item, since:)
+    def marker_written?(metered_item, billing_context:, since:)
       RecurringAggregationSnapshot.key(metered_item:, billing_context:).snapshots.where(
         to_datetime: metered_item.boundaries.charges_to_datetime,
         watermark: (since - RecurringAggregationSnapshot::WATERMARK_LAG).floor(3)..

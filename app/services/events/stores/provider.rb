@@ -31,7 +31,7 @@ module Events
       def store_for(metered_item:, boundaries:, filters: {}, aggregated_filter_ids: nil)
         store = store_class.new(
           code: metered_item.billable_metric.code,
-          billing_context:,
+          billing_context: store_billing_context(metered_item),
           boundaries:,
           filters:
         )
@@ -137,6 +137,16 @@ module Events
 
       attr_reader :organization, :serve_current_usage_from_buckets, :boundaries, :usage_filters, :charges,
         :incremental_charge_cache
+
+      # The bucket read is shared by the contract, but each segment's event store uses the card's calendar.
+      def store_billing_context(metered_item)
+        segment = metered_item.billing_segment
+        if segment && billing_segments.any?
+          Billing::Context.from(contract: billing_context.contract, timezone: segment.billing_timezone)
+        else
+          billing_context
+        end
+      end
 
       # As for a charge, the read is asked last. A segment the read refused, or holding an event
       # after the instant priced (sent with a future timestamp), reads its events.

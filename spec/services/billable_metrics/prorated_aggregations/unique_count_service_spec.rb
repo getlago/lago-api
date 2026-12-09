@@ -680,6 +680,38 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           expect(result.units_applied).to eq(1)
         end
       end
+
+      context "with a contract context carrying a timezone" do
+        let(:contract) { create(:contract, customer:, organization:) }
+        let(:billing_context) { Billing::Context.from(contract:, timezone: "Europe/Paris") }
+        let(:from_datetime) { Time.zone.parse("2023-03-01 00:00:00 UTC") }
+        let(:to_datetime) { Time.zone.parse("2023-03-31 23:59:59 UTC") }
+        let(:pay_in_advance_event) do
+          create(
+            :event,
+            organization_id: organization.id,
+            code: billable_metric.code,
+            external_subscription_id: contract.external_id,
+            timestamp: from_datetime + 20.days,
+            properties:
+          )
+        end
+
+        it "prorates the pay_in_advance aggregation on the days of the context timezone" do
+          # 2023-03-21 00:00Z to 2023-03-31 23:59:59Z is 10 days 23:59:59. Paris moves from UTC+1 to UTC+2
+          # on 26 March, which adds an hour: 11 days 00:59:59, rounded up to 12 days of 31.
+          expect(result.pay_in_advance_aggregation).to eq(12.fdiv(31).ceil(5))
+        end
+
+        context "without a timezone in the context" do
+          let(:billing_context) { Billing::Context.from(contract:) }
+
+          it "prorates the pay_in_advance aggregation on the days of the customer timezone" do
+            # UTC: 10 days 23:59:59, rounded up to 11 days of 31.
+            expect(result.pay_in_advance_aggregation).to eq(11.fdiv(31).ceil(5))
+          end
+        end
+      end
     end
   end
 

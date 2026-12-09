@@ -82,6 +82,26 @@ RSpec.describe BillingSegment do
       expect(segment).not_to respond_to(:save, :reload, :persisted?)
     end
 
+    context "with an old queued payload of a discarded card captured in another timezone" do
+      let(:customer) { contract.customer.tap { it.update!(timezone: "America/New_York") } }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC", deleted_at: Time.current)
+      end
+      let(:payload) do
+        attributes.merge(
+          "started_at" => Time.utc(2026, 2, 1), "ended_at" => described_class.inclusive_end(Time.utc(2026, 2, 10, 3))
+        )
+      end
+
+      it "prices on the calendar of the reloaded card" do
+        segment = described_class.from_attributes(payload)
+
+        expect(segment.contract_rate_card).to eq(contract_rate_card)
+        # UTC opening dates Feb 1 and Feb 11, not the 9 days of New York (Feb 1 and Feb 10)
+        expect(segment.duration_in_days).to eq(10)
+      end
+    end
+
     it "accepts symbol keys without mutating the input and hydrates absent optional associations as nil" do
       attributes = self.attributes.symbolize_keys
       attributes.merge!(rate_card_rate_id: nil, rate_override_id: nil, pricing_unit_id: nil)
@@ -115,32 +135,127 @@ RSpec.describe BillingSegment do
   end
 
   describe "pricing and period helpers" do
+    def card_for(customer, billing_timezone: nil)
+      build(:contract_rate_card, billing_timezone:, contract: build(:contract, customer:))
+    end
+
     describe "#duration_in_days" do
-      it "uses inclusive end semantics and customer timezone" do
+      it "uses inclusive end semantics and the timezone of a legacy card's customer" do
         customer = build(:customer, timezone: "Europe/Paris")
-        segment = described_class.new(customer:, started_at: Time.utc(2026, 2, 28, 23),
-          ended_at: described_class.inclusive_end(Time.utc(2026, 3, 31, 22)))
+        segment = described_class.new(customer:, contract_rate_card: card_for(customer),
+          started_at: Time.utc(2026, 2, 28, 23), ended_at: described_class.inclusive_end(Time.utc(2026, 3, 31, 22)))
 
         expect(segment.duration_in_days).to eq(31)
       end
 
       it "counts an end-of-day value at nanosecond precision as the exclusive midnight" do
         customer = build(:customer, timezone: "UTC")
-        segment = described_class.new(customer:, started_at: Time.utc(2026, 8, 1),
+        segment = described_class.new(customer:, contract_rate_card: card_for(customer),
+          started_at: Time.utc(2026, 8, 1),
           ended_at: Time.utc(2026, 8, 30, 23, 59, 59, 999_999) + Rational(999, 1_000_000_000))
 
         expect(segment.duration_in_days).to eq(30)
+      end
+
+      context "when the card captured another timezone than the customer's current one" do
+        # Terminated at Feb 10 03:00Z: Feb 10 22:00 the day before in New York.
+        let(:customer) { build(:customer, timezone: "America/New_York") }
+        let(:started_at) { Time.utc(2026, 2, 1) }
+        let(:ended_at) { described_class.inclusive_end(Time.utc(2026, 2, 10, 3)) }
+
+        it "counts the days on the card's calendar" do
+          segment = described_class.new(customer:, contract_rate_card: card_for(customer, billing_timezone: "UTC"),
+            started_at:, ended_at:)
+
+          # UTC opening dates Feb 1 and Feb 11 (03:00 is part-way through Feb 10): 11 - 1 = 10 days
+          expect(segment.duration_in_days).to eq(10)
+        end
+
+        it "falls back to the customer's timezone for a legacy card" do
+          segment = described_class.new(customer:, contract_rate_card: card_for(customer), started_at:, ended_at:)
+
+          # New York opening dates Feb 1 (Jan 31 19:00) and Feb 10 (Feb 9 22:00): 10 - 1 = 9 days
+          expect(segment.duration_in_days).to eq(9)
+        end
       end
     end
 
     describe "#elapsed_period_ratio" do
       it "measures elapsed progress independently from service proration" do
-        segment = described_class.new(customer: build(:customer, timezone: "UTC"),
+        customer = build(:customer, timezone: "UTC")
+        segment = described_class.new(customer:, contract_rate_card: card_for(customer),
           started_at: Time.zone.parse("2026-08-20"), ended_at: described_class.inclusive_end(Time.zone.parse("2026-08-30")),
           cycle_started_at: Time.zone.parse("2026-08-01"), proration_ratio: 0.5)
 
         expect(segment.elapsed_period_ratio(at: Time.zone.parse("2026-08-21"))).to eq(2.fdiv(10))
         expect(segment.proration_ratio).to eq(0.5)
+      end
+
+      context "when the card captured another timezone than the customer's current one" do
+        let(:customer) { build(:customer, timezone: "America/New_York") }
+        let(:started_at) { Time.utc(2026, 2, 1) }
+        let(:ended_at) { described_class.inclusive_end(Time.utc(2026, 2, 10, 3)) }
+        let(:at) { Time.utc(2026, 2, 3, 2) }
+
+        it "measures progress on the card's calendar" do
+          segment = described_class.new(customer:, contract_rate_card: card_for(customer, billing_timezone: "UTC"),
+            started_at:, ended_at:)
+
+          # UTC: Feb 1, 2 and 3 passed out of the 10 days Feb 1..Feb 10
+          expect(segment.elapsed_period_ratio(at:)).to eq(3.fdiv(10))
+        end
+
+        it "falls back to the customer's timezone for a legacy card" do
+          segment = described_class.new(customer:, contract_rate_card: card_for(customer), started_at:, ended_at:)
+
+          # New York: Jan 31, Feb 1 and 2 (Feb 2 21:00) passed out of the 9 days counted from Jan 31 to Feb 9
+          expect(segment.elapsed_period_ratio(at:)).to eq(3.fdiv(9))
+        end
+      end
+    end
+
+    describe "#priced_product_filter_ids" do
+      let(:organization) { create(:organization) }
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:product) { create(:product, organization:) }
+      let(:billing_timezone) { "UTC" }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, billing_timezone:, effective_date: Date.new(2026, 2, 1),
+          rate_card: create(:rate_card, organization:, product:))
+      end
+      let(:filter_card_on_jan31) do
+        create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 1, 31),
+          rate_card: create(:rate_card, :with_filter, organization:, product:))
+      end
+      let(:filter_card_on_feb15) do
+        create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 2, 15),
+          rate_card: create(:rate_card, :with_filter, organization:, product:))
+      end
+      let(:segment) do
+        described_class.new(organization:, customer:, contract:, contract_rate_card:,
+          started_at: Time.utc(2026, 2, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 3, 1)))
+      end
+
+      before do
+        filter_card_on_jan31
+        filter_card_on_feb15
+      end
+
+      it "reads the effective dates of the card's calendar" do
+        # UTC dates Feb 1..Feb 28: the Jan 31 filter is outside
+        expect(segment.priced_product_filter_ids).to contain_exactly(filter_card_on_feb15.rate_card.product_filter_id)
+      end
+
+      context "with a legacy card" do
+        let(:billing_timezone) { nil }
+
+        it "falls back to the customer's timezone" do
+          # Feb 1 00:00Z is Jan 31 19:00 in New York: dates Jan 31..Feb 28
+          expect(segment.priced_product_filter_ids).to match_array(
+            [filter_card_on_jan31, filter_card_on_feb15].map { it.rate_card.product_filter_id }
+          )
+        end
       end
     end
 

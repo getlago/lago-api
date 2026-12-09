@@ -3,13 +3,13 @@
 module ContractRateCards
   # A contract can hold several versions of the card pricing the same product and product
   # filter, each taking over from its effective date. This picks, for each of them, the
-  # version effective on the given date: the latest that started on or before it.
+  # version with the latest start on or before the timestamp, using each card's own calendar.
   class SelectEffectiveService < BaseService
     Result = BaseResult[:contract_rate_cards]
 
-    def initialize(contract_rate_cards:, date:)
+    def initialize(contract_rate_cards:, at:)
       @contract_rate_cards = contract_rate_cards
-      @date = date
+      @at = at
       super
     end
 
@@ -22,17 +22,17 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract_rate_cards, :date
+    attr_reader :contract_rate_cards, :at
 
     def effective_version(versions)
       selected = nil
       selected_key = nil
       versions.each do |card|
-        effective_date = card.effective_date
-        next if effective_date > date
+        started_at = card.effective_date_in_billing_timezone
+        next if started_at > at
 
-        key = [effective_date, card.created_at, card.id]
-        next if selected_key && (key <=> selected_key).negative?
+        key = [started_at, card.created_at, card.id]
+        next if selected_key && (key <=> selected_key) <= 0
 
         selected = card
         selected_key = key

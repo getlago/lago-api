@@ -502,6 +502,57 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages).to eq([])
       end
     end
+
+    context "when targeting only the superseded applied card" do
+      subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, contract_rate_card_ids: [contract_rate_card.id].to_set) }
+
+      it "does not price it in place of its replacement" do
+        expect(result.rate_card_usages).to be_empty
+      end
+    end
+
+    context "when the replacement's captured timezone is behind the customer's current timezone" do
+      let(:timestamp) { Time.utc(2027, 2, 1, 4, 59, 59) }
+      let(:new_contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card: new_rate_card, billing_timezone: "America/New_York",
+          effective_date: Date.new(2027, 2, 1), billing_anchor_date: Date.new(2027, 2, 1))
+      end
+
+      it "prices the older version until the replacement's own midnight" do
+        expect(result.rate_card_usages.sole.contract_rate_card).to eq(contract_rate_card)
+      end
+    end
+  end
+
+  context "when pricing one card with a competing product filter" do
+    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, contract_rate_card_ids: [contract_rate_card.id].to_set) }
+
+    let(:effective_date) { Date.new(2027, 2, 1) }
+    let(:early_event_properties) { {"region" => "eu", "kind" => "paid"} }
+    let(:region_filter) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
+    let(:kind_filter) { create(:billable_metric_filter, billable_metric:, key: "kind", values: %w[paid free]) }
+    let(:broad_filter) { create(:product_filter, organization:, product:) }
+    let(:precise_filter) { create(:product_filter, organization:, product:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, product_filter: broad_filter, currency: "EUR") }
+    let(:precise_rate_card) { create(:rate_card, organization:, product:, product_filter: precise_filter, currency: "EUR") }
+
+    before do
+      [broad_filter, precise_filter].each do |product_filter|
+        create(:product_filter_value, organization:, product_filter:, billable_metric_filter: region_filter, value: "eu")
+      end
+      create(:product_filter_value, organization:, product_filter: precise_filter, billable_metric_filter: kind_filter, value: "paid")
+      create(:contract_rate_card, organization:, contract:, rate_card: precise_rate_card, effective_date:,
+        billing_anchor_date: Date.new(2027, 1, 1))
+      create(:rate_card_rate, organization:, rate_card: precise_rate_card, effective_from: Time.utc(2027, 2, 1), rate_properties: {"amount" => "5"})
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: billable_metric.code,
+        timestamp: Time.utc(2027, 2, 6), properties: {"region" => "eu", "kind" => "free"})
+    end
+
+    it "does not count the event won by the unselected sibling" do
+      usage = result.rate_card_usages.sole
+      expect(usage.contract_rate_card).to eq(contract_rate_card)
+      expect(usage.fees.sole).to have_attributes(units: 1, amount_cents: 200) # Only the free EU event at 2 EUR.
+    end
   end
 
   context "with an intro phase" do
@@ -1359,13 +1410,13 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
-    context "with two cards on two products" do
+    context "with two cards on two products and different billing timezones" do
       let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
       let(:other_rate_card) { create(:rate_card, organization:, product: other_product, billing_timing:, currency: "EUR") }
 
       before do
         create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
-          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1), billing_timezone: "America/New_York")
         create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
           rate_properties: {"amount" => "3"})
         create(:clickhouse_product_usage_bucket, contract:, product: other_product, aggregation_type: "count",

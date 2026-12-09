@@ -1004,6 +1004,17 @@ RSpec.describe Events::Stores::Provider do
       it "reads events" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)
       end
+
+      context "with a captured billing timezone different from the customer's" do
+        let(:contract) { create(:contract, organization:, customer: create(:customer, organization:, timezone: "UTC")) }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "America/New_York") }
+
+        it "uses the card's calendar for the event store" do
+          expect(store).to be_a(Events::Stores::ClickhouseStore)
+          expect(store.billing_context.timezone).to eq("America/New_York")
+          expect(provider.billing_context.timezone).to eq("UTC")
+        end
+      end
     end
 
     context "when the read failed or found nothing" do

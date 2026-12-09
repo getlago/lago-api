@@ -28,7 +28,11 @@ RSpec.describe DailyUsages::ComputeAllService do
     end
 
     context "when LAGO_DAILY_USAGE_SCHEDULING_JITTER_SECONDS is set" do
-      before { stub_const("ENV", ENV.to_h.merge("LAGO_DAILY_USAGE_SCHEDULING_JITTER_SECONDS" => "60")) }
+      # Frozen, so that a job drawn with no wait is not scheduled before the lower bound is read.
+      before do
+        freeze_time
+        stub_const("ENV", ENV.to_h.merge("LAGO_DAILY_USAGE_SCHEDULING_JITTER_SECONDS" => "60"))
+      end
 
       it "uses the configured interval" do
         expect(compute_service.call).to be_success
@@ -373,6 +377,138 @@ RSpec.describe DailyUsages::ComputeAllService do
         it "does not enqueue any job for the contract" do
           expect(compute_service.call).to be_success
           expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      # A card created before it stored its timezone keeps the customer's day.
+      context "when the card has no stored billing timezone" do
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Asia/Tokyo") }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: nil) }
+        # Oct 22, 00:05 in Tokyo, still Oct 21 in UTC.
+        let(:timestamp) { Time.zone.parse("2024-10-21 15:05:00") }
+
+        it "enqueues the contract when the customer enters a new day" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "enqueues the contract when only the day before the customer's previous day was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 20))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "does not enqueue the contract when the customer's previous day was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 21))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+
+        context "when UTC enters a new day but the customer does not" do
+          # Oct 22, 00:05 in UTC, 09:05 in Tokyo.
+          let(:timestamp) { Time.zone.parse("2024-10-22 00:05:00") }
+
+          it "does not enqueue any job for the contract" do
+            expect(compute_service.call).to be_success
+            expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+          end
+        end
+
+        context "when neither the card nor the customer has a timezone" do
+          let(:tokyo_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+          let(:customer) { create(:customer, organization:, billing_entity: tokyo_entity, timezone: nil) }
+
+          it "enqueues the contract on the billing entity's day" do
+            create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 20))
+
+            expect(compute_service.call).to be_success
+            expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+          end
+
+          it "does not enqueue the contract when the billing entity's previous day was computed" do
+            create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 21))
+
+            expect(compute_service.call).to be_success
+            expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+          end
+        end
+      end
+
+      context "when the card stores a billing timezone entering a new day" do
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "Asia/Tokyo") }
+        # Oct 22, 00:05 in Tokyo, 15:05 for the UTC customer.
+        let(:timestamp) { Time.zone.parse("2024-10-21 15:05:00") }
+
+        it "enqueues the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "enqueues the contract when only the day before the card's day was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 20))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "does not enqueue the contract when the card's previous day was computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: Date.new(2024, 10, 21))
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the customer enters a new day but the card's stored timezone does not" do
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Asia/Tokyo") }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "UTC") }
+        # Oct 22, 00:05 in Tokyo, 15:05 for the UTC card.
+        let(:timestamp) { Time.zone.parse("2024-10-21 15:05:00") }
+
+        it "does not enqueue any job for the contract" do
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+      end
+
+      context "with a second metered card" do
+        let(:other_rate_card) { create(:rate_card, organization:, product: create(:product, organization:)) }
+        let(:other_billing_timezone) { nil }
+        let(:other_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card, billing_timezone: other_billing_timezone)
+        end
+
+        before do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card)
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card:, usage_date: timestamp.to_date - 1.day)
+        end
+
+        it "enqueues the contract when only the other card's day was computed" do
+          other_card
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).to have_been_enqueued.with(contract, timestamp:)
+        end
+
+        it "does not enqueue the contract when both cards' days were computed" do
+          create(:daily_usage, :contract, customer:, contract:, contract_rate_card: other_card, usage_date: timestamp.to_date - 1.day)
+
+          expect(compute_service.call).to be_success
+          expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+        end
+
+        context "when the second card is not entering a new day" do
+          # 09:05 in Tokyo at the run of 00:05 UTC.
+          let(:other_billing_timezone) { "Asia/Tokyo" }
+
+          it "does not enqueue the contract for it" do
+            other_card
+
+            expect(compute_service.call).to be_success
+            expect(DailyUsages::ComputeContractJob).not_to have_been_enqueued
+          end
         end
       end
     end

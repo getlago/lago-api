@@ -130,6 +130,26 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
       end
     end
 
+    context "when the replacement's captured timezone is behind the customer's current timezone" do
+      let(:timestamp) { Time.utc(2027, 1, 15, 5) - 1.second }
+      let(:other_attachment) do
+        create(:contract_rate_card, organization:, contract:, rate_card: other_card, billing_timezone: "America/New_York",
+          effective_date: other_effective_date, billing_anchor_date: other_effective_date)
+      end
+
+      it "prices the previous attachment until the replacement's own midnight" do
+        expect(billing_segments.sole.contract_rate_card).to eq(contract_rate_card)
+      end
+
+      context "when the event is at the replacement's own midnight" do
+        let(:timestamp) { Time.utc(2027, 1, 15, 5) }
+
+        it "prices only the replacement" do
+          expect(billing_segments.sole.contract_rate_card).to eq(other_attachment)
+        end
+      end
+    end
+
     context "when the later attachment bills in arrears" do
       let(:other_card) { create(:rate_card, organization:, product:, billing_timing: :arrears) }
 

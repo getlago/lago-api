@@ -85,7 +85,7 @@ class BillingSegment
   end
 
   def priced_product_filter_ids
-    timezone = customer.applicable_timezone
+    timezone = billing_timezone
     contract.priced_product_filter_ids(
       product_id: contract_rate_card.rate_card.product_id,
       date_range: started_at.in_time_zone(timezone).to_date..ended_at.in_time_zone(timezone).to_date
@@ -94,17 +94,22 @@ class BillingSegment
 
   def duration_in_days
     exclusive_end = BillingSegment.exclusive_end(ended_at.floor(6))
-    Billing::Days.between(started_at, exclusive_end, timezone: customer.applicable_timezone)
+    Billing::Days.between(started_at, exclusive_end, timezone: billing_timezone)
   end
 
   def elapsed_period_ratio(at: Time.current)
-    timezone = customer.applicable_timezone
+    timezone = billing_timezone
     Billing::ElapsedPeriodRatio.calculate(
       from_date: started_at.in_time_zone(timezone).to_date,
       to_date: ended_at.in_time_zone(timezone).to_date,
       current_date: at.in_time_zone(timezone).to_date,
       duration_in_days:
     )
+  end
+
+  # The card's calendar, so proration agrees with the coverage its schedule built.
+  def billing_timezone
+    contract_rate_card.applicable_billing_timezone
   end
 
   def pricing_unit_conversion_rate

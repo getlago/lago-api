@@ -61,6 +61,38 @@ RSpec.describe Contracts::MaterializeRateCardsService do
     end
   end
 
+  describe "billing timezone" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Europe/Paris") }
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at:) }
+    let(:started_at) { Time.utc(2026, 10, 1, 22, 30) }
+
+    it "derives the new card's dates in the captured customer timezone" do
+      expect(result).to be_success
+
+      expect(contract.reload.applied_rate_cards.sole).to have_attributes(
+        billing_timezone: "Europe/Paris",
+        effective_date: Date.new(2026, 10, 2),
+        billing_anchor_date: Date.new(2026, 10, 2)
+      )
+    end
+
+    context "when the customer has no timezone" do
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+      let(:started_at) { Time.utc(2026, 10, 1, 18) }
+
+      it "derives the new card's dates in the captured billing entity timezone" do
+        expect(result).to be_success
+
+        expect(contract.reload.applied_rate_cards.sole).to have_attributes(
+          billing_timezone: "Asia/Tokyo",
+          effective_date: Date.new(2026, 10, 2),
+          billing_anchor_date: Date.new(2026, 10, 2)
+        )
+      end
+    end
+  end
+
   describe "rate phases" do
     let(:plan_rate_card) { catalog_plan.applied_rate_cards.sole }
     let(:rate_override) do

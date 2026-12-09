@@ -98,13 +98,10 @@ class Contract < ApplicationRecord
       .first
   end
 
-  # The anchor every attached rate card inherits by default: the explicit
-  # anchor when one was signed, otherwise the day the contract starts — in
-  # the customer's timezone, since the engine interprets dates as
-  # customer-local days. A UTC truncation would shift the day around the
-  # customer's midnight.
-  def effective_billing_anchor_date
-    billing_anchor_date || started_at&.in_time_zone(customer.applicable_timezone)&.to_date
+  # A signed anchor applies in every timezone. Without one, the contract
+  # reports its customer-local start day, while a card supplies its own timezone.
+  def effective_billing_anchor_date(timezone: nil)
+    billing_anchor_date || started_at&.in_time_zone(timezone || customer.applicable_timezone)&.to_date
   end
 
   # Billing stops at the planned end or the termination, whichever comes first.
@@ -151,13 +148,20 @@ class Contract < ApplicationRecord
     billing_entity_id || customer&.billing_entity_id
   end
 
-  # The billing lifecycle a rate card inherits when attached: it starts on the
-  # contract's start day (customer-local) and shares its anchor and clock. An
-  # explicit anchor overrides the default.
-  def default_rate_card_lifecycle(billing_anchor_date: nil)
+  # Capture the timezone and derive lifecycle dates from that same snapshot on creation.
+  def rate_card_creation_attributes(billing_anchor_date: nil)
+    timezone = customer.applicable_timezone
+    default_rate_card_lifecycle(billing_anchor_date:, timezone:).merge(billing_timezone: timezone)
+  end
+
+  # The billing lifecycle a rate card inherits: it starts on the contract's start
+  # day in the card's timezone (the customer's when the card is created) and
+  # shares its anchor and clock. An explicit anchor overrides the default.
+  def default_rate_card_lifecycle(billing_anchor_date: nil, timezone: customer.applicable_timezone)
+    start_day = started_at.in_time_zone(timezone).to_date
     {
-      effective_date: started_at.in_time_zone(customer.applicable_timezone).to_date,
-      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date,
+      effective_date: start_day,
+      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date(timezone:),
       next_billing_at: started_at
     }
   end

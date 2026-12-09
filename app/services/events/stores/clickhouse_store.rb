@@ -315,7 +315,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )
@@ -335,7 +335,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )
@@ -376,7 +376,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )

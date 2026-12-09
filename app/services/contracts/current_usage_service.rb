@@ -28,8 +28,9 @@ module Contracts
     # provider round trip would hide the difference between the events and the buckets.
     # `report_bucket_served_segments` lists the segments it served, which only the parity
     # comparison reads: finding them may cost a bucket read no fee needed.
+    # `contract_rate_card_ids` is an internal pricing target, not a filter on candidate versions.
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
-      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false)
+      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false, contract_rate_card_ids: nil)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -39,6 +40,7 @@ module Contracts
       @use_usage_buckets = use_usage_buckets
       @latency_caller = latency_caller
       @report_bucket_served_segments = report_bucket_served_segments
+      @contract_rate_card_ids = contract_rate_card_ids
       super
     end
 
@@ -79,7 +81,7 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
-      :latency_caller, :report_bucket_served_segments
+      :latency_caller, :report_bucket_served_segments, :contract_rate_card_ids
 
     delegate :customer, to: :contract
 
@@ -118,7 +120,9 @@ module Contracts
     # Filtered after the version selection, so that a superseded version never stands in for
     # the card that replaced it.
     def selected_cards
-      effective_cards.select { |card| matches_filters?(card) && matches_search?(card) }
+      effective_cards.select do |card|
+        (contract_rate_card_ids.nil? || contract_rate_card_ids.include?(card.id)) && matches_filters?(card) && matches_search?(card)
+      end
     end
 
     def effective_cards
@@ -127,9 +131,7 @@ module Contracts
         .includes(rate_card: [{product_filter: {values: :billable_metric_filter}}, :product])
         .order(:effective_date, :created_at, :id)
         .to_a
-      date = timestamp.in_time_zone(customer.applicable_timezone).to_date
-
-      ContractRateCards::SelectEffectiveService.call!(contract_rate_cards: cards, date:).contract_rate_cards
+      ContractRateCards::SelectEffectiveService.call!(contract_rate_cards: cards, at: timestamp).contract_rate_cards
     end
 
     def matches_filters?(card)
@@ -241,7 +243,7 @@ module Contracts
 
       Events::Stores::Provider.new(
         organization: contract.organization,
-        billing_context:,
+        billing_context: Billing::Context.from(contract:),
         serve_current_usage_from_buckets: true,
         billing_segments: billing_segments.select { |segment| self.class.metered_and_started?(segment, timestamp:) }
       )
@@ -270,7 +272,7 @@ module Contracts
         Fees::ChargeService.call!(
           invoice: nil,
           metered_item: self.class.metered_item(billing_segment, timestamp:),
-          billing_context:,
+          billing_context: Billing::Context.for_contract_rate_card(billing_segment.contract_rate_card),
           provider:,
           options: Fees::ChargeService::Options.new(context: :current_usage)
         ).fees
@@ -336,10 +338,6 @@ module Contracts
         currency: contract.currency,
         issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date
       )
-    end
-
-    def billing_context
-      @billing_context ||= Billing::Context.from(contract:)
     end
   end
 end

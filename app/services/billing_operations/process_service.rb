@@ -198,7 +198,7 @@ module BillingOperations
           purchase_order_number: contract.purchase_order_number
         ).invoice
         items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
-        contexts = segments.map { Billing::Context.from(contract: it.contract) }
+        contexts = segments.map { Billing::Context.for_contract_rate_card(it.contract_rate_card) }
         fee_result = ::Fees::AdvanceChargesService.call!(
           invoice:, billing_contexts: contexts, metered_items: items,
           billing_at: operations.first.billing_at

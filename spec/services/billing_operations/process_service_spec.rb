@@ -1378,6 +1378,52 @@ RSpec.describe BillingOperations::ProcessService do
     end
   end
 
+  context "with a prorated metered segment of a card captured in another timezone" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
+    let(:metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
+    let(:product) { create(:product, :metered, organization:, billable_metric: metric) }
+    let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", proration: true) }
+    let(:rate) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1), rate_model: "standard",
+        rate_properties: {"amount" => "1"})
+    end
+    let(:cursor) { Time.utc(2026, 3, 1) }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, next_billing_at: cursor,
+        billing_timezone:, effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
+    end
+    let(:operation) do
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+        action_type: "close_metered_arrears", billing_at: cursor, target_cycle_started_at: Time.utc(2026, 2, 1))
+    end
+
+    before do
+      # Feb 10 10:00Z is still Feb 10 in UTC, but Feb 10 19:00 in Tokyo
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: metric.code,
+        timestamp: Time.utc(2026, 2, 10, 10), properties: {quantity: 28})
+      # The February coverage was planned in UTC, then the customer moved east
+      customer.update!(timezone: "Asia/Tokyo")
+    end
+
+    it "prorates the usage on the card's days" do
+      # 28 units over the 19 UTC days Feb 10..Feb 28 of the 28-day February coverage, at 100 cents
+      expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 19 / 28 * 100)
+      # The saved half-open coverage keeps the UTC month
+      expect(operation.reload.segments.sole).to have_attributes(started_at: Time.utc(2026, 2, 1), ended_at: Time.utc(2026, 3, 1))
+    end
+
+    context "with a legacy card" do
+      let(:billing_timezone) { nil }
+
+      it "prorates on the customer's current days" do
+        # 28 units over the 20 Tokyo days Feb 10..Mar 1 (the coverage ends Mar 1 09:00 in Tokyo) out of 28
+        expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 20 / 28 * 100)
+      end
+    end
+  end
+
   context "with recurring metered advance" do
     let(:cursor) { Time.utc(2026, 1, 1) }
     let(:metric) { create(:sum_billable_metric, organization:, recurring: true, field_name: "quantity") }
@@ -1648,6 +1694,24 @@ RSpec.describe BillingOperations::ProcessService do
       expect(contract_rate_card.billing_operations.sole.invoice_id).to eq(paid_fee.reload.invoice_id)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    context "when the card captured another timezone than the customer's current one" do
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, units: 1, next_billing_at: cursor,
+          billing_timezone: "UTC", effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        customer.update!(timezone: "Asia/Tokyo")
+        allow(Fees::AdvanceChargesService).to receive(:call!).and_call_original
+      end
+
+      it "regroups the paid fee with a context on the card timezone" do
+        expect(result.invoices.sole.fees).to eq([paid_fee])
+        expect(Fees::AdvanceChargesService).to have_received(:call!)
+          .with(hash_including(billing_contexts: [have_attributes(contract:, timezone: "UTC")]))
+      end
     end
 
     context "when cycle billing spans two rates" do

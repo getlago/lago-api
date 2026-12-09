@@ -675,4 +675,60 @@ RSpec.describe "Contract usage billing behavior" do
       end
     end
   end
+
+  describe "prorated recurring close after a customer timezone change", :premium do
+    subject(:close_invoice) do
+      travel_to(boundary)
+      Clock::ScheduleBillingOperationsJob.perform_now
+      perform_all_enqueued_jobs(only: [BillingOperations::ScheduleJob])
+      # The February close is planned, then the customer moves east before it is processed
+      create_or_update_customer({external_id: customer.external_id, timezone: "Asia/Tokyo"}, perform_jobs: false)
+      perform_all_enqueued_jobs(only: [BillingOperations::ProcessJob])
+      Invoice.where(customer:).sole
+    end
+
+    let(:started_at) { Time.zone.parse("2026-02-01 00:00:00") }
+    let(:timing) { :arrears }
+    let(:proration) { true }
+    let(:billing_timezone) { "UTC" }
+    let(:card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone:,
+        effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+    end
+
+    before do
+      # Feb 10 10:00 UTC is Feb 10 19:00 in Tokyo
+      travel_to(Time.zone.parse("2026-02-10 10:00:00"))
+      create_event({external_contract_id: contract.external_id, code: billable_metric.code,
+        timestamp: Time.current.to_i, properties: {field_name => "28"}})
+    end
+
+    it "prorates on the UTC days the card captured" do
+      expect(close_invoice).to have_attributes(status: "finalized", total_amount_cents: 1900)
+      # 28 units at 100 cents over the 19 UTC days Feb 10..Feb 28 of the 28-day February coverage
+      expect(close_invoice.fees.sole).to have_attributes(units: 28, amount_cents: 28 * 100 * 19 / 28)
+      expect(customer.reload.timezone).to eq("Asia/Tokyo")
+    end
+
+    it "previews the same proration through current usage after the timezone change" do
+      travel_to(boundary - 1.second)
+      create_or_update_customer({external_id: customer.external_id, timezone: "Asia/Tokyo"}, perform_jobs: false)
+      usage = api_call(perform_jobs: false) do
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage")
+      end
+
+      expect(usage[:current_usage][:rate_cards].sole).to include(
+        units: "28.0", amount_cents: 28 * 100 * 19 / 28 # 19 UTC days with usage in the 28-day period
+      )
+    end
+
+    context "with a legacy card without a billing timezone" do
+      let(:billing_timezone) { nil }
+
+      it "prorates on the customer's current days" do
+        # 28 units at 100 cents over the 20 Tokyo days Feb 10..Mar 1 (the coverage ends Mar 1 09:00 in Tokyo) of 28
+        expect(close_invoice.fees.sole).to have_attributes(units: 28, amount_cents: 28 * 100 * 20 / 28)
+      end
+    end
+  end
 end

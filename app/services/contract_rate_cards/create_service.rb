@@ -58,7 +58,7 @@ module ContractRateCards
           organization:,
           rate_card:,
           **params.slice(:billing_scope).compact,
-          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+          **contract.rate_card_creation_attributes(billing_anchor_date: params[:billing_anchor_date].presence)
         )
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
@@ -72,10 +72,7 @@ module ContractRateCards
         else
           RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false)
         end
-        ContractRateCards::SeedLifecycleService.call!(
-          contract_rate_card:,
-          billing_anchor_date: params[:billing_anchor_date].presence
-        )
+        ContractRateCards::ResetBillingClockService.call!(contract_rate_card:)
 
         result.contract_rate_card = contract_rate_card
         contract_rate_card.association(:rate_phases).reset
