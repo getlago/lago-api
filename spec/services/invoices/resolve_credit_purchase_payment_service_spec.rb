@@ -145,7 +145,11 @@ describe Invoices::ResolveCreditPurchasePaymentService do
     end
 
     context "when the payment succeeded since" do
+      subject(:result) { described_class.call(invoice: stale_invoice, payment_status: outcome) }
+
       let(:payment_status) { :succeeded }
+      # The caller's copy still holds the refusal, as a job that loaded the invoice before the success.
+      let(:stale_invoice) { Invoice.find(invoice.id).tap { it.payment_status = :failed } }
 
       it_behaves_like "an untouched purchase"
     end
