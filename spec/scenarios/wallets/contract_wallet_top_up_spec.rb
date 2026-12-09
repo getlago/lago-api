@@ -87,7 +87,10 @@ describe "Contract wallet top-ups" do
       # The invoice stays open, an invisible status, so it is not readable through the API until payment is wired.
       invoice = Invoice.find(listed[:lago_invoice_id])
       expect(invoice).to have_attributes(invoice_type: "credit_purchase", status: "open", customer:)
-      expect(invoice.fees.sole.amount_cents).to eq(5_000)
+      expect(invoice).to have_attributes(currency: "USD", fees_amount_cents: 5_000, taxes_amount_cents: 0, total_amount_cents: 5_000)
+      expect(invoice.fees.sole).to have_attributes(
+        fee_type: "credit_purchase", amount_cents: 5_000, units: 100, unit_amount_cents: 50 # 100 credits at 0.50 USD each
+      )
     end
 
     context "when the same paid request is sent again" do
