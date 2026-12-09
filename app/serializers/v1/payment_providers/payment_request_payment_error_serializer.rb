@@ -12,8 +12,8 @@ module V1
           lago_customer_id: payment_request.customer.id,
           external_customer_id: payment_request.customer.external_id,
           provider_customer_id: options[:provider_customer_id],
-          payment_provider: payment_request.customer.payment_provider,
-          payment_provider_code: payment_request.customer.payment_provider_code,
+          payment_provider: payment_request.payment_provider_type,
+          payment_provider_code: payment_request.payment_provider&.code,
           provider_error: options[:provider_error]
         }
       end

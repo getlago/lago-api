@@ -10,7 +10,7 @@ RSpec.describe Invoices::Payments::StripeService do
   let(:customer) { create(:customer, payment_provider_code: code) }
   let(:organization) { customer.organization }
   let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:) }
-  let(:stripe_customer) { create(:stripe_customer, customer:, payment_method_id: "pm_123456") }
+  let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_payment_provider, payment_method_id: "pm_123456") }
   let(:code) { "stripe_1" }
 
   let(:invoice) do

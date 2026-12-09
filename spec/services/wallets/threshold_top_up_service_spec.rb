@@ -136,6 +136,28 @@ RSpec.describe Wallets::ThresholdTopUpService do
           expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
         end
       end
+
+      context "with multi_connection" do
+        before { customer.organization.enable_feature_flag!(:multi_connection) }
+
+        context "when the rule falls back to the customer's only payment connection" do
+          before { customer.update!(payment_provider: nil, payment_provider_code: nil) }
+
+          it "calls wallet transaction create job" do
+            expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+        end
+
+        context "when the rule skips the payment connection" do
+          before do
+            create(:billing_object_connection, owner: recurring_transaction_rule, category: :payment, behavior: :skip)
+          end
+
+          it "does not call wallet transaction create job" do
+            expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+        end
+      end
     end
 
     context "when the rule does not require a successful payment and the customer has no payment method" do
