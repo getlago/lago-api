@@ -10,6 +10,7 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   let(:switch) { Time.utc(2027, 1, 16) }
   let(:close) { Time.utc(2027, 2, 1) }
   let(:contract) { create(:contract, organization:, customer:, started_at: start) }
+  let(:billing_scope) { "cycle" }
   let(:aggregation_type) { :sum_agg }
   let(:recurring) { false }
   let(:metric) do
@@ -33,7 +34,7 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
   before do
     stub_pdf_generation
     create(:rate_card_rate, organization:, rate_card: card, code: "old", effective_from: first_price_at, rate_model: old_model, rate_properties: old_price)
-    create(:contract_rate_card, organization:, contract:, rate_card: card, billing_scope: "cycle",
+    create(:contract_rate_card, organization:, contract:, rate_card: card, billing_scope:,
       effective_date: start.to_date, billing_anchor_date: start.to_date, next_billing_at: close)
   end
 
@@ -385,7 +386,73 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       event(start, 8)
       add_rate
       event(switch, 7)
-      expect(segment_fees(bill)).to eq([["old", 8, 2 * 100], ["new", 7, 1 * 300]]) # 6 paid units, then 5.
+
+      # Six paid units need two $1 packages; five paid units need one $3 package.
+      expect(usage_cents(switch + 1.day)).to eq([200, 300])
+      invoice = bill
+      expect(segment_fees(invoice)).to eq([["old", 8, 200], ["new", 7, 300]])
+      expect(invoice.total_amount_cents).to eq(200 + 300)
+    end
+
+    context "with Count aggregation and segment billing" do
+      let(:aggregation_type) { :count_agg }
+      let(:billing_scope) { "segment" }
+
+      it "does not apply the first invoice's unused package capacity to the next segment" do
+        8.times { event(start, 10) }
+        add_rate
+
+        travel_to(switch) { clock_job { BillingOperations::ScheduleJob.perform_now(customer.id) } }
+        first_invoice = customer.invoices.sole
+        expect(segment_fees(first_invoice)).to eq([["old", 8, 2 * 100]]) # Six paid events leave four unused units.
+
+        3.times { event(switch, 10) }
+        travel_to(close) { clock_job { BillingOperations::ScheduleJob.perform_now(customer.id) } }
+        second_invoice = customer.invoices.where.not(id: first_invoice.id).sole
+        expect(segment_fees(second_invoice)).to eq([["new", 3, 300]]) # Two free events and one $3 package.
+      end
+    end
+
+    context "with legacy regional pricing and a new allowance", :premium do
+      let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD", invoice_grace_period: 3) }
+      let(:old_price) { super().merge(pricing_group_keys: ["region"]) }
+      let(:new_price) { super().merge(free_units: 3, pricing_group_keys: ["region"]) }
+
+      def regional_package_fees(invoice)
+        invoice.fees.map { |fee| [fee.rate_card_rate.code, fee.grouped_by.fetch("region"), fee.units, fee.amount_cents] }
+      end
+
+      it "refreshes only the late event's segment and region using the new full allowance" do
+        event(start, 8, region: "EU")
+        event(start, 1, region: "US")
+        add_rate
+        event(switch, 8, region: "EU")
+        event(switch, 3, region: "US")
+
+        expect(usage_cents(switch + 1.day)).to eq([200, 300])
+        invoice = bill
+        expect(invoice).to have_attributes(status: "draft", total_amount_cents: 200 + 300)
+        # Old: EU has six paid units and US is below allowance. New: EU has five paid units and US is exactly at allowance.
+        expect(regional_package_fees(invoice)).to match_array([
+          ["old", "EU", 8, 200], ["old", "US", 1, 0],
+          ["new", "EU", 8, 300], ["new", "US", 3, 0]
+        ])
+
+        event(switch + 1.day, 1, region: "EU", received_at: close + 1.hour)
+
+        travel_to(close + 2.hours) do
+          2.times do
+            api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
+
+            # The late EU unit brings the new rate to six paid units: two $3 packages, with no carry from the old EU packages.
+            expect(regional_package_fees(invoice.reload)).to match_array([
+              ["old", "EU", 8, 200], ["old", "US", 1, 0],
+              ["new", "EU", 9, 600], ["new", "US", 3, 0]
+            ])
+            expect(invoice).to have_attributes(status: "draft", total_amount_cents: 200 + 600)
+          end
+        end
+      end
     end
   end
 

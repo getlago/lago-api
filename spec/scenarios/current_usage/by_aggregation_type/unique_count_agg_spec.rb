@@ -84,6 +84,68 @@ describe "Aggregation - Unique Count Scenarios", transaction: false do
         end
       end
 
+      context "with prorated current-usage identifier counts" do
+        let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
+        let(:plan) { create(:plan, organization:, amount_cents: 0, amount_currency: "USD") }
+        let(:charge) do
+          create(:standard_charge, plan:, billable_metric:, prorated: true, properties: {amount: "31", pricing_group_keys: group_keys})
+        end
+        let(:group_keys) { [] }
+        let(:expected_groups) { [] }
+        let(:subscription) { customer.subscriptions.sole }
+
+        around do |example|
+          travel_to(Time.utc(2027, 1, 1))
+          example.run
+        ensure
+          travel_back
+        end
+
+        before do
+          stub_pdf_generation
+          create_subscription({
+            external_customer_id: customer.external_id,
+            external_id: "prorated-identifier-subscription",
+            plan_code: plan.code
+          })
+          [[Time.utc(2027, 1, 1), "A"], [Time.utc(2027, 1, 11), "B"]].each do |timestamp, identifier|
+            travel_to(timestamp) do
+              create_event({
+                code: billable_metric.code, external_subscription_id: subscription.external_id,
+                timestamp: timestamp.to_i, properties: {item_id: identifier, region: "EU"}
+              })
+            end
+          end
+        end
+
+        shared_examples "reports active identifiers without changing pricing" do
+          it "reports two identifiers while retaining the prorated amount and invoice count" do
+            travel_to(Time.utc(2027, 1, 31, 12)) do
+              usage = fetch_current_usage(customer:, subscription:)[:customer_usage]
+              # A: 31/31 * $31; B: 21/31 * $31. The 1.67742 pricing quantity is not the identifier count.
+              expect(usage[:total_amount_cents]).to eq(5200)
+              charge_usage = usage[:charges_usage].sole
+              expect(charge_usage.slice(:units, :events_count, :amount_cents)).to eq({"units" => "2.0", "events_count" => 2, "amount_cents" => 5200})
+              expect(charge_usage[:grouped_usage].map { it.slice(:grouped_by, :units, :events_count, :amount_cents) }).to eq(expected_groups.as_json)
+            end
+            travel_to(Time.utc(2027, 2, 1, 1)) { perform_billing }
+
+            expect(subscription.invoices.sole.total_amount_cents).to eq(5200)
+            # Non-current-usage invoices retain the existing integer conversion of the prorated count.
+            expect(subscription.invoices.sole.fees.charge.sole).to have_attributes(events_count: 1, amount_cents: 5200)
+          end
+        end
+
+        include_examples "reports active identifiers without changing pricing"
+
+        context "with regional pricing" do
+          let(:group_keys) { ["region"] }
+          let(:expected_groups) { [{grouped_by: {region: "EU"}, units: "2.0", events_count: 2, amount_cents: 5200}] }
+
+          include_examples "reports active identifiers without changing pricing"
+        end
+      end
+
       it "creates fees and keeps the units between periods" do
         travel_to(DateTime.new(2024, 2, 6)) do
           create_subscription(

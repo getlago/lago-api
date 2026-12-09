@@ -191,7 +191,18 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
         before { new_event }
 
         it "returns the correct number" do
-          expect(result.aggregation).to eq((1 + 21.fdiv(31)).ceil(5))
+          prorated_units = (1 + 21.fdiv(31)).ceil(5) # One full-period identifier and one active for 21 of 31 days.
+          expect(result.aggregation).to eq(prorated_units)
+          expect(result.count).to eq(prorated_units)
+        end
+
+        context "when billed in advance on the billing date" do
+          let(:options) { {is_pay_in_advance: true, is_current_usage: false} }
+
+          it "uses the full identifier count for billing" do
+            expect(result.aggregation).to eq(2)
+            expect(result.count).to eq(2)
+          end
         end
       end
 
@@ -444,18 +455,33 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
         {is_pay_in_advance: false, is_current_usage: true}
       end
 
-      it "returns correct result" do
-        create(
-          :event,
-          organization_id: organization.id,
-          code: billable_metric.code,
-          external_subscription_id: subscription.external_id,
-          timestamp: from_datetime + 10.days,
-          properties: {unique_id: SecureRandom.uuid}
-        )
+      context "when two identifiers are active" do
+        before do
+          create(
+            :event,
+            organization_id: organization.id,
+            code: billable_metric.code,
+            external_subscription_id: subscription.external_id,
+            timestamp: from_datetime + 10.days,
+            properties: {unique_id: SecureRandom.uuid}
+          )
+        end
 
-        expect(result.aggregation).to eq((1 + 21.fdiv(31)).ceil(5))
-        expect(result.current_usage_units).to eq(2)
+        it "reports the active count separately from the prorated quantity" do
+          expect(result.aggregation).to eq((1 + 21.fdiv(31)).ceil(5))
+          expect(result.current_usage_units).to eq(2)
+          expect(result.count).to eq(2)
+        end
+
+        context "when the metric rounds quantities up to tens" do
+          before { billable_metric.update!(rounding_function: "ceil", rounding_precision: -1) }
+
+          it "does not round the active count" do
+            expect(result.aggregation).to eq(10)
+            expect(result.current_usage_units).to eq(10)
+            expect(result.count).to eq(2)
+          end
+        end
       end
 
       context "when added and removed several times a day during multiple days" do
@@ -516,6 +542,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           expect(result.aggregation).to eq(4.fdiv(31).ceil(5))
           # NOTE: current_usage_units is 0 because there are no "active" events in the period
           expect(result.current_usage_units).to eq(0)
+          expect(result.count).to eq(0)
         end
       end
     end
@@ -545,16 +572,17 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           external_subscription_id: subscription.external_id,
           timestamp: from_datetime + 5.days,
           current_aggregation: "1",
-          max_aggregation: "1",
-          max_aggregation_with_proration: "0.8"
+          max_aggregation: "3",
+          max_aggregation_with_proration: "2.4"
         )
       end
 
       before { cached_aggregation }
 
       it "returns period maximum as aggregation" do
-        expect(result.aggregation).to eq(1.8)
+        expect(result.aggregation).to eq(1 + 2.4) # One persisted unit plus the cached prorated maximum.
         expect(result.current_usage_units).to eq(2)
+        expect(result.count).to eq(2)
       end
 
       context "when cached aggregation does not exist" do
@@ -586,6 +614,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
         it "does not inflate the aggregation with the negative units" do
           expect(result.aggregation).to eq(1.8)
           expect(result.current_usage_units).to eq(1)
+          expect(result.count).to eq(1)
         end
       end
     end
@@ -607,6 +636,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
 
       it "assigns an pay_in_advance aggregation" do
         expect(result.pay_in_advance_aggregation).to eq(21.fdiv(31).ceil(5))
+        expect(result.count).to eq((1 + 21.fdiv(31)).ceil(5)) # One full-period identifier and one active for 21 of 31 days.
       end
 
       context "with presentation group keys" do
@@ -739,7 +769,9 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           result.aggregations.each do |aggregation|
             expect(aggregation.grouped_by.keys).to include("agent_name")
             expect(aggregation.grouped_by["agent_name"]).to eq("frodo").or eq("aragorn")
-            expect(aggregation.aggregation).to eq((1 + 21.fdiv(31)).ceil(5))
+            prorated_units = (1 + 21.fdiv(31)).ceil(5) # One full-period identifier and one active for 21 of 31 days.
+            expect(aggregation.aggregation).to eq(prorated_units)
+            expect(aggregation.count).to eq(prorated_units)
             expect(aggregation.full_units_number).to eq(2)
           end
         end
@@ -982,6 +1014,42 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           expect(aggregation.grouped_by["agent_name"]).to eq("frodo").or eq("aragorn")
           expect(aggregation.aggregation).to eq((1 + 21.fdiv(31)).ceil(5))
           expect(aggregation.current_usage_units).to eq(2)
+          expect(aggregation.count).to eq(2)
+        end
+      end
+
+      context "when the metric rounds quantities up to tens" do
+        before { billable_metric.update!(rounding_function: "ceil", rounding_precision: -1) }
+
+        it "does not round the count in each group" do
+          expect(result.aggregations.map { |group| [group.grouped_by, group.aggregation, group.current_usage_units, group.count] })
+            .to match_array(agent_names.map { |agent_name| [{"agent_name" => agent_name}, 10, 10, 2] })
+        end
+      end
+
+      context "with ClickHouse events", clickhouse: true do
+        let(:event_store_class) { Events::Stores::ClickhouseStore }
+        let(:organization) { create(:organization, clickhouse_events_store: true) }
+        let(:subscription) { create(:subscription, organization:, started_at:, subscription_at:, billing_time: :anniversary) }
+        let(:events) { nil }
+        let(:new_events) do
+          [
+            [added_at, "000", "aragorn", "add"],
+            [from_datetime + 10.days, "001", "aragorn", "add"],
+            [added_at, "000", "frodo", "add"],
+            [to_datetime - 15.days, "000", "frodo", "remove"]
+          ].map do |timestamp, value, agent_name, operation_type|
+            create(:clickhouse_events_enriched, organization:, subscription:, customer:, billable_metric:, timestamp:, value:,
+              properties: {agent_name:, operation_type:})
+          end
+        end
+
+        it "reports each group's active count, including zero despite priced coverage" do
+          # Aragorn: one full-period identifier and one active for 21 of 31 days. Frodo: 16 days before removal.
+          expect(result.aggregations.map { |group| [group.grouped_by, group.aggregation, group.count] }).to match_array([
+            [{"agent_name" => "aragorn"}, (1 + 21.fdiv(31)).ceil(5), 2],
+            [{"agent_name" => "frodo"}, 16.fdiv(31).ceil(5), 0]
+          ])
         end
       end
     end
@@ -1034,6 +1102,7 @@ RSpec.describe BillableMetrics::ProratedAggregations::UniqueCountService, transa
           expect(aggregation.grouped_by["agent_name"]).to eq("frodo").or eq("aragorn")
           expect(aggregation.aggregation).to eq(1.8)
           expect(aggregation.current_usage_units).to eq(2)
+          expect(aggregation.count).to eq(2)
         end
       end
 
