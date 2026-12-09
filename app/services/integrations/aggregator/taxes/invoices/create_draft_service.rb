@@ -54,6 +54,11 @@ module Integrations
 
           attr_reader :reuse_tax_rates, :provider_answered
 
+          # A refused purchase hears of it from Invoices::CloseCreditPurchaseService, once its close commits.
+          def notify_tax_error?
+            super && !invoice.credit_purchase?
+          end
+
           def rates_cache
             return unless reuse_tax_rates && DraftTaxRatesCache.enabled?
 
