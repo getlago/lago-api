@@ -287,7 +287,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
 
       if fallback
         context "when fallback_connection is redefined and pins a specific connection" do
-          let(:fallback_connection) { create(:salesforce_customer, customer: resolution_customer, organization:) }
+          let(:fallback_connection) { create(:salesforce_customer, customer: resolution_customer, organization:, is_default: false) }
 
           before do
             create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :crm,

@@ -907,9 +907,6 @@ RSpec.describe Invoices::SubscriptionService do
       before do
         create(:salesforce_customer, customer:)
         create(:hubspot_customer, customer:, is_default: false)
-      end
-
-      before do
         allow(Integrations::Aggregator::Invoices::CreateService).to receive(:new).and_return(salesforce_service)
         allow(salesforce_service).to receive(:call).and_return(result)
         allow(Integrations::Aggregator::Invoices::Hubspot::CreateService).to receive(:new).and_return(hubspot_service)

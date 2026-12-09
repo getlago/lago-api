@@ -1028,8 +1028,11 @@ RSpec.describe Subscription do
     end
 
     context "when the customer's default CRM connection is salesforce" do
-      let!(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
-      let!(:salesforce_customer) { create(:salesforce_customer, customer:) }
+      let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
+
+      before do
+        create(:salesforce_customer, customer:)
+      end
 
       it "returns nil" do
         expect(method_call).to be_nil
@@ -1047,8 +1050,10 @@ RSpec.describe Subscription do
     end
 
     context "when the subscription skips the CRM connection" do
-      let!(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
-      let!(:salesforce_customer) { create(:salesforce_customer, customer:) }
+      before do
+        create(:hubspot_customer, customer:, is_default: false)
+        create(:salesforce_customer, customer:)
+      end
 
       before do
         create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip)

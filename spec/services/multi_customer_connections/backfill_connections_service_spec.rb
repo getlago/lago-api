@@ -99,7 +99,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       let(:integration) { create(:hubspot_integration, organization:, code: "hubspot_eu") }
       let(:int_customer) do
         # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
-        build(:hubspot_customer, customer:, organization:, integration:, category: nil).tap do |ic|
+        build(:hubspot_customer, customer:, organization:, integration:, category: nil, is_default: false).tap do |ic|
           ic.save!(validate: false)
         end
       end
