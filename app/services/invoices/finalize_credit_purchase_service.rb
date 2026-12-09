@@ -37,7 +37,8 @@ module Invoices
 
     def finalizable?(wallet_transaction)
       if invoice.open?
-        !invoice.tax_pending? && wallet_transaction.pending? && invoice.payment_succeeded?
+        !invoice.tax_pending? && wallet_transaction.pending? &&
+          (invoice.payment_succeeded? || wallet_transaction.settles_at_finalization?)
       elsif invoice.closed?
         # A late payment after a refusal; a purchase closed by its taxes has no succeeded payment.
         wallet_transaction.failed? && invoice.payment_succeeded?
@@ -65,6 +66,11 @@ module Invoices
 
       if creates_receipt?
         PaymentReceipts::CreateJob.perform_after_commit(succeeded_payment)
+      end
+
+      # Only a purchase that settles at finalization gets here unpaid.
+      if !invoice.payment_succeeded?
+        Invoices::Payments::CreateService.call_async(invoice:)
       end
     end
 

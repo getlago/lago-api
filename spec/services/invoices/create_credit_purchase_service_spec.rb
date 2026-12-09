@@ -10,12 +10,14 @@ describe Invoices::CreateCreditPurchaseService do
   let(:contract) { create(:contract, organization:, customer:, purchase_order_number: "PO-1") }
   let(:tax_application) { "tax_on_purchase" }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application:, balance_cents: 5_000) }
+  let(:invoice_requires_successful_payment) { true }
   let(:wallet_transaction) do
     create(
       :catalog_wallet_transaction,
       :pending,
       organization:,
       catalog_wallet: wallet,
+      invoice_requires_successful_payment:,
       purchase_amount_cents: 8_000,
       credit_amount_cents: 10_000
     )
@@ -107,6 +109,44 @@ describe Invoices::CreateCreditPurchaseService do
     it "calls no tax provider" do
       expect(result).to be_success
       expect(a_request(:any, //)).not_to have_been_made
+    end
+  end
+
+  shared_examples "a purchase finalized at build" do
+    it "finalizes the invoice with a real number" do
+      expect(result).to be_success
+      expect(result.invoice).to have_attributes(status: "finalized", finalized_at: be_present, sequential_id: be_present)
+      expect(result.invoice.number).not_to end_with("-DRAFT")
+      expect(result.invoice.reload.status).to eq("finalized")
+    end
+
+    it "settles the entry" do
+      expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000) # 5_000 + 10_000 credits
+
+      expect(wallet_transaction.reload).to have_attributes(
+        status: "settled",
+        settled_at: be_present,
+        remaining_credit_amount_cents: 10_000
+      )
+    end
+
+    it "sends invoice.paid_credit_added once the transaction commits" do
+      expect { result }
+        .to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with("invoice.paid_credit_added", instance_of(Invoice))
+
+      expect(SendWebhookJob).to have_been_enqueued.with("invoice.paid_credit_added", result.invoice)
+    end
+  end
+
+  shared_examples "a hidden purchase with its entry pending" do
+    it "neither finalizes the invoice nor settles the entry" do
+      expect { result }
+        .to not_change { wallet.reload.balance_cents }
+        .and not_have_enqueued_job(SendWebhookJob)
+
+      expect(result).to be_success
+      expect(result.invoice.reload.status).to eq("open")
+      expect(wallet_transaction.reload.status).to eq("pending")
     end
   end
 
@@ -397,6 +437,125 @@ describe Invoices::CreateCreditPurchaseService do
       it_behaves_like "an untaxed hidden purchase"
       it_behaves_like "a purchase taxed without the provider"
       it_behaves_like "a purchase paid at build"
+    end
+  end
+
+  context "when the entry leaves the payment requirement unset" do
+    let(:invoice_requires_successful_payment) { nil }
+
+    it_behaves_like "a hidden purchase with its entry pending"
+    it_behaves_like "a purchase paid at build"
+  end
+
+  context "when the entry settles at finalization" do
+    let(:invoice_requires_successful_payment) { false }
+
+    it_behaves_like "a purchase finalized at build"
+    it_behaves_like "a purchase paid at build"
+
+    it "requests the payment once the transaction commits" do
+      expect { result }
+        .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
+        .exactly(:once)
+        .with(invoice: instance_of(Invoice), payment_provider: :stripe, payment_method_params: {})
+    end
+
+    it "sends no invoice.created" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
+    end
+
+    context "when the caller already holds a transaction" do
+      subject(:result) { ActiveRecord::Base.transaction { described_class.call(wallet_transaction:) } }
+
+      it "sends invoice.paid_credit_added once the caller commits" do
+        expect { result }
+          .to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with("invoice.paid_credit_added", instance_of(Invoice))
+      end
+
+      context "when the caller rolls back" do
+        subject(:result) do
+          ActiveRecord::Base.transaction do
+            described_class.call(wallet_transaction:)
+            raise ActiveRecord::Rollback
+          end
+        end
+
+        before { wallet_transaction }
+
+        it "settles nothing and sends nothing" do
+          expect { result }
+            .to not_change { wallet.reload.balance_cents }
+            .and not_have_enqueued_job(SendWebhookJob)
+            .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+
+          expect(wallet_transaction.reload.status).to eq("pending")
+        end
+      end
+    end
+
+    context "when the wallet has a tax" do
+      before { create(:catalog_wallet_applied_tax, catalog_wallet: wallet, tax:, organization:) }
+
+      it_behaves_like "a purchase finalized at build"
+
+      it "keeps the taxed total" do
+        expect(result.invoice.reload).to have_attributes(taxes_amount_cents: 1_600, total_amount_cents: 9_600) # 8_000 + 8_000 * 20%
+      end
+    end
+
+    context "when the customer is linked to a tax provider" do
+      let(:customer) do
+        create(:customer, :with_tax_integration, :with_stripe_payment_provider, organization:, timezone: "America/New_York")
+      end
+
+      it_behaves_like "a purchase waiting for provider taxes"
+      it_behaves_like "a hidden purchase with its entry pending"
+      it_behaves_like "an unpaid purchase"
+
+      context "when the wallet is taxed on consumption" do
+        let(:tax_application) { "tax_on_consumption" }
+
+        it_behaves_like "a purchase finalized at build"
+        it_behaves_like "a purchase paid at build"
+
+        it "asks the provider for nothing" do
+          expect { result }
+            .to not_have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+            .and not_have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
+
+          expect(result.invoice.reload.tax_status).to be_nil
+        end
+      end
+    end
+
+    context "when the customer's VIES check is running" do
+      let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
+      let(:customer) do
+        create(:customer, :with_stripe_payment_provider, organization:, billing_entity:, timezone: "America/New_York")
+      end
+
+      before { create(:pending_vies_check, customer:) }
+
+      it_behaves_like "a purchase waiting for the VIES check"
+      it_behaves_like "a hidden purchase with its entry pending"
+      it_behaves_like "an unpaid purchase"
+    end
+
+    context "when the entry already has its finalized invoice" do
+      let(:first_result) { described_class.call(wallet_transaction: CatalogWalletTransaction.find(wallet_transaction.id)) }
+
+      before { first_result }
+
+      it "returns the same invoice without finalizing it again" do
+        expect { result }
+          .to not_change { wallet.reload.balance_cents }
+          .and not_have_enqueued_job(SendWebhookJob)
+          .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+
+        expect(result).to be_success
+        expect(result.invoice).to eq(first_result.invoice)
+        expect(result.invoice.status).to eq("finalized")
+      end
     end
   end
 

@@ -119,6 +119,14 @@ describe Invoices::FinalizeCreditPurchaseService do
 
   it_behaves_like "a finalized purchase"
 
+  context "when the customer has a payment provider" do
+    let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
+
+    it "requests no payment for the paid purchase" do
+      expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+    end
+  end
+
   it "updates no payment reference and creates no receipt" do
     expect { result }
       .to not_have_enqueued_job(PaymentProviders::UpdatePaymentReferenceJob)
@@ -423,6 +431,33 @@ describe Invoices::FinalizeCreditPurchaseService do
     let(:payment_status) { :pending }
 
     it_behaves_like "an untouched purchase"
+
+    context "when the entry leaves the payment requirement unset" do
+      let(:invoice_requires_successful_payment) { nil }
+
+      it_behaves_like "an untouched purchase"
+    end
+  end
+
+  context "when the entry settles at finalization" do
+    let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
+    let(:payment_status) { :pending }
+    let(:invoice_requires_successful_payment) { false }
+
+    it_behaves_like "a finalized purchase"
+
+    it "requests the payment once the transaction commits" do
+      expect { result }
+        .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
+        .exactly(:once)
+        .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+    end
+
+    context "when the taxes are pending" do
+      let(:tax_status) { :pending }
+
+      it_behaves_like "an untouched purchase"
+    end
   end
 
   context "when the taxes are pending" do
