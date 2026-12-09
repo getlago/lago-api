@@ -901,4 +901,181 @@ RSpec.describe Events::Stores::Provider do
       end
     end
   end
+
+  describe "#store_for, with a billing segment" do
+    subject(:provider) do
+      described_class.new(
+        organization:,
+        billing_context:,
+        serve_current_usage_from_buckets:,
+        billing_segments: prefetched_segments
+      )
+    end
+
+    include_context "with realtime usage availability"
+
+    let(:organization) do
+      create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
+    end
+    let(:serve_current_usage_from_buckets) { true }
+    let(:contract) { create(:contract, organization:) }
+    let(:billing_context) { Billing::Context.from(contract:) }
+    let(:billable_metric) { create(:sum_billable_metric, organization:) }
+    let(:product) { create(:product, :metered, organization:, billable_metric:) }
+    let(:billing_timing) { :arrears }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+    let(:billing_segment) do
+      build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:,
+        rate_properties: {"amount" => "1"})
+    end
+    let(:segment_key) { RealtimeUsage::FetchProductBucketsService.segment_key(billing_segment) }
+    let(:prefetched_segments) { [billing_segment] }
+    let(:segment_item) { Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:, max_timestamp:) }
+    let(:max_timestamp) { nil }
+    let(:segment_boundaries) { segment_item.aggregation_boundaries }
+    let(:store) { provider.store_for(metered_item: segment_item, boundaries: segment_boundaries, filters:) }
+    let(:filters) { {} }
+    let(:last_event_at) { billing_segment.started_at + 1.hour }
+    let(:totals) do
+      Events::Stores::UsageBucketSet::Totals.new(aggregation_type: "sum", units: BigDecimal("42.5"), events_count: 7, last_event_at:)
+    end
+    let(:bucket_set) { Events::Stores::UsageBucketSet.new(totals: {[segment_key, ""] => totals}) }
+    let(:served_segment_keys) { Set[segment_key] }
+    let(:fetch_result) do
+      RealtimeUsage::FetchProductBucketsService::Result.new.tap do |result|
+        result.usage_buckets = bucket_set
+        result.served_segment_keys = served_segment_keys
+      end
+    end
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+      allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).and_call_original
+      allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).with(contract:, billing_segments: [billing_segment])
+        .and_return(fetch_result)
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "serves the segment from the product buckets, keyed by the segment" do
+      expect(store).to be_a(Events::Stores::UsageBucketStore)
+      expect(store.sum.value).to eq(BigDecimal("42.5"))
+      expect(store.__getobj__).to be_a(Events::Stores::ClickhouseStore)
+      expect(provider.may_precompute_charge?(metered_item: segment_item, boundaries: segment_boundaries)).to be(true)
+    end
+
+    it "reads the buckets once, for every segment it was given" do
+      provider.store_for(metered_item: segment_item, boundaries: segment_boundaries)
+      provider.store_for(metered_item: segment_item, boundaries: segment_boundaries)
+
+      expect(RealtimeUsage::FetchProductBucketsService).to have_received(:call).once
+    end
+
+    context "without the opt-in" do
+      let(:serve_current_usage_from_buckets) { false }
+
+      it "reads events, without asking clickhouse for buckets" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(RealtimeUsage::FetchProductBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "when the organization is not on the product events pipeline" do
+      before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it "reads events, as only that pipeline writes the product buckets" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(RealtimeUsage::FetchProductBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "with a segment the caller did not prefetch" do
+      let(:prefetched_segments) { [build(:billing_segment, organization:, contract:)] }
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    context "with a segment the read refused" do
+      let(:served_segment_keys) { Set[] }
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+
+      context "with a captured billing timezone different from the customer's" do
+        let(:contract) { create(:contract, organization:, customer: create(:customer, organization:, timezone: "UTC")) }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "America/New_York") }
+
+        it "uses the card's calendar for the event store" do
+          expect(store).to be_a(Events::Stores::ClickhouseStore)
+          expect(store.billing_context.timezone).to eq("America/New_York")
+          expect(provider.billing_context.timezone).to eq("UTC")
+        end
+      end
+    end
+
+    context "when the read failed or found nothing" do
+      before do
+        allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).with(contract:, billing_segments: [billing_segment])
+          .and_return(RealtimeUsage::FetchProductBucketsService::Result.new)
+      end
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    context "with another window than the prefetched segment's" do
+      let(:segment_boundaries) { segment_item.aggregation_boundaries.merge(from_datetime: billing_segment.started_at + 1.day) }
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    context "with an event after the instant priced" do
+      let(:max_timestamp) { billing_segment.started_at + 30.minutes }
+
+      it "reads events, which leave out the event sent with a future timestamp" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    context "with every event before the instant priced" do
+      let(:max_timestamp) { last_event_at }
+
+      it "serves the buckets" do
+        expect(store).to be_a(Events::Stores::UsageBucketStore)
+      end
+    end
+
+    context "with a recurring metric" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+
+      it "reads events, as the product buckets hold no snapshot to carry the units over" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(RealtimeUsage::FetchProductBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "with a card billed in advance" do
+      let(:billing_timing) { :advance }
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(RealtimeUsage::FetchProductBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "with the event of a pay-in-advance fee" do
+      let(:filters) { {event: build(:common_event)} }
+
+      it "reads events" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+  end
 end

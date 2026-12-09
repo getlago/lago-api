@@ -22,7 +22,17 @@ module RecurringAggregationSnapshots
       forced = Thread.current[FORCED_READ_KEY]
       return forced unless forced.nil?
 
-      organization.feature_flag_enabled?(:persisted_recurring_values)
+      organization.feature_flag_enabled?(:persisted_recurring_values) && !skipped?(organization)
+    end
+
+    def write_enabled?(organization)
+      organization.feature_flag_enabled?(:recurring_aggregation_snapshots) && !skipped?(organization)
+    end
+
+    private
+
+    def skipped?(organization)
+      organization.feature_flag_enabled?(:skip_recurring_aggregation_snapshots)
     end
   end
 end

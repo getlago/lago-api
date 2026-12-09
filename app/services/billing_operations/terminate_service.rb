@@ -14,18 +14,23 @@ module BillingOperations
     end
 
     def call
-      contract.applied_rate_cards.with_discarded.includes(:rate_card, contract: :customer).find_each do |contract_rate_card|
-        renewal_cancelled = cancel_pending_operations!(contract_rate_card)
-        next if contract_rate_card.discarded?
+      contract.applied_rate_cards.with_discarded.includes(:rate_card, contract: :customer).find_in_batches do |cards|
+        operations_to_cancel = operations_to_cancel(cards)
+        final_operations = final_operations(cards)
 
-        if contract_rate_card.requires_termination_billing?(timestamp:)
-          operation = schedule_final_operation(contract_rate_card)
-          billing_operations << operation if operation
+        cards.each do |contract_rate_card|
+          renewal_cancelled = cancel_pending_operations!(operations_to_cancel.fetch(contract_rate_card.id, []))
+          next if contract_rate_card.discarded?
+
+          if contract_rate_card.requires_termination_billing?(timestamp:)
+            operation = schedule_final_operation(contract_rate_card, final_operations)
+            billing_operations << operation if operation
+          end
+          # The termination can end coverage early. Replanning from the billing history keeps
+          # overdue work and clears a clock with nothing left to bill, such as a later renewal.
+          clock = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:)
+          schedule_due_renewals(contract_rate_card, clock.schedule) if renewal_cancelled && clock.schedule
         end
-        # The termination can end coverage early. Replanning from the billing history keeps
-        # overdue work and clears a clock with nothing left to bill, such as a later renewal.
-        clock = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:)
-        schedule_due_renewals(contract_rate_card, clock.schedule) if renewal_cancelled && clock.schedule
       end
       result.billing_operations = billing_operations
       result
@@ -39,11 +44,19 @@ module BillingOperations
 
     attr_reader :contract, :timestamp, :billing_operations
 
-    def cancel_pending_operations!(contract_rate_card)
+    def operations_to_cancel(cards)
+      cards.partition(&:discarded?).flat_map do |group|
+        next [] if group.empty?
+
+        BillingOperation.where(organization_id: contract.organization_id, contract_rate_card_id: group.map(&:id))
+          .to_cancel_on_termination(timestamp:, effective_end:, include_renewals: !group.first.discarded?)
+          .order(:id).to_a
+      end.group_by(&:contract_rate_card_id)
+    end
+
+    def cancel_pending_operations!(operations)
       due_renewal_cancelled = false
-      contract_rate_card.billing_operations.to_cancel_on_termination(
-        timestamp:, effective_end:, include_renewals: !contract_rate_card.discarded?
-      ).find_each do |operation|
+      operations.each do |operation|
         operation.update!(
           cancelled_at: timestamp,
           cancellation_reason: BillingOperation::CANCELLATION_REASONS.fetch(:contract_termination)
@@ -59,7 +72,7 @@ module BillingOperations
       billing_operations.concat(due.billing_operations)
     end
 
-    def schedule_final_operation(contract_rate_card)
+    def schedule_final_operation(contract_rate_card, final_operations)
       build = Billing::RateCards::BuildScheduleService.call(contract_rate_card:)
       return unless build.success?
 
@@ -71,11 +84,12 @@ module BillingOperations
       return unless planned_operation
 
       planned_operation = planned_operation.with(billing_at: timestamp)
-      return if final_operation_exists?(contract_rate_card, planned_operation)
+      action_type = contract_rate_card.periodic_billing_action
+      return if final_operations.include?([contract_rate_card.id, action_type, planned_operation.cycle_started_at])
 
       BillingOperations::CreateService.call!(
         contract_rate_card:,
-        action_type: contract_rate_card.periodic_billing_action,
+        action_type:,
         reason: BillingOperation::REASONS.fetch(:contract_termination),
         planned_operation:
       ).operation
@@ -85,14 +99,15 @@ module BillingOperations
       [contract.billing_ends_at, timestamp].compact.min
     end
 
-    def final_operation_exists?(contract_rate_card, planned_operation)
-      contract_rate_card.billing_operations.where(
-        action_type: contract_rate_card.periodic_billing_action,
+    # A retried termination finds the final operations its first run saved.
+    def final_operations(cards)
+      BillingOperation.where(
+        organization_id: contract.organization_id,
+        contract_rate_card_id: cards.map(&:id),
         reason: BillingOperation::REASONS.fetch(:contract_termination),
         billing_at: timestamp,
-        target_cycle_started_at: planned_operation.cycle_started_at,
         cancelled_at: nil
-      ).exists?
+      ).pluck(:contract_rate_card_id, :action_type, :target_cycle_started_at).to_set
     end
   end
 end

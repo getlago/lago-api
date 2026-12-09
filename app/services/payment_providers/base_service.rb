@@ -42,6 +42,11 @@ module PaymentProviders
       result.forbidden_failure!(code: UNAVAILABLE_IN_SANDBOX)
     end
 
+    # An update names its provider: an unknown id must not fall back to the code lookup or create a provider.
+    def unknown_update_id?(args, find_result)
+      args[:id].present? && !find_result.payment_provider&.id.to_s.casecmp?(args[:id].to_s)
+    end
+
     def payment_provider_code_changed?(payment_provider, old_code, args)
       payment_provider.persisted? && args.key?(:code) && old_code != args[:code]
     end

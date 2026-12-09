@@ -244,7 +244,7 @@ RSpec.describe BillingSegment do
 
       it "reads the effective dates of the card's calendar" do
         # UTC dates Feb 1..Feb 28: the Jan 31 filter is outside
-        expect(segment.priced_product_filter_ids).to eq([filter_card_on_feb15.rate_card.product_filter_id])
+        expect(segment.priced_product_filter_ids).to contain_exactly(filter_card_on_feb15.rate_card.product_filter_id)
       end
 
       context "with a legacy card" do
@@ -275,6 +275,43 @@ RSpec.describe BillingSegment do
 
         expect(segment.prorated_min_amount_cents).to eq(BigDecimal("500.5"))
       end
+    end
+  end
+
+  describe "#priced_product_filter_ids" do
+    let(:customer) { create(:customer, timezone: "UTC") }
+    let(:organization) { customer.organization }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:product) { create(:product, organization:) }
+    let(:eu_filter) { create(:product_filter, organization:, product:) }
+    let(:us_filter) { create(:product_filter, organization:, product:) }
+
+    def priced_card(product_filter, card_product: product, effective_date: Date.new(2026, 8, 1))
+      rate_card = create(:rate_card, organization:, product: card_product, product_filter:)
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:)
+    end
+
+    def segment_for(contract_rate_card)
+      described_class.new(customer:, contract:, contract_rate_card:,
+        started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
+    end
+
+    it "returns the filters the contract prices for the segment's product within its dates" do
+      other_filter = create(:product_filter, organization:)
+      eu_card = priced_card(eu_filter)
+      priced_card(us_filter, effective_date: Date.new(2026, 9, 2))
+      priced_card(nil)
+      priced_card(other_filter, card_product: other_filter.product)
+
+      expect(segment_for(eu_card).priced_product_filter_ids).to contain_exactly(eu_filter.id)
+    end
+
+    it "queries once for the segments of one product and period" do
+      eu_segment = segment_for(priced_card(eu_filter))
+      us_segment = segment_for(priced_card(us_filter))
+
+      expect(eu_segment.priced_product_filter_ids).to contain_exactly(eu_filter.id, us_filter.id)
+      expect(capture_sql { expect(us_segment.priced_product_filter_ids).to contain_exactly(eu_filter.id, us_filter.id) }).to be_empty
     end
   end
 end

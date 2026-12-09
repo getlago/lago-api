@@ -6,7 +6,7 @@ describe Invoices::CreateCreditPurchaseService do
   subject(:result) { described_class.call(wallet_transaction:) }
 
   let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+  let(:customer) { create(:customer, :with_stripe_payment_provider, organization:, timezone: "America/New_York") }
   let(:contract) { create(:contract, organization:, customer:, purchase_order_number: "PO-1") }
   let(:tax_application) { "tax_on_purchase" }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application:, balance_cents: 5_000) }
@@ -39,6 +39,74 @@ describe Invoices::CreateCreditPurchaseService do
       expect(result.invoice.applied_taxes).to be_empty
       expect(result.fee.applied_taxes).to be_empty
       expect(result.fee.taxes_amount_cents).to eq(0)
+    end
+  end
+
+  shared_examples "a purchase waiting for provider taxes" do
+    it "builds the invoice open, untaxed, with its taxes pending" do
+      expect(result).to be_success
+      expect(result.invoice.reload).to have_attributes(
+        status: "open",
+        tax_status: "pending",
+        fees_amount_cents: 8_000,
+        taxes_amount_cents: 0,
+        sub_total_excluding_taxes_amount_cents: 8_000,
+        sub_total_including_taxes_amount_cents: 0,
+        total_amount_cents: 0 # unknown until the provider answers
+      )
+      expect(result.invoice.applied_taxes).to be_empty
+      expect(result.fee.applied_taxes).to be_empty
+      expect(result.fee.taxes_amount_cents).to eq(0)
+    end
+
+    it "enqueues one tax job after commit" do
+      expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).exactly(:once)
+
+      expect(Invoices::ProviderTaxes::PullTaxesAndApplyJob).to have_been_enqueued.with(invoice: result.invoice)
+    end
+  end
+
+  shared_examples "a purchase waiting for the VIES check" do
+    it "builds the invoice open, untaxed, with its taxes pending" do
+      expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+
+      expect(result).to be_success
+      expect(result.invoice.reload).to have_attributes(
+        status: "open",
+        tax_status: "pending",
+        fees_amount_cents: 8_000,
+        taxes_amount_cents: 0,
+        sub_total_excluding_taxes_amount_cents: 8_000,
+        sub_total_including_taxes_amount_cents: 0,
+        total_amount_cents: 0 # unknown until the check ends
+      )
+      expect(result.invoice.applied_taxes).to be_empty
+      expect(result.fee.applied_taxes).to be_empty
+      expect(result.fee.taxes_amount_cents).to eq(0)
+    end
+  end
+
+  shared_examples "a purchase paid at build" do
+    it "requests one payment with no wait" do
+      expect { result }.to have_enqueued_job(Invoices::Payments::CreateJob).exactly(:once).at(:no_wait)
+
+      expect(Invoices::Payments::CreateJob)
+        .to have_been_enqueued.with(invoice: result.invoice, payment_provider: :stripe, payment_method_params: {})
+    end
+  end
+
+  shared_examples "an unpaid purchase" do
+    it "requests no payment" do
+      expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+
+      expect(result).to be_success
+    end
+  end
+
+  shared_examples "a purchase taxed without the provider" do
+    it "calls no tax provider" do
+      expect(result).to be_success
+      expect(a_request(:any, //)).not_to have_been_made
     end
   end
 
@@ -96,12 +164,46 @@ describe Invoices::CreateCreditPurchaseService do
     expect(wallet.reload.balance_cents).to eq(5_000)
   end
 
-  it "requests no payment" do
+  it "sends no webhook, tax job or payment yet" do
     expect { result }
       .to not_have_enqueued_job(SendWebhookJob)
-      .and not_have_enqueued_job(Invoices::Payments::CreateJob)
       .and not_have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
       .and not_change(Payment, :count)
+  end
+
+  it_behaves_like "a purchase paid at build"
+
+  context "when the customer has no payment provider" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+
+    it_behaves_like "an unpaid purchase"
+  end
+
+  context "when the caller already holds a transaction" do
+    subject(:result) { ActiveRecord::Base.transaction { described_class.call(wallet_transaction:) } }
+
+    it "requests the payment once the caller commits" do
+      expect { result }.to have_enqueued_job(Invoices::Payments::CreateJob).exactly(:once).at(:no_wait)
+
+      expect(result).to be_success
+    end
+
+    it "requests no payment before the outer commit" do
+      expect { result }.to have_enqueued_job_after_commit(Invoices::Payments::CreateJob).exactly(:once)
+    end
+
+    context "when the caller rolls back" do
+      subject(:result) do
+        ActiveRecord::Base.transaction do
+          described_class.call(wallet_transaction:)
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      it "requests no payment" do
+        expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
+    end
   end
 
   context "when the wallet has a tax" do
@@ -122,19 +224,85 @@ describe Invoices::CreateCreditPurchaseService do
       expect(result.invoice.applied_taxes.map(&:tax_id)).to eq([tax.id])
     end
 
-    context "when the customer is linked to a tax provider" do
-      let(:customer) { create(:customer, :with_tax_integration, organization:, timezone: "America/New_York") }
+    it_behaves_like "a purchase paid at build"
 
-      it_behaves_like "an untaxed hidden purchase"
+    context "when the organization has used a checkout URL" do
+      before { create(:payment_intent, invoice: create(:invoice, customer:, organization:)) }
+
+      it_behaves_like "a purchase paid at build"
+
+      context "when the organization skips the credit invoice auto-payment delay" do
+        before { organization.enable_feature_flag!(:skip_credit_invoice_auto_payment_delay) }
+
+        it_behaves_like "a purchase paid at build"
+      end
     end
 
     context "when the customer's VIES check is running" do
       let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
-      let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/New_York") }
+      let(:customer) do
+        create(:customer, :with_stripe_payment_provider, organization:, billing_entity:, timezone: "America/New_York")
+      end
 
       before { create(:pending_vies_check, customer:) }
 
-      it_behaves_like "an untaxed hidden purchase"
+      it_behaves_like "a purchase waiting for the VIES check"
+      it_behaves_like "a purchase taxed without the provider"
+      it_behaves_like "an unpaid purchase"
+    end
+  end
+
+  context "when the customer is linked to a tax provider" do
+    let(:customer) do
+      create(:customer, :with_tax_integration, :with_stripe_payment_provider, organization:, timezone: "America/New_York")
+    end
+
+    it_behaves_like "a purchase waiting for provider taxes"
+    it_behaves_like "a purchase taxed without the provider"
+    it_behaves_like "an unpaid purchase"
+
+    context "when the caller already holds a transaction" do
+      subject(:result) { ActiveRecord::Base.transaction { described_class.call(wallet_transaction:) } }
+
+      it "enqueues the tax job once the caller commits" do
+        expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).exactly(:once)
+      end
+    end
+
+    context "when the wallet has a tax" do
+      before { create(:catalog_wallet_applied_tax, catalog_wallet: wallet, tax:, organization:) }
+
+      it_behaves_like "a purchase waiting for provider taxes"
+      it_behaves_like "an unpaid purchase"
+    end
+
+    context "when the customer's VIES check is running" do
+      let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
+      let(:customer) do
+        create(
+          :customer,
+          :with_tax_integration,
+          :with_stripe_payment_provider,
+          organization:,
+          billing_entity:,
+          timezone: "America/New_York"
+        )
+      end
+
+      before { create(:pending_vies_check, customer:) }
+
+      it_behaves_like "a purchase waiting for provider taxes"
+      it_behaves_like "an unpaid purchase"
+    end
+
+    context "when the provider is Avalara" do
+      let(:customer) { create(:customer, :with_stripe_payment_provider, organization:, timezone: "America/New_York") }
+      let(:integration) { create(:avalara_integration, organization:) }
+
+      before { create(:avalara_customer, integration:, customer:) }
+
+      it_behaves_like "a purchase waiting for provider taxes"
+      it_behaves_like "an unpaid purchase"
     end
   end
 
@@ -148,6 +316,8 @@ describe Invoices::CreateCreditPurchaseService do
         expect(result.invoice.total_amount_cents).to eq(9_600) # 8_000 + 1_600
         expect(result.invoice.applied_taxes.map(&:tax_id)).to eq([tax.id])
       end
+
+      it_behaves_like "a purchase paid at build"
     end
   end
 
@@ -159,7 +329,75 @@ describe Invoices::CreateCreditPurchaseService do
       create(:billing_entity_applied_tax, billing_entity: customer.billing_entity, tax:, organization:)
     end
 
+    # Lago chain: the wallet's taxes and the customer's are skipped, so tax 0 and total 8_000, the price
     it_behaves_like "an untaxed hidden purchase"
+    it_behaves_like "a purchase paid at build"
+
+    context "when the customer is linked to a tax provider" do
+      let(:customer) do
+        create(:customer, :with_tax_integration, :with_stripe_payment_provider, organization:, timezone: "America/New_York")
+      end
+
+      it_behaves_like "an untaxed hidden purchase"
+      it_behaves_like "a purchase taxed without the provider"
+      it_behaves_like "a purchase paid at build"
+
+      context "when the payment job runs" do
+        include_context "with Stripe configured for customer"
+
+        let(:customer) { create(:customer, :with_tax_integration, organization:, timezone: "America/New_York") }
+        let(:payment_intents_url) { "https://api.stripe.com/v1/payment_intents" }
+
+        before do
+          stub_request(:post, payment_intents_url).and_return(
+            status: 200,
+            body: {id: "pi_purchase", object: "payment_intent", status: "succeeded", amount: 8_000, currency: "eur"}.to_json
+          )
+        end
+
+        it "charges the price, untaxed, against the invoice id" do
+          perform_enqueued_jobs(only: Invoices::Payments::CreateJob) { result }
+
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            status: "open",
+            currency: "EUR",
+            taxes_amount_cents: 0,
+            total_amount_cents: 8_000, # the price: the Lago chain skips every tax of a tax_on_consumption purchase
+            payment_status: "succeeded",
+            total_paid_amount_cents: 8_000
+          )
+          expect(
+            a_request(:post, payment_intents_url).with(
+              body: hash_including(
+                "amount" => "8000", # 8_000 cents, Stripe reads EUR in cents
+                "currency" => "eur",
+                "description" => "#{customer.billing_entity.name} - Invoice #{invoice.id}"
+              )
+            )
+          ).to have_been_made.once
+          expect(invoice.payments.sole).to have_attributes(
+            provider_payment_id: "pi_purchase",
+            amount_cents: 8_000,
+            amount_currency: "EUR",
+            payable_payment_status: "succeeded"
+          )
+        end
+      end
+    end
+
+    context "when the customer's VIES check is running" do
+      let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
+      let(:customer) do
+        create(:customer, :with_stripe_payment_provider, organization:, billing_entity:, timezone: "America/New_York")
+      end
+
+      before { create(:pending_vies_check, customer:) }
+
+      it_behaves_like "an untaxed hidden purchase"
+      it_behaves_like "a purchase taxed without the provider"
+      it_behaves_like "a purchase paid at build"
+    end
   end
 
   context "when the contract has its own billing entity" do
@@ -223,6 +461,28 @@ describe Invoices::CreateCreditPurchaseService do
       expect(result.invoice).to eq(first_result.invoice)
       expect(result.fee).to eq(first_result.fee)
     end
+
+    it "requests no second payment" do
+      expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+    end
+
+    context "when the customer is linked to a tax provider" do
+      let(:customer) do
+        create(:customer, :with_tax_integration, :with_stripe_payment_provider, organization:, timezone: "America/New_York")
+      end
+
+      it "enqueues no second tax job" do
+        expect(Invoices::ProviderTaxes::PullTaxesAndApplyJob).to have_been_enqueued.exactly(:once)
+
+        expect { result }
+          .to not_have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+          .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+
+        expect(result).to be_success
+        expect(result.invoice).to eq(first_result.invoice)
+        expect(result.invoice.reload.tax_status).to eq("pending")
+      end
+    end
   end
 
   context "when a settled entry already has its invoice" do
@@ -255,6 +515,10 @@ describe Invoices::CreateCreditPurchaseService do
       expect(result).to be_failure
       expect(result.error).to be_a(BaseService::ValidationFailure)
       expect(wallet_transaction.reload.invoice_id).to be_nil
+    end
+
+    it "requests no payment" do
+      expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
     end
 
     context "when the caller already holds a transaction" do

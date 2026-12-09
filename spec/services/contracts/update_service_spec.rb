@@ -709,7 +709,7 @@ RSpec.describe Contracts::UpdateService do
         expect(result).to be_success
         expect(contract.reload).to be_active
         expect(inherited_card.reload.effective_date).to eq(Date.new(2026, 9, 29))
-        expect(BillingOperations::ProcessJob).to have_been_enqueued.with(customer.id)
+        expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id)
         expect(inherited_card.reload.next_billing_at).to eq(Time.zone.parse("2026-09-29"))
         expect(inherited_card.billing_operations.sole).to have_attributes(
           action_type: "renew_fixed_advance", reason: "contract_activation",
