@@ -53,7 +53,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       let(:integration) { create(:netsuite_integration, organization:, code: "netsuite_eu") }
       let(:int_customer) do
         # Simulate a legacy row: the model now derives code/category on save, so null them directly.
-        create(:netsuite_customer, customer:, organization:, integration:).tap do |ic|
+        create(:netsuite_customer, customer:, organization:, integration:, is_default: false).tap do |ic|
           ic.update_columns(code: nil, category: nil) # rubocop:disable Rails/SkipsModelValidations
         end
       end
@@ -76,7 +76,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       let(:integration) { create(:quickbooks_integration, organization:, code: "quickbooks_us") }
       let(:int_customer) do
         # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
-        build(:quickbooks_customer, customer:, organization:, integration:, category: nil, code: nil).tap do |ic|
+        build(:quickbooks_customer, customer:, organization:, integration:, category: nil, code: nil, is_default: false).tap do |ic|
           ic.save!(validate: false)
         end
       end
@@ -126,7 +126,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       let(:integration) { create(:netsuite_integration, organization:, code: "netsuite_eu") }
       let(:int_customer) do
         # Simulate a legacy row: skipping validation skips the callbacks that derive code and category.
-        build(:netsuite_customer, customer:, organization:, integration:, category: nil).tap do |ic|
+        build(:netsuite_customer, customer:, organization:, integration:, category: nil, is_default: false).tap do |ic|
           ic.save!(validate: false)
         end
       end
@@ -169,9 +169,9 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
 
       before do
         # Simulate legacy rows: the model now derives code/category on save, so null them directly.
-        create(:netsuite_customer, customer:, organization:, integration: integration_a)
+        create(:netsuite_customer, customer:, organization:, integration: integration_a, is_default: false)
           .update_columns(code: nil, category: nil) # rubocop:disable Rails/SkipsModelValidations
-        create(:xero_customer, customer:, organization:, integration: integration_b)
+        create(:xero_customer, customer:, organization:, integration: integration_b, is_default: false)
           .update_columns(code: nil, category: nil) # rubocop:disable Rails/SkipsModelValidations
       end
 
