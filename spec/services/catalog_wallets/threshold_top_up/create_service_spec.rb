@@ -6,7 +6,8 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
   subject(:result) { described_class.call(wallet:) }
 
   let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
+  let(:customer_attributes) { {} }
+  let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR", **customer_attributes) }
   let(:contract_traits) { [] }
   let(:contract) { create(:contract, *contract_traits, organization:, customer:, started_at: 1.month.ago) }
   let(:ongoing_balance_cents) { 2_500 }
@@ -42,6 +43,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
   before do
     travel_to(Time.zone.parse("2027-01-10 12:00:00"))
     credit_allocation
+    allow(Sentry).to receive(:capture_message)
   end
 
   shared_examples "a skipped top-up" do
@@ -88,6 +90,13 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
 
   context "with a credit allocation that waits for payment" do
     let(:allocation_attributes) { {invoice_requires_successful_payment: true} }
+    let(:stripe_provider) { create(:stripe_provider, organization:) }
+    let(:customer_attributes) { {payment_provider: "stripe", payment_provider_code: stripe_provider.code} }
+
+    before do
+      stripe_customer = create(:stripe_customer, customer:, payment_provider: stripe_provider)
+      create(:payment_method, payment_provider_customer: stripe_customer)
+    end
 
     it "creates a pending entry that copies the payment setting" do
       expect(result.wallet_transaction).to have_attributes(
@@ -131,6 +140,115 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     it "raises the balance by the credit" do
       expect { result }.to change { wallet.reload.balance_cents }.from(9_000).to(16_000)
     end
+  end
+
+  context "with a burst of automatic paid top-ups" do
+    let(:last_ongoing_balance_sync_at) { 1.minute.ago }
+    let(:entry_attributes) { {} }
+    let(:recent_top_ups) { 3 }
+
+    before do
+      allow(Rails.logger).to receive(:warn)
+      create_list(
+        :catalog_wallet_transaction,
+        recent_top_ups,
+        :ongoing_balance,
+        organization:,
+        catalog_wallet: wallet,
+        credit_allocation:,
+        created_at: 5.minutes.ago,
+        settled_at: 5.minutes.ago,
+        **entry_attributes
+      )
+    end
+
+    it "reports the burst to Sentry" do
+      expect(result).to be_success
+
+      expect(Sentry).to have_received(:capture_message).with(
+        "Automatic contract wallet top-up burst",
+        level: :warning,
+        extra: {wallet_id: wallet.id, organization_id: organization.id, top_ups: 3}
+      )
+      expect(Rails.logger).to have_received(:warn)
+        .with("Automatic contract wallet top-up burst wallet_id=#{wallet.id} organization_id=#{organization.id} top_ups=3")
+    end
+
+    it "still creates the entry" do
+      expect(result.wallet_transaction).to have_attributes(status: "settled", allocation_type: "ongoing_balance")
+    end
+
+    context "with two recent top-ups" do
+      let(:recent_top_ups) { 2 }
+
+      it "reports nothing" do
+        expect(result.wallet_transaction).to be_present
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+
+      context "with a third top-up before the window" do
+        before do
+          create(
+            :catalog_wallet_transaction,
+            :ongoing_balance,
+            organization:,
+            catalog_wallet: wallet,
+            credit_allocation:,
+            created_at: 11.minutes.ago,
+            settled_at: 11.minutes.ago
+          )
+        end
+
+        it "reports nothing" do
+          expect(result.wallet_transaction).to be_present
+          expect(Sentry).not_to have_received(:capture_message)
+        end
+      end
+    end
+
+    context "with free automatic top-ups" do
+      let(:entry_attributes) { {purchase_amount_cents: 0} }
+
+      it "reports nothing" do
+        expect(result.wallet_transaction).to be_present
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+    end
+
+    context "with explicit paid top-ups" do
+      let(:entry_attributes) { {reason: "top_up", allocation_type: nil, credit_allocation: nil} }
+
+      it "reports nothing" do
+        expect(result.wallet_transaction).to be_present
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+    end
+
+    context "with a free credit allocation" do
+      let(:purchase_amount_cents) { 0 }
+
+      it "reports nothing" do
+        expect(result.wallet_transaction).to have_attributes(status: "settled")
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+
+      context "with free automatic top-ups" do
+        let(:entry_attributes) { {purchase_amount_cents: 0} }
+
+        it "reports nothing" do
+          expect(result.wallet_transaction).to have_attributes(status: "settled")
+          expect(Sentry).not_to have_received(:capture_message)
+        end
+      end
+    end
+  end
+
+  context "with a failed automatic paid top-up within the pause" do
+    before do
+      create(:catalog_wallet_transaction, :ongoing_balance, :failed, organization:, catalog_wallet: wallet, credit_allocation:, failed_at: 30.minutes.ago)
+    end
+
+    it_behaves_like "a skipped top-up"
   end
 
   context "with a terminated contract" do
