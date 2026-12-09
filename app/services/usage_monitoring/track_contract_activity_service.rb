@@ -11,7 +11,6 @@ module UsageMonitoring
 
     def call
       return result unless License.premium?
-      return result unless contract.organization.feature_flag_enabled?(:contract_alerts)
       return result unless contract.active?
       return result unless contract.contract_alerts.exists?
 

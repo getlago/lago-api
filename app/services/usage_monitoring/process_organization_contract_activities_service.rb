@@ -12,13 +12,6 @@ module UsageMonitoring
     end
 
     def call
-      # Dropped rather than kept, so the clock stops picking the organization up while the flag is off
-      unless organization.feature_flag_enabled?(:contract_alerts)
-        organization.contract_activities.where(enqueued: false).delete_all
-        result.nb_jobs_enqueued = 0
-        return result
-      end
-
       nb_jobs_enqueued = 0
 
       queue_name = Utils::DedicatedWorkerConfig.queue_for(

@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesService do
   subject(:result) { described_class.call(organization:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
 
   before { freeze_time }
 
@@ -39,36 +39,6 @@ RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesService do
       expect(result.nb_jobs_enqueued).to eq(1)
       expect(UsageMonitoring::ProcessContractActivityJob).not_to have_been_enqueued.with(other_contract_activity.id)
       expect(other_contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
-    end
-  end
-
-  context "when the contract_alerts flag was turned off after its contracts were tracked" do
-    subject(:result) { described_class.call(organization: unflagged_organization) }
-
-    let(:unflagged_organization) { create(:organization, feature_flags: %w[product_catalog]) }
-    let(:waiting) { create(:contract_activity, organization: unflagged_organization) }
-    let(:already_enqueued) { create(:contract_activity, organization: unflagged_organization, enqueued: true, enqueued_at: 1.minute.ago) }
-    let(:other_organization_waiting) { create(:contract_activity, organization:) }
-
-    before do
-      waiting
-      already_enqueued
-      other_organization_waiting
-    end
-
-    it "enqueues no job and drops the contract activities waiting, so the clock stops picking it up" do
-      expect { result }.not_to have_enqueued_job(UsageMonitoring::ProcessContractActivityJob)
-
-      expect(result).to be_success
-      expect(result.nb_jobs_enqueued).to eq(0)
-      expect(UsageMonitoring::ContractActivity.where(id: waiting.id)).not_to exist
-      expect(UsageMonitoring::ContractActivity.where(enqueued: false).pluck(:organization_id)).to eq([organization.id])
-    end
-
-    it "leaves the contract activity already enqueued to its job" do
-      result
-
-      expect(already_enqueued.reload).to have_attributes(enqueued: true, enqueued_at: 1.minute.ago)
     end
   end
 

@@ -103,7 +103,7 @@ invoice_usage_on_wallet_expiration:
   owners: ["@annvelents"]
 
 contract_alerts:
-  description: "Enable usage alerts on contracts (alerts v2) on the v2 API and GraphQL, on top of product_catalog"
+  description: "Show usage alerts on contracts (alerts v2) in the app. The API no longer reads it: every product_catalog organization has them"
   owners: ["@lovrocolic"]
 
 entitlement_events:
