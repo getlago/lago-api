@@ -200,6 +200,12 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       end
 
       include_examples "invoices volume tiers independently by region"
+
+      context "when the opening rate repeats the region key" do
+        let(:old_price) { super().merge(pricing_group_keys: %w[region region]) }
+
+        include_examples "invoices volume tiers independently by region"
+      end
     end
 
     context "with Sum aggregation" do
@@ -219,6 +225,12 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       end
 
       include_examples "invoices volume tiers independently by region"
+
+      context "when the opening rate repeats the region key" do
+        let(:old_price) { super().merge(pricing_group_keys: %w[region region]) }
+
+        include_examples "invoices volume tiers independently by region"
+      end
     end
   end
 

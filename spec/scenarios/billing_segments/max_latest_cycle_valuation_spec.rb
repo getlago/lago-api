@@ -242,6 +242,50 @@ RSpec.describe "Cycle-end valuation for Max and Latest" do
     end
   end
 
+  context "when the closing rate changes to Percentage pricing without a premium license" do
+    let(:new_model) { "percentage" }
+    let(:new_price) { {rate: "10"} }
+    let(:closing_amount_cents) { 10 * 10 } # 10% of 10 units, in cents.
+
+    before { allow(License).to receive(:premium?).and_return(false) }
+
+    it "prices the run only at the closing rate when no transaction options are configured" do
+      record_event(start, 10)
+
+      usage = current_usage(switch + 1.hour)
+      expect(usage.slice(:units, :events_count, :amount_cents))
+        .to eq(units: "10.0", events_count: 1, amount_cents: closing_amount_cents)
+      expect(usage.fetch(:segments).pluck(:events_count, :amount_cents)).to eq([[0, 0], [1, closing_amount_cents]])
+
+      bill_at(close)
+      invoice = customer.invoices.sole
+      expect(invoice.total_amount_cents).to eq(closing_amount_cents)
+      expect(fee_values(invoice)).to eq([["new", 10, closing_amount_cents]])
+      expect(invoice.fees.sole.events_count).to eq(1)
+    end
+
+    context "with a stored transaction minimum" do
+      let(:new_price) { super().merge(per_transaction_min_amount: "20") }
+
+      it "prices each segment without applying the minimum or adding observations" do
+        record_event(start, 10)
+        old_amount_cents = 10 * 100
+
+        usage = current_usage(switch + 1.hour)
+        expect(usage.slice(:units, :events_count, :amount_cents))
+          .to eq(units: "10.0", events_count: 1, amount_cents: old_amount_cents + closing_amount_cents)
+        expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents))
+          .to eq([["10.0", 1, old_amount_cents], ["10.0", 0, closing_amount_cents]])
+
+        bill_at(close)
+        invoice = customer.invoices.sole
+        expect(invoice.total_amount_cents).to eq(old_amount_cents + closing_amount_cents)
+        expect(invoice.fees.map { |fee| [fee.rate_card_rate.code, fee.units, fee.events_count, fee.amount_cents] })
+          .to match_array([["old", 10, 1, old_amount_cents], ["new", 10, 0, closing_amount_cents]])
+      end
+    end
+  end
+
   context "with metric rounding" do
     let(:metric) do
       create(:max_billable_metric, organization:, field_name: "value", rounding_function: "ceil", rounding_precision: 0)

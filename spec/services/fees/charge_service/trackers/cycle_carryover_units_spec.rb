@@ -78,6 +78,7 @@ RSpec.describe Fees::ChargeService::Trackers::CycleCarryoverUnits do
   end
 
   context "when the pricing group keys are reordered at a volume rate switch" do
+    let(:first_group_keys) { %w[region country] }
     let(:volume_ranges) do
       [
         {from_value: 0, to_value: 10, per_unit_amount: "1", flat_amount: "0"},
@@ -87,7 +88,7 @@ RSpec.describe Fees::ChargeService::Trackers::CycleCarryoverUnits do
     let(:first) do
       build(:billing_segment, organization:, started_at: start, ended_at: BillingSegment.inclusive_end(switch),
         rate_override: build(:rate_override, rate_model: "volume"),
-        rate_properties: {"pricing_group_keys" => %w[region country], "volume_ranges" => volume_ranges})
+        rate_properties: {"pricing_group_keys" => first_group_keys, "volume_ranges" => volume_ranges})
     end
     let(:second) do
       super().tap do |segment|
@@ -107,17 +108,27 @@ RSpec.describe Fees::ChargeService::Trackers::CycleCarryoverUnits do
       end
     end
 
-    it "carries eight opening units and bills only the five new units at the closing tier" do
-      if usage.apply_carry_over?
-        usage.each_opening_balance(metered_item: first_item, groups: [first_usage])
-        usage.each_opening_balance(metered_item: second_item, groups: [second_usage]) { |result, opening| result.carryover_units = opening }
-      end
+    shared_examples "pricing with the closing tier" do
+      it "carries eight opening units and bills only the five new units at the closing tier" do
+        if usage.apply_carry_over?
+          usage.each_opening_balance(metered_item: first_item, groups: [first_usage])
+          usage.each_opening_balance(metered_item: second_item, groups: [second_usage]) { |result, opening| result.carryover_units = opening }
+        end
 
-      amounts = [[first_item, first_usage], [second_item, second_usage]].map do |item, aggregation_result|
-        ChargeModels::VolumeService.apply(pricing_structure: item.pricing_structure, aggregation_result:).amount
+        amounts = [[first_item, first_usage], [second_item, second_usage]].map do |item, aggregation_result|
+          ChargeModels::VolumeService.apply(pricing_structure: item.pricing_structure, aggregation_result:).amount
+        end
+        expect(second_usage.carryover_units).to eq(8)
+        expect(amounts).to eq([8 * BigDecimal("1"), 5 * BigDecimal("0.5")])
       end
-      expect(second_usage.carryover_units).to eq(8)
-      expect(amounts).to eq([8 * BigDecimal("1"), 5 * BigDecimal("0.5")])
+    end
+
+    include_examples "pricing with the closing tier"
+
+    context "when the opening rate also repeats a group key" do
+      let(:first_group_keys) { %w[region country region] }
+
+      include_examples "pricing with the closing tier"
     end
   end
 

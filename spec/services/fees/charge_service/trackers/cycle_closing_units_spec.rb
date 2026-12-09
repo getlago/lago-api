@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
-  subject(:tracker) { described_class.new(maximum:) }
+  subject(:tracker) { described_class.new(maximum:, segments: [first, second]) }
 
   let(:maximum) { false }
   let(:start) { Time.zone.local(2027, 1, 1) }
@@ -26,11 +26,11 @@ RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
     expect(tracker.apply_closing_values?(groups: [zero_observation])).to be(true)
 
     expect { |block| tracker.each_closing_value(metered_item: first_item, groups: [zero_observation], &block) }
-      .to yield_with_args(zero_observation, 0, nil, nil)
+      .not_to yield_control
 
     expect(tracker.apply_closing_values?).to be(true)
     expect { |block| tracker.each_closing_value(metered_item: second_item, groups: [], &block) }
-      .to yield_with_args(nil, 0, nil, nil)
+      .to yield_with_args(nil, 0, nil, 1)
   end
 
   context "when coverage resumes after a gap" do
@@ -38,7 +38,7 @@ RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
 
     it "does not carry the observed zero into the eventless segment" do
       expect { |block| tracker.each_closing_value(metered_item: first_item, groups: [zero_observation], &block) }
-        .to yield_with_args(zero_observation, 0, nil, nil)
+        .to yield_with_args(zero_observation, 0, nil, 1)
       expect { |block| tracker.each_closing_value(metered_item: second_item, groups: [], &block) }
         .not_to yield_control
     end
@@ -59,9 +59,9 @@ RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
     shared_examples "a retained closing value" do
       it "carries the same group's closing value into the eventless segment" do
         expect { |block| tracker.each_closing_value(metered_item: first_item, groups: [observation], &block) }
-          .to yield_with_args(observation, 5, group, nil)
+          .not_to yield_control
         expect { |block| tracker.each_closing_value(metered_item: second_item, groups: [], &block) }
-          .to yield_with_args(nil, 5, group, nil)
+          .to yield_with_args(nil, 5, group, 1)
       end
     end
 
@@ -74,9 +74,7 @@ RSpec.describe Fees::ChargeService::Trackers::CycleClosingUnits do
     end
   end
 
-  context "with a pricing plan and grouped observations" do
-    subject(:tracker) { described_class.new(maximum:, segments: [first, second]) }
-
+  context "with grouped observations" do
     let(:first) { super().tap { it.rate_properties = {"pricing_group_keys" => ["region"]} } }
     let(:second) { super().tap { it.rate_properties = {"pricing_group_keys" => ["region"]} } }
     let(:europe) { {"region" => "EU"} }

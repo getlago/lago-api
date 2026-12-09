@@ -37,7 +37,7 @@ module Fees
         end
 
         def self.action_for(previous:, segment:)
-          if Array(previous.rate_properties["pricing_group_keys"]).sort != Array(segment.rate_properties["pricing_group_keys"]).sort
+          if BillingSegments::CompatibleRuns.group_keys(previous) != BillingSegments::CompatibleRuns.group_keys(segment)
             return ACTIONS.fetch(:reset)
           end
 

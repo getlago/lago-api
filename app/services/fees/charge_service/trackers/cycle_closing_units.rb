@@ -5,7 +5,7 @@ module Fees
     module Trackers
       # Price a contiguous Max/Latest run at its closing rate, including eventless closing segments.
       class CycleClosingUnits
-        def initialize(maximum:, segments: [], timestamp: nil)
+        def initialize(maximum:, segments:, timestamp: nil)
           @maximum = maximum
           @values = {}
           @counts = Hash.new(0)

@@ -116,7 +116,7 @@ module Fees
 
         # NOTE: Product-catalog pricing groups will move to product/plan data once that feature is supported.
         def pricing_group_keys
-          properties["pricing_group_keys"]&.dup || []
+          properties["pricing_group_keys"]&.uniq || []
         end
 
         # NOTE: Product-catalog presentation groups will move to product/plan data once that feature is supported.
