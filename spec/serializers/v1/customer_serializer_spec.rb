@@ -134,7 +134,7 @@ RSpec.describe ::V1::CustomerSerializer do
         sync_with_provider: true
       )
     end
-    let(:xero_customer) { create(:xero_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
 
     before do
       quickbooks_customer
