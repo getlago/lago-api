@@ -1053,9 +1053,7 @@ RSpec.describe Subscription do
       before do
         create(:hubspot_customer, customer:, is_default: false)
         create(:salesforce_customer, customer:)
-      end
 
-      before do
         create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip)
       end
 
