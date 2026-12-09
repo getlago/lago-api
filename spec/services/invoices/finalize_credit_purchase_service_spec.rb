@@ -119,6 +119,12 @@ describe Invoices::FinalizeCreditPurchaseService do
 
   it_behaves_like "a finalized purchase"
 
+  it "updates no payment reference and creates no receipt" do
+    expect { result }
+      .to not_have_enqueued_job(PaymentProviders::UpdatePaymentReferenceJob)
+      .and not_have_enqueued_job(PaymentReceipts::CreateJob)
+  end
+
   context "when the purchase was already finalized by an earlier call" do
     before { described_class.call!(invoice: Invoice.find(invoice.id)) }
 
@@ -149,6 +155,226 @@ describe Invoices::FinalizeCreditPurchaseService do
     it "syncs the invoice to HubSpot" do
       expect { result }
         .to have_enqueued_job_after_commit(Integrations::Aggregator::Invoices::Hubspot::CreateJob).exactly(:once).with(invoice:)
+    end
+  end
+
+  context "when the customer is linked to a tax provider" do
+    let(:anrok_integration) { create(:anrok_integration, organization:) }
+    let(:tax_status) { :succeeded }
+    let(:tax_customer_created_at) { 1.day.ago }
+    let(:applied_tax) { create(:fee_applied_tax, fee:, tax: nil, tax_code: "provider_tax", amount_cents: 800) }
+
+    before do
+      create(:anrok_customer, integration: anrok_integration, customer:, created_at: tax_customer_created_at)
+      applied_tax
+    end
+
+    it "reports the taxes to the provider" do
+      expect { result }
+        .to have_enqueued_job_after_commit(Integrations::Aggregator::Taxes::Invoices::CreateJob).exactly(:once).with(invoice:)
+    end
+
+    context "when the link was re-created after the purchase was built" do
+      let(:tax_customer_created_at) { 1.hour.from_now }
+
+      it "reports the taxes to the provider" do
+        expect { result }
+          .to have_enqueued_job_after_commit(Integrations::Aggregator::Taxes::Invoices::CreateJob).exactly(:once).with(invoice:)
+      end
+    end
+
+    context "when the provider taxed the purchase at 0%" do
+      let(:applied_tax) { nil }
+
+      it "reports the taxes to the provider" do
+        expect { result }
+          .to have_enqueued_job_after_commit(Integrations::Aggregator::Taxes::Invoices::CreateJob).exactly(:once).with(invoice:)
+      end
+    end
+
+    context "when Lago taxed the purchase after VIES" do
+      let(:tax_customer_created_at) { 1.hour.from_now }
+      let(:applied_tax) { create(:fee_applied_tax, fee:, tax: create(:tax, organization:)) }
+
+      it "reports nothing" do
+        expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
+      end
+    end
+
+    context "when the provider did not tax the purchase" do
+      let(:tax_status) { nil }
+
+      it "reports nothing" do
+        expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
+      end
+    end
+  end
+
+  context "when the taxes succeeded without a tax provider link" do
+    let(:tax_status) { :succeeded }
+
+    it "reports nothing" do
+      expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
+    end
+  end
+
+  context "with a succeeded provider payment" do
+    let(:payment) do
+      create(
+        :payment,
+        payable: invoice,
+        amount_cents: 8_000,
+        status: "succeeded",
+        payable_payment_status: :succeeded,
+        provider_payment_method_data: {"type" => "card", "brand" => "visa", "last4" => "4242"}
+      )
+    end
+
+    it "updates the payment reference with the number" do
+      expect { result }
+        .to have_enqueued_job_after_commit(PaymentProviders::UpdatePaymentReferenceJob).exactly(:once).with(payment)
+    end
+
+    it "creates no receipt" do
+      expect { result }.not_to have_enqueued_job(PaymentReceipts::CreateJob)
+    end
+
+    context "when the organization issues receipts", :premium do
+      let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+
+      it "creates the receipt once the transaction commits" do
+        expect { result }
+          .to have_enqueued_job_after_commit(PaymentReceipts::CreateJob).exactly(:once).with(payment)
+      end
+
+      context "when the Stripe card details are not stored yet" do
+        let(:payment) do
+          create(:payment, payable: invoice, amount_cents: 8_000, status: "succeeded", payable_payment_status: :succeeded)
+        end
+
+        it "leaves the receipt to the card details job" do
+          expect { result }.not_to have_enqueued_job(PaymentReceipts::CreateJob)
+        end
+      end
+
+      context "when another provider took the payment" do
+        let(:payment) do
+          create(
+            :payment,
+            :gocardless_payment,
+            payable: invoice,
+            amount_cents: 8_000,
+            status: "succeeded",
+            payable_payment_status: :succeeded
+          )
+        end
+
+        it "creates no receipt, as for other invoices" do
+          expect { result }.not_to have_enqueued_job(PaymentReceipts::CreateJob)
+        end
+      end
+
+      context "when a failed payment is newer than the succeeded one" do
+        let(:payment) do
+          create(
+            :payment,
+            payable: invoice,
+            amount_cents: 8_000,
+            status: "succeeded",
+            payable_payment_status: :succeeded,
+            provider_payment_method_data: {"type" => "card", "brand" => "visa", "last4" => "4242"},
+            created_at: 2.hours.ago
+          )
+        end
+
+        before do
+          create(:payment, payable: invoice, amount_cents: 8_000, status: "failed", payable_payment_status: :failed, created_at: 1.hour.ago)
+        end
+
+        it "updates the reference of the succeeded payment" do
+          expect { result }
+            .to have_enqueued_job_after_commit(PaymentProviders::UpdatePaymentReferenceJob).exactly(:once).with(payment)
+        end
+
+        it "creates the receipt of the succeeded payment" do
+          expect { result }
+            .to have_enqueued_job_after_commit(PaymentReceipts::CreateJob).exactly(:once).with(payment)
+        end
+      end
+
+      context "with two succeeded payments" do
+        let(:payment) do
+          create(
+            :payment,
+            payable: invoice,
+            amount_cents: 8_000,
+            status: "succeeded",
+            payable_payment_status: :succeeded,
+            provider_payment_method_data: {"type" => "card", "brand" => "visa", "last4" => "4242"},
+            created_at: 1.hour.ago
+          )
+        end
+
+        before do
+          create(
+            :payment,
+            payable: invoice,
+            amount_cents: 8_000,
+            status: "succeeded",
+            payable_payment_status: :succeeded,
+            provider_payment_method_data: {"type" => "card", "brand" => "visa", "last4" => "1881"},
+            created_at: 2.hours.ago
+          )
+        end
+
+        it "updates the reference of the newest one" do
+          expect { result }
+            .to have_enqueued_job_after_commit(PaymentProviders::UpdatePaymentReferenceJob).exactly(:once).with(payment)
+        end
+
+        it "creates the receipt of the newest one" do
+          expect { result }
+            .to have_enqueued_job_after_commit(PaymentReceipts::CreateJob).exactly(:once).with(payment)
+        end
+      end
+    end
+  end
+
+  context "with a succeeded manual payment" do
+    let(:payment) do
+      create(
+        :payment,
+        payable: invoice,
+        payment_type: :manual,
+        payment_provider: nil,
+        payment_provider_customer: nil,
+        provider_payment_id: nil,
+        reference: "bank transfer",
+        amount_cents: 8_000,
+        status: "succeeded",
+        payable_payment_status: :succeeded
+      )
+    end
+
+    it "updates no payment reference" do
+      expect { result }.not_to have_enqueued_job(PaymentProviders::UpdatePaymentReferenceJob)
+    end
+
+    context "when the organization issues receipts", :premium do
+      let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+
+      it "creates the receipt once the transaction commits" do
+        expect { result }
+          .to have_enqueued_job_after_commit(PaymentReceipts::CreateJob).exactly(:once).with(payment)
+      end
+    end
+  end
+
+  context "when the organization issues receipts without a succeeded payment", :premium do
+    let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+
+    it "creates no receipt" do
+      expect { result }.not_to have_enqueued_job(PaymentReceipts::CreateJob)
     end
   end
 

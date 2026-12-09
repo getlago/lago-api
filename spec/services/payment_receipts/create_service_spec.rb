@@ -105,6 +105,51 @@ RSpec.describe PaymentReceipts::CreateService do
               end
             end
           end
+
+          context "when the payment is for a credit purchase" do
+            let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, status: invoice_status) }
+            let(:payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded") }
+
+            context "when the purchase is open" do
+              let(:invoice_status) { :open }
+
+              it "creates no receipt" do
+                result = nil
+
+                expect { result = described_class.call(payment:) }
+                  .to not_change(PaymentReceipt, :count)
+                  .and not_have_enqueued_job(SendWebhookJob)
+
+                expect(result).to be_success
+                expect(result.payment_receipt).to be_nil
+              end
+            end
+
+            context "when the purchase is finalized" do
+              let(:invoice_status) { :finalized }
+
+              it "creates the receipt" do
+                result = nil
+
+                expect { result = described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
+                expect(result.payment_receipt).to have_attributes(payment:, organization:)
+              end
+            end
+
+            context "when the purchase was finalized after the payment loaded it" do
+              let(:invoice_status) { :open }
+              let(:payment) do
+                create(:payment, payable: invoice, payable_payment_status: "succeeded").tap do
+                  Invoice.where(id: invoice.id).update_all(status: "finalized") # rubocop:disable Rails/SkipsModelValidations
+                end
+              end
+
+              it "creates the receipt" do
+                expect(payment.payable).to be_open
+                expect { described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
+              end
+            end
+          end
         end
       end
     end

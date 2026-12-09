@@ -549,6 +549,11 @@ class Invoice < ApplicationRecord
     credit_purchase? && open? && tax_pending?
   end
 
+  # The finalization step creates a purchase's receipt once the real number exists.
+  def receipt_awaits_finalization?
+    credit_purchase? && !finalized?
+  end
+
   def voidable?
     if payment_dispute_lost_at? || total_paid_amount_cents > 0 || has_non_voided_credit_notes?
       return false
