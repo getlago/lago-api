@@ -5,7 +5,7 @@ module V2
     timestamps :created_at, :updated_at, :deleted_at
 
     PRELOADS = %i[customer payment_provider].freeze
-    DETAILS_KEYS = %w[type brand last4 expiration_month expiration_year].freeze
+    DETAILS_KEYS = %i[type brand last4 expiration_month expiration_year].freeze
 
     def serialize
       {
@@ -23,10 +23,25 @@ module V2
 
     private
 
-    # Providers store expiry as integers (Stripe) or strings (Moneyhash): render every value as a string, as GraphQL does.
+    # Providers store the expiry differently (Stripe: 2 and 2027, Moneyhash: "02" and "26"),
+    # so it renders as a two-digit month and a four-digit year whatever the provider.
     def details
       stored = model.details || {}
-      DETAILS_KEYS.index_with { stored[it]&.to_s }
+      values = DETAILS_KEYS.index_with { stored[it.to_s]&.to_s }
+
+      values.merge(
+        type: values[:type] || model.provider_method_type,
+        expiration_month: expiration_month(values[:expiration_month]),
+        expiration_year: expiration_year(values[:expiration_year])
+      )
+    end
+
+    def expiration_month(value)
+      value&.match?(/\A\d\z/) ? value.rjust(2, "0") : value
+    end
+
+    def expiration_year(value)
+      value&.match?(/\A\d{2}\z/) ? "20#{value}" : value
     end
   end
 end

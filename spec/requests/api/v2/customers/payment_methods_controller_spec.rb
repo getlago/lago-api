@@ -11,7 +11,7 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       organization:,
       customer:,
       is_default: false,
-      details: {type: "card", brand: "visa", last4: "4242", expiration_month: 12, expiration_year: 2030}
+      details: {type: "card", brand: "visa", last4: "4242", expiration_month: 2, expiration_year: 2030}
     )
   end
   let(:customer_path) { "/api/v2/customers/#{customer.external_id}" }
@@ -45,7 +45,7 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
           type: "card",
           brand: "visa",
           last4: "4242",
-          expiration_month: "12",
+          expiration_month: "02",
           expiration_year: "2030"
         },
         created_at: payment_method.created_at.iso8601(6),

@@ -20,7 +20,7 @@ RSpec.describe V2::PaymentMethodSerializer do
       "payment_provider_type" => payment_method.payment_provider_type,
       "provider_method_id" => "pm_123",
       "details" => {
-        "type" => nil,
+        "type" => "card", # no stored type: provider_method_type of the factory
         "brand" => "Visa",
         "last4" => "9876",
         "expiration_month" => nil,
@@ -38,17 +38,17 @@ RSpec.describe V2::PaymentMethodSerializer do
         :payment_method,
         organization:,
         customer:,
-        details: {type: "card", brand: "mastercard", last4: "4444", expiration_month: 2, expiration_year: 2027}
+        details: {type: "card", brand: "american_express", last4: "0005", expiration_month: 2, expiration_year: 2027}
       )
     end
 
-    it "renders the expiry as strings" do
+    it "zero-pads the integer month and renders the year as a string" do
       expect(result["details"]).to eq(
         "type" => "card",
-        "brand" => "mastercard",
-        "last4" => "4444",
-        "expiration_month" => "2",
-        "expiration_year" => "2027"
+        "brand" => "american_express",
+        "last4" => "0005",
+        "expiration_month" => "02", # stored 2
+        "expiration_year" => "2027" # stored 2027
       )
     end
   end
@@ -59,10 +59,11 @@ RSpec.describe V2::PaymentMethodSerializer do
         :payment_method,
         organization:,
         customer:,
+        provider_method_type: "card",
+        # Moneyhash sends a null card type, which is compacted away before saving
         details: {
-          type: "card",
           brand: "Visa",
-          last4: "1111",
+          last4: "0000",
           expiration_month: "02",
           expiration_year: "26",
           card_holder_name: "Card Holder",
@@ -71,13 +72,29 @@ RSpec.describe V2::PaymentMethodSerializer do
       )
     end
 
-    it "renders the expiry as stored and leaves the holder name and issuer out" do
+    it "takes the type from the payment method, expands the year and leaves the holder name and issuer out" do
       expect(result["details"]).to eq(
-        "type" => "card",
+        "type" => "card", # no stored type: provider_method_type
         "brand" => "Visa",
-        "last4" => "1111",
+        "last4" => "0000",
         "expiration_month" => "02",
-        "expiration_year" => "26"
+        "expiration_year" => "2026" # stored "26"
+      )
+    end
+  end
+
+  context "with an unpadded string month and a four-digit string year" do
+    let(:payment_method) do
+      create(:payment_method, organization:, customer:, details: {expiration_month: "5", expiration_year: "2025"})
+    end
+
+    it "zero-pads the month and keeps the year" do
+      expect(result["details"]).to eq(
+        "type" => "card", # provider_method_type
+        "brand" => nil,
+        "last4" => nil,
+        "expiration_month" => "05", # stored "5"
+        "expiration_year" => "2025" # stored "2025"
       )
     end
   end
@@ -85,14 +102,28 @@ RSpec.describe V2::PaymentMethodSerializer do
   context "without details, as on rows created before they were stored" do
     let(:payment_method) { create(:payment_method, organization:, customer:, details: {}) }
 
-    it "renders every detail as null" do
+    it "renders the payment method type and null for the other details" do
       expect(result["details"]).to eq(
-        "type" => nil,
+        "type" => "card", # provider_method_type
         "brand" => nil,
         "last4" => nil,
         "expiration_month" => nil,
         "expiration_year" => nil
       )
+    end
+
+    context "when the payment method has no type either" do
+      let(:payment_method) { create(:payment_method, organization:, customer:, details: {}, provider_method_type: nil) }
+
+      it "renders every detail as null" do
+        expect(result["details"]).to eq(
+          "type" => nil,
+          "brand" => nil,
+          "last4" => nil,
+          "expiration_month" => nil,
+          "expiration_year" => nil
+        )
+      end
     end
   end
 
