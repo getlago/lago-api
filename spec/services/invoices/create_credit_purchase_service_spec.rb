@@ -113,9 +113,11 @@ describe Invoices::CreateCreditPurchaseService do
   end
 
   shared_examples "a purchase finalized at build" do
+    before { freeze_time }
+
     it "finalizes the invoice with a real number" do
       expect(result).to be_success
-      expect(result.invoice).to have_attributes(status: "finalized", finalized_at: be_present, sequential_id: be_present)
+      expect(result.invoice).to have_attributes(status: "finalized", finalized_at: Time.current, sequential_id: be_present)
       expect(result.invoice.number).not_to end_with("-DRAFT")
       expect(result.invoice.reload.status).to eq("finalized")
     end
@@ -125,7 +127,7 @@ describe Invoices::CreateCreditPurchaseService do
 
       expect(wallet_transaction.reload).to have_attributes(
         status: "settled",
-        settled_at: be_present,
+        settled_at: Time.current,
         remaining_credit_amount_cents: 10_000
       )
     end
