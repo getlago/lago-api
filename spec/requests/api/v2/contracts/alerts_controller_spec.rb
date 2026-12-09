@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::Contracts::AlertsController do
-  let(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, organization:, customer:, external_id: "ctr_123") }
   let(:product) { create(:product, organization:, code: "llm_tokens") }
@@ -105,17 +105,6 @@ RSpec.describe Api::V2::Contracts::AlertsController do
 
     context "without a premium license" do
       before { allow(License).to receive(:premium?).and_return(false) }
-
-      it "returns a forbidden error" do
-        subject
-
-        expect(response).to have_http_status(:forbidden)
-        expect(json).to eq(code: "feature_unavailable", details: [])
-      end
-    end
-
-    context "without the contract_alerts flag" do
-      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
 
       it "returns a forbidden error" do
         subject

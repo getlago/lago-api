@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
   subject(:result) { described_class.call(contract_activity:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
   let_it_be(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
   let_it_be(:product) { create(:product, :metered, organization:, billable_metric:) }
@@ -184,7 +184,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
   context "with alerts of other contracts" do
     let(:other_contract_alert) { create(:contract_usage_units_alert, organization:, product:, thresholds: [1]) }
     let(:other_organization_alert) do
-      other_organization = create(:organization, feature_flags: %w[product_catalog contract_alerts])
+      other_organization = create(:organization, feature_flags: %w[product_catalog])
       create(:contract_usage_amount_alert, organization: other_organization, contract_external_id: contract.external_id, thresholds: [1])
     end
 
