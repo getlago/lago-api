@@ -123,7 +123,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
   describe "#effective_accounting_connection" do
     context "when the customer has a default accounting connection" do
       let!(:default_connection) do
-        create(:netsuite_customer, customer: resolution_customer, organization:, is_default: true)
+        create(:netsuite_customer, customer: resolution_customer, organization:)
       end
 
       it "returns the customer default" do
@@ -131,7 +131,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
       end
 
       context "when the object pins a specific connection" do
-        let(:override_connection) { create(:xero_customer, customer: resolution_customer, organization:) }
+        let(:override_connection) { create(:xero_customer, customer: resolution_customer, organization:, is_default: false) }
 
         before do
           create(:billing_object_connection, owner: resolvable, organization:, category: :accounting,
@@ -255,7 +255,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
   describe "#effective_crm_connection" do
     context "when the customer has a default crm connection" do
       let!(:default_connection) do
-        create(:hubspot_customer, customer: resolution_customer, organization:, is_default: true)
+        create(:hubspot_customer, customer: resolution_customer, organization:)
       end
 
       it "returns the customer default" do
@@ -263,7 +263,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
       end
 
       context "when the object pins a specific connection" do
-        let(:override_connection) { create(:salesforce_customer, customer: resolution_customer, organization:) }
+        let(:override_connection) { create(:salesforce_customer, customer: resolution_customer, organization:, is_default: false) }
 
         before do
           create(:billing_object_connection, owner: resolvable, organization:, category: :crm,
