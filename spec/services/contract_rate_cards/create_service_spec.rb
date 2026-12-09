@@ -84,6 +84,24 @@ RSpec.describe ContractRateCards::CreateService do
       expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 2, 1))
       expect(result.contract_rate_card.billing_operations).to be_empty
     end
+
+    context "when the first phase sets a weekly interval" do
+      let(:params) do
+        super().merge(rate_phases: [
+          {code: "ramp", position: 1, billing_interval_cycle_count: 3,
+           rate_override: {rate_model: "standard", rate_properties: {amount: "2"}, billing_interval_count: 1, billing_interval_unit: "week"}},
+          {code: "steady", position: 2}
+        ])
+      end
+
+      it "uses the saved phase to set the arrears clock" do
+        expect(result).to be_success
+        expect(result.contract_rate_card.reload).to have_attributes(
+          billing_anchor_date: Date.new(2026, 1, 1),
+          next_billing_at: Time.utc(2026, 1, 22) # The first weekly period starts on January 15.
+        )
+      end
+    end
   end
 
   context "when billing_scope is explicitly nil" do

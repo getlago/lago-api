@@ -8,6 +8,7 @@ module DailyUsages
 
     # The metered cards that share a billing timezone, on the day before the one starting there.
     CardDay = Data.define(:timezone, :usage_date, :cards)
+    UsageRequest = Data.define(:day_started_at, :usages_by_card)
 
     def initialize(contract:, timestamp:)
       @contract = contract
@@ -19,7 +20,8 @@ module DailyUsages
       # Different hourly jobs can cover the same card day.
       result.daily_usages = Customers::LockService.call!(customer_id: contract.customer_id, scope: :daily_usage) do
         days = card_days.reject { |day| terminated_before_usage_date?(day) }
-        daily_usages = days.flat_map { |day| build_daily_usages(day) }
+        usages_by_day = rate_card_usages_by_day(days)
+        daily_usages = days.flat_map { |day| build_daily_usages(day, usages_by_day.fetch(day)) }
 
         daily_usages.each do |daily_usage|
           daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
@@ -57,7 +59,7 @@ module DailyUsages
         recorded_ids = contract.daily_usages
           .where(contract_rate_card_id: cards.map(&:id), usage_date:)
           .distinct
-          .pluck(:contract_rate_card_id)
+          .pluck(:contract_rate_card_id).to_set
         cards = cards.reject do |card|
           recorded_ids.include?(card.id) || Rails.cache.exist?(card_cache_key(card, usage_date))
         end
@@ -73,8 +75,8 @@ module DailyUsages
         .order(:id)
     end
 
-    def build_daily_usages(day)
-      rate_card_usages(day).filter_map do |rate_card_usage|
+    def build_daily_usages(day, rate_card_usages)
+      rate_card_usages.filter_map do |rate_card_usage|
         rate_card_usage = with_usage_only(rate_card_usage)
         next if rate_card_usage.segments.empty?
 
@@ -103,23 +105,36 @@ module DailyUsages
     # window aggregates from its own start, so the one that ended is read at its last instant too,
     # otherwise its events since the previous day would be in no row. A cycle-scoped card keeps
     # its window across the rate change, and prices both segments in it.
-    def rate_card_usages(day)
-      day_start = day.usage_date.in_time_zone(day.timezone).beginning_of_day
-      card_ids = day.cards.map(&:id).to_set
-
-      current_usages(usage_timestamp(day)).select { |usage| card_ids.include?(usage.contract_rate_card.id) }.flat_map do |usage|
-        usages = [usage]
-        # Walk back each card's windows that started inside the day: the one before each of
-        # them ended there, and is read at its last instant.
-        while (boundary = usages.last.started_at) > day_start
-          previous = current_usages(BillingSegment.inclusive_end(boundary))
-            .find { |u| u.contract_rate_card.id == usage.contract_rate_card.id }
-          break unless previous && previous.started_at < boundary
-
-          usages << previous
-        end
-        usages
+    def rate_card_usages_by_day(days)
+      requests = Hash.new { |hash, cutoff| hash[cutoff] = {} }
+      usages_by_day = days.to_h do |day|
+        usages_by_card = {}
+        day_started_at = day.usage_date.in_time_zone(day.timezone).beginning_of_day
+        cutoff = usage_timestamp(day)
+        request = UsageRequest.new(day_started_at:, usages_by_card:)
+        day.cards.each { |card| requests[cutoff][card.id] = request }
+        [day, usages_by_card]
       end
+
+      # Each window can only ask for an earlier cutoff. Latest first coalesces requests at the
+      # same instant, even if they come from different days or steps of the walk.
+      while (cutoff = requests.each_key.max)
+        requests_by_card = requests.delete(cutoff)
+        current_usages(cutoff, requests_by_card.keys.to_set).each do |usage|
+          card_id = usage.contract_rate_card.id
+          request = requests_by_card.fetch(card_id)
+          usages = (request.usages_by_card[card_id] ||= [])
+          next if usages.any? && usage.started_at >= usages.last.started_at
+
+          usages << usage
+          if usage.started_at > request.day_started_at
+            requests[BillingSegment.inclusive_end(usage.started_at)][card_id] = request
+          end
+        end
+      end
+
+      # Keep the initial usage order within each day, and the newest window first for each card.
+      usages_by_day.transform_values { |usages_by_card| usages_by_card.values.flatten(1) }
     end
 
     def with_usage_only(rate_card_usage)
@@ -131,13 +146,13 @@ module DailyUsages
       rate_card_usage.with(segments:)
     end
 
-    def current_usages(at)
-      @current_usages ||= {}
-      @current_usages[at] ||= Contracts::CurrentUsageService.call(
+    def current_usages(at, contract_rate_card_ids)
+      Contracts::CurrentUsageService.call(
         contract:,
         timestamp: at,
         apply_taxes: false,
-        filters: {product_type: Product::PRODUCT_TYPES[:metered]}
+        filters: {product_type: Product::PRODUCT_TYPES[:metered]},
+        contract_rate_card_ids:
       ).raise_if_error!.rate_card_usages
     end
 

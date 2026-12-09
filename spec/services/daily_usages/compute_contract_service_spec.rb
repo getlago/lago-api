@@ -417,6 +417,44 @@ RSpec.describe DailyUsages::ComputeContractService do
         expect(daily_usages.map { |du| du.usage["amount_cents"] }).to eq([200, 300, 500])
         expect(daily_usages.drop(1).map(&:from_datetime)).to eq([Time.zone.parse("2027-02-10 06:00:00"), Time.zone.parse("2027-02-10 12:00:00")])
       end
+
+      context "with another card sharing the day's cutoff and first rate boundary" do
+        let(:first_boundary) { Time.utc(2027, 2, 10, 6) }
+        let(:second_boundary) { Time.utc(2027, 2, 10, 12) }
+        let(:london_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+        let(:london_rate_card) do
+          create(:rate_card, :advance, organization:, product: create(:product, :metered, organization:, billable_metric: london_metric))
+        end
+        let(:london_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card: london_rate_card, billing_scope:, billing_timezone: "Europe/London",
+            effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+        end
+
+        before do
+          london_card
+          create(:rate_card_rate, organization:, rate_card: london_rate_card, effective_from: Time.utc(2027, 1, 1), rate_properties: {"amount" => "2"})
+          create(:rate_card_rate, organization:, rate_card: london_rate_card, effective_from: first_boundary, rate_properties: {"amount" => "3"})
+          [first_boundary - 1.hour, first_boundary + 1.hour].each do |event_timestamp|
+            create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+              code: london_metric.code, timestamp: event_timestamp)
+          end
+          allow(Contracts::CurrentUsageService).to receive(:call).and_call_original
+          allow(Fees::ChargeService).to receive(:call!).and_call_original
+        end
+
+        it "prices each cutoff once and records each card's windows newest first" do
+          rows = result.daily_usages.map { |row| [row.contract_rate_card_id, row.reload.usage.fetch("amount_cents")] }
+          expected_amounts = {contract_rate_card.id => [500, 300, 200], london_card.id => [300, 200]} # One event at each rate.
+          expect(rows).to eq(expected_amounts.sort.flat_map { |id, amounts| amounts.map { [id, it] } })
+
+          [Time.utc(2027, 2, 10).end_of_day, BillingSegment.inclusive_end(second_boundary),
+            BillingSegment.inclusive_end(first_boundary)].each do |cutoff|
+            expect(Contracts::CurrentUsageService).to have_received(:call).with(hash_including(timestamp: cutoff)).once
+          end
+          expect(Contracts::CurrentUsageService).to have_received(:call).exactly(3).times
+          expect(Fees::ChargeService).to have_received(:call!).exactly(5).times # Two cards at two cutoffs, only the UTC card at the other.
+        end
+      end
     end
   end
 
