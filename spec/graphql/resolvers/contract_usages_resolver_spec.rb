@@ -94,7 +94,7 @@ RSpec.describe Resolvers::ContractUsagesResolver do
         <<~GQL
           query($contractId: ID!) {
             contractUsages(contractId: $contractId) {
-              collection { units eventsCount amountCents }
+              collection { reportedEventsCount: eventsCount units eventsCount amountCents }
             }
           }
         GQL
@@ -109,9 +109,21 @@ RSpec.describe Resolvers::ContractUsagesResolver do
           create(:event, organization:, customer:, external_subscription_id: contract.external_id,
             code: billable_metric.code, timestamp: Time.zone.parse(date), properties: {quantity:})
         end
+
+        other_metric = create(:billable_metric, organization:, aggregation_type:, field_name: "quantity")
+        other_product = create(:product, :standalone, :metered, organization:, billable_metric: other_metric)
+        other_card = create(:rate_card, organization:, product: other_product, billing_timing: :arrears, currency: "EUR")
+        create(:contract_rate_card, organization:, contract:, rate_card: other_card,
+          effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1), billing_scope:)
+        create(:rate_card_rate, organization:, rate_card: other_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "2"})
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: other_metric.code, timestamp: Time.zone.parse("2027-02-08"), properties: {quantity: 3})
+
+        allow(BillingSegments::CompatibleRuns).to receive(:closing_segments_at).and_call_original
       end
 
-      it "reports one cycle quantity and closing-rate amount, but counts both observations" do
+      it "reduces the reported quantities once per card and prices at the closing rate" do
         result = execute_graphql(
           current_user: membership.user, current_organization: organization,
           permissions: required_permission, query:, variables: {contractId: contract.id}
@@ -119,9 +131,11 @@ RSpec.describe Resolvers::ContractUsagesResolver do
         units = (aggregation_type == :max_agg) ? 10 : 6
 
         expect(result["errors"]).to be_nil
-        expect(result["data"]["contractUsages"]["collection"]).to eq([
-          {"units" => units.to_f, "eventsCount" => 2, "amountCents" => (units * 500).to_s}
+        expect(result["data"]["contractUsages"]["collection"]).to match_array([
+          {"units" => units.to_f, "reportedEventsCount" => 2, "eventsCount" => 2, "amountCents" => (units * 500).to_s},
+          {"units" => 3.0, "reportedEventsCount" => 1, "eventsCount" => 1, "amountCents" => (3 * 200).to_s}
         ]) # Max retains 10; Latest decreases to 6. Only the closing EUR 5 rate applies.
+        expect(BillingSegments::CompatibleRuns).to have_received(:closing_segments_at).twice
       end
     end
   end

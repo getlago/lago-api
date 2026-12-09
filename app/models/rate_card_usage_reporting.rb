@@ -15,11 +15,11 @@ class RateCardUsageReporting
   def total_aggregated_units = quantity_totals.fetch(:total_aggregated_units)
 
   def quantity_totals
-    @quantity_totals ||= reduce { nil }.fetch(nil) { zero_quantities }
+    reduce { nil }.fetch(nil) { zero_quantities }
   end
 
   def grouped_quantities
-    @grouped_quantities ||= reduce(&:grouped_by)
+    reduce(&:grouped_by)
   end
 
   def with_usage_only
