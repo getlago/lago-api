@@ -25,11 +25,11 @@ RSpec.describe ConnectionResolvable do
         rule = create(:recurring_transaction_rule, wallet:, organization:)
 
         create(:stripe_customer, customer:, organization:, is_default: true)
-        create(:netsuite_customer, customer:, organization:, is_default: true)
+        create(:netsuite_customer, customer:, organization:)
         create(:hubspot_customer, customer:, organization:, is_default: true)
 
         gocardless = create(:gocardless_customer, customer:, organization:)
-        xero = create(:xero_customer, customer:, organization:)
+        xero = create(:xero_customer, customer:, organization:, is_default: false)
 
         create(:billing_object_connection, owner: wallet, organization:, category: :payment,
           behavior: :specific, payment_provider_customer: gocardless)
