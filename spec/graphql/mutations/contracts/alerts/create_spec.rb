@@ -13,7 +13,7 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
     )
   end
 
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:membership) { create(:membership, organization:) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:product) { create(:product, organization:) }
@@ -132,14 +132,6 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
   end
 
   context "without a premium license", premium: false do
-    it "returns a feature unavailable error" do
-      expect_forbidden_code("feature_unavailable")
-    end
-  end
-
-  context "without the contract_alerts flag" do
-    before { organization.update!(feature_flags: %w[product_catalog]) }
-
     it "returns a feature unavailable error" do
       expect_forbidden_code("feature_unavailable")
     end
