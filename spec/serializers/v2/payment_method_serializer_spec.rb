@@ -19,13 +19,7 @@ RSpec.describe V2::PaymentMethodSerializer do
       "payment_provider_name" => payment_method.payment_provider.name,
       "payment_provider_type" => payment_method.payment_provider_type,
       "provider_method_id" => "pm_123",
-      "details" => {
-        "type" => nil,
-        "brand" => "Visa",
-        "last4" => "9876",
-        "expiration_month" => nil,
-        "expiration_year" => nil
-      },
+      "details" => {"brand" => "Visa", "last4" => "9876"},
       "created_at" => payment_method.created_at.iso8601,
       "updated_at" => payment_method.updated_at.iso8601,
       "deleted_at" => nil
@@ -71,9 +65,8 @@ RSpec.describe V2::PaymentMethodSerializer do
       )
     end
 
-    it "renders a null type, expands the year and leaves the holder name and issuer out" do
+    it "expands the year and leaves the holder name and issuer out" do
       expect(result["details"]).to eq(
-        "type" => nil, # Moneyhash stores no type
         "brand" => "Visa",
         "last4" => "0000",
         "expiration_month" => "02",
@@ -89,26 +82,35 @@ RSpec.describe V2::PaymentMethodSerializer do
 
     it "zero-pads the month and keeps the year" do
       expect(result["details"]).to eq(
-        "type" => nil,
-        "brand" => nil,
-        "last4" => nil,
         "expiration_month" => "05", # stored "5"
         "expiration_year" => "2025" # stored "2025"
       )
     end
   end
 
+  context "with a Stripe payment method that is not a card" do
+    let(:payment_method) { create(:payment_method, organization:, customer:, details: {type: "sepa_debit"}) }
+
+    it "renders only its type" do
+      expect(result["details"]).to eq("type" => "sepa_debit")
+    end
+  end
+
+  context "with internal values only, as on a migrated payment method" do
+    let(:payment_method) do
+      create(:payment_method, organization:, customer:, details: {provider_customer_id: "CU123", from_migration: true})
+    end
+
+    it "renders empty details" do
+      expect(result["details"]).to eq({})
+    end
+  end
+
   context "without details, as on rows created before they were stored" do
     let(:payment_method) { create(:payment_method, organization:, customer:, details: {}) }
 
-    it "renders every detail as null" do
-      expect(result["details"]).to eq(
-        "type" => nil,
-        "brand" => nil,
-        "last4" => nil,
-        "expiration_month" => nil,
-        "expiration_year" => nil
-      )
+    it "renders empty details" do
+      expect(result["details"]).to eq({})
     end
   end
 
