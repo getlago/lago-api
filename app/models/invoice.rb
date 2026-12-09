@@ -541,6 +541,10 @@ class Invoice < ApplicationRecord
     open? && subscriptions.any?(&:payment_gated?)
   end
 
+  def credit_purchase_awaiting_taxes?
+    credit_purchase? && open? && tax_pending?
+  end
+
   def voidable?
     if payment_dispute_lost_at? || total_paid_amount_cents > 0 || has_non_voided_credit_notes?
       return false
