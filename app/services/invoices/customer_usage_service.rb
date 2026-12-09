@@ -18,7 +18,8 @@ module Invoices
       usage_filters: UsageFilters::NONE,
       use_usage_buckets: false,
       cache_prefilter: false,
-      reuse_tax_rates: false
+      reuse_tax_rates: false,
+      rescue_tax_provider_errors: false
     )
       super
 
@@ -33,16 +34,19 @@ module Invoices
       @use_usage_buckets = use_usage_buckets
       @cache_prefilter = cache_prefilter
       @reuse_tax_rates = reuse_tax_rates
+      @rescue_tax_provider_errors = rescue_tax_provider_errors
 
       # NOTE: used to force charges_to_datetime boundary
       @max_timestamp = max_timestamp
     end
 
     def self.with_external_ids(customer_external_id:, external_subscription_id:, organization_id:, apply_taxes: true,
-      with_projection: false, usage_filters: UsageFilters::NONE, use_usage_buckets: false, cache_prefilter: false)
+      with_projection: false, usage_filters: UsageFilters::NONE, use_usage_buckets: false, cache_prefilter: false,
+      rescue_tax_provider_errors: false)
       customer = Customer.find_by!(external_id: customer_external_id, organization_id:)
       subscription = customer&.active_subscriptions&.find_by(external_id: external_subscription_id)
-      new(customer:, subscription:, apply_taxes:, with_projection:, usage_filters:, use_usage_buckets:, cache_prefilter:)
+      new(customer:, subscription:, apply_taxes:, with_projection:, usage_filters:, use_usage_buckets:, cache_prefilter:,
+        rescue_tax_provider_errors:)
     rescue ActiveRecord::RecordNotFound
       result.not_found_failure!(resource: "customer")
     end
@@ -61,7 +65,10 @@ module Invoices
       return result.not_allowed_failure!(code: "full_usage_not_allowed") if usage_filters.full_usage && !querying_full_usage_allowed
       return result.not_found_failure!(resource: "charge") if charges.empty? && usage_filters.has_charge_filter?
 
-      result.usage = compute_usage
+      usage = compute_usage
+      return result if result.failure?
+
+      result.usage = usage
       result.invoice = invoice
       result
     rescue BaseService::ThrottlingError => error
@@ -71,7 +78,7 @@ module Invoices
     private
 
     attr_reader :customer, :invoice, :subscription, :timestamp, :apply_taxes, :with_cache, :max_timestamp, :with_projection, :with_zero_units_filters
-    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter, :reuse_tax_rates
+    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter, :reuse_tax_rates, :rescue_tax_provider_errors
 
     delegate :plan, to: :subscription
     delegate :billing_entity, to: :customer
@@ -112,6 +119,8 @@ module Invoices
 
       if apply_taxes && customer_provider_taxation?
         compute_amounts_with_provider_taxes
+        # Skip the projection queries of format_usage: the request answers the provider failure.
+        return if result.failure?
       elsif apply_taxes
         compute_amounts
       else
@@ -261,7 +270,15 @@ module Invoices
       #       count-based branch, which would dilute the rate with the excluded non-taxable fees.
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
 
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
+      taxes_result = begin
+        Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
+      # The jobs retry on these transient errors, which a request cannot wait for: only a caller
+      # answering a request (rescue_tax_provider_errors) turns them into a failure.
+      rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+        raise unless rescue_tax_provider_errors
+
+        return Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider)
+      end
 
       return result.validation_failure!(errors: {tax_error: [taxes_result.error.message]}) unless taxes_result.success?
 
@@ -321,6 +338,10 @@ module Invoices
 
     def customer_provider_taxation?
       @customer_provider_taxation ||= invoice.customer.tax_customer
+    end
+
+    def tax_provider
+      customer.tax_customer.integration.provider_key
     end
 
     # Only the charges being computed are billed, so restricting the event lookup to their codes

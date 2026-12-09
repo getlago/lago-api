@@ -43,6 +43,17 @@ RSpec.describe Products::CreateService do
     )
   end
 
+  it "locks the billable metric row before inserting the product" do
+    statements = capture_sql { result }
+
+    locked_metric = statements.index { it.include?("\"billable_metrics\"") && it.include?("FOR UPDATE") }
+    inserted_product = statements.index { it.start_with?("INSERT INTO \"products\"") }
+
+    expect(locked_metric).not_to be_nil
+    expect(inserted_product).not_to be_nil
+    expect(locked_metric).to be < inserted_product
+  end
+
   it "enqueues a product.created webhook with the record after commit" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
       expect(args).to eq(["product.created", result.product])
