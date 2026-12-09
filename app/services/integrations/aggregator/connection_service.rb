@@ -54,8 +54,7 @@ module Integrations
       end
 
       def http_client
-        # max_retries: 0 turns off Net::HTTP's own retry of an idempotent GET after a read timeout.
-        LagoHttpClient::Client.new(endpoint_url, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0)
+        request_http_client
       end
 
       def realm_id_from(response)

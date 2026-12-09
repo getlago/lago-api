@@ -40,7 +40,7 @@ module Plans
       #       name, invoice_display_name, description, amount_cents
       unless plan.attached_to_subscriptions?
         plan.code = params[:code] if params.key?(:code)
-        plan.interval = params[:interval].to_sym if params.key?(:interval)
+        plan.interval = params[:interval].to_s if params.key?(:interval)
         plan.pay_in_advance = params[:pay_in_advance] if params.key?(:pay_in_advance)
         plan.amount_currency = params[:amount_currency] if params.key?(:amount_currency)
         plan.trial_period = params[:trial_period] if params.key?(:trial_period)

@@ -29,6 +29,14 @@ RSpec.describe Integrations::Aggregator::Payments::Payloads::Factory do
       end
     end
 
+    context "when integration is a quickbooks integration" do
+      let(:integration) { FactoryBot.create(:quickbooks_integration) }
+
+      it "returns payload" do
+        expect(subject).to be_a(Integrations::Aggregator::Payments::Payloads::Quickbooks)
+      end
+    end
+
     context "when integration is an anrok integration" do
       let(:integration) { FactoryBot.create(:anrok_integration) }
 

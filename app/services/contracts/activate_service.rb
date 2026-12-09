@@ -86,7 +86,9 @@ module Contracts
         # Transaction records can retain the card after this batch.
         card.rate_card.rates.reset
       end
-      BillingOperations::ProcessJob.perform_after_commit(contract.customer_id) if created_operation
+      # The request saves one operation per card; the schedule job saves the later
+      # due cycles, the current one included, then queues processing.
+      BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id) if created_operation
     end
 
     def cards_for_activation

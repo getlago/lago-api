@@ -103,7 +103,6 @@ module Events
 
     def track_contract_activity
       return unless organization.product_catalog_enabled?
-      return unless organization.feature_flag_enabled?(:contract_alerts)
 
       contract = organization.contracts.active.find_by(external_id: event.external_subscription_id)
       UsageMonitoring::TrackContractActivityService.call!(contract:) if contract

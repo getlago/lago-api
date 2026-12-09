@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesService do
   subject(:result) { described_class.call(organization:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
 
   before { freeze_time }
 
@@ -42,12 +42,12 @@ RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesService do
     end
   end
 
-  context "when the contract_alerts flag was turned off after its contracts were tracked" do
-    subject(:result) { described_class.call(organization: unflagged_organization) }
+  context "when the organization left the product catalog after its contracts were tracked" do
+    subject(:result) { described_class.call(organization: other_organization) }
 
-    let(:unflagged_organization) { create(:organization, feature_flags: %w[product_catalog]) }
-    let(:waiting) { create(:contract_activity, organization: unflagged_organization) }
-    let(:already_enqueued) { create(:contract_activity, organization: unflagged_organization, enqueued: true, enqueued_at: 1.minute.ago) }
+    let(:other_organization) { create(:organization, feature_flags: []) }
+    let(:waiting) { create(:contract_activity, organization: other_organization) }
+    let(:already_enqueued) { create(:contract_activity, organization: other_organization, enqueued: true, enqueued_at: 1.minute.ago) }
     let(:other_organization_waiting) { create(:contract_activity, organization:) }
 
     before do

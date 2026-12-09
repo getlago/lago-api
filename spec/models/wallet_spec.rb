@@ -383,9 +383,11 @@ RSpec.describe Wallet do
   end
 
   describe "LIMITATION_FEE_TYPES" do
-    it "lists every fee type but credit purchases, as strings" do
-      expect(described_class::LIMITATION_FEE_TYPES).to eq((Fee::FEE_TYPES - %i[credit_purchase]).map(&:to_s))
+    it "lists every fee type but credit purchases and add-ons, as strings" do
+      expect(described_class::LIMITATION_FEE_TYPES).to eq((Fee::FEE_TYPES - %i[credit_purchase add_on]).map(&:to_s))
       expect(described_class::LIMITATION_FEE_TYPES).not_to include("credit_purchase")
+      expect(described_class::LIMITATION_FEE_TYPES).not_to include("add_on")
+      expect(described_class::LIMITATION_FEE_TYPES).to include("charge", "subscription")
     end
   end
 

@@ -15,7 +15,8 @@ describe Api::V2::ContractWalletsController do
     %i[
       lago_id lago_contract_id external_contract_id contract_code external_customer_id code name invoice_display_name
       currency tax_application priority applies_to top_up_min_amount_cents top_up_max_amount_cents balance_cents
-      ongoing_balance_cents last_ongoing_balance_sync_at terminated_at created_at updated_at deleted_at
+      ongoing_balance_cents credits_balance credits_ongoing_balance last_ongoing_balance_sync_at terminated_at created_at
+      updated_at deleted_at
     ]
   end
 
@@ -66,6 +67,7 @@ describe Api::V2::ContractWalletsController do
 
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallets].map { it[:lago_id] }).to eq([contract_wallet.id])
+      expect(json[:contract_wallets].sole).to include(credits_balance: "430.00", credits_ongoing_balance: "415.00")
       expect(json[:contract_wallets].sole.keys).to eq(flat_keys)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
@@ -194,8 +196,8 @@ describe Api::V2::ContractWalletsController do
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, external_contract_id: "acme-pro", external_customer_id: "acme", code: "ai_credits",
         currency: "USD", tax_application: "tax_on_consumption", priority: 10, applies_to: {include: []},
-        balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at: nil, terminated_at: nil,
-        deleted_at: nil
+        balance_cents: 43_000, ongoing_balance_cents: 41_500, credits_balance: "430.00", credits_ongoing_balance: "415.00",
+        last_ongoing_balance_sync_at: nil, terminated_at: nil, deleted_at: nil
       )
       expect(json[:contract_wallet].keys).to eq(flat_keys)
     end
@@ -416,6 +418,8 @@ describe Api::V2::ContractWalletsController do
         top_up_max_amount_cents: 50_000,
         balance_cents: 0,
         ongoing_balance_cents: 0,
+        credits_balance: "0.00",
+        credits_ongoing_balance: "0.00",
         last_ongoing_balance_sync_at: nil,
         deleted_at: nil
       )
@@ -575,7 +579,8 @@ describe Api::V2::ContractWalletsController do
       expect(response).to have_http_status(:success)
       expect(json[:contract_wallet]).to include(
         lago_id: contract_wallet.id, code: "ai_credits", name: "Credits", priority: 20,
-        applies_to: {include: [{type: "fee_type", code: "fixed"}]}, balance_cents: 43_000, ongoing_balance_cents: 41_500
+        applies_to: {include: [{type: "fee_type", code: "fixed"}]}, balance_cents: 43_000, ongoing_balance_cents: 41_500,
+        credits_balance: "430.00", credits_ongoing_balance: "415.00"
       )
     end
 
@@ -727,8 +732,38 @@ describe Api::V2::ContractWalletsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract_wallet]).to include(lago_id: contract_wallet.id, deleted_at: Time.current.iso8601(6))
+        expect(json[:contract_wallet]).to include(
+          lago_id: contract_wallet.id,
+          balance_cents: 0,
+          ongoing_balance_cents: 0,
+          credits_balance: "0.00",
+          credits_ongoing_balance: "0.00",
+          deleted_at: Time.current.iso8601(6)
+        )
         expect(contract.wallets).to be_empty
+      end
+    end
+
+    context "when usage has spent past the balance" do
+      let(:contract_wallet) do
+        create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", ongoing_balance_cents: -1_250)
+      end
+
+      it "soft deletes the wallet" do
+        freeze_time do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract_wallet]).to include(
+            lago_id: contract_wallet.id,
+            balance_cents: 0,
+            ongoing_balance_cents: -1_250,
+            credits_balance: "0.00",
+            credits_ongoing_balance: "-12.50",
+            deleted_at: Time.current.iso8601(6)
+          )
+          expect(contract.wallets).to be_empty
+        end
       end
     end
 
