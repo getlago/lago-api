@@ -60,6 +60,25 @@ class PaymentRequest < ApplicationRecord
   def total_due_amount_cents
     (payment_status.to_sym == :succeeded) ? 0 : total_amount_cents
   end
+
+  # A payment request is collected through the payment connection of its invoices, read from the first one.
+  def payment_provider_customer
+    connection_invoice ? connection_invoice.payment_provider_customer : customer.legacy_payment_provider_customer
+  end
+
+  def payment_provider
+    connection_invoice ? connection_invoice.payment_provider : customer.legacy_payment_provider
+  end
+
+  def payment_provider_type
+    connection_invoice ? connection_invoice.payment_provider_type : customer.payment_provider
+  end
+
+  private
+
+  def connection_invoice
+    invoices.order(:issuing_date, :created_at, :id).first
+  end
 end
 
 # == Schema Information

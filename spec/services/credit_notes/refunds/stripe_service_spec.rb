@@ -113,6 +113,30 @@ RSpec.describe CreditNotes::Refunds::StripeService do
       )
     end
 
+    context "when the payment was charged through another provider than the customer's" do
+      let(:other_stripe_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+      let(:payment) do
+        create(
+          :payment,
+          payment_provider: other_stripe_provider,
+          payment_provider_customer: stripe_customer,
+          amount_cents: 200,
+          amount_currency: "CHF",
+          payable_payment_status: "succeeded",
+          payable: credit_note.invoice
+        )
+      end
+
+      before { stripe_payment_provider }
+
+      it "refunds through the provider of the payment" do
+        stripe_service.create
+
+        expect(Stripe::Refund).to have_received(:create)
+          .with(anything, hash_including(api_key: other_stripe_provider.secret_key))
+      end
+    end
+
     context "with a payment request for an invoice" do
       let(:payment_request) { create(:payment_request, payment_status: 1, customer: credit_note.customer) }
       let(:applied_payment_request) { create(:payment_request_applied_invoice, payment_request:, invoice: credit_note.invoice) }

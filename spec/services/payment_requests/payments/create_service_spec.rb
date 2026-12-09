@@ -413,6 +413,43 @@ RSpec.describe PaymentRequests::Payments::CreateService do
       end
     end
 
+    context "when the invoices snapshotted a payment connection other than the customer's provider" do
+      let(:customer) { create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_1") }
+
+      before do
+        gocardless_provider = create(:gocardless_provider, organization:, code: "gocardless_1")
+        create(:gocardless_customer, customer:, payment_provider: gocardless_provider)
+        invoices.each do |invoice|
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: provider_customer)
+        end
+      end
+
+      it "charges the payment through the snapshotted connection" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.payment.payment_provider).to eq(payment_provider)
+        expect(result.payment.payment_provider_customer).to eq(provider_customer)
+        expect(provider_service).to have_received(:call!)
+      end
+    end
+
+    context "when the invoices skipped the payment connection" do
+      before do
+        invoices.each do |invoice|
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil)
+        end
+      end
+
+      it "does not create a payment" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_class).not_to have_received(:new)
+      end
+    end
+
     context "with no payment provider" do
       let(:payment_provider) { nil }
 

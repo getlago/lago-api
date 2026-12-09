@@ -615,6 +615,39 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice snapshotted a payment connection other than the customer's provider" do
+      let(:customer) { create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_1") }
+
+      before do
+        gocardless_provider = create(:gocardless_provider, organization:, code: "gocardless_1")
+        create(:gocardless_customer, customer:, payment_provider: gocardless_provider)
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: provider_customer)
+      end
+
+      it "charges the payment through the snapshotted connection" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.payment.payment_provider).to eq(payment_provider)
+        expect(result.payment.payment_provider_customer).to eq(provider_customer)
+        expect(provider_service).to have_received(:call!)
+      end
+    end
+
+    context "when the invoice skipped the payment connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil)
+      end
+
+      it "does not create a payment" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_class).not_to have_received(:new)
+      end
+    end
+
     context "with missing payment provider" do
       let(:payment_provider) { nil }
 
@@ -1258,6 +1291,35 @@ RSpec.describe Invoices::Payments::CreateService do
         expect {
           result = create_service.call_async
           expect(result).to be_success
+          expect(result.payment_provider).to be_nil
+        }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
+    end
+
+    context "when the invoice snapshotted a payment connection" do
+      subject(:create_service) { described_class.new(invoice:, payment_method_params:) }
+
+      before do
+        gocardless_provider = create(:gocardless_provider, organization:)
+        gocardless_customer = create(:gocardless_customer, customer:, payment_provider: gocardless_provider)
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer)
+      end
+
+      it "enqueues a job for the provider of the snapshot" do
+        expect { create_service.call_async }
+          .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
+          .with(invoice:, payment_provider: :gocardless, payment_method_params: {})
+      end
+    end
+
+    context "when the invoice skipped the payment connection" do
+      subject(:create_service) { described_class.new(invoice:, payment_method_params:) }
+
+      before { create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil) }
+
+      it "does not enqueue a job" do
+        expect {
+          result = create_service.call_async
           expect(result.payment_provider).to be_nil
         }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
       end

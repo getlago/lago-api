@@ -3,7 +3,6 @@
 module PaymentRequests
   module Payments
     class MoneyhashService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       RESULTS = {
@@ -16,7 +15,8 @@ module PaymentRequests
       def create(payable)
         @payable = payable
         result.payable = payable
-        return result.not_found_failure!(resource: "moneyhash_customer") if customer&.moneyhash_customer&.provider_customer_id.blank?
+        return result if moneyhash_payment_provider.blank?
+        return result.not_found_failure!(resource: "moneyhash_customer") if moneyhash_customer&.provider_customer_id.blank?
         return result.not_found_failure!(resource: "payment_method") if moneyhash_payment_method_id.nil?
         return result unless should_process_payment?
 
@@ -36,7 +36,7 @@ module PaymentRequests
           payable: payable,
           customer:,
           payment_provider_id: moneyhash_payment_provider.id,
-          payment_provider_customer_id: customer.moneyhash_customer.id,
+          payment_provider_customer_id: moneyhash_customer.id,
           amount_cents: payable.amount_cents,
           amount_currency: payable.currency&.upcase,
           provider_payment_id: moneyhash_result.dig("data", "id"),
@@ -112,7 +112,7 @@ module PaymentRequests
           payable:,
           customer:,
           payment_provider_id: moneyhash_payment_provider.id,
-          payment_provider_customer_id: customer.moneyhash_customer.id,
+          payment_provider_customer_id: moneyhash_customer.id,
           amount_cents: payable.total_amount_cents,
           amount_currency: payable.currency&.upcase,
           provider_payment_id:
@@ -120,14 +120,14 @@ module PaymentRequests
       end
 
       def moneyhash_payment_method_id
-        customer.default_payment_method&.provider_method_id || customer.moneyhash_customer.payment_method_id
+        customer.default_payment_method&.provider_method_id || moneyhash_customer.payment_method_id
       end
 
       def should_process_payment?
         return false if payable.payment_succeeded?
         return false if moneyhash_payment_provider.blank?
 
-        !!customer&.moneyhash_customer&.provider_customer_id
+        !!moneyhash_customer&.provider_customer_id
       end
 
       def client
@@ -142,7 +142,11 @@ module PaymentRequests
       end
 
       def moneyhash_payment_provider
-        @moneyhash_payment_provider ||= payment_provider(customer)
+        @moneyhash_payment_provider ||= payable.payment_provider
+      end
+
+      def moneyhash_customer
+        @moneyhash_customer ||= payable.payment_provider_customer
       end
 
       def create_moneyhash_payment
@@ -150,8 +154,8 @@ module PaymentRequests
           amount: Money.from_cents(payable.total_amount_cents, payable.currency).to_f,
           amount_currency: payable.currency.upcase,
           flow_id: moneyhash_payment_provider.flow_id,
-          billing_data: customer.moneyhash_customer.mh_billing_data,
-          customer: customer.moneyhash_customer.provider_customer_id,
+          billing_data: moneyhash_customer.mh_billing_data,
+          customer: moneyhash_customer.provider_customer_id,
           webhook_url: moneyhash_payment_provider.webhook_end_point,
           merchant_initiated: true,
           payment_type: "UNSCHEDULED",
@@ -175,7 +179,7 @@ module PaymentRequests
           }
         }
 
-        payment_params[:custom_fields].merge!(payable.customer.moneyhash_customer.mh_custom_fields)
+        payment_params[:custom_fields].merge!(moneyhash_customer.mh_custom_fields)
 
         response = client.post_with_response(payment_params, headers)
         JSON.parse(response.body)
@@ -213,7 +217,7 @@ module PaymentRequests
 
       def deliver_error_webhook(moneyhash_error)
         DeliverErrorWebhookService.call_async(payable, {
-          provider_customer_id: customer.moneyhash_customer.provider_customer_id,
+          provider_customer_id: moneyhash_customer.provider_customer_id,
           provider_error: {
             message: moneyhash_error.message,
             error_code: moneyhash_error.error_code

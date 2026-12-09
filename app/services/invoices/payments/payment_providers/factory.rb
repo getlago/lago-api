@@ -5,7 +5,7 @@ module Invoices
     module PaymentProviders
       class Factory
         def self.for(invoice)
-          service_class(invoice.customer&.payment_provider)
+          service_class(invoice.payment_provider_type)
         end
 
         def self.service_class(payment_provider)

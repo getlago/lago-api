@@ -1346,6 +1346,87 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "payment connection" do
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+    let(:invoice) { create(:invoice, customer:, organization:) }
+    let(:stripe_us) { create(:stripe_provider, organization:, code: "stripe_us") }
+    let(:gocardless) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
+    let(:stripe_us_customer) { create(:stripe_customer, customer:, payment_provider: stripe_us) }
+    let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless) }
+
+    before do
+      stripe_us_customer
+      gocardless_customer
+    end
+
+    context "without a snapshot" do
+      it "returns the connection of the customer's payment provider" do
+        expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+        expect(invoice.payment_provider).to eq(stripe_us)
+        expect(invoice.payment_provider_type).to eq("stripe")
+      end
+
+      context "when the customer has no payment provider type and the organization has a single provider" do
+        let(:customer) { create(:customer, organization:, payment_provider: nil, payment_provider_code: nil) }
+        let(:gocardless_customer) { nil }
+
+        it "returns the connection of that provider but no type" do
+          expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+          expect(invoice.payment_provider).to eq(stripe_us)
+          expect(invoice.payment_provider_type).to be_nil
+        end
+      end
+    end
+
+    context "with a snapshot" do
+      before do
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer:)
+      end
+
+      context "when the snapshot is a connection" do
+        let(:payment_provider_customer) { gocardless_customer }
+
+        it "returns the snapshotted connection rather than the customer's provider" do
+          expect(invoice.payment_provider_customer).to eq(gocardless_customer)
+          expect(invoice.payment_provider).to eq(gocardless)
+          expect(invoice.payment_provider_type).to eq("gocardless")
+        end
+      end
+
+      context "when the snapshot skipped the payment connection" do
+        let(:payment_provider_customer) { nil }
+
+        it "returns nothing" do
+          expect(invoice.payment_provider_customer).to be_nil
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+        end
+      end
+
+      context "when the snapshot is the manual connection" do
+        let(:payment_provider_customer) { create(:manual_payment_provider_customer, customer:) }
+
+        it "returns the manual connection with no provider" do
+          expect(invoice.payment_provider_customer).to eq(payment_provider_customer)
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+        end
+      end
+
+      context "when the snapshotted connection was removed since" do
+        let(:payment_provider_customer) { gocardless_customer }
+
+        before { gocardless_customer.discard! }
+
+        it "does not fall back to the customer's provider" do
+          expect(invoice.reload.payment_provider_customer).to be_nil
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+        end
+      end
+    end
+  end
+
   describe "number" do
     let(:organization) { create(:organization, name: "ACME Corporation") }
     let(:billing_entity) { create(:billing_entity, organization:, name: "LAGO") }

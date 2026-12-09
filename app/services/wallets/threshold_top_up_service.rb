@@ -87,12 +87,22 @@ module Wallets
       return false unless rule.invoice_requires_successful_payment?
       return false if rule.payment_method_type == "manual" || wallet.payment_method_type == "manual"
 
-      provider_customer = customer.provider_customer
+      provider_customer = top_up_payment_connection
       return true if provider_customer&.provider_customer_id.blank?
       return false if stripe_customer_balance_only?(provider_customer)
       return false if provider_payment_method_pending_backfill?(provider_customer)
 
       top_up_payment_method.nil?
+    end
+
+    # The top-up invoice snapshots the rule's payment connection only with multi_connection; without it the
+    # invoice is collected through the customer's provider.
+    def top_up_payment_connection
+      if wallet.organization.feature_flag_enabled?(:multi_connection)
+        rule.effective_payment_connection
+      else
+        customer.provider_customer
+      end
     end
 
     def top_up_payment_method
