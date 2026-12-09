@@ -150,6 +150,16 @@ RSpec.describe PaymentReceipts::CreateService do
               end
             end
           end
+
+          context "when the payment is for a payment request" do
+            let(:payment) do
+              create(:payment, payable: create(:payment_request, organization:, customer:), payable_payment_status: "succeeded")
+            end
+
+            it "creates the receipt" do
+              expect { described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
+            end
+          end
         end
       end
     end

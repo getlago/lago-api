@@ -192,6 +192,17 @@ describe Invoices::FinalizeCreditPurchaseService do
       end
     end
 
+    context "when another invoice of the customer carries a Lago tax" do
+      let(:other_fee) { create(:fee, invoice: create(:invoice, organization:, customer:)) }
+
+      before { create(:fee_applied_tax, fee: other_fee, tax: create(:tax, organization:)) }
+
+      it "reports the taxes to the provider" do
+        expect { result }
+          .to have_enqueued_job_after_commit(Integrations::Aggregator::Taxes::Invoices::CreateJob).exactly(:once).with(invoice:)
+      end
+    end
+
     context "when Lago taxed the purchase after VIES" do
       let(:tax_customer_created_at) { 1.hour.from_now }
       let(:applied_tax) { create(:fee_applied_tax, fee:, tax: create(:tax, organization:)) }
