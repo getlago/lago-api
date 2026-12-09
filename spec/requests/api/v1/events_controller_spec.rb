@@ -406,6 +406,25 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "with a total count already computed", cache: :memory do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before { create(:event, organization:) }
+
+      it "reuses the cached count for the same filters" do
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+
+        create(:event, organization:)
+
+        get_with_token(organization, "/api/v1/events", params)
+        expect(json[:meta][:total_count]).to eq(2)
+
+        get_with_token(organization, "/api/v1/events", params.merge(code: event.code))
+        expect(json[:meta][:total_count]).to eq(1)
+      end
+    end
+
     context "with per_page equal to the maximum page size" do
       let(:params) { {per_page: 5} }
 
