@@ -202,6 +202,23 @@ describe Invoices::FinalizeCreditPurchaseService do
     it_behaves_like "an untouched purchase"
   end
 
+  context "when the purchase is open with a failed entry" do
+    let(:wallet_transaction) do
+      create(
+        :catalog_wallet_transaction,
+        :failed,
+        organization:,
+        catalog_wallet: wallet,
+        invoice:,
+        purchase_amount_cents: 8_000,
+        credit_amount_cents: 10_000,
+        failed_at: 1.day.ago
+      )
+    end
+
+    it_behaves_like "an untouched purchase"
+  end
+
   context "when the invoice is voided" do
     let(:invoice_status) { :voided }
 
