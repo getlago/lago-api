@@ -20,7 +20,12 @@ module ContractWallets
       if missing_external_id?
         return result.single_validation_failure!(field: :external_id, error_code: "value_is_mandatory")
       end
-      return invalid_failure(:external_id) unless valid_external_id?
+      return invalid_failure(:external_id) unless external_id.is_a?(String)
+      if external_id.length > MAX_EXTERNAL_ID_LENGTH
+        return result.single_validation_failure!(
+          field: :external_id, error_code: "value_is_too_long", meta: {max_length: MAX_EXTERNAL_ID_LENGTH}
+        )
+      end
 
       parsed = CatalogWallets::ParseAmountService.call(
         amount: params[:credit_amount],
@@ -112,10 +117,6 @@ module ContractWallets
 
     def missing_external_id?
       external_id.nil? || (external_id.is_a?(String) && external_id.blank?)
-    end
-
-    def valid_external_id?
-      external_id.is_a?(String) && external_id.length <= MAX_EXTERNAL_ID_LENGTH
     end
 
     def request_digest

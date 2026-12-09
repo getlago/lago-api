@@ -575,7 +575,16 @@ describe ContractWallets::TopUpService do
 
     {
       "256 characters" => "a" * 256,
-      "256 non-ASCII characters" => "\u00e9" * 256,
+      "256 non-ASCII characters" => "\u00e9" * 256
+    }.each do |label, id|
+      context "with an external id of #{label}" do
+        let(:external_id) { id }
+
+        it_behaves_like "an invalid top-up", :external_id, "value_is_too_long", {max_length: 255}
+      end
+    end
+
+    {
       "an Integer" => 1_234_567_890_123_456,
       "false" => false,
       "a list" => ["top-up-1"],
@@ -942,16 +951,45 @@ describe ContractWallets::TopUpService do
     subject(:outcomes) do
       wallet_id = contract_wallet.id
       top_up_params = params
+      send_top_up = -> { race { described_class.call(contract_wallet: CatalogWallet.find(wallet_id), params: top_up_params) } }
 
       Timeout.timeout(20) do
-        Array.new(2) do
-          race { described_class.call(contract_wallet: CatalogWallet.find(wallet_id), params: top_up_params) }
-        end.map(&:value)
+        first = send_top_up.call
+        locked.pop
+
+        second = send_top_up.call
+        sleep(0.01) until lock_waits.positive?
+
+        release << true
+        [first, second].map(&:value)
       end
     end
 
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    before do
+      paused = false
+      # Read here: the threads can't evaluate a let while the subject is being memoized.
+      locked_queue = locked
+      release_queue = release
+      # Pauses the first call once it holds every lock, so the second has to wait for its commit.
+      allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+        original.call(**kwargs) do
+          unless paused
+            paused = true
+            locked_queue << true
+            release_queue.pop
+          end
+          block.call
+        end
+      end
+    end
+
+    # Frees a call left waiting by a failed expectation.
+    after { release << true }
 
     it "writes one entry" do
       expect(outcomes.map(&:success?)).to eq([true, true])
