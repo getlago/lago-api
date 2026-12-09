@@ -5,7 +5,15 @@ require "rails_helper"
 RSpec.describe Api::V2::Customers::PaymentMethodsController do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
-  let(:payment_method) { create(:payment_method, organization:, customer:, is_default: false) }
+  let(:payment_method) do
+    create(
+      :payment_method,
+      organization:,
+      customer:,
+      is_default: false,
+      details: {type: "card", brand: "visa", last4: "4242", expiration_month: 12, expiration_year: 2030}
+    )
+  end
   let(:customer_path) { "/api/v2/customers/#{customer.external_id}" }
 
   describe "GET /api/v2/customers/:external_id/payment_methods" do
@@ -24,11 +32,24 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_methods].sole).to include(
+      expect(json[:payment_methods].sole).to eq(
         lago_id: payment_method.id,
         lago_customer_id: customer.id,
         external_customer_id: customer.external_id,
         is_default: false,
+        payment_provider_code: payment_method.payment_provider.code,
+        payment_provider_name: payment_method.payment_provider.name,
+        payment_provider_type: "stripe",
+        provider_method_id: "ext_123",
+        details: {
+          type: "card",
+          brand: "visa",
+          last4: "4242",
+          expiration_month: "12",
+          expiration_year: "2030"
+        },
+        created_at: payment_method.created_at.iso8601(6),
+        updated_at: payment_method.updated_at.iso8601(6),
         deleted_at: nil
       )
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
