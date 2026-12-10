@@ -54,6 +54,18 @@ RSpec.describe Auth::EntraId::AuthorizeService do
           expect(result.url).to be_nil
         end
       end
+
+      context "with an address that parses to a JSON object" do
+        let(:email) { "{}//@bar.com" }
+
+        it "returns an invalid_email_format failure without a url" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages.values.flatten).to include("invalid_email_format")
+          expect(result.url).to be_nil
+        end
+      end
     end
 
     context "when the email domain is an additional domain of the integration" do

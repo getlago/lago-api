@@ -16,7 +16,7 @@ module Auth
       end
 
       def call
-        check_sso_email_format(email)
+        raise ValidationError, "invalid_email_format" unless sso_email_format_valid?(email)
 
         check_invite(email) if invite_token.present?
         check_entra_id_integration(email)
