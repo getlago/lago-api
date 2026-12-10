@@ -6,7 +6,7 @@ module Types
       graphql_name "ContractAppliedRateCardApplyUnitsEnum"
 
       value "now"
-      value "next_billing_period"
+      value "next_billing_cycle"
     end
   end
 end

@@ -32,8 +32,8 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     expect(contract_rate_card.terms.first.effective_date).to eq(Date.new(2026, 9, 1))
   end
 
-  context "when applying to the next billing period" do
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+  context "when applying to the next billing cycle" do
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     it "records the request date without enqueuing an immediate adjustment" do
       expect { result }.not_to have_enqueued_job(BillingOperations::ProcessJob)
@@ -45,7 +45,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
 
   context "when scheduling on the card's first day" do
     let(:timestamp) { Time.utc(2026, 9, 1, 12) }
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     it "keeps the starting quantity and the scheduled quantity on the same date" do
       expect(result).to be_success
@@ -58,7 +58,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
   context "when the request is on the previous day in the customer timezone" do
     let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
     let(:timestamp) { Time.utc(2026, 9, 15, 2) }
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     it "stores the customer's request date and resolves the next local boundary" do
       expect(result).to be_success
@@ -90,8 +90,8 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
       end
     end
 
-    context "when applying at the next billing period" do
-      let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    context "when applying at the next billing cycle" do
+      let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
       it "preserves the ability to schedule units for a later priced period" do
         expect(result).to be_success
@@ -101,7 +101,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
   end
 
   context "when a price is added after units were scheduled" do
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     it "applies the scheduled quantity at the new price boundary" do
       expect(result).to be_success
@@ -116,10 +116,10 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
   end
 
   context "when replacing pending scheduled units with invalid units" do
-    let(:params) { {units: "-1", apply_units: "next_billing_period"} }
+    let(:params) { {units: "-1", apply_units: "next_billing_cycle"} }
 
     before do
-      described_class.call!(contract_rate_card:, params: {units: "7", apply_units: "next_billing_period"})
+      described_class.call!(contract_rate_card:, params: {units: "7", apply_units: "next_billing_cycle"})
     end
 
     it "keeps the earlier scheduled quantity" do
@@ -134,9 +134,9 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     before { create(:rate_card_rate, organization:, rate_card:, effective_from: timestamp + 1.hour) }
 
     it "replaces the pending change and skips the same-day price boundary" do
-      described_class.call!(contract_rate_card:, params: {units: "5", apply_units: "next_billing_period"})
+      described_class.call!(contract_rate_card:, params: {units: "5", apply_units: "next_billing_cycle"})
       travel_to(timestamp + 2.hours, with_usec: true)
-      described_class.call!(contract_rate_card:, params: {units: "7", apply_units: "next_billing_period"})
+      described_class.call!(contract_rate_card:, params: {units: "7", apply_units: "next_billing_cycle"})
       history = ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.current)
       expect(history.units).to eq(8)
       expect(history.scheduled_term).to have_attributes(units: 7, starts_at: Time.utc(2026, 10, 1))
@@ -148,7 +148,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
     let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
     let(:timestamp) { Time.utc(2026, 9, 15, 2) }
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     before do
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 15, 3))
@@ -169,7 +169,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     let(:contract) do
       create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1), ended_at: timestamp + 1.day)
     end
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
 
     before do
       create(:rate_card_rate, organization:, rate_card:, effective_from: timestamp + 1.hour)
@@ -283,7 +283,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
   end
 
   context "when the contract has no next billing period" do
-    let(:params) { {units: "5", apply_units: "next_billing_period"} }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
     let(:contract) do
       create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1), ended_at: Time.utc(2026, 9, 20, 12))
     end
