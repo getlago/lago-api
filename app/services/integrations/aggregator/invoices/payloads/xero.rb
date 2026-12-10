@@ -25,7 +25,7 @@ module Integrations
               base_item["precise_unit_amount"] = amount(fee.amount_cents, resource: invoice)
             end
 
-            base_item
+            with_tax_type(base_item)
           end
 
           def discounts
@@ -33,10 +33,23 @@ module Integrations
 
             discounts.each do |discount|
               discount["item_code"] = discount.delete("external_id")
+              with_tax_type(discount)
             end
           end
 
           private
+
+          # Xero falls back to the account code default TaxType when a line
+          # has none, so every line carries the mapped tax_type, if any.
+          def with_tax_type(line)
+            tax_type = line_tax_type
+
+            if tax_type
+              line["tax_type"] = tax_type
+            end
+
+            line
+          end
 
           # Xero accepts zero-amount line items, so we bypass the
           # zero-amount fee filter defined in BasePayload (see #2656).
