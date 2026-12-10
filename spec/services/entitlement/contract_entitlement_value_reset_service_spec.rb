@@ -208,9 +208,13 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
       end
 
       it "discards the removal of this contract and privilege only, returns the plan value and sends one updated event" do
-        # sso stays removed by the contract, so it is hidden before and after.
-        before_render = contract_render(source: "plan", values: [])
-        after_render = contract_render(source: "plan", values: [{privilege_code: "max_admins", value: 3, plan_value: 3, source: "plan"}])
+        # sso stays removed by the contract, so it is listed with a null value before and after.
+        sso_removed = {privilege_code: "sso", value: nil, plan_value: true, source: "contract"}
+        before_render = contract_render(source: "plan", values: [
+          sso_removed,
+          {privilege_code: "max_admins", value: nil, plan_value: 3, source: "contract"}
+        ])
+        after_render = contract_render(source: "plan", values: [sso_removed, {privilege_code: "max_admins", value: 3, plan_value: 3, source: "plan"}])
 
         expect(result).to be_success
         expect(render(result.entitlement)).to eq(after_render)
