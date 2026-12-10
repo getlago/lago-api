@@ -24,6 +24,10 @@ module PlanWallets
         return result.single_validation_failure!(field:, error_code: "value_is_invalid")
       end
 
+      if (field = malformed_credit_allocation)
+        return result.single_validation_failure!(field:, error_code: "value_is_invalid")
+      end
+
       return unknown_tax_application_failure unless params[:tax_application].nil? || known_tax_application?
 
       ActiveRecord::Base.transaction do
@@ -31,6 +35,7 @@ module PlanWallets
 
         replace_metadata!(plan_wallet, params[:metadata]) unless params[:metadata].nil?
         replace_taxes_and_scope!(plan_wallet)
+        create_credit_allocations!(plan_wallet:)
 
         result.plan_wallet = plan_wallet
       end
