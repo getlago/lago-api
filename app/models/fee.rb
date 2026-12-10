@@ -78,9 +78,13 @@ class Fee < ApplicationRecord
 
   scope :from_customer,
     lambda { |org, external_customer_id|
-      union = [from_customer_invoice(org, external_customer_id), from_customer_pay_in_advance(org, external_customer_id)]
-        .map(&:to_sql)
-        .join(") UNION (")
+      union = [
+        from_customer_invoice(org, external_customer_id),
+        from_customer_pay_in_advance(org, external_customer_id),
+        from_organization_pay_in_advance(org).where(subscription_id: nil)
+          .joins(contract: :customer)
+          .where(customers: {organization_id: org.id, external_id: external_customer_id})
+      ].map(&:to_sql).join(") UNION ALL (")
       unionized_sql = "((#{union})) #{table_name}"
       from(unionized_sql)
     }
