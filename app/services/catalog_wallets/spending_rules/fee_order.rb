@@ -13,10 +13,9 @@ module CatalogWallets
         fee = input.fee
 
         [
-          input.window_ended_at,
           -input.ranking_amount,
-          fee.contract_rate_card.rate_card.code,
           Time.zone.parse(fee.properties["from_datetime"].to_s),
+          fee.contract_rate_card.rate_card.code,
           grouped_by_text(fee),
           true_up?(fee) ? 1 : 0,
           fee.pay_in_advance_event_transaction_id.to_s

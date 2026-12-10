@@ -5,29 +5,28 @@ require "rails_helper"
 describe CatalogWallets::SpendingRules::FeeOrder do
   subject(:sorted) { described_class.sort(inputs) }
 
-  let(:march_end) { Time.zone.parse("2026-04-01T00:00:00Z") }
   let(:april_end) { Time.zone.parse("2026-05-01T00:00:00Z") }
   let(:march_start) { Time.zone.parse("2026-03-01T00:00:00Z") }
   let(:april_start) { Time.zone.parse("2026-04-01T00:00:00Z") }
 
   let(:rows) do
     {
-      "Support" => {amount: "80", window_ended_at: march_end, code: "support", from: march_start},
-      "API calls EU" => {amount: "60", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
-      "API calls US" => {amount: "60", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "us"}},
-      "Storage" => {amount: "60", window_ended_at: march_end, code: "storage", from: march_start},
-      "Exports old price" => {amount: "40", window_ended_at: march_end, code: "exports", from: march_start},
-      "Exports new price" => {amount: "40", window_ended_at: march_end, code: "exports", from: Time.zone.parse("2026-03-16T00:00:00Z")},
-      "Analytics" => {amount: "25", window_ended_at: march_end, code: "analytics", from: march_start},
-      "Analytics true-up" => {amount: "25", window_ended_at: march_end, code: "analytics", from: march_start, parent: "Analytics"},
-      "Platform" => {amount: "200", window_ended_at: april_end, code: "platform", from: april_start},
-      "Seats" => {amount: "80", window_ended_at: april_end, code: "seats", from: april_start}
+      "Support" => {amount: "80", code: "support", from: march_start},
+      "API calls EU" => {amount: "60", code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
+      "API calls US" => {amount: "60", code: "api_calls", from: march_start, grouped_by: {"region" => "us"}},
+      "Storage" => {amount: "60", code: "storage", from: march_start},
+      "Exports old price" => {amount: "40", code: "exports", from: march_start},
+      "Exports new price" => {amount: "40", code: "exports", from: Time.zone.parse("2026-03-16T00:00:00Z")},
+      "Analytics" => {amount: "25", code: "analytics", from: march_start},
+      "Analytics true-up" => {amount: "25", code: "analytics", from: march_start, parent: "Analytics"},
+      "Platform" => {amount: "200", code: "platform", from: april_start},
+      "Seats" => {amount: "80", code: "seats", from: april_start}
     }
   end
   let(:expected_order) do
     [
-      "Support", "API calls EU", "API calls US", "Storage", "Exports old price", "Exports new price",
-      "Analytics", "Analytics true-up", "Platform", "Seats"
+      "Platform", "Support", "Seats", "API calls EU", "API calls US", "Storage", "Exports old price",
+      "Exports new price", "Analytics", "Analytics true-up"
     ]
   end
   let(:input_order) { rows.keys.reverse }
@@ -55,7 +54,6 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     input_order.map do |label|
       CatalogWallets::SpendingRules::FeeInput.new(
         fee: ordered_fees.fetch(label),
-        window_ended_at: rows[label][:window_ended_at],
         ranking_amount: BigDecimal(rows[label][:amount])
       )
     end
@@ -75,7 +73,7 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     sorted.map { |input| labels.fetch(input.fee) }
   end
 
-  it "orders by window end, then ranking amount, then code, segment start, groups and true-up" do
+  it "orders by ranking amount, then period start, code, groups and true-up" do
     expect(sorted_labels).to eq(expected_order)
   end
 
@@ -100,25 +98,12 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     end
   end
 
-  context "with windows of different lengths ending together" do
-    let(:rows) do
-      {
-        "One month" => {amount: "70", window_ended_at: march_end, code: "b_one_month", from: march_start},
-        "Two months" => {amount: "50", window_ended_at: march_end, code: "a_two_months", from: Time.zone.parse("2026-02-01T00:00:00Z")}
-      }
-    end
-
-    it "ranks them by amount in the same place" do
-      expect(sorted_labels).to eq(["One month", "Two months"])
-    end
-  end
-
   context "with a card with pricing groups" do
     let(:rows) do
       {
-        "API calls EU" => {amount: "70", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
-        "Support" => {amount: "65", window_ended_at: march_end, code: "support", from: march_start},
-        "API calls US" => {amount: "60", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "us"}}
+        "API calls EU" => {amount: "70", code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
+        "Support" => {amount: "65", code: "support", from: march_start},
+        "API calls US" => {amount: "60", code: "api_calls", from: march_start, grouped_by: {"region" => "us"}}
       }
     end
 
@@ -130,8 +115,8 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with groups inserted in different key orders" do
     let(:rows) do
       {
-        "Region inserted first" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "us", "plan" => "basic"}},
-        "Plan inserted first" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"plan" => "gold", "region" => "eu"}}
+        "Region inserted first" => {amount: "10", code: "api_calls", from: march_start, grouped_by: {"region" => "us", "plan" => "basic"}},
+        "Plan inserted first" => {amount: "10", code: "api_calls", from: march_start, grouped_by: {"plan" => "gold", "region" => "eu"}}
       }
     end
 
@@ -151,8 +136,8 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with a nil group value" do
     let(:rows) do
       {
-        "EU" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
-        "Unknown region" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => nil}}
+        "EU" => {amount: "10", code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
+        "Unknown region" => {amount: "10", code: "api_calls", from: march_start, grouped_by: {"region" => nil}}
       }
     end
 
@@ -164,8 +149,8 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with nil groups" do
     let(:rows) do
       {
-        "EU" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
-        "No groups" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start, grouped_by: nil}
+        "EU" => {amount: "10", code: "api_calls", from: march_start, grouped_by: {"region" => "eu"}},
+        "No groups" => {amount: "10", code: "api_calls", from: march_start, grouped_by: nil}
       }
     end
 
@@ -174,11 +159,11 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     end
   end
 
-  context "with segment starts written in different offsets" do
+  context "with period starts written in different offsets" do
     let(:rows) do
       {
-        "Earlier instant" => {amount: "10", window_ended_at: march_end, code: "exports", from_text: "2026-03-01T10:00:00+05:00"},
-        "Later instant" => {amount: "10", window_ended_at: march_end, code: "exports", from_text: "2026-03-01T06:00:00Z"}
+        "Earlier instant" => {amount: "10", code: "exports", from_text: "2026-03-01T10:00:00+05:00"},
+        "Later instant" => {amount: "10", code: "exports", from_text: "2026-03-01T06:00:00Z"}
       }
     end
 
@@ -190,8 +175,8 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with a true-up given before its unsaved fee" do
     let(:rows) do
       {
-        "Analytics" => {amount: "25", window_ended_at: march_end, code: "analytics", from: march_start},
-        "Analytics true-up" => {amount: "25", window_ended_at: march_end, code: "analytics", from: march_start, parent: "Analytics"}
+        "Analytics" => {amount: "25", code: "analytics", from: march_start},
+        "Analytics true-up" => {amount: "25", code: "analytics", from: march_start, parent: "Analytics"}
       }
     end
 
@@ -212,8 +197,8 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with two pay-in-advance fees of one card in one window" do
     let(:rows) do
       {
-        "First event" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start},
-        "Second event" => {amount: "10", window_ended_at: march_end, code: "api_calls", from: march_start}
+        "First event" => {amount: "10", code: "api_calls", from: march_start},
+        "Second event" => {amount: "10", code: "api_calls", from: march_start}
       }
     end
     let(:saved_attributes) do
@@ -239,9 +224,9 @@ describe CatalogWallets::SpendingRules::FeeOrder do
   context "with a true-up larger than its fee" do
     let(:rows) do
       {
-        "Analytics" => {amount: "25", window_ended_at: march_end, code: "analytics", from: march_start},
-        "Analytics true-up" => {amount: "40", window_ended_at: march_end, code: "analytics", from: march_start, parent: "Analytics"},
-        "Storage" => {amount: "30", window_ended_at: march_end, code: "storage", from: march_start}
+        "Analytics" => {amount: "25", code: "analytics", from: march_start},
+        "Analytics true-up" => {amount: "40", code: "analytics", from: march_start, parent: "Analytics"},
+        "Storage" => {amount: "30", code: "storage", from: march_start}
       }
     end
 

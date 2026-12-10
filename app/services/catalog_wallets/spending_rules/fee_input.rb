@@ -2,6 +2,6 @@
 
 module CatalogWallets
   module SpendingRules
-    FeeInput = Data.define(:fee, :window_ended_at, :ranking_amount)
+    FeeInput = Data.define(:fee, :ranking_amount)
   end
 end
