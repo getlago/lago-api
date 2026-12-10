@@ -104,6 +104,7 @@ class Organization < ApplicationRecord
     order_forms
     revenue_recognition
     agent_storefront
+    scim
   ].freeze
 
   SECURITY_LOGS_RETENTION_DAYS = 90

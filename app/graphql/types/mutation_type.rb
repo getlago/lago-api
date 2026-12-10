@@ -297,6 +297,9 @@ module Types
     field :rotate_api_key, mutation: Mutations::ApiKeys::Rotate
     field :update_api_key, mutation: Mutations::ApiKeys::Update
 
+    field :create_scim_token, mutation: Mutations::ScimTokens::Create
+    field :revoke_scim_token, mutation: Mutations::ScimTokens::Revoke
+
     field :create_pricing_unit, mutation: Mutations::PricingUnits::Create
     field :update_pricing_unit, mutation: Mutations::PricingUnits::Update
 

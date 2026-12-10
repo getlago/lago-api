@@ -137,6 +137,7 @@ module Types
     field :realtime_usage_events, resolver: Resolvers::RealtimeUsage::EventsResolver
     field :role, resolver: Resolvers::RoleResolver
     field :roles, resolver: Resolvers::RolesResolver
+    field :scim_tokens, resolver: Resolvers::ScimTokensResolver
     field :security_log, resolver: Resolvers::SecurityLogResolver
     field :security_logs, resolver: Resolvers::SecurityLogsResolver
     field :selectable_billable_metrics, resolver: Resolvers::SelectableBillableMetricsResolver
