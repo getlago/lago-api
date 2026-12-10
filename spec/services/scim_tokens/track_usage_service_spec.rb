@@ -28,6 +28,27 @@ RSpec.describe ScimTokens::TrackUsageService do
       expect(result).to be_success
       expect(scim_token.reload.last_used_at).to eq(now - 59.seconds)
     end
+
+    it "skips the query when the loaded token holds that use" do
+      scim_token
+      updates = 0
+      counter = ->(*, payload) { updates += 1 if payload[:sql].start_with?("UPDATE") }
+
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { result }
+
+      expect(updates).to eq(0)
+    end
+  end
+
+  context "when another request wrote a recent use after the token was loaded" do
+    let(:last_used_at) { now - 2.minutes }
+
+    before { ScimToken.where(id: scim_token.id).update_all(last_used_at: now - 10.seconds) } # rubocop:disable Rails/SkipsModelValidations
+
+    it "does not write over it" do
+      expect(result).to be_success
+      expect(scim_token.reload.last_used_at).to eq(now - 10.seconds)
+    end
   end
 
   context "when the token was used a minute ago or more" do
