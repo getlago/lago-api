@@ -9293,6 +9293,7 @@ enum MappingTypeEnum {
   fallback_item
   minimum_commitment
   prepaid_credit
+  refund_account
   subscription_fee
   tax
 }

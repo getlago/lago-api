@@ -289,13 +289,75 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
       end
     end
 
-    context "without an account mapping" do
-      let(:mappings) { [tax_mapping, subscription_mapping, coupon_mapping, api_mapping] }
+    describe "refund account" do
+      let(:other_billing_entity) { create(:billing_entity, organization:) }
+      let(:account_mappings) { [] }
+      let(:mappings) { [tax_mapping, subscription_mapping, coupon_mapping, api_mapping, *account_mappings] }
 
       before { credit_note.update!(credit_amount_cents: 0, refund_amount_cents: 2_970) }
 
-      it "refuses the refund receipt" do
-        expect { payload.refund_receipt_body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("invalid_mapping") }
+      def account_mapping_for(mapping_type, external_id, billing_entity: nil)
+        create(:quickbooks_collection_mapping, integration:, billing_entity:, mapping_type:, settings: {external_id:})
+      end
+
+      def refund_account_id
+        payload.refund_receipt_body["depositToAccountRef"]["value"]
+      end
+
+      def expect_refund_account_missing
+        expect { payload.refund_receipt_body }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("refund_account_missing") }
+      end
+
+      context "with a refund account and a deposit account" do
+        let(:account_mappings) { [account_mapping_for(:account, "35"), account_mapping_for(:refund_account, "36")] }
+
+        it "refunds from the refund account" do
+          expect(refund_account_id).to eq("36")
+        end
+      end
+
+      context "with a billing entity deposit account and an organization refund account" do
+        let(:account_mappings) do
+          [account_mapping_for(:account, "35", billing_entity:), account_mapping_for(:refund_account, "36")]
+        end
+
+        it "refunds from the account of the credit note's billing entity" do
+          expect(refund_account_id).to eq("35")
+        end
+      end
+
+      context "with a refund account for the billing entity and for the organization" do
+        let(:account_mappings) do
+          [account_mapping_for(:refund_account, "36"), account_mapping_for(:refund_account, "37", billing_entity:)]
+        end
+
+        it "refunds from the billing entity's refund account" do
+          expect(refund_account_id).to eq("37")
+        end
+      end
+
+      context "with a refund account for another billing entity only" do
+        let(:account_mappings) do
+          [account_mapping_for(:account, "35"), account_mapping_for(:refund_account, "38", billing_entity: other_billing_entity)]
+        end
+
+        it "ignores it and refunds from the organization deposit account" do
+          expect(refund_account_id).to eq("35")
+        end
+      end
+
+      context "with a fallback item and no account mapping" do
+        let(:account_mappings) { [account_mapping_for(:fallback_item, "77")] }
+
+        it "refuses the refund receipt instead of sending an item id as the account" do
+          expect_refund_account_missing
+        end
+      end
+
+      context "without an account mapping" do
+        it "refuses the refund receipt" do
+          expect_refund_account_missing
+        end
       end
     end
   end
