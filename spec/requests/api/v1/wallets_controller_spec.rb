@@ -82,15 +82,15 @@ RSpec.describe Api::V1::WalletsController do
     end
   end
 
-  describe "PUT /api/v1/wallets/:id with top_prio_wallet_stamping" do
+  describe "PUT /api/v1/wallets/:id for a stamped wallet" do
     subject { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: wallet_params}) }
 
     let(:wallet) { create(:wallet, customer:, code: "wallet_a") }
     let(:wallet_params) { {code: "wallet_b"} }
 
-    before do
-      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
-    end
+    let(:stamped) { true }
+
+    before { create(:wallet_stamp, customer:, wallet_code: "wallet_a") if stamped }
 
     it "refuses a different code" do
       subject
@@ -124,8 +124,8 @@ RSpec.describe Api::V1::WalletsController do
       end
     end
 
-    context "when the organization does not have the flag" do
-      before { Organization.where(id: organization.id).update_all(feature_flags: []) } # rubocop:disable Rails/SkipsModelValidations
+    context "when the code was never stamped" do
+      let(:stamped) { false }
 
       it "changes the code" do
         subject

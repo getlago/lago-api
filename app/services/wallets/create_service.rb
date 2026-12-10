@@ -28,8 +28,10 @@ module Wallets
       # only adjust generated code if it's taken
       if code.blank?
         code = params[:name].to_s.parameterize(separator: "_").presence || "default"
-        code_taken = Wallet.where(organization_id:, customer_id: customer.id, status: "active", code: code).exists?
+        code_taken = Wallet.where(organization_id:, customer_id: customer.id, status: "active", code: code).exists? || stamped_code?(code)
         code += "_#{Time.current.to_i}" if code_taken
+      elsif stamped_code?(code) && !Wallet.exists?(organization_id:, customer_id: customer.id, status: "active", code:)
+        return result.single_validation_failure!(field: :code, error_code: "value_already_exist")
       end
 
       attributes = {
@@ -157,6 +159,10 @@ module Wallets
 
     def granted_credits
       params[:granted_credits]
+    end
+
+    def stamped_code?(code)
+      WalletStamp.exists?(customer_id: customer.id, wallet_code: code)
     end
 
     def customer

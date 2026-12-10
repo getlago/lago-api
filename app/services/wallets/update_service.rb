@@ -158,10 +158,11 @@ module Wallets
       false
     end
 
-    # Stamped events keep the code they were given, so a renamed or reused code would point them at the wrong wallet.
+    # Events stamped with the current code, billed or not, can only be paid by a wallet with that same code.
     def valid_code_change?
-      return true unless params[:code] && params[:code] != wallet.code
-      return true unless organization_flag_enabled?(:top_prio_wallet_stamping)
+      return true unless params[:code] && params[:code].to_s != wallet.code.to_s
+      return true if wallet.code.blank?
+      return true unless WalletStamp.exists?(customer_id: wallet.customer_id, wallet_code: wallet.code)
 
       result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
       false
@@ -267,7 +268,7 @@ module Wallets
     end
 
     def organization_flag_enabled?(flag)
-      wallet.customer.organization.feature_flag_enabled?(flag)
+      wallet.organization.feature_flag_enabled?(flag)
     end
 
     def organization_flag_disabled?(flag)

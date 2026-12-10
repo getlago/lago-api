@@ -1164,6 +1164,12 @@ RSpec.describe Organization do
         organization.reload
       end
 
+      it "can still enable another feature flag" do
+        organization.enable_feature_flag!("wallet_traceability")
+
+        expect(organization.reload.feature_flags).to include(flag, "wallet_traceability")
+      end
+
       it "still saves unrelated changes" do
         organization.update!(name: "Renamed")
 

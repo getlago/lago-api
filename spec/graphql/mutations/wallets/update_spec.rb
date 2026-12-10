@@ -161,7 +161,7 @@ RSpec.describe Mutations::Wallets::Update, :premium do
     expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
   end
 
-  context "when the organization has top_prio_wallet_stamping" do
+  context "when the wallet code was stamped" do
     let(:code) { "wallet_b" }
     let(:result) do
       execute_graphql(
@@ -175,7 +175,7 @@ RSpec.describe Mutations::Wallets::Update, :premium do
 
     before do
       wallet.update!(code: "wallet_a")
-      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+      create(:wallet_stamp, customer:, wallet_code: "wallet_a")
     end
 
     it "refuses a different code" do

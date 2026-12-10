@@ -110,6 +110,8 @@ module Organizations
         "sandbox_has_extra_premium_integrations"
       elsif (target.feature_flags.select { FeatureFlag.valid?(it) } - production.feature_flags).any?
         "sandbox_has_extra_feature_flags"
+      elsif production.feature_flag_enabled?(:top_prio_wallet_stamping) && !target.clickhouse_events_store?
+        "sandbox_events_store_mismatch"
       elsif target.x402_connections.any?(&:mainnet?)
         "sandbox_has_mainnet_x402_connection"
       elsif ((production.authentication_methods & AuthenticationMethods::FREE_AUTHENTICATION_METHODS) - target.authentication_methods).any?
