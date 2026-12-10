@@ -3,7 +3,7 @@
 module ContractRateCards
   class ChangeUnitsService < BaseService
     Result = BaseResult[:contract_rate_card]
-    APPLICATION_TIMINGS = %w[now next_billing_period].freeze
+    APPLICATION_TIMINGS = %w[now next_billing_cycle].freeze
 
     def initialize(contract_rate_card:, params:)
       @contract_rate_card = contract_rate_card

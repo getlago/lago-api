@@ -388,7 +388,7 @@ RSpec.describe Api::V2::ContractRateCardsController do
           effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1))
       end
 
-      let(:application_timing) { "next_billing_period" }
+      let(:application_timing) { "next_billing_cycle" }
       let(:rate_effective_from) { Time.utc(2026, 9, 1) }
 
       around { |example| travel_to(Time.utc(2026, 9, 15)) { example.run } }

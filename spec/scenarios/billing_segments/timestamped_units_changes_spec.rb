@@ -81,8 +81,8 @@ describe "Billing timestamped contract units changes" do
   end
 
   it "replaces an unbilled next-period change and leaves the current period untouched" do
-    change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_period")
-    change_units(7, at: Time.utc(2026, 9, 20), mode: "next_billing_period")
+    change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+    change_units(7, at: Time.utc(2026, 9, 20), mode: "next_billing_cycle")
     bill_at(Time.utc(2026, 10, 1))
     bill_at(Time.utc(2026, 11, 1))
 
@@ -91,7 +91,7 @@ describe "Billing timestamped contract units changes" do
   end
 
   it "preserves a scheduled change when units change immediately" do
-    change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_period", process: false)
+    change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle", process: false)
     change_units(10, at: Time.utc(2026, 9, 20), process: false)
     bill_at(Time.utc(2026, 10, 1))
     bill_at(Time.utc(2026, 11, 1))
@@ -103,7 +103,7 @@ describe "Billing timestamped contract units changes" do
 
   shared_examples "scheduled units at a new price boundary" do |expected_total|
     it "uses the scheduled quantity when a later rate adds an earlier boundary" do
-      change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_period")
+      change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
       travel_to(Time.utc(2026, 9, 13)) do
         perform_enqueued_jobs do
           post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates",
@@ -254,7 +254,7 @@ describe "Billing timestamped contract units changes" do
     end
 
     it "does not apply next-period changes early" do
-      change_units(10, at: Time.utc(2026, 9, 16, 12), mode: "next_billing_period")
+      change_units(10, at: Time.utc(2026, 9, 16, 12), mode: "next_billing_cycle")
       expect(customer.invoices.pluck(:total_amount_cents)).to eq([24_000])
 
       bill_at(Time.utc(2026, 10, 1))
@@ -262,7 +262,7 @@ describe "Billing timestamped contract units changes" do
     end
 
     it "keeps scheduled units after an immediate increase" do
-      change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_period", process: false)
+      change_units(5, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle", process: false)
       change_units(10, at: Time.utc(2026, 9, 20), process: false)
       bill_at(Time.utc(2026, 10, 1))
 

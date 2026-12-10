@@ -2225,7 +2225,7 @@ type ContractAppliedRateCard {
 }
 
 enum ContractAppliedRateCardApplyUnitsEnum {
-  next_billing_period
+  next_billing_cycle
   now
 }
 

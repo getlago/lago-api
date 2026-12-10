@@ -149,8 +149,8 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
       end
     end
 
-    context "when applying at the next billing period" do
-      let(:input) { {id: contract_rate_card.id, units: 8, applyUnits: "next_billing_period"} }
+    context "when applying at the next billing cycle" do
+      let(:input) { {id: contract_rate_card.id, units: 8, applyUnits: "next_billing_cycle"} }
 
       around { |example| travel_to(Time.utc(2026, 9, 15)) { example.run } }
 

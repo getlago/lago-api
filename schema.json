@@ -12811,7 +12811,7 @@
               "deprecationReason": null
             },
             {
-              "name": "next_billing_period",
+              "name": "next_billing_cycle",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
