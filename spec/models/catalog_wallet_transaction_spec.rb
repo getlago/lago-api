@@ -163,11 +163,23 @@ describe CatalogWalletTransaction do
         .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_one_pending_ongoing_balance/)
     end
 
-    it "refuses an idempotency key already used on the wallet" do
-      existing = create(:catalog_wallet_transaction, idempotency_key: "top-up-1")
+    it "refuses an external id already used on the wallet" do
+      existing = create(:catalog_wallet_transaction, external_id: "top-up-1")
 
-      expect { save_unvalidated(catalog_wallet: existing.catalog_wallet, idempotency_key: "top-up-1") }
-        .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_on_wallet_and_idempotency_key/)
+      expect { save_unvalidated(catalog_wallet: existing.catalog_wallet, external_id: "top-up-1") }
+        .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_on_wallet_and_external_id/)
+    end
+
+    it "accepts an external id used on another wallet" do
+      create(:catalog_wallet_transaction, external_id: "top-up-1")
+
+      expect(create(:catalog_wallet_transaction, external_id: "top-up-1")).to be_persisted
+    end
+
+    it "accepts several entries of the wallet without an external id" do
+      existing = create(:catalog_wallet_transaction, external_id: nil)
+
+      expect(create(:catalog_wallet_transaction, catalog_wallet: existing.catalog_wallet, external_id: nil)).to be_persisted
     end
   end
 end
