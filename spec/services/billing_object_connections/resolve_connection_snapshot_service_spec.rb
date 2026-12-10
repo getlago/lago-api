@@ -13,11 +13,12 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
   let_it_be(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
   let_it_be(:xero_connection) { create(:xero_customer, customer:, code: "xero_main", is_default: false) }
   let_it_be(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main") }
+  let_it_be(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main") }
 
   let(:defaults) do
     {
       "payment" => stripe_connection,
-      "tax" => nil,
+      "tax" => anrok_connection,
       "accounting" => netsuite_connection,
       "crm" => hubspot_connection
     }
@@ -89,10 +90,36 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
       it "applies each choice" do
         expect(result.connection_snapshot).to eq(
           "payment" => gocardless_connection,
-          "tax" => nil,
+          "tax" => anrok_connection,
           "accounting" => xero_connection,
           "crm" => nil
         )
+      end
+    end
+
+    context "with tax skipped" do
+      let(:params) { {connections: {tax: {behavior: "skip"}}} }
+
+      it "resolves no tax connection" do
+        expect(result.connection_snapshot).to eq(defaults.merge("tax" => nil))
+      end
+    end
+
+    context "with a code that matches no connection of the customer" do
+      let(:params) { {connections: {payment: {code: "unknown"}}} }
+
+      it "returns a validation failure" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(connections: ["connection_not_found"])
+      end
+    end
+
+    context "with a code that belongs to another category" do
+      let(:params) { {connections: {tax: {code: "netsuite_main"}}} }
+
+      it "returns a validation failure" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(connections: ["connection_not_found"])
       end
     end
 

@@ -93,24 +93,8 @@ module ConnectionResolvable
     if fallback_record
       fallback_record.effective_connection(category, cache:)
     else
-      customer_default_connection(category)
+      customer&.default_connection(category)
     end
-  end
-
-  def customer_default_connection(category)
-    return unless customer
-
-    if category == CATEGORIES[:payment]
-      default_among(customer.payment_provider_customers.to_a)
-    else
-      default_among(customer.integration_customers.select { it.category == category })
-    end
-  end
-
-  def default_among(connections)
-    return connections.first if connections.one?
-
-    connections.detect(&:is_default?)
   end
 
   def routing_behavior(override, category)

@@ -6,6 +6,7 @@ module BillingObjectConnections
   #   * the connection resolved from the provided code,
   #   * nil if the behavior is set to skip,
   #   * the customer's default connection otherwise.
+  # Fails with the error of ResolveConnectionsService, such as connection_not_found for an unknown code.
   class ResolveConnectionSnapshotService < BaseService
     Result = BaseResult[:connection_snapshot]
 
@@ -19,6 +20,8 @@ module BillingObjectConnections
     def call
       result.connection_snapshot = resolve_snapshot
       result
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     private
