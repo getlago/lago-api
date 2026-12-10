@@ -38,8 +38,8 @@ RSpec.describe WalletStamps::FanOutFlagChangeJob do
 
       perform_job
 
-      expect(WalletStamps::RecomputeJob).to have_been_enqueued.with(stampable, true)
-      expect(WalletStamps::RecomputeJob).to have_been_enqueued.with(other_stampable, true)
+      expect(WalletStamps::RecomputeJob).to have_been_enqueued.with(stampable, true, flipped_at)
+      expect(WalletStamps::RecomputeJob).to have_been_enqueued.with(other_stampable, true, flipped_at)
       expect(WalletStamps::RecomputeJob).to have_been_enqueued.exactly(:twice)
       expect(WalletStamps::StopJob).not_to have_been_enqueued
     end

@@ -1100,22 +1100,28 @@ RSpec.describe Organization do
     let(:flag) { "top_prio_wallet_stamping" }
     let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
 
-    it "enqueues the fan-out for the turned-on state with the flip time when the flag is enabled" do
-      freeze_time do
-        organization.enable_feature_flag!(flag)
+    it "enqueues the fan-out for the turned-on state with the database time of the flip" do
+      database_time = ActiveRecord::Base.connection.select_value("SELECT clock_timestamp()")
 
-        expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, Time.current)
-      end
+      organization.enable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, a_kind_of(Time))
+      flipped_at = enqueued_flip_time
+      expect(flipped_at).to be_between(database_time, database_time + 1.minute)
+      expect(flipped_at.usec).not_to eq(0)
     end
 
     it "enqueues the fan-out for the turned-off state when the flag is disabled" do
       organization = create(:organization, feature_flags: [flag])
 
-      freeze_time do
-        organization.disable_feature_flag!(flag)
+      organization.disable_feature_flag!(flag)
 
-        expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false, Time.current).exactly(:once)
-      end
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false, a_kind_of(Time)).exactly(:once)
+    end
+
+    def enqueued_flip_time
+      job = ActiveJob::Base.queue_adapter.enqueued_jobs.find { it["job_class"] == "WalletStamps::FanOutFlagChangeJob" }
+      ActiveJob::Arguments.deserialize(job["arguments"]).last
     end
 
     it "enqueues when the flag is written with update!" do

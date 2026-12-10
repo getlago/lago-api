@@ -170,6 +170,35 @@ RSpec.describe WalletStamps::StopService do
     expect { result }.not_to change { WalletStamp.where(customer_id: other.id).count }
   end
 
+  describe "with a quick off and on while the first row is still pending" do
+    let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+    let(:off_at) { Time.current - 30.seconds }
+    let(:on_at) { Time.current - 5.seconds }
+
+    before do
+      create(:wallet, customer:, organization:, code: "wallet_a", ongoing_balance_cents: 100, priority: 5)
+      create_stamp("wallet_a", (Time.current + 60.seconds).strftime("%Y-%m-%d %H:%M:%S"), created_at: off_at - 30.seconds)
+    end
+
+    def valid_code_at(time)
+      stamps.where(effective_from: ..time).reorder(effective_from: :desc, created_at: :desc, id: :desc).pick(:wallet_code)
+    end
+
+    it "leaves the code valid at now + D after the re-enable and then the stop" do
+      WalletStamps::RecomputeService.call!(customer:, after_flag_on: true, flipped_at: on_at)
+      described_class.call!(customer:, effective_from: off_at)
+
+      expect(valid_code_at(Time.current + 120.seconds)).to eq("wallet_a")
+    end
+
+    it "leaves the same code after the stop and then the re-enable" do
+      described_class.call!(customer:, effective_from: off_at)
+      WalletStamps::RecomputeService.call!(customer:, after_flag_on: true, flipped_at: on_at)
+
+      expect(valid_code_at(Time.current + 120.seconds)).to eq("wallet_a")
+    end
+  end
+
   describe "with a re-enable before the stop job ran" do
     let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
     let(:flipped_at) { Time.current - 10.minutes }

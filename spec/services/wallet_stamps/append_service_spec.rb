@@ -123,6 +123,26 @@ RSpec.describe WalletStamps::AppendService do
       expect { result }.to change(stamps, :count).from(1).to(2)
     end
 
+    context "with the flip time of the flag-on" do
+      subject(:result) { described_class.call(customer:, wallet_code:, effective_from:, force: true, flipped_at:) }
+
+      let(:flipped_at) { Time.current.floor(6) }
+
+      it "repeats a code carried by a row created before the flip, even if it is still pending" do
+        create(:wallet_stamp, customer:, organization:, wallet_code:, effective_from: 1.minute.from_now.change(usec: 0), created_at: flipped_at - 1.minute)
+
+        expect { described_class.call!(customer:, wallet_code:, effective_from: 2.minutes.from_now, force: true, flipped_at:) }
+          .to change(WalletStamp, :count).by(1)
+      end
+
+      it "does not repeat a code carried by a row created at or after the flip" do
+        create(:wallet_stamp, customer:, organization:, wallet_code:, effective_from: 1.day.ago.change(usec: 0), created_at: flipped_at)
+
+        expect { described_class.call!(customer:, wallet_code:, effective_from: 2.minutes.from_now, force: true, flipped_at:) }
+          .not_to change(WalletStamp, :count)
+      end
+    end
+
     it "does not repeat the code of a row that is still pending" do
       create(:wallet_stamp, customer:, organization:, wallet_code:, effective_from: 1.minute.from_now.change(usec: 0))
 

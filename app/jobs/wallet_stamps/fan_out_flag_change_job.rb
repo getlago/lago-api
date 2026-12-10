@@ -7,16 +7,16 @@ module WalletStamps
     queue_as :low_priority
 
     def perform(organization, enabled, flipped_at = nil)
-      flipped_at ||= Time.current
-
       if enabled
         return unless organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
-        enqueue_all(customer_ids_with_stampable_wallet(organization)) { WalletStamps::RecomputeJob.new(it, true) }
+        enqueue_all(customer_ids_with_stampable_wallet(organization)) { WalletStamps::RecomputeJob.new(it, true, flipped_at) }
       else
         ids = customer_ids_with_stampable_wallet(organization) | customer_ids_with_stamps(organization)
 
-        enqueue_all(ids) { WalletStamps::StopJob.new(it, flipped_at) }
+        stopped_at = flipped_at || Time.current
+
+        enqueue_all(ids) { WalletStamps::StopJob.new(it, stopped_at) }
       end
     end
 

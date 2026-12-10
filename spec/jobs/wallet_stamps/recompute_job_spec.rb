@@ -24,6 +24,16 @@ RSpec.describe WalletStamps::RecomputeJob do
     expect { described_class.perform_now(customer) }.not_to change(WalletStamp, :count)
   end
 
+  it "passes the flip time on, so a re-run of the fan-out adds nothing" do
+    create(:wallet, customer:, organization:, code: "wallet_a", ongoing_balance_cents: 100)
+    create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: 1.day.ago.change(usec: 0), created_at: 1.day.ago)
+    flipped_at = Time.current
+
+    described_class.perform_now(customer, true, flipped_at)
+
+    expect { described_class.perform_now(customer, true, flipped_at) }.not_to change(WalletStamp, :count)
+  end
+
   it "writes nothing when the flag is off by the time it runs" do
     create(:wallet, customer:, organization:, code: "wallet_a", ongoing_balance_cents: 100)
     Organization.where(id: organization.id).update_all(feature_flags: []) # rubocop:disable Rails/SkipsModelValidations

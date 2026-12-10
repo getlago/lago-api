@@ -9,8 +9,8 @@ module WalletStamps
       attempts: MAX_LOCK_RETRY_ATTEMPTS,
       wait: random_lock_retry_delay
 
-    def perform(customer, after_flag_on = false)
-      WalletStamps::RecomputeService.call!(customer:, after_flag_on:)
+    def perform(customer, after_flag_on = false, flipped_at = nil)
+      WalletStamps::RecomputeService.call!(customer:, after_flag_on:, flipped_at:)
     end
   end
 end

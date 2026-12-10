@@ -436,8 +436,12 @@ class Organization < ApplicationRecord
     before.include?(flag) != after.include?(flag)
   end
 
+  def database_time
+    self.class.connection.select_value("SELECT clock_timestamp()").utc
+  end
+
   def enqueue_wallet_stamps_fan_out
-    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping), Time.current)
+    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping), database_time)
   end
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
