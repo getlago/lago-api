@@ -754,6 +754,56 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       end
     end
 
+    context "with require_applied_features: true" do
+      subject(:result) { described_class.call(contract:, entitlements_params:, require_applied_features: true) }
+
+      let(:entitlements_params) { {"seats" => {"max" => 60}, "storage" => {"limit" => 20}} }
+
+      # The organization factory also creates a webhook endpoint.
+      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+      context "when every feature applies to the contract" do
+        before do
+          storage_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
+          create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: storage_limit, value: "10")
+        end
+
+        it "writes every value" do
+          expect(result).to be_success
+
+          expect(effective_values("seats")).to eq("max" => 60, "sso" => true)
+          expect(effective_values("storage")).to eq("limit" => 20)
+        end
+      end
+
+      context "when a feature was never granted to the contract" do
+        it "fails with a feature not found, writes no value and sends no webhook" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("feature")
+          expect(contract.entitlements.reload).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "when a feature was removed for the contract" do
+        let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+        before { Entitlement::ContractFeatureRemoveService.call!(contract:, feature_code: "seats") }
+
+        it "fails with a feature not found and keeps the removal" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("feature")
+          expect(contract.entitlements.reload).to be_empty
+          expect(contract.entitlement_removals.reload.map(&:feature)).to eq([seats])
+          expect(effective_values("seats")).to be_nil
+        end
+      end
+    end
+
     context "with an empty privilege map for a feature of the catalog plan" do
       let(:entitlements_params) { {"seats" => {}} }
 
