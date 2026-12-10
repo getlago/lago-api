@@ -107,7 +107,19 @@ RSpec.describe BillingObjectConnections::BuildForResourceService do
 
       it "fails with connection_not_found" do
         expect(result).not_to be_success
+        expect(result.billing_object_connections).to be_nil
         expect(result.error.messages[:connections]).to include("connection_not_found")
+      end
+    end
+
+    context "when the resource has no customer" do
+      let(:resource) { build(:subscription, customer: nil, organization:) }
+      let(:params) { {connections: {tax: {behavior: "skip"}}} }
+
+      it "fails with customer not found" do
+        expect(result).not_to be_success
+        expect(resource.billing_object_connections).to be_empty
+        expect(result.error.error_code).to eq("customer_not_found")
       end
     end
 
@@ -165,10 +177,9 @@ RSpec.describe BillingObjectConnections::BuildForResourceService do
       let(:resource) { create(:wallet, customer:, organization:) }
       let(:params) { {connections: {payment: {code: "stripe_us"}}} }
 
-      before { stripe_connection }
-
-      it "does not persist the override" do
-        expect { result }.not_to change(BillingObjectConnection, :count)
+      it "refuses to build" do
+        expect { result }.to raise_error(ArgumentError, "resource must be unsaved")
+        expect(resource.billing_object_connections).to be_empty
       end
     end
   end

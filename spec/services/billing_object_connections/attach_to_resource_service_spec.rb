@@ -138,6 +138,7 @@ RSpec.describe BillingObjectConnections::AttachToResourceService do
 
       it "fails with connection_not_found" do
         expect(result).not_to be_success
+        expect(result.billing_object_connections).to be_nil
         expect(result.error.messages[:connections]).to include("connection_not_found")
       end
 

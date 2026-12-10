@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module BillingObjectConnections
-  # Builds billing_object_connections for the resource based on params[:connections]
+  # Builds billing_object_connections for an unsaved resource based on params[:connections]
   class BuildForResourceService < BaseService
     Result = BaseResult[:billing_object_connections]
 
@@ -12,6 +12,7 @@ module BillingObjectConnections
     end
 
     def call
+      raise ArgumentError, "resource must be unsaved" if resource.persisted?
       return result unless params.key?(:connections)
       return result if resolved_connections.blank?
 
@@ -24,7 +25,7 @@ module BillingObjectConnections
       result.billing_object_connections = resource.billing_object_connections
       result
     rescue BaseService::FailedResult => e
-      e.result
+      result.fail_with_error!(e.result.error)
     end
 
     private

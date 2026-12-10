@@ -27,9 +27,7 @@ module BillingObjectConnections
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     rescue BaseService::FailedResult => e
-      # raise_if_error! unwinds the transaction on an unresolvable code; the failure is returned
-      # rather than propagated so `.call` keeps the BaseService contract.
-      e.result
+      result.fail_with_error!(e.result.error)
     end
 
     private

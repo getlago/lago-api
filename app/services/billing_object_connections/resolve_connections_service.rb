@@ -8,7 +8,8 @@ module BillingObjectConnections
   # * with cache set to true, reads the customer's payment and integration customers
   #   associations instead of querying per category (preload them on a collection)
   # * fails with connection_not_found validation error if the code doesn't match any of
-  #   the customer's connections within the corresponding category, the service
+  #   the customer's connections within the corresponding category
+  # * fails with customer not_found when connections are given for a resource without a customer
   class ResolveConnectionsService < BaseService
     Result = BaseResult[:connections]
 
@@ -23,7 +24,12 @@ module BillingObjectConnections
       result.connections = {}
 
       return result unless params.key?(:connections)
-      return result if connections.blank? || customer.nil?
+      return result if connections.blank?
+
+      if customer.nil?
+        result.not_found_failure!(resource: "customer")
+        result.raise_if_error!
+      end
 
       connections.each do |category, choice|
         next if choice.blank?
