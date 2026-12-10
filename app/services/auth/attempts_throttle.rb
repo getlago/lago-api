@@ -6,6 +6,7 @@ module Auth
   # mutations. Identifiers (client IP or network, email, or both for a rule keyed on the pair) are hashed before
   # being used in cache keys.
   # When Redis is unavailable, attempts are not counted and nothing is blocked.
+  # retry_after reads the window end recorded on the first hit, since the store cannot read a key's TTL.
   module AttemptsThrottle
     Rule = Data.define(:limit, :period, :identifier)
 
@@ -55,7 +56,14 @@ module Auth
       agent_claim_per_ip: Rule.new(limit: 60, period: 1.minute, identifier: :ip_network),
       agent_claim_mail_per_code: Rule.new(limit: 3, period: 10.minutes, identifier: :code),
       agent_claim_mail_per_email: Rule.new(limit: 3, period: 1.hour, identifier: :email),
-      agent_claim_verify_per_code: Rule.new(limit: 5, period: 10.minutes, identifier: :code)
+      agent_claim_verify_per_code: Rule.new(limit: 5, period: 10.minutes, identifier: :code),
+      # Every authenticated SCIM request, keyed on the token id (never the secret).
+      scim_requests_per_token: Rule.new(limit: 600, period: 1.minute, identifier: :scim_token),
+      # Failed SCIM authentications only. Identity providers share egress IPs between their tenants, so a well-formed
+      # token is counted per (network, token id) and a dead token blocks only itself; malformed or missing tokens are
+      # counted per network, and that counter never refuses a well-formed token.
+      scim_failed_auth_per_token: Rule.new(limit: 30, period: 10.minutes, identifier: %i[ip_network scim_token]),
+      scim_failed_auth_per_ip: Rule.new(limit: 30, period: 10.minutes, identifier: :ip_network)
     }.freeze
 
     # Built on first use only, and once per process.
@@ -80,8 +88,27 @@ module Auth
       return false if identifiers.any?(&:blank?)
 
       rule = RULES.fetch(rule_name)
-      count = store.increment(cache_key(rule_name, *identifiers), 1, expires_in: rule.period)
+      key = cache_key(rule_name, *identifiers)
+      count = store.increment(key, 1, expires_in: rule.period)
+      if count.to_i == 1
+        store.write(reset_key(key), (Time.current + rule.period).to_i, expires_in: rule.period)
+      end
+
       count.to_i > rule.limit
+    end
+
+    # Seconds until the window of the rule resets, at least 1. The rule period when no window end is recorded (a blank
+    # identifier, no hit yet, or a store error).
+    def retry_after(rule_name, *identifiers)
+      period = RULES.fetch(rule_name).period.to_i
+      return period if identifiers.any?(&:blank?)
+
+      reset_at = store.read(reset_key(cache_key(rule_name, *identifiers)))
+      if reset_at.nil?
+        period
+      else
+        [reset_at.to_i - Time.current.to_i, 1].max
+      end
     end
 
     # True when one more attempt would go over the limit, without recording one.
@@ -100,7 +127,9 @@ module Auth
     def reset!(rule_name, *identifiers)
       return if identifiers.any?(&:blank?)
 
-      store.delete(cache_key(rule_name, *identifiers))
+      key = cache_key(rule_name, *identifiers)
+      store.delete(key)
+      store.delete(reset_key(key))
     end
 
     def cache_key(rule_name, *identifiers)
@@ -110,6 +139,10 @@ module Auth
 
       value = types.zip(identifiers).map { |type, identifier| normalize(type, identifier) }.join("|")
       "auth_attempts:#{rule_name}:#{Digest::SHA256.hexdigest(value)}"
+    end
+
+    def reset_key(key)
+      "#{key}:reset_at"
     end
 
     # Emails go through the normalization of the User lookup (invisible characters removed, dash lookalikes replaced,
