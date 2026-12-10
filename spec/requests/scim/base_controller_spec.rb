@@ -53,6 +53,12 @@ RSpec.describe Scim::BaseController do
       expect(scim_token.reload.last_used_at).to be_present
     end
 
+    it "accepts several spaces after the Bearer scheme" do
+      get("/scim/v2/Users", headers: {"Authorization" => "Bearer   #{scim_token.token}"})
+
+      expect_scim_error(404, "Resource not found")
+    end
+
     it "answers 401 for an unknown token id" do
       get("/scim/v2/Users", headers: {"Authorization" => "Bearer lago_scim_#{SecureRandom.uuid}_#{"a" * 43}"})
 
@@ -92,10 +98,11 @@ RSpec.describe Scim::BaseController do
     context "when the organization has no scim premium integration", :premium do
       let(:organization) { create(:organization, premium_integrations: []) }
 
-      it "answers 403" do
+      it "answers 403 without recording a use of the token" do
         get("/scim/v2/Users", headers:)
 
         expect_scim_error(403, "Forbidden")
+        expect(scim_token.reload.last_used_at).to be_nil
       end
     end
 
@@ -130,6 +137,17 @@ RSpec.describe Scim::BaseController do
         expect_scim_error(404, "Resource not found")
         expect(scim_token.reload.last_used_at).to be_present
       end
+    end
+  end
+
+  describe "routing" do
+    it "answers the SCIM 401 under /scim/v2 and keeps the Lago 404 elsewhere" do
+      get "/scim/v2/anything"
+
+      expect_unauthorized
+
+      get "/api/unknown"
+      expect(response).to be_not_found_error("resource")
     end
   end
 
@@ -212,6 +230,22 @@ RSpec.describe Scim::BaseController do
   end
 
   describe "throttling", :premium do
+    context "when the per-token limit is 0" do
+      before do
+        rules = Auth::AttemptsThrottle::RULES.merge(
+          scim_requests_per_token: Auth::AttemptsThrottle::Rule.new(limit: 0, period: 1.minute, identifier: :scim_token)
+        )
+        stub_const("Auth::AttemptsThrottle::RULES", rules)
+      end
+
+      it "answers 429 without recording a use of the token" do
+        get("/scim/v2/Users", headers:)
+
+        expect_scim_error(429, "Too many requests")
+        expect(scim_token.reload.last_used_at).to be_nil
+      end
+    end
+
     context "when the per-token limit is 2 per minute" do
       let(:other_token) { create(:scim_token, organization:) }
 
@@ -247,60 +281,122 @@ RSpec.describe Scim::BaseController do
       end
     end
 
-    context "when a revoked token has failed 30 authentications from one IP" do
-      let(:revoked_token) { create(:scim_token, organization:) }
-      let(:revoked_headers) { {"Authorization" => "Bearer #{revoked_token.token}"} }
+    context "when a known token id has failed 30 authentications from one IP" do
+      let(:wrong_secret) { {"Authorization" => "Bearer lago_scim_#{scim_token.id}_#{"a" * 43}"} }
+      let(:other_token) { create(:scim_token, organization:) }
 
       before do
-        scim_token
-        revoked_headers
-        revoked_token.discard!
+        freeze_time
+        headers
+        other_token
+        30.times { get("/scim/v2/Users", headers: wrong_secret) }
       end
 
-      it "answers 429 to that token before any lookup, with the seconds left in its window" do
-        freeze_time do
-          30.times do
-            get("/scim/v2/Users", headers: revoked_headers)
-            expect(response.status).to eq(401)
-          end
-
-          travel(1.minute)
-          _result, queries = count_scim_token_queries { get("/scim/v2/Users", headers: revoked_headers) }
+      it "answers 429 to a wrong secret on that id, with the seconds left in its window" do
+        travel(1.minute) do
+          _result, queries = count_scim_token_queries { get("/scim/v2/Users", headers: wrong_secret) }
 
           expect_scim_error(429, "Too many requests")
           expect(response.headers["Retry-After"]).to eq("540")
-          expect(queries).to eq(0)
+          expect(queries).to eq(1)
         end
       end
 
-      it "still answers another token from the same IP" do
-        30.times { get("/scim/v2/Users", headers: revoked_headers) }
-
+      it "still authenticates the right secret of that token from the same IP" do
         get("/scim/v2/Users", headers:)
 
         expect_scim_error(404, "Resource not found")
       end
 
-      it "does not block the revoked token from another IP" do
-        30.times { get("/scim/v2/Users", headers: revoked_headers) }
+      it "still answers another token from the same IP" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer #{other_token.token}"})
 
-        get("/scim/v2/Users", headers: revoked_headers, env: {"REMOTE_ADDR" => "203.0.113.9"})
+        expect_scim_error(404, "Resource not found")
+      end
+
+      it "still answers a malformed token from the same IP with a 401" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
+
+        expect_unauthorized
+      end
+
+      it "does not block that id from another IP" do
+        get("/scim/v2/Users", headers: wrong_secret, env: {"REMOTE_ADDR" => "203.0.113.9"})
 
         expect_unauthorized
       end
     end
 
+    context "when one IP has sent 30 unknown token ids" do
+      def unknown_id_headers
+        {"Authorization" => "Bearer lago_scim_#{SecureRandom.uuid}_#{"a" * 43}"}
+      end
+
+      before do
+        freeze_time
+        headers
+        30.times { get("/scim/v2/Users", headers: unknown_id_headers) }
+      end
+
+      it "answers 429 to the next unknown id after its lookup, with the seconds left in the window of the IP" do
+        travel(1.minute) do
+          _result, queries = count_scim_token_queries { get("/scim/v2/Users", headers: unknown_id_headers) }
+
+          expect_scim_error(429, "Too many requests")
+          expect(response.headers["Retry-After"]).to eq("540")
+          expect(queries).to eq(1)
+        end
+      end
+
+      it "answers 429 to a malformed token from that IP without any lookup" do
+        _result, queries = count_scim_token_queries do
+          get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
+        end
+
+        expect_scim_error(429, "Too many requests")
+        expect(queries).to eq(0)
+      end
+
+      it "still answers a valid token from that IP" do
+        get("/scim/v2/Users", headers:)
+
+        expect_scim_error(404, "Resource not found")
+      end
+    end
+
+    context "when a revoked token has failed 30 authentications from one IP" do
+      let(:revoked_token) { create(:scim_token, organization:) }
+      let(:revoked_headers) { {"Authorization" => "Bearer #{revoked_token.token}"} }
+
+      before do
+        headers
+        revoked_headers
+        revoked_token.discard!
+        30.times { get("/scim/v2/Users", headers: revoked_headers) }
+      end
+
+      it "counts it as an unknown id, per IP" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
+
+        expect_scim_error(429, "Too many requests")
+      end
+
+      it "still answers a valid token from that IP" do
+        get("/scim/v2/Users", headers:)
+
+        expect_scim_error(404, "Resource not found")
+      end
+    end
+
     context "when one IP has sent 30 malformed tokens" do
-      before { scim_token }
+      before do
+        freeze_time
+        headers
+        30.times { get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}) }
+      end
 
       it "answers 429 to the next malformed token before any lookup, with the seconds left in the window of the IP" do
-        freeze_time do
-          30.times do
-            get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
-            expect(response.status).to eq(401)
-          end
-
-          travel(1.minute)
+        travel(1.minute) do
           _result, queries = count_scim_token_queries do
             get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
           end
@@ -312,8 +408,6 @@ RSpec.describe Scim::BaseController do
       end
 
       it "answers 429 to a request without token" do
-        30.times { get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}) }
-
         get("/scim/v2/Users")
 
         expect_scim_error(429, "Too many requests")
@@ -321,16 +415,12 @@ RSpec.describe Scim::BaseController do
       end
 
       it "still answers a valid token from that IP" do
-        30.times { get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}) }
-
         get("/scim/v2/Users", headers:)
 
         expect_scim_error(404, "Resource not found")
       end
 
       it "does not block another IP" do
-        30.times { get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}) }
-
         get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}, env: {"REMOTE_ADDR" => "203.0.113.9"})
 
         expect_unauthorized

@@ -4,11 +4,10 @@ module Scim
   # Entry point of the SCIM API under /scim/v2. Every answer, errors included, uses the RFC 7644 envelope. The
   # organization comes only from the token, never from headers, path or params. The token is never logged.
   class BaseController < ApplicationController
-    before_action :refuse_throttled_client
     before_action :authenticate
-    before_action :track_usage
     before_action :throttle_token
     before_action :authorize_organization
+    before_action :track_usage
 
     # Every allowed path without a SCIM resource route lands here, and so do the RecordNotFound and RoutingError that
     # ApplicationController rescues with this method, so the Lago envelope is never rendered under /scim/v2.
@@ -24,43 +23,36 @@ module Scim
       scim_token&.organization
     end
 
+    # RFC 6750 allows one or more spaces after the scheme.
     def bearer_token
-      request.authorization.to_s[/\ABearer (.+)\z/i, 1]
+      request.authorization.to_s[/\ABearer +(.+)\z/i, 1]
     end
 
-    # The token id parsed from a well-formed bearer value, before any query; nil for a malformed or missing token.
-    def bearer_token_id
-      ScimToken::TOKEN_FORMAT.match(bearer_token.to_s)&.[](1)
-    end
-
-    # The failed-auth counter of this request: (network, token id) for a well-formed token, so a dead token behind a
-    # shared identity provider IP blocks only itself; the network alone for a malformed or missing token.
-    def failed_auth_counter
-      @failed_auth_counter ||= if bearer_token_id
-        [:scim_failed_auth_per_token, request.remote_ip, bearer_token_id]
-      else
-        [:scim_failed_auth_per_ip, request.remote_ip]
-      end
-    end
-
-    # Answers before any token lookup, so a client guessing tokens cannot reach the database.
-    def refuse_throttled_client
-      if ::Auth::AttemptsThrottle.at_limit?(*failed_auth_counter)
-        render_too_many_requests(*failed_auth_counter)
-      end
-    end
-
+    # A token with the right secret always authenticates, whatever the failure counters say. Failures are counted per
+    # (network, token id) for a known token id, so a dead token behind an identity provider IP shared by many tenants
+    # only blocks itself. A malformed or missing token, or an unknown id, is counted and refused per network, before
+    # any further work. Each answer for a well-formed token costs one primary key lookup.
     def authenticate
-      @scim_token = ScimToken.authenticate(bearer_token)
-      return if scim_token
+      token_id, secret = ScimToken.parse(bearer_token)
+      return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless token_id
 
-      ::Auth::AttemptsThrottle.hit!(*failed_auth_counter)
+      candidate = ScimToken.find_by(id: token_id)
+      return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless candidate
+
+      if candidate.authentic?(secret)
+        @scim_token = candidate
+      else
+        fail_authentication(:scim_failed_auth_per_token, request.remote_ip, token_id)
+      end
+    end
+
+    # 429 when the counter is already at its limit, otherwise the failure is counted and answered 401.
+    def fail_authentication(rule, *identifiers)
+      return render_too_many_requests(rule, *identifiers) if ::Auth::AttemptsThrottle.at_limit?(rule, *identifiers)
+
+      ::Auth::AttemptsThrottle.hit!(rule, *identifiers)
       response.set_header("WWW-Authenticate", "Bearer")
       render_scim_error(status: 401, detail: "Unauthorized")
-    end
-
-    def track_usage
-      ScimTokens::TrackUsageService.call(scim_token:)
     end
 
     def throttle_token
@@ -73,6 +65,11 @@ module Scim
       if !current_organization.scim_enabled? || current_organization.awaiting_payment_method?
         render_scim_error(status: 403, detail: "Forbidden")
       end
+    end
+
+    # Last, so a request answered 429 or 403 does not count as a use of the token.
+    def track_usage
+      ScimTokens::TrackUsageService.call(scim_token:)
     end
 
     def render_too_many_requests(rule, *identifiers)
