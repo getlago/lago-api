@@ -58,6 +58,7 @@ module CatalogWalletCreditAllocations
 
     def shape_errors
       errors = create? ? {code: string_error(:code), trigger: trigger_error} : {}
+      errors[:code] = string_error(:code) if plan_rename?
       errors[:priority] = integer_error(:priority, required: true)
       errors[:credit_amount] = presence_error(:credit_amount)
       errors.merge!(trigger_errors)
@@ -204,9 +205,15 @@ module CatalogWalletCreditAllocations
       end
     end
 
+    def plan_rename?
+      !create? && wallet.is_a?(PlanWallet) && params.key?(:code)
+    end
+
     def identity_attributes
       if create?
         {code: params[:code], trigger:}
+      elsif plan_rename?
+        {code: params[:code]}
       else
         {}
       end

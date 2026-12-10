@@ -604,5 +604,55 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
         it_behaves_like "a refused request", {billing_cycles: ["not_supported"]}
       end
     end
+
+    context "with a plan credit allocation" do
+      subject(:result) { described_class.call(wallet: plan_wallet, params:, credit_allocation:) }
+
+      let(:catalog_plan) { create(:catalog_plan, organization:, currency:) }
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+      let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_credits") }
+      let(:params) { {code: "renamed_credits", priority: 20} }
+
+      it "returns the code with the sent fields" do
+        expect(result).to be_success
+        expect(result.attributes).to eq(code: "renamed_credits", priority: 20)
+      end
+
+      context "without code" do
+        let(:params) { {priority: 20} }
+
+        it "returns only the sent fields" do
+          expect(result).to be_success
+          expect(result.attributes).to eq(priority: 20)
+        end
+      end
+
+      context "with the immutable fields sent" do
+        let(:params) { {trigger: "ongoing_balance", product_code: "unknown", product_filter_code: "unknown", priority: 20} }
+
+        it "ignores them" do
+          expect(result).to be_success
+          expect(result.attributes).to eq(priority: 20)
+        end
+      end
+
+      context "with a null code" do
+        let(:params) { {code: nil} }
+
+        it_behaves_like "a refused request", {code: ["value_is_mandatory"]}
+      end
+
+      context "with an empty code" do
+        let(:params) { {code: ""} }
+
+        it_behaves_like "a refused request", {code: ["value_is_mandatory"]}
+      end
+
+      context "with a code that is not a string" do
+        let(:params) { {code: 123} }
+
+        it_behaves_like "a refused request", {code: ["value_is_invalid"]}
+      end
+    end
   end
 end

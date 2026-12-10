@@ -301,6 +301,275 @@ describe CatalogWalletCreditAllocations::UpdateService do
     end
   end
 
+  context "with a plan credit allocation" do
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+    let(:credit_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_credits",
+        credit_amount_cents: 10_000, priority: 10, billing_cycles: 3)
+    end
+    let(:params) { {credit_amount: "250.5", priority: 20, billing_cycles: 6} }
+
+    it "edits the credit allocation in place" do
+      allocation_id = credit_allocation.id
+
+      expect(result).to be_success
+      expect(result.credit_allocation.id).to eq(allocation_id)
+      expect(PlanWalletCreditAllocation.find(allocation_id)).to have_attributes(
+        code: "monthly_credits",
+        product:,
+        credit_amount_cents: 25_050,
+        priority: 20,
+        billing_cycles: 6
+      )
+    end
+
+    it "enqueues no job" do
+      expect { result }.not_to have_enqueued_job
+    end
+
+    it "logs the update" do
+      result
+
+      expect(Utils::ActivityLog).to have_received(:produce)
+        .with(credit_allocation, "plan_wallet_credit_allocation.updated", after_commit: true)
+    end
+
+    it "locks the plan wallet and the credit allocation" do
+      statements = capture_sql { result }
+
+      expect(statements).to include(
+        a_string_matching(/FROM "plan_wallets".*FOR UPDATE/),
+        a_string_matching(/FROM "plan_wallet_credit_allocations".*FOR UPDATE/)
+      )
+    end
+
+    context "with an ongoing_balance credit allocation" do
+      let(:credit_allocation) do
+        create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "top_up",
+          threshold_amount_cents: 2_000, purchase_amount_cents: 8_000, invoice_requires_successful_payment: true)
+      end
+      let(:params) { {threshold_credits: "0", purchase_amount_cents: 500, invoice_requires_successful_payment: false} }
+
+      it "edits its fields" do
+        expect(result).to be_success
+        expect(credit_allocation.reload).to have_attributes(
+          threshold_amount_cents: 0,
+          purchase_amount_cents: 500,
+          invoice_requires_successful_payment: false,
+          credit_amount_cents: 10_000
+        )
+      end
+    end
+
+    context "with a differing trigger" do
+      let(:params) { {trigger: "ongoing_balance"} }
+
+      it "fails on trigger" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({trigger: ["value_cannot_be_changed"]})
+      end
+    end
+
+    context "with a differing product code" do
+      let(:params) { {product_code: "other_product"} }
+
+      it "fails on product_code" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({product_code: ["value_cannot_be_changed"]})
+      end
+    end
+
+    context "with a differing product filter code" do
+      let(:params) { {product_filter_code: "eu"} }
+
+      it "fails on product_filter_code" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({product_filter_code: ["value_cannot_be_changed"]})
+      end
+    end
+
+    context "with the stored values sent back" do
+      let(:params) do
+        {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", product_filter_code: nil, credit_amount: "300"}
+      end
+
+      it "edits the credit allocation" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.credit_amount_cents).to eq(30_000)
+      end
+    end
+
+    context "with a new code" do
+      let(:params) { {code: "renamed_credits"} }
+
+      it "renames the credit allocation" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.code).to eq("renamed_credits")
+      end
+
+      context "with a contract on the plan" do
+        let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+
+        before { contract }
+
+        it "fails on code and keeps the credit allocation" do
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq({code: ["plan_locked"]})
+          expect(credit_allocation.reload.code).to eq("monthly_credits")
+        end
+      end
+
+      context "with a canceled contract on the plan" do
+        let(:contract) { create(:contract, :canceled, organization:, customer:, catalog_plan:) }
+
+        before { contract }
+
+        it "renames the credit allocation" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.code).to eq("renamed_credits")
+        end
+      end
+
+      context "with the code of another kept credit allocation" do
+        before { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "renamed_credits") }
+
+        it "fails on code and keeps the credit allocation" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({code: ["value_already_exist"]})
+          expect(credit_allocation.reload.code).to eq("monthly_credits")
+        end
+
+        context "when a concurrent request wrote it after the uniqueness check" do
+          let(:uniqueness_check) { PlanWalletCreditAllocation.validators_on(:code).grep(ActiveRecord::Validations::UniquenessValidator).sole }
+
+          before { allow(uniqueness_check).to receive(:validate_each) }
+
+          it "fails on code through the unique index" do
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({code: ["value_already_exist"]})
+            expect(credit_allocation.reload.code).to eq("monthly_credits")
+          end
+        end
+      end
+
+      context "with the code of a deleted credit allocation" do
+        before { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "renamed_credits", deleted_at: Time.current) }
+
+        it "renames the credit allocation" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.code).to eq("renamed_credits")
+        end
+      end
+    end
+
+    context "with a contract on the plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+
+      before { contract }
+
+      it "edits the credit allocation in place" do
+        expect(result).to be_success
+        expect(credit_allocation.reload).to have_attributes(credit_amount_cents: 25_050, priority: 20, billing_cycles: 6)
+      end
+
+      context "with the same code" do
+        let(:params) { {code: "monthly_credits", credit_amount: "300"} }
+
+        it "edits the credit allocation" do
+          expect(result).to be_success
+          expect(credit_allocation.reload).to have_attributes(code: "monthly_credits", credit_amount_cents: 30_000)
+        end
+      end
+    end
+
+    context "with a null code" do
+      let(:params) { {code: nil} }
+
+      it "fails on code" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({code: ["value_is_mandatory"]})
+      end
+    end
+
+    context "when the plan wallet was deleted before the lock" do
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, deleted_at: Time.current) }
+
+      it "fails and keeps the credit allocation" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.error_code).to eq("plan_wallet_not_found")
+        expect(credit_allocation.reload.credit_amount_cents).to eq(10_000)
+      end
+    end
+
+    context "when the credit allocation was deleted before the lock" do
+      let(:credit_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_credits", deleted_at: Time.current)
+      end
+
+      it "fails" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.error_code).to eq("credit_allocation_not_found")
+      end
+    end
+
+    context "with contracts created around the edit" do
+      let(:earlier_contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
+      let(:later_contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
+
+      before { credit_allocation }
+
+      it "reaches the contracts created afterwards only" do
+        Contracts::MaterializeWalletsService.call!(contract: earlier_contract)
+        expect(result).to be_success
+        Contracts::MaterializeWalletsService.call!(contract: later_contract)
+
+        expect(earlier_contract.wallets.sole.credit_allocations.sole)
+          .to have_attributes(code: "monthly_credits", credit_amount_cents: 10_000, priority: 10, billing_cycles: 3)
+        expect(later_contract.wallets.sole.credit_allocations.sole)
+          .to have_attributes(code: "monthly_credits", credit_amount_cents: 25_050, priority: 20, billing_cycles: 6)
+      end
+    end
+
+    context "when the activity log is sent", :capture_kafka_messages, transaction: false do
+      let(:organization) { create(:organization) }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+      let(:params) { {credit_amount: "250.5", priority: 10} }
+
+      before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
+
+      it "carries the changed fields only" do
+        expect(result).to be_success
+
+        expect(kafka_messages.size).to eq(1)
+        payload = JSON.parse(kafka_messages.first.fetch(:payload))
+        expect(payload).to include(
+          "activity_type" => "plan_wallet_credit_allocation.updated",
+          "resource_id" => credit_allocation.id,
+          "resource_type" => "PlanWalletCreditAllocation",
+          "external_customer_id" => nil
+        )
+        expect(payload.fetch("activity_object")).to include("plan_code" => catalog_plan.code)
+        expect(payload.fetch("activity_object_changes")).to eq({"credit_amount" => ["100.00", "250.50"]})
+      end
+
+      context "when the code is locked by a contract" do
+        let(:customer) { create(:customer, organization:, currency: "USD") }
+        let(:params) { {code: "renamed_credits"} }
+
+        before { create(:contract, organization:, customer:, catalog_plan:) }
+
+        it "sends nothing" do
+          expect(result).not_to be_success
+          expect(kafka_messages).to be_empty
+        end
+      end
+    end
+  end
+
   context "when the activity log is sent", :capture_kafka_messages, transaction: false do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
