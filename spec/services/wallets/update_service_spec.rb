@@ -278,6 +278,61 @@ RSpec.describe Wallets::UpdateService do
       end
     end
 
+    describe "code under top_prio_wallet_stamping" do
+      let(:wallet) { create(:wallet, customer:, allowed_fee_types: [], code: "wallet_a") }
+
+      def flag_organization(flags)
+        Organization.where(id: wallet.organization_id).update_all(feature_flags: flags) # rubocop:disable Rails/SkipsModelValidations
+        wallet.reload
+      end
+
+      context "when the organization has the flag" do
+        before { flag_organization(["top_prio_wallet_stamping"]) }
+
+        it "refuses a different code and leaves the wallet and its refresh flag untouched" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:code]).to eq(["value_cannot_be_changed"])
+          expect(wallet.reload.code).to eq("wallet_a")
+          expect(customer.reload).not_to be_awaiting_wallet_refresh
+        end
+
+        it "accepts the same code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+
+          expect(result).to be_success
+          expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+        end
+
+        it "accepts a request without code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+
+          expect(result).to be_success
+          expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+        end
+
+        it "accepts the code again once the flag is turned off" do
+          flag_organization([])
+
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).to be_success
+          expect(wallet.reload.code).to eq("wallet_b")
+        end
+      end
+
+      context "when the organization does not have the flag" do
+        it "changes the code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).to be_success
+          expect(wallet.reload.code).to eq("wallet_b")
+        end
+      end
+    end
+
     context "when wallet is not found" do
       let(:wallet) { nil }
 

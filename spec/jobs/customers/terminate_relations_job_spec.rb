@@ -18,7 +18,7 @@ RSpec.describe Customers::TerminateRelationsJob do
   end
 
   context "when the stamp lock times out while terminating a wallet" do
-    let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
     let(:customer) { create(:customer, :deleted, organization:) }
     let!(:wallets) { create_list(:wallet, 3, customer:, organization:, ongoing_balance_cents: 100) }
 

@@ -4,7 +4,11 @@ require "rails_helper"
 
 describe "Targeted fees falling through to the next wallets", :premium, transaction: false do
   let(:feature_flags) { ["top_prio_wallet_stamping"] }
-  let(:organization) { create(:organization, webhook_url: nil, premium_integrations: ["events_targeting_wallets"], feature_flags:) }
+  let(:organization) do
+    create(:organization, webhook_url: nil, premium_integrations: ["events_targeting_wallets"]).tap do |organization|
+      organization.update_columns(feature_flags:) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:, amount_cents: 0) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }

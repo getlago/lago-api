@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe WalletStamps::RecomputeService do
   subject(:result) { described_class.call(customer:) }
 
-  let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }
   let(:now) { Time.zone.parse("2026-12-05 10:00:00.789") }
   let(:effective_from) { Time.zone.parse("2026-12-05 10:02:00") }

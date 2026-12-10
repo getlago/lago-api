@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletStamps::RecomputeJob do
-  let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }
 
   it "runs on the low_priority queue" do

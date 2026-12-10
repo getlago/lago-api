@@ -82,6 +82,60 @@ RSpec.describe Api::V1::WalletsController do
     end
   end
 
+  describe "PUT /api/v1/wallets/:id with top_prio_wallet_stamping" do
+    subject { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: wallet_params}) }
+
+    let(:wallet) { create(:wallet, customer:, code: "wallet_a") }
+    let(:wallet_params) { {code: "wallet_b"} }
+
+    before do
+      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+    end
+
+    it "refuses a different code" do
+      subject
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details][:code]).to eq(["value_cannot_be_changed"])
+      expect(json[:code]).to eq("validation_errors")
+      expect(wallet.reload.code).to eq("wallet_a")
+      expect(customer.reload).not_to be_awaiting_wallet_refresh
+    end
+
+    context "with the same code" do
+      let(:wallet_params) { {code: "wallet_a", name: "Renamed"} }
+
+      it "updates the wallet" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+      end
+    end
+
+    context "without code" do
+      let(:wallet_params) { {name: "Renamed"} }
+
+      it "updates the wallet" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+      end
+    end
+
+    context "when the organization does not have the flag" do
+      before { Organization.where(id: organization.id).update_all(feature_flags: []) } # rubocop:disable Rails/SkipsModelValidations
+
+      it "changes the code" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(wallet.reload.code).to eq("wallet_b")
+      end
+    end
+  end
+
   describe "GET /api/v1/wallets/:id" do
     it_behaves_like "a wallet show endpoint" do
       subject { get_with_token(organization, "/api/v1/wallets/#{id}") }

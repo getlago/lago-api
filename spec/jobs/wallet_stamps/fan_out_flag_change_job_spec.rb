@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe WalletStamps::FanOutFlagChangeJob do
   subject(:perform_job) { described_class.perform_now(organization, enabled, flipped_at) }
 
-  let(:organization) { create(:organization, feature_flags: flags) }
+  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: flags) }
   let(:flags) { ["top_prio_wallet_stamping"] }
   let(:enabled) { true }
   let(:flipped_at) { Time.zone.parse("2026-12-05 10:00:00.789") }

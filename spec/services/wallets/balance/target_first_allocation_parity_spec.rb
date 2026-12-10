@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe "Target-first allocation parity", :premium do # rubocop:disable RSpec/DescribeClass
   let(:organization) do
-    create(:organization, premium_integrations: ["events_targeting_wallets"], feature_flags: ["top_prio_wallet_stamping"])
+    create(:organization, premium_integrations: ["events_targeting_wallets"], feature_flags: ["top_prio_wallet_stamping"], clickhouse_events_store: true)
   end
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:, organization:) }

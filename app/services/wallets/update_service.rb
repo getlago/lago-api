@@ -25,6 +25,7 @@ module Wallets
       return result.forbidden_failure! if invoice_usage_on_expiration_forbidden?
       return result unless valid_expiration_at?(expiration_at: params[:expiration_at])
       return result unless valid_expiration_change?
+      return result unless valid_code_change?
       return result unless valid_recurring_transaction_rules?
       return result unless valid_limitations?
       return result unless valid_payment_method?
@@ -154,6 +155,15 @@ module Wallets
       return true unless params.key?(:expiration_at) && wallet.reserved_for_expiration_invoice?
 
       result.single_validation_failure!(field: :expiration_at, error_code: "expiration_already_invoiced")
+      false
+    end
+
+    # Stamped events keep the code they were given, so a renamed or reused code would point them at the wrong wallet.
+    def valid_code_change?
+      return true unless params[:code] && params[:code] != wallet.code
+      return true unless organization_flag_enabled?(:top_prio_wallet_stamping)
+
+      result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
       false
     end
 

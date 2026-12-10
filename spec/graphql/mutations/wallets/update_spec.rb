@@ -161,6 +161,37 @@ RSpec.describe Mutations::Wallets::Update, :premium do
     expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
   end
 
+  context "when the organization has top_prio_wallet_stamping" do
+    let(:code) { "wallet_b" }
+    let(:result) do
+      execute_graphql(
+        current_organization: organization,
+        current_user: membership.user,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {id: wallet.id, code:, priority: wallet.priority}}
+      )
+    end
+
+    before do
+      wallet.update!(code: "wallet_a")
+      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+    end
+
+    it "refuses a different code" do
+      expect_unprocessable_entity(result, details: {code: ["value_cannot_be_changed"]})
+      expect(wallet.reload.code).to eq("wallet_a")
+    end
+
+    context "with the same code" do
+      let(:code) { "wallet_a" }
+
+      it "updates the wallet" do
+        expect(result["data"]["updateCustomerWallet"]["code"]).to eq("wallet_a")
+      end
+    end
+  end
+
   context "when wallet purchase order number is present and recurring rule purchase order number is nil" do
     let(:recurring_transaction_rule_purchase_order_number) { "PO-OLD-RULE" }
 
