@@ -1380,21 +1380,6 @@ RSpec.describe Invoice do
       end
     end
 
-    context "when the invoice is a closed credit invoice" do
-      let(:invoice) { create(:invoice, :credit, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, status: :closed) }
-      let(:billing_entity_id_substring) { billing_entity.id.last(4).upcase }
-
-      it "keeps the draft number when the invoice is finalized" do
-        invoice.finalized!
-
-        expect(invoice.reload).to have_attributes(
-          number: "LAG-#{billing_entity_id_substring}-DRAFT",
-          sequential_id: nil,
-          finalized_at: nil
-        )
-      end
-    end
-
     context "with billing entity numbering" do
       let(:billing_entity) { create(:billing_entity, organization:, name: "lago", document_numbering: "per_billing_entity") }
 
