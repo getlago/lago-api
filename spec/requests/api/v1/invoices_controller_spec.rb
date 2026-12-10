@@ -194,6 +194,62 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with connections" do
+      let(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
+      let(:connections) do
+        {
+          payment: {code: "gocardless_eu"},
+          tax: {behavior: "skip"},
+          accounting: {code: "netsuite_main"},
+          crm: {behavior: "inherit"}
+        }
+      end
+
+      before do
+        gocardless_connection
+        netsuite_connection
+
+        create_params[:connections] = connections
+        organization.enable_feature_flag!(:multi_connection)
+      end
+
+      it "snapshots the connections on the invoice" do
+        subject
+
+        expect(response).to have_http_status(:success)
+
+        invoice = Invoice.find(json[:invoice][:lago_id])
+        expect(invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless_connection.id, integration_customer_id: nil),
+          have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id),
+          have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+        ])
+      end
+
+      context "when connections are invalid" do
+        let(:connections) { {payment: {code: "unknown_connection"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+    end
+
     context "when multi_entity_billing feature flag is enabled" do
       let(:other_billing_entity) { create(:billing_entity, organization:) }
 

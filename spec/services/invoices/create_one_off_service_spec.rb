@@ -121,6 +121,74 @@ RSpec.describe Invoices::CreateOneOffService do
       end
     end
 
+    context "with connections" do
+      let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, connections:} }
+      let(:connections) { {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}} }
+      let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:xero) { create(:xero_customer, customer:, is_default: true) }
+      let(:hubspot) { create(:hubspot_customer, customer:) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        stripe
+        gocardless
+        xero
+        hubspot
+      end
+
+      it "snapshots the requested connections and the customer defaults elsewhere" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+          have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id),
+          have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+        ])
+      end
+
+      context "when connections are nil" do
+        let(:connections) { nil }
+
+        it "snapshots the customer defaults" do
+          result = described_class.call(**args)
+
+          expect(result).to be_success
+          expect(result.invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: stripe.id),
+            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
+            have_attributes(category: "accounting", integration_customer_id: xero.id),
+            have_attributes(category: "crm", integration_customer_id: hubspot.id)
+          ])
+        end
+      end
+
+      context "when connections are invalid" do
+        let(:connections) { {payment: {code: "unknown"}} }
+
+        it "fails with errors and creates no invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result).not_to be_success
+          expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden failure and creates no invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+    end
+
     context "with custom sections" do
       let(:section_1) { create(:invoice_custom_section, organization:, code: "section_code_1") }
       let(:args) do
