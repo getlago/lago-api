@@ -185,6 +185,16 @@ describe Invoices::FinalizeCreditPurchaseService do
         .to have_enqueued_job_after_commit(Integrations::Aggregator::Taxes::Invoices::CreateJob).exactly(:once).with(invoice:)
     end
 
+    context "when the invoice skipped the tax connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      before { create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil) }
+
+      it "does not report the taxes to the provider" do
+        expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
+      end
+    end
+
     context "when the link was re-created after the purchase was built" do
       let(:tax_customer_created_at) { 1.hour.from_now }
 

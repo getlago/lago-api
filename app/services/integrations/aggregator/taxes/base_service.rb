@@ -23,10 +23,7 @@ module Integrations
         end
 
         def integration_customer
-          @integration_customer ||= begin
-            int_customers = customer.integration_customers
-            int_customers.find { |ic| ic.tax_kind? }
-          end
+          raise NotImplementedError
         end
 
         def assign_external_customer_id
