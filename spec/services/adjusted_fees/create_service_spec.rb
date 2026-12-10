@@ -103,6 +103,29 @@ RSpec.describe AdjustedFees::CreateService do
         end
       end
 
+      context "when the unit amount has more integer digits than unit_amount_cents holds" do
+        let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount: "1#{"0" * 16}"} }
+
+        it "returns a validation failure on the unit amount without creating an adjusted fee" do
+          result = nil
+          expect { result = create_service.call }.not_to change(AdjustedFee, :count)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+        end
+      end
+
+      context "when the unit amount has 15 integer digits" do
+        let(:params) { {fee_id: fee.id, units: 1, unit_precise_amount: "9" * 15} }
+
+        it "creates the adjusted fee" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.adjusted_fee.reload.unit_amount_cents).to eq(("9" * 15).to_i * 100) # 15 nines in units, EUR subunit 100
+        end
+      end
+
       context "when invoice is NOT in draft status" do
         before { invoice.finalized! }
 

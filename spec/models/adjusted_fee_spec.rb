@@ -41,12 +41,13 @@ RSpec.describe AdjustedFee do
   end
 
   describe ".unit_precise_amount_out_of_range?" do
-    it "accepts a value of 20 integer digits" do
-      expect(described_class.unit_precise_amount_out_of_range?("9" * 20)).to be(false)
+    it "accepts a value of 15 integer digits" do
+      expect(described_class.unit_precise_amount_out_of_range?("#{"9" * 15}.99")).to be(false)
     end
 
-    it "refuses a value of 21 integer digits" do
-      expect(described_class.unit_precise_amount_out_of_range?("1#{"0" * 20}")).to be(true)
+    it "refuses a value of 16 integer digits" do
+      expect(described_class.unit_precise_amount_out_of_range?("1#{"0" * 15}")).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("-1e15")).to be(true)
     end
 
     it "refuses a huge exponent" do

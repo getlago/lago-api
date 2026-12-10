@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 class AdjustedFee < ApplicationRecord
+  # 15 integer digits times a subunit of 1000 stay below the bigint maximum of unit_amount_cents (about 9.2e18).
   # Largest production value has 8 integer digits.
-  MAX_UNIT_PRECISE_AMOUNT_EXPONENT = 20
+  MAX_UNIT_PRECISE_AMOUNT_EXPONENT = 15
 
   ADJUSTED_FEE_TYPES = [
     :adjusted_units,
