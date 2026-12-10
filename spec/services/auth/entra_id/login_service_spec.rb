@@ -10,11 +10,12 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
   let(:entra_id_userinfo_response) { {"email" => "foo@bar.com"} }
   let(:state) { SecureRandom.uuid }
   let(:code) { "code" }
+  let(:cached_state) { "foo@bar.com" }
 
   before do
     entra_id_integration
 
-    Rails.cache.write(state, "foo@bar.com") if state.present?
+    Rails.cache.write(state, cached_state) if state.present?
 
     if entra_id_integration
       entra_id_integration.organization.premium_integrations << "entra_id"
@@ -126,6 +127,114 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
         result = service.call
         expect(result).not_to be_success
         expect(result.error.messages).to eq({base: ["state_not_found"]})
+      end
+    end
+
+    context "when the state holds a bare email (previous format)" do
+      let(:cached_state) { "foo@bar.com" }
+
+      it "logs the user in" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(result.user.memberships.where(organization: entra_id_integration.organization)).to exist
+
+        decoded = Utils::AuthToken.decode(token: result.token)
+        expect(decoded["login_method"]).to eq(Organizations::AuthenticationMethods::ENTRA_ID)
+        expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
+        expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+      end
+    end
+
+    context "when the state holds a JSON object with the email" do
+      let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+
+      it "logs the user in" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(result.user.memberships.where(organization: entra_id_integration.organization)).to exist
+
+        decoded = Utils::AuthToken.decode(token: result.token)
+        expect(decoded["login_method"]).to eq(Organizations::AuthenticationMethods::ENTRA_ID)
+        expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
+        expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+      end
+    end
+
+    context "when the state was already used" do
+      it "refuses a second login with the bare email state" do
+        expect(service.call).to be_success
+        expect(Rails.cache.read(state)).to be_nil
+
+        result = described_class.call(code:, state:)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+      end
+
+      context "with the JSON object state" do
+        let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+
+        it "refuses a second login" do
+          expect(service.call).to be_success
+          expect(Rails.cache.read(state)).to be_nil
+
+          result = described_class.call(code:, state:)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+        end
+      end
+    end
+
+    context "when the state JSON object has no usable email" do
+      [
+        ["no email", {integration_id: "x"}],
+        ["a blank email", {email: ""}],
+        ["a non-String email", {email: 1}]
+      ].each do |description, payload|
+        context "with #{description}" do
+          let(:cached_state) { payload.to_json }
+
+          it "returns state_not_found and consumes the state" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["state_not_found"]})
+            expect(Rails.cache.exist?(state)).to be(false)
+          end
+        end
+      end
+    end
+
+    context "when the cached state is not a String" do
+      let(:cached_state) { {"email" => "foo@bar.com"} }
+
+      it "returns state_not_found and consumes the state" do
+        result = service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+        expect(Rails.cache.exist?(state)).to be(false)
+      end
+    end
+
+    context "when the state is JSON but not an object" do
+      ["[1]", "123", "\"foo@bar.com\""].each do |raw|
+        context "with #{raw}" do
+          let(:cached_state) { raw }
+
+          it "reads it as a bare email and fails on the domain check" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["domain_not_configured"]})
+            expect(Rails.cache.exist?(state)).to be(false)
+          end
+        end
       end
     end
 

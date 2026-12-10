@@ -14,6 +14,7 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
   let(:entra_id_userinfo_response) { {"email" => "foo@bar.com"} }
   let(:code) { "code" }
   let(:state) { SecureRandom.uuid }
+  let(:cached_state) { "foo@bar.com" }
 
   before do
     entra_id_integration
@@ -21,7 +22,7 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
 
     organization.enable_entra_id_authentication!
 
-    Rails.cache.write(state, "foo@bar.com") if state.present?
+    Rails.cache.write(state, cached_state) if state.present?
 
     allow(LagoHttpClient::Client).to receive(:new).and_return(lago_http_client)
     allow(lago_http_client).to receive(:post_url_encoded).and_return(entra_id_token_response)
@@ -41,6 +42,66 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       expect(decoded["login_method"]).to eq(Organizations::AuthenticationMethods::ENTRA_ID)
       expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
       expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+    end
+
+    context "when the state holds a bare email (previous format)" do
+      let(:cached_state) { "foo@bar.com" }
+
+      it "accepts the invite" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(invite.reload).to be_accepted
+
+        decoded = Utils::AuthToken.decode(token: result.token)
+        expect(decoded["login_method"]).to eq(Organizations::AuthenticationMethods::ENTRA_ID)
+        expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
+        expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+      end
+    end
+
+    context "when the state holds a JSON object with the email" do
+      let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+
+      it "accepts the invite" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(invite.reload).to be_accepted
+
+        decoded = Utils::AuthToken.decode(token: result.token)
+        expect(decoded["login_method"]).to eq(Organizations::AuthenticationMethods::ENTRA_ID)
+        expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
+        expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+      end
+    end
+
+    context "when the state was already used" do
+      it "refuses a second acceptance with the bare email state" do
+        expect(service.call).to be_success
+        expect(Rails.cache.read(state)).to be_nil
+
+        result = described_class.call(invite_token:, code:, state:)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+      end
+
+      context "with the JSON object state" do
+        let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+
+        it "refuses a second acceptance" do
+          expect(service.call).to be_success
+          expect(Rails.cache.read(state)).to be_nil
+
+          result = described_class.call(invite_token:, code:, state:)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+        end
+      end
     end
 
     context "when the email domain belongs to another organization's integration" do
