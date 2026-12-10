@@ -9,6 +9,9 @@ SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
 
+ALTER TABLE IF EXISTS ONLY public.scim_group_roles DROP CONSTRAINT IF EXISTS scim_group_roles_scim_group_fk;
+ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS scim_group_members_scim_group_fk;
+ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS scim_group_members_membership_fk;
 ALTER TABLE IF EXISTS ONLY public.membership_roles DROP CONSTRAINT IF EXISTS membership_role_membership_fk;
 ALTER TABLE IF EXISTS ONLY public.wallet_transactions_invoice_custom_sections DROP CONSTRAINT IF EXISTS fk_rails_ff75b29299;
 ALTER TABLE IF EXISTS ONLY public.presentation_breakdowns DROP CONSTRAINT IF EXISTS fk_rails_ff548a9f4c;
@@ -89,6 +92,7 @@ ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_d53f825a88;
 ALTER TABLE IF EXISTS ONLY public.idempotency_records DROP CONSTRAINT IF EXISTS fk_rails_d4f02c82b2;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS fk_rails_d4abfdb375;
+ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS fk_rails_d49bc2714c;
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS fk_rails_d384ec1ebf;
 ALTER TABLE IF EXISTS ONLY public.quote_versions DROP CONSTRAINT IF EXISTS fk_rails_d2d917b73a;
 ALTER TABLE IF EXISTS ONLY public.item_metadata DROP CONSTRAINT IF EXISTS fk_rails_d0b1714507;
@@ -192,6 +196,7 @@ ALTER TABLE IF EXISTS ONLY public.active_storage_variant_records DROP CONSTRAINT
 ALTER TABLE IF EXISTS ONLY public.memberships DROP CONSTRAINT IF EXISTS fk_rails_99326fb65d;
 ALTER TABLE IF EXISTS ONLY public.adjusted_fees DROP CONSTRAINT IF EXISTS fk_rails_98980b326b;
 ALTER TABLE IF EXISTS ONLY public.fixed_charge_events DROP CONSTRAINT IF EXISTS fk_rails_9881e28151;
+ALTER TABLE IF EXISTS ONLY public.scim_group_roles DROP CONSTRAINT IF EXISTS fk_rails_977603a497;
 ALTER TABLE IF EXISTS ONLY public.pending_vies_checks DROP CONSTRAINT IF EXISTS fk_rails_96fc54cd9a;
 ALTER TABLE IF EXISTS ONLY public.x402_sign_in_nonces DROP CONSTRAINT IF EXISTS fk_rails_96e2978f7d;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_applied_taxes DROP CONSTRAINT IF EXISTS fk_rails_9636fd6352;
@@ -323,6 +328,7 @@ ALTER TABLE IF EXISTS ONLY public.cs_admin_audit_logs DROP CONSTRAINT IF EXISTS 
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_54c6fe0506;
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlement_values DROP CONSTRAINT IF EXISTS fk_rails_533b639bac;
 ALTER TABLE IF EXISTS ONLY public.product_filter_values DROP CONSTRAINT IF EXISTS fk_rails_530173fa8d;
+ALTER TABLE IF EXISTS ONLY public.scim_groups DROP CONSTRAINT IF EXISTS fk_rails_52d15da5a4;
 ALTER TABLE IF EXISTS ONLY public.applied_usage_thresholds DROP CONSTRAINT IF EXISTS fk_rails_52b72c9b0e;
 ALTER TABLE IF EXISTS ONLY public.password_resets DROP CONSTRAINT IF EXISTS fk_rails_526379cd99;
 ALTER TABLE IF EXISTS ONLY public.recurring_transaction_rules DROP CONSTRAINT IF EXISTS fk_rails_52370612ae;
@@ -397,6 +403,7 @@ ALTER TABLE IF EXISTS ONLY public.credits DROP CONSTRAINT IF EXISTS fk_rails_2fd
 ALTER TABLE IF EXISTS ONLY public.payment_requests DROP CONSTRAINT IF EXISTS fk_rails_2fb2147151;
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_2f6be314eb;
 ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_2ea4db3a4c;
+ALTER TABLE IF EXISTS ONLY public.scim_group_roles DROP CONSTRAINT IF EXISTS fk_rails_2e02a29ded;
 ALTER TABLE IF EXISTS ONLY public.refunds DROP CONSTRAINT IF EXISTS fk_rails_2dc6171f57;
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS fk_rails_2cad4a133e;
 ALTER TABLE IF EXISTS ONLY public.product_filters DROP CONSTRAINT IF EXISTS fk_rails_2c40f5b85c;
@@ -442,7 +449,9 @@ ALTER TABLE IF EXISTS ONLY public.usage_attribution_types DROP CONSTRAINT IF EXI
 ALTER TABLE IF EXISTS ONLY public.coupon_targets DROP CONSTRAINT IF EXISTS fk_rails_189f2a3949;
 ALTER TABLE IF EXISTS ONLY public.quote_owners DROP CONSTRAINT IF EXISTS fk_rails_1811b32fcd;
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_173327f0dc;
+ALTER TABLE IF EXISTS ONLY public.scim_identities DROP CONSTRAINT IF EXISTS fk_rails_1603fc230f;
 ALTER TABLE IF EXISTS ONLY public.api_keys DROP CONSTRAINT IF EXISTS fk_rails_15f2e97278;
+ALTER TABLE IF EXISTS ONLY public.scim_tokens DROP CONSTRAINT IF EXISTS fk_rails_15d713f682;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_contract_alerts DROP CONSTRAINT IF EXISTS fk_rails_15945195e4;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_applied_taxes DROP CONSTRAINT IF EXISTS fk_rails_151bc921a9;
 ALTER TABLE IF EXISTS ONLY public.invoice_subscriptions DROP CONSTRAINT IF EXISTS fk_rails_150139409e;
@@ -628,6 +637,19 @@ DROP INDEX IF EXISTS public.index_sub_fc_units_overrides_on_sub_id_and_fc_id;
 DROP INDEX IF EXISTS public.index_streaming_destinations_on_organization_id;
 DROP INDEX IF EXISTS public.index_streaming_destinations_on_event_types;
 DROP INDEX IF EXISTS public.index_search_quantified_events;
+DROP INDEX IF EXISTS public.index_scim_tokens_on_value;
+DROP INDEX IF EXISTS public.index_scim_tokens_on_organization_id;
+DROP INDEX IF EXISTS public.index_scim_identities_on_resource_id;
+DROP INDEX IF EXISTS public.index_scim_identities_on_organization_id_and_scim_user_name;
+DROP INDEX IF EXISTS public.index_scim_identities_on_external_id;
+DROP INDEX IF EXISTS public.index_scim_groups_on_organization_id;
+DROP INDEX IF EXISTS public.index_scim_groups_by_id_and_organization;
+DROP INDEX IF EXISTS public.index_scim_group_roles_uniqueness;
+DROP INDEX IF EXISTS public.index_scim_group_roles_on_role_id;
+DROP INDEX IF EXISTS public.index_scim_group_roles_on_organization_id;
+DROP INDEX IF EXISTS public.index_scim_group_members_uniqueness;
+DROP INDEX IF EXISTS public.index_scim_group_members_on_organization_id;
+DROP INDEX IF EXISTS public.index_scim_group_members_on_membership_id;
 DROP INDEX IF EXISTS public.index_rtr_invoice_custom_sections_unique;
 DROP INDEX IF EXISTS public.index_roles_on_organization_id;
 DROP INDEX IF EXISTS public.index_roles_by_unique_admin;
@@ -1381,6 +1403,11 @@ ALTER TABLE IF EXISTS ONLY public.subscriptions_invoice_custom_sections DROP CON
 ALTER TABLE IF EXISTS ONLY public.subscription_fixed_charge_units_overrides DROP CONSTRAINT IF EXISTS subscription_fixed_charge_units_overrides_pkey;
 ALTER TABLE IF EXISTS ONLY public.subscription_activation_rules DROP CONSTRAINT IF EXISTS subscription_activation_rules_pkey;
 ALTER TABLE IF EXISTS ONLY public.streaming_destinations DROP CONSTRAINT IF EXISTS streaming_destinations_pkey;
+ALTER TABLE IF EXISTS ONLY public.scim_tokens DROP CONSTRAINT IF EXISTS scim_tokens_pkey;
+ALTER TABLE IF EXISTS ONLY public.scim_identities DROP CONSTRAINT IF EXISTS scim_identities_pkey;
+ALTER TABLE IF EXISTS ONLY public.scim_groups DROP CONSTRAINT IF EXISTS scim_groups_pkey;
+ALTER TABLE IF EXISTS ONLY public.scim_group_roles DROP CONSTRAINT IF EXISTS scim_group_roles_pkey;
+ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS scim_group_members_pkey;
 ALTER TABLE IF EXISTS ONLY public.schema_migrations DROP CONSTRAINT IF EXISTS schema_migrations_pkey;
 ALTER TABLE IF EXISTS ONLY public.roles DROP CONSTRAINT IF EXISTS roles_pkey;
 ALTER TABLE IF EXISTS ONLY public.refunds DROP CONSTRAINT IF EXISTS refunds_pkey;
@@ -1556,6 +1583,11 @@ DROP TABLE IF EXISTS public.subscriptions_invoice_custom_sections;
 DROP TABLE IF EXISTS public.subscription_fixed_charge_units_overrides;
 DROP TABLE IF EXISTS public.subscription_activation_rules;
 DROP TABLE IF EXISTS public.streaming_destinations;
+DROP TABLE IF EXISTS public.scim_tokens;
+DROP TABLE IF EXISTS public.scim_identities;
+DROP TABLE IF EXISTS public.scim_groups;
+DROP TABLE IF EXISTS public.scim_group_roles;
+DROP TABLE IF EXISTS public.scim_group_members;
 DROP TABLE IF EXISTS public.schema_migrations;
 DROP TABLE IF EXISTS public.roles;
 DROP TABLE IF EXISTS public.refunds;
@@ -1784,6 +1816,7 @@ DROP TYPE IF EXISTS public.subscription_cancellation_reasons;
 DROP TYPE IF EXISTS public.subscription_cancelation_reasons;
 DROP TYPE IF EXISTS public.subscription_activation_rule_types;
 DROP TYPE IF EXISTS public.subscription_activation_rule_statuses;
+DROP TYPE IF EXISTS public.scim_identity_resource_type;
 DROP TYPE IF EXISTS public.rate_card_regroup_paid_fees;
 DROP TYPE IF EXISTS public.rate_card_rate_model;
 DROP TYPE IF EXISTS public.rate_card_rate_billing_interval_unit;
@@ -2441,6 +2474,16 @@ CREATE TYPE public.rate_card_rate_model AS ENUM (
 CREATE TYPE public.rate_card_regroup_paid_fees AS ENUM (
     'none',
     'invoice'
+);
+
+
+--
+-- Name: scim_identity_resource_type; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.scim_identity_resource_type AS ENUM (
+    'user',
+    'group'
 );
 
 
@@ -7417,6 +7460,85 @@ CREATE TABLE public.schema_migrations (
 
 
 --
+-- Name: scim_group_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scim_group_members (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    scim_group_id uuid NOT NULL,
+    membership_id uuid NOT NULL,
+    deleted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: scim_group_roles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scim_group_roles (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    scim_group_id uuid NOT NULL,
+    role_id uuid NOT NULL,
+    deleted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: scim_groups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scim_groups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    display_name character varying NOT NULL,
+    deleted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: scim_identities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scim_identities (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    resource_type public.scim_identity_resource_type NOT NULL,
+    resource_id uuid NOT NULL,
+    external_id character varying,
+    scim_user_name character varying,
+    raw_payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    deleted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: scim_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scim_tokens (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    name character varying NOT NULL,
+    value character varying NOT NULL,
+    last_used_at timestamp(6) without time zone,
+    expires_at timestamp(6) without time zone,
+    deleted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
 -- Name: streaming_destinations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -9147,6 +9269,46 @@ ALTER TABLE ONLY public.roles
 
 ALTER TABLE ONLY public.schema_migrations
     ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);
+
+
+--
+-- Name: scim_group_members scim_group_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_members
+    ADD CONSTRAINT scim_group_members_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: scim_group_roles scim_group_roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_roles
+    ADD CONSTRAINT scim_group_roles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: scim_groups scim_groups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_groups
+    ADD CONSTRAINT scim_groups_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: scim_identities scim_identities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_identities
+    ADD CONSTRAINT scim_identities_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: scim_tokens scim_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_tokens
+    ADD CONSTRAINT scim_tokens_pkey PRIMARY KEY (id);
 
 
 --
@@ -14489,6 +14651,97 @@ CREATE UNIQUE INDEX index_rtr_invoice_custom_sections_unique ON public.recurring
 
 
 --
+-- Name: index_scim_group_members_on_membership_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_group_members_on_membership_id ON public.scim_group_members USING btree (membership_id);
+
+
+--
+-- Name: index_scim_group_members_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_group_members_on_organization_id ON public.scim_group_members USING btree (organization_id);
+
+
+--
+-- Name: index_scim_group_members_uniqueness; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_group_members_uniqueness ON public.scim_group_members USING btree (scim_group_id, membership_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: index_scim_group_roles_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_group_roles_on_organization_id ON public.scim_group_roles USING btree (organization_id);
+
+
+--
+-- Name: index_scim_group_roles_on_role_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_group_roles_on_role_id ON public.scim_group_roles USING btree (role_id);
+
+
+--
+-- Name: index_scim_group_roles_uniqueness; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_group_roles_uniqueness ON public.scim_group_roles USING btree (scim_group_id, role_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: index_scim_groups_by_id_and_organization; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_groups_by_id_and_organization ON public.scim_groups USING btree (id, organization_id);
+
+
+--
+-- Name: index_scim_groups_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_groups_on_organization_id ON public.scim_groups USING btree (organization_id);
+
+
+--
+-- Name: index_scim_identities_on_external_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_identities_on_external_id ON public.scim_identities USING btree (organization_id, resource_type, external_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: index_scim_identities_on_organization_id_and_scim_user_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_identities_on_organization_id_and_scim_user_name ON public.scim_identities USING btree (organization_id, scim_user_name);
+
+
+--
+-- Name: index_scim_identities_on_resource_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_identities_on_resource_id ON public.scim_identities USING btree (organization_id, resource_type, resource_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: index_scim_tokens_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_scim_tokens_on_organization_id ON public.scim_tokens USING btree (organization_id);
+
+
+--
+-- Name: index_scim_tokens_on_value; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_tokens_on_value ON public.scim_tokens USING btree (value) WHERE (deleted_at IS NULL);
+
+
+--
 -- Name: index_search_quantified_events; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15795,11 +16048,27 @@ ALTER TABLE ONLY public.usage_monitoring_contract_alerts
 
 
 --
+-- Name: scim_tokens fk_rails_15d713f682; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_tokens
+    ADD CONSTRAINT fk_rails_15d713f682 FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
+
+
+--
 -- Name: api_keys fk_rails_15f2e97278; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.api_keys
     ADD CONSTRAINT fk_rails_15f2e97278 FOREIGN KEY (membership_id) REFERENCES public.memberships(id);
+
+
+--
+-- Name: scim_identities fk_rails_1603fc230f; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_identities
+    ADD CONSTRAINT fk_rails_1603fc230f FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -16160,6 +16429,14 @@ ALTER TABLE ONLY public.billing_segments
 
 ALTER TABLE ONLY public.refunds
     ADD CONSTRAINT fk_rails_2dc6171f57 FOREIGN KEY (payment_provider_id) REFERENCES public.payment_providers(id);
+
+
+--
+-- Name: scim_group_roles fk_rails_2e02a29ded; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_roles
+    ADD CONSTRAINT fk_rails_2e02a29ded FOREIGN KEY (role_id) REFERENCES public.roles(id);
 
 
 --
@@ -16752,6 +17029,14 @@ ALTER TABLE ONLY public.password_resets
 
 ALTER TABLE ONLY public.applied_usage_thresholds
     ADD CONSTRAINT fk_rails_52b72c9b0e FOREIGN KEY (invoice_id) REFERENCES public.invoices(id);
+
+
+--
+-- Name: scim_groups fk_rails_52d15da5a4; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_groups
+    ADD CONSTRAINT fk_rails_52d15da5a4 FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -17803,6 +18088,14 @@ ALTER TABLE ONLY public.pending_vies_checks
 
 
 --
+-- Name: scim_group_roles fk_rails_977603a497; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_roles
+    ADD CONSTRAINT fk_rails_977603a497 FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
+
+
+--
 -- Name: fixed_charge_events fk_rails_9881e28151; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18627,6 +18920,14 @@ ALTER TABLE ONLY public.payments
 
 
 --
+-- Name: scim_group_members fk_rails_d49bc2714c; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_members
+    ADD CONSTRAINT fk_rails_d49bc2714c FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
+
+
+--
 -- Name: wallet_transaction_consumptions fk_rails_d4abfdb375; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19267,6 +19568,30 @@ ALTER TABLE ONLY public.membership_roles
 
 
 --
+-- Name: scim_group_members scim_group_members_membership_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_members
+    ADD CONSTRAINT scim_group_members_membership_fk FOREIGN KEY (membership_id, organization_id) REFERENCES public.memberships(id, organization_id);
+
+
+--
+-- Name: scim_group_members scim_group_members_scim_group_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_members
+    ADD CONSTRAINT scim_group_members_scim_group_fk FOREIGN KEY (scim_group_id, organization_id) REFERENCES public.scim_groups(id, organization_id);
+
+
+--
+-- Name: scim_group_roles scim_group_roles_scim_group_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scim_group_roles
+    ADD CONSTRAINT scim_group_roles_scim_group_fk FOREIGN KEY (scim_group_id, organization_id) REFERENCES public.scim_groups(id, organization_id);
+
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -19276,6 +19601,11 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
+('20261210105005'),
+('20261210105004'),
+('20261210105003'),
+('20261210105002'),
+('20261210105001'),
 ('20261208141150'),
 ('20261207113004'),
 ('20261207113001'),
