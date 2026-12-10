@@ -636,6 +636,38 @@ RSpec.describe Orders::SubscriptionCreation::ExecuteService, :premium do
           }
         end
 
+        context "with the stamp lock" do
+          let(:calls) { [] }
+
+          before do
+            allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+              calls << [:lock, kwargs[:scope]]
+              original.call(**kwargs, &block)
+            end
+            allow(Subscriptions::CreateService).to receive(:call!).and_wrap_original do |original, *args, **kwargs|
+              calls << :subscription
+              original.call(*args, **kwargs)
+            end
+          end
+
+          it "is taken before the subscription is created when the organization has the flag" do
+            Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+            customer.reload
+
+            expect(execute_service.call).to be_success
+
+            expect(calls).to include([:lock, :wallet_stamp], :subscription)
+            expect(calls.index([:lock, :wallet_stamp])).to be < calls.index(:subscription)
+            expect(customer.wallets.count).to eq(1)
+          end
+
+          it "is not taken without the flag" do
+            execute_service.call
+
+            expect(calls).not_to include([:lock, :wallet_stamp])
+          end
+        end
+
         it "creates the wallet with its limitation" do
           expect { execute_service.call }.to change(Wallet, :count).by(1)
 

@@ -24,6 +24,7 @@ module Agents
 
           customer = registration.customer || create_customer
           result.wallet = registration.wallet
+          lock_wallet_stamps(customer) unless result.wallet
           if result.wallet && result.wallet.currency != plan.amount_currency
             result.single_validation_failure!(field: :plan_code, error_code: "currencies_does_not_match").raise_if_error!
           end
@@ -68,6 +69,14 @@ module Agents
 
       def count_plan_change
         ::Auth::AttemptsThrottle.hit!(:agent_plan_change_per_registration, registration.id)
+      end
+
+      # Wallets::CreateService takes this lock under the flag and then writes the customer row, while
+      # Subscriptions::CreateService locks the row first: the lock comes before the customer row here too.
+      def lock_wallet_stamps(customer)
+        return unless storefront.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
+
+        ::Customers::LockService.call!(customer:, scope: :wallet_stamp) {}
       end
 
       def create_customer

@@ -365,22 +365,44 @@ RSpec.describe Wallets::UpdateService do
 
         before { allow(Customers::LockService).to receive(:call!).and_call_original }
 
-        it "takes the lock when the code changes" do
-          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+        context "when the organization has the flag" do
+          before { flag_organization(["top_prio_wallet_stamping"]) }
 
-          expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+          it "takes the lock when the code changes" do
+            described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+            expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+          end
+
+          it "does not take it when the code is unchanged" do
+            described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+
+            expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          end
+
+          it "does not take it without a code" do
+            described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+
+            expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          end
         end
 
-        it "does not take it when the code is unchanged" do
-          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+        context "when the organization does not have the flag" do
+          before { create(:wallet_stamp, customer:, wallet_code: "wallet_c") }
 
-          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
-        end
+          it "takes no lock but still refuses a stamped requested code" do
+            result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_c"})
 
-        it "does not take it without a code" do
-          described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+            expect(result.error.messages[:code]).to eq(["value_already_exist"])
+            expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          end
 
-          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          it "takes no lock on a code change" do
+            result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+            expect(result).to be_success
+            expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          end
         end
       end
 

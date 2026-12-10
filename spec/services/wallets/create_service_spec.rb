@@ -75,12 +75,29 @@ RSpec.describe Wallets::CreateService do
         expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
       end
 
-      it "takes the stamp lock" do
-        allow(Customers::LockService).to receive(:call!).and_call_original
+      context "with the stamp lock" do
+        before { allow(Customers::LockService).to receive(:call!).and_call_original }
 
-        service_result
+        it "takes the lock when the organization has the flag" do
+          Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+          customer.reload
 
-        expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+          service_result
+
+          expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+        end
+
+        it "takes no lock without the flag, and still refuses a stamped explicit code" do
+          params[:code] = "new_wallet"
+
+          expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
+          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+        end
+
+        it "takes no lock without the flag, and still suffixes a stamped generated code" do
+          expect(service_result.wallet.code).to match(/\Anew_wallet_\d+\z/)
+          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+        end
       end
 
       it "accepts an explicit code that was never stamped" do
