@@ -246,7 +246,7 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
 
       it "removes the plan value for the contract and returns the entitlement after" do
         expect(result).to be_success
-        expect(render(result.entitlement)).to eq(contract_render([]))
+        expect(render(result.entitlement)).to eq(contract_render([{privilege_code: "max_admins", value: nil, plan_value: 3, source: "contract"}]))
         expect(removal_rows).to eq([[nil, seats_max.id]])
         expect(plan_value.reload).not_to be_discarded
       end

@@ -85,7 +85,8 @@ describe "Override the entitlements of a contract through API v2" do
     # Remove one privilege of a plan feature, then the whole other feature.
     remove_contract_privilege("seats", "admins")
     remove_contract_feature("sso")
-    expect(contract_entitlements).to eq("seats" => ["plan", {"max" => [10, 10, "plan"]}])
+    # The removed plan value stays listed with a null value; the removed feature leaves the list.
+    expect(contract_entitlements).to eq("seats" => ["plan", {"max" => [10, 10, "plan"], "admins" => [nil, 2, "contract"]}])
 
     # Writing a removed privilege or feature again brings it back.
     update_contract_entitlements({seats: {admins: 5}, sso: {domains: "b.com"}})
