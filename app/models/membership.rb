@@ -8,7 +8,7 @@ class Membership < ApplicationRecord
     :revoked
   ].freeze
 
-  # Production manages these and mirrors them onto its sandbox, so a sandbox membership never holds them.
+  # Login methods follow production, so a sandbox membership never holds the permission to change them.
   SANDBOX_DENIED_PERMISSIONS = %w[
     authentication_methods:update
   ].freeze

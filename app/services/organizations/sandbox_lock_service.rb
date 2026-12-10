@@ -42,7 +42,8 @@ module Organizations
     attr_reader :organization, :allow_sandbox, :lock_sandbox
 
     # Read without a lock. A link committed after this read leaves the organization a sandbox whose production is
-    # not locked here: the callers that allow a sandbox only refuse or skip such a write, so none locks production.
+    # not locked here. The settings callers then refuse or skip their write; the member, role and invite callers go
+    # on, as they only write the organization itself and need no lock on its production.
     def lock_production_of_sandbox
       production_id = Organization.where(id: organization.id).pick(:production_organization_id)
       Organization.lock(LOCK_MODE).find_by(id: production_id) if production_id
