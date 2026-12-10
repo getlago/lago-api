@@ -288,6 +288,7 @@ class Organization < ApplicationRecord
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
+  after_commit :enqueue_wallet_stamps_fan_out, on: :update, if: :wallet_stamping_flag_changed?
 
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
@@ -426,6 +427,18 @@ class Organization < ApplicationRecord
   end
 
   private
+
+  def wallet_stamping_flag_changed?
+    return false unless saved_change_to_feature_flags?
+
+    flag = "top_prio_wallet_stamping"
+    before, after = saved_change_to_feature_flags
+    before.include?(flag) != after.include?(flag)
+  end
+
+  def enqueue_wallet_stamps_fan_out
+    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping))
+  end
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
   # Example of expected format is ORG-4321.

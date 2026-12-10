@@ -1094,4 +1094,72 @@ RSpec.describe Organization do
       it { expect(organization.agent_storefront_enabled?).to be(false) }
     end
   end
+
+  describe "wallet stamping flag callback" do
+    let(:organization) { create(:organization) }
+    let(:flag) { "top_prio_wallet_stamping" }
+    let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
+
+    it "enqueues the fan-out for the turned-on state when the flag is enabled" do
+      organization.enable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+    end
+
+    it "enqueues the fan-out for the turned-off state when the flag is disabled" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.disable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false).exactly(:once)
+    end
+
+    it "enqueues when the flag is written with update! as the sandbox sync does" do
+      organization.update!(feature_flags: organization.feature_flags | [flag])
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+    end
+
+    it "enqueues when the flag is flipped through the admin service" do
+      Admin::ApplyFeatureChangeService.call!(
+        actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+      )
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+    end
+
+    it "does not enqueue when the flag is enabled while already on" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.enable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when another feature flag changes" do
+      organization.enable_feature_flag!("wallet_traceability")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when another feature flag changes while this one stays on" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.update!(feature_flags: [flag, "wallet_traceability"])
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when an unrelated attribute changes" do
+      organization.update!(name: "Renamed")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when the organization is created without the flag" do
+      create(:organization)
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+  end
 end
