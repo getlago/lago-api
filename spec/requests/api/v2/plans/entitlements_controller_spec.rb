@@ -973,4 +973,19 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       deleted_at: nil
     }
   end
+
+  # The v2 render of a plan entitlement, with its datetimes to the microsecond as native v2 renders them.
+  def plan_entitlement_json(entitlement, values)
+    entitlement = Entitlement::Entitlement.with_discarded.find(entitlement.id)
+
+    {
+      lago_id: entitlement.id,
+      plan_code: entitlement.catalog_plan&.code,
+      feature_code: entitlement.feature.code,
+      values:,
+      created_at: entitlement.created_at.iso8601(6),
+      updated_at: entitlement.updated_at.iso8601(6),
+      deleted_at: entitlement.deleted_at&.iso8601(6)
+    }
+  end
 end

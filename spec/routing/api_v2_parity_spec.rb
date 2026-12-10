@@ -101,7 +101,6 @@ RSpec.describe "API v2 routing parity" do
     end
   end
 
-
   it "does not route the plan entitlements collection DELETE to the v1 plan destroy under /api/v2" do
     expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/entitlements", method: :delete).slice(:controller, :action))
       .to eq(controller: "application", action: "not_found")
