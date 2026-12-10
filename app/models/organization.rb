@@ -288,6 +288,7 @@ class Organization < ApplicationRecord
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
+  # The flip must be the last save of this organization in its transaction: Rails runs commit callbacks on one instance per record.
   after_update :remember_wallet_stamping_flip_time, if: :wallet_stamping_flag_changed?
   after_commit :enqueue_wallet_stamps_fan_out, on: :update, if: -> { @wallet_stamping_flipped_at }
   after_rollback :forget_wallet_stamping_flip_time

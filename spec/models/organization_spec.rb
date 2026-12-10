@@ -1112,6 +1112,19 @@ RSpec.describe Organization do
       expect(flipped_at.usec).not_to eq(0)
     end
 
+    it "forgets the flip time of a rolled-back flip" do
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+
+        raise ActiveRecord::Rollback
+      end
+      organization.update!(name: "Renamed")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
     it "rolls the flip back when the database clock cannot be read" do
       organization
       allow(described_class.connection).to receive(:select_value).and_call_original
