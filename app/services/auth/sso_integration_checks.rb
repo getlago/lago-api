@@ -22,10 +22,10 @@ module Auth
       end
     end
 
-    # True only for a plain address that sso_state_email gives back unchanged, so the bare email written to the
-    # state in this release is always read as the old shape. Never raises.
-    def sso_email_format_valid?(email)
-      email.is_a?(String) && email.match?(Regex::EMAIL) && sso_state_email(email) == email
+    # True when the bare email written to the state is read back unchanged, so a JSON-shaped value the dual read
+    # would misread is refused, and every other value accepted today still is. Never raises.
+    def sso_state_round_trips?(email)
+      sso_state_email(email) == email
     end
 
     # Ties the session to the organization and identity provider that authenticated the user.

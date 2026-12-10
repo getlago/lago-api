@@ -32,7 +32,7 @@ RSpec.describe Auth::EntraId::AuthorizeService do
       end
     end
 
-    context "when the email is not a plain address" do
+    context "when the email would not read back from the state" do
       let(:email) { {email: "victim@victimcorp.com", x: "@evil"}.to_json }
 
       it "returns an invalid_email_format failure without a url" do
@@ -43,15 +43,15 @@ RSpec.describe Auth::EntraId::AuthorizeService do
         expect(result.url).to be_nil
       end
 
-      context "with a value that is not an email" do
+      context "with a value that is not JSON and not an email" do
         let(:email) { "not-an-email" }
 
-        it "returns an invalid_email_format failure without a url" do
+        it "is not refused by this guard and still fails on the domain check" do
           result = service.call
 
           expect(result).not_to be_success
-          expect(result.error.messages.values.flatten).to include("invalid_email_format")
-          expect(result.url).to be_nil
+          expect(result.error.messages.values.flatten).to include("domain_not_configured")
+          expect(result.error.messages.values.flatten).not_to include("invalid_email_format")
         end
       end
 
