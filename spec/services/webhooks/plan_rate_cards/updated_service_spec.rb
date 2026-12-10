@@ -14,7 +14,7 @@ RSpec.describe Webhooks::PlanRateCards::UpdatedService do
   before do
     allow(organization).to receive(:product_catalog_enabled?).and_return(true)
     phase
-    plan_rate_card.update!(units: 4)
+    plan_rate_card.update!(units: 4, billing_scope: "segment")
   end
 
   describe ".call" do
@@ -32,6 +32,7 @@ RSpec.describe Webhooks::PlanRateCards::UpdatedService do
           "product_code" => "api",
           "product_filter_code" => nil,
           "units" => "4.0",
+          "billing_scope" => "segment",
           "created_at" => plan_rate_card.created_at.iso8601,
           "updated_at" => plan_rate_card.updated_at.iso8601,
           "deleted_at" => nil

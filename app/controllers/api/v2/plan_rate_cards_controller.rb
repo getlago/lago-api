@@ -90,7 +90,7 @@ module Api
 
       def create_params
         params.require(:applied_rate_card).permit(
-          :rate_card_code, :units,
+          :rate_card_code, :units, :billing_scope,
           rate_phases: [
             :code,
             :position,
@@ -117,7 +117,7 @@ module Api
       end
 
       def update_params
-        params.require(:applied_rate_card).permit(:units)
+        params.require(:applied_rate_card).permit(:units, :billing_scope)
       end
 
       def resource_name

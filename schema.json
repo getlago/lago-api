@@ -21308,6 +21308,18 @@
               "deprecationReason": null
             },
             {
+              "name": "billingScope",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "ContractAppliedRateCardBillingScopeEnum",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "units",
               "description": null,
               "type": {
@@ -64853,6 +64865,22 @@
           "description": "Rate card applied to a plan",
           "fields": [
             {
+              "name": "billingScope",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "ENUM",
+                  "name": "ContractAppliedRateCardBillingScopeEnum",
+                  "ofType": null
+                }
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "catalogPlan",
               "description": null,
               "args": [],
@@ -97494,6 +97522,18 @@
                   "name": "ID",
                   "ofType": null
                 }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "billingScope",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "ContractAppliedRateCardBillingScopeEnum",
+                "ofType": null
               },
               "defaultValue": null,
               "isDeprecated": false,

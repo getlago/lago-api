@@ -206,10 +206,35 @@ RSpec.describe ContractRateCards::UpdateService do
 
   context "when the contract is locked (active)" do
     let(:contract) { create(:contract, organization:, customer:) }
+    let(:params) { {units: "20", billing_scope: "cycle", billing_anchor_date: "2026-05-01"} }
 
-    it "fails with a contract_locked error" do
+    before { create(:rate_phase, :contract_level, organization:, contract_rate_card:) }
+
+    it "rejects all authoring edits without changing the card, units, phases or clock" do
+      original_card = contract_rate_card.reload.attributes
+      original_terms = contract_rate_card.terms.map(&:attributes)
+      original_phases = contract_rate_card.rate_phases.map(&:attributes)
+
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).not_to be_success
       expect(result.error.messages[:contract]).to eq(["contract_locked"])
+      expect(contract_rate_card.reload.attributes).to eq(original_card)
+      expect(contract_rate_card.terms.map(&:attributes)).to eq(original_terms)
+      expect(contract_rate_card.rate_phases.map(&:attributes)).to eq(original_phases)
+    end
+
+    context "when the contract is terminated" do
+      let(:contract) { create(:contract, :terminated, organization:, customer:) }
+
+      it "keeps the scope, units, anchor and clock unchanged" do
+        original_card = contract_rate_card.reload.attributes
+        original_terms = contract_rate_card.terms.map(&:attributes)
+
+        expect(result).to be_failure
+        expect(result.error.messages[:contract]).to eq(["contract_locked"])
+        expect(contract_rate_card.reload.attributes).to eq(original_card)
+        expect(contract_rate_card.terms.map(&:attributes)).to eq(original_terms)
+      end
     end
   end
 

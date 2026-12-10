@@ -4,7 +4,11 @@ class PlanRateCard < ApplicationRecord
   include PaperTrailTraceable
   include Discard::Model
 
+  BILLING_SCOPES = {cycle: "cycle", segment: "segment"}.freeze
+
   self.discard_column = :deleted_at
+
+  enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
 
   belongs_to :organization
   belongs_to :catalog_plan, -> { with_discarded }
@@ -30,6 +34,7 @@ end
 # Database name: primary
 #
 #  id              :uuid             not null, primary key
+#  billing_scope   :enum             default("cycle"), not null
 #  deleted_at      :datetime
 #  units           :decimal(, )
 #  created_at      :datetime         not null

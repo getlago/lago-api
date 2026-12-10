@@ -27,6 +27,7 @@ RSpec.describe Mutations::PlanAppliedRateCards::Create do
         createPlanAppliedRateCard(input: $input) {
           id
           units
+          billingScope
           ratePhasesCount
           product { id }
           rateCard { id }
@@ -45,7 +46,40 @@ RSpec.describe Mutations::PlanAppliedRateCards::Create do
     expect(response["product"]["id"]).to eq(rate_card.product.id)
     expect(response["rateCard"]["id"]).to eq(rate_card.id)
     expect(response["units"]).to eq(10.0)
+    expect(response["billingScope"]).to eq("cycle")
     expect(response["ratePhasesCount"]).to eq(1)
+  end
+
+  context "with segment billing scope" do
+    let(:input) { super().merge(billingScope: "segment") }
+
+    it "creates the entry with segment billing scope" do
+      expect(execution["data"]["createPlanAppliedRateCard"]["billingScope"]).to eq("segment")
+      expect(catalog_plan.applied_rate_cards.sole.billing_scope).to eq("segment")
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "uses cycle billing and keeps the supplied units" do
+      expect(execution["data"]["createPlanAppliedRateCard"]).to include("billingScope" => "cycle", "units" => 10.0)
+      expect(catalog_plan.applied_rate_cards.sole).to have_attributes(billing_scope: "cycle", units: 10)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:input) { super().merge(billingScope: "unknown") }
+
+    it "fails input validation without creating a card or phases or enqueuing a webhook" do
+      expect { execution }
+        .to not_change(PlanRateCard, :count)
+        .and not_change(RatePhase, :count)
+        .and not_have_enqueued_job(SendWebhookJob)
+
+      expect(execution["data"]).to be_nil
+      expect(execution.dig("errors", 0, "extensions", "problems")).to contain_exactly(a_hash_including("path" => ["billingScope"]))
+    end
   end
 
   context "with nested rate phases" do
