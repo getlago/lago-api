@@ -86,12 +86,38 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     end
   end
 
+  context "when some categories are missing" do
+    let(:connections) { {"payment" => payment_connection} }
+
+    it "snapshots the missing categories as skipped" do
+      expect(result).to be_success
+      expect_valid_snapshot(
+        tax_connection_id: nil,
+        accounting_connection_id: nil,
+        crm_connection_id: nil
+      )
+    end
+  end
+
   context "when the connections are empty" do
     let(:connections) { {} }
 
-    it "creates no connection" do
+    it "snapshots every category as skipped" do
       expect(result).to be_success
-      expect(invoice.invoice_connections.count).to eq(0)
+      expect_valid_snapshot(
+        payment_connection_id: nil,
+        tax_connection_id: nil,
+        accounting_connection_id: nil,
+        crm_connection_id: nil
+      )
+    end
+  end
+
+  context "when the invoice already has a snapshot" do
+    before { described_class.call!(invoice:, connections:) }
+
+    it "raises on the unique index" do
+      expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
     end
   end
 
