@@ -21,15 +21,15 @@ module Integrations
           end
 
           # The input of the Nango quickbooks-create-refund-receipt action for the refund: money paid back from the
-          # deposit account payments use, with no open credit left on the customer.
+          # refund account, with no open credit left on the customer.
           def refund_receipt_body
             check_credit_note!
-            raise failure("invalid_mapping") unless deposit_account
+            raise failure("refund_account_missing") unless refund_account
 
             sales_document(refund_lines, refund_tax_cents).merge(
               "privateNote" => refund_private_note,
               "requestId" => "#{credit_note.id}-refund",
-              "depositToAccountRef" => {"value" => deposit_account.external_id}
+              "depositToAccountRef" => {"value" => refund_account.external_id}
             )
           end
 
@@ -130,8 +130,13 @@ module Integrations
             end
           end
 
-          def deposit_account
-            @deposit_account ||= lookup_collection_mapping(:account, with_fallback_item: false)
+          # The refund account mapping, or the payment deposit account when none is mapped, so an integration that
+          # only maps the deposit account keeps syncing refunds. A billing entity's mappings come before the
+          # organization's, as each billing entity can bank elsewhere. The fallback item is an Item, never an account.
+          def refund_account
+            @refund_account ||= integration.integration_collection_mappings
+              .select { |mapping| (mapping.refund_account? || mapping.account?) && [billing_entity&.id, nil].include?(mapping.billing_entity_id) }
+              .min_by { |mapping| [mapping.billing_entity_id ? 0 : 1, mapping.refund_account? ? 0 : 1] }
           end
 
           # Refuses the credit note before anything is sent, in the order of the invoice payload: currency, mappings,

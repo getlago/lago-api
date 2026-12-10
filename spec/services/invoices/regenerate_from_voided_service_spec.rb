@@ -704,6 +704,30 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with updated units on a plan amount with no exact Float representation" do
+      let(:plan) { create(:plan, organization:, amount_cents: 9032, pay_in_advance: true) }
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: 3
+          }
+        ]
+      end
+
+      it "regenerates the fee with the exact unit amount" do
+        regenerated_fee = regenerate_result.invoice.fees.first
+
+        expect(regenerated_fee.reload).to have_attributes(
+          units: 3,
+          amount_cents: 27_096, # 3 units * 9032 cents
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
+      end
+    end
+
     context "when a plan charge was soft deleted" do
       let(:parent_charge) { create(:standard_charge, plan:, organization:) }
       let(:charge) do
