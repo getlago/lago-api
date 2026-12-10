@@ -262,6 +262,19 @@ RSpec.describe Invoices::CreateGeneratingService do
               have_attributes(category: "crm", integration_customer_id: nil)
             ])
           end
+
+          context "when the snapshot fails" do
+            before do
+              allow(Invoices::SnapshotConnectionsService).to receive(:call!).and_raise(ActiveRecord::RecordNotUnique)
+            end
+
+            it "rolls back the invoice" do
+              expect { create_service.call }.to raise_error(ActiveRecord::RecordNotUnique)
+
+              expect(Invoice.count).to eq(0)
+              expect(InvoiceSubscription.count).to eq(0)
+            end
+          end
         end
 
         context "when the multi_connection flag is disabled" do
@@ -276,7 +289,10 @@ RSpec.describe Invoices::CreateGeneratingService do
     end
 
     context "when no connections are passed" do
-      before { create(:stripe_customer, customer:, is_default: true) }
+      before do
+        customer.organization.enable_feature_flag!(:multi_connection)
+        create(:stripe_customer, customer:, is_default: true)
+      end
 
       it "snapshots no connection" do
         result = create_service.call

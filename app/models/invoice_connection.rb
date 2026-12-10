@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# Integration customers are hard deleted and their references here are nullified,
+# so a nil integration_customer_id means the category was skipped, or its connection was deleted since.
 class InvoiceConnection < ApplicationRecord
   CATEGORIES = {
     payment: "payment",
