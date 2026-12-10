@@ -162,6 +162,20 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
         expect(decoded["sso_organization_id"]).to eq(okta_integration.organization_id)
         expect(decoded["sso_issuer"]).to eq("foo.okta.com")
       end
+
+      context "when the integration_id of the state names another integration" do
+        let(:cached_state) { {email: "foo@bar.com", integration_id: create(:okta_integration, domain: "other.com").id}.to_json }
+
+        it "ignores the integration_id of the state and resolves the integration from the email domain" do
+          result = service.call
+
+          expect(result).to be_success
+
+          decoded = Utils::AuthToken.decode(token: result.token)
+          expect(decoded["sso_organization_id"]).to eq(okta_integration.organization_id)
+          expect(decoded["sso_issuer"]).to eq("foo.okta.com")
+        end
+      end
     end
 
     context "when the state was already used" do

@@ -162,6 +162,20 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
         expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
         expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
       end
+
+      context "when the integration_id of the state names another integration" do
+        let(:cached_state) { {email: "foo@bar.com", integration_id: create(:entra_id_integration, domain: "other.com").id}.to_json }
+
+        it "ignores the integration_id of the state and resolves the integration from the email domain" do
+          result = service.call
+
+          expect(result).to be_success
+
+          decoded = Utils::AuthToken.decode(token: result.token)
+          expect(decoded["sso_organization_id"]).to eq(entra_id_integration.organization_id)
+          expect(decoded["sso_issuer"]).to eq(entra_id_integration.sso_issuer)
+        end
+      end
     end
 
     context "when the state was already used" do
