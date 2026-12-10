@@ -83,12 +83,19 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
+        # Drawn before the phase 1 entitlement routes, the merge and the wallets: the greedy :plan_code would read a
+        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: [], controller: "plans/entitlements" do
+          match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+        end
         # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
         # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
-        resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
-          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
+        # The phase 1 writes (replace, merge, privilege destroy) are served by the legacy controller.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
+          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/, controller: "plans/legacy_entitlements"
         end
-        patch :entitlements, controller: "plans/entitlements", action: :update
+        post :entitlements, controller: "plans/legacy_entitlements", action: :create
+        patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do
