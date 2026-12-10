@@ -148,6 +148,17 @@ RSpec.describe Fees::FixedChargeService, :premium do
             expect { fixed_charge_service.call }.to change(Fee, :count)
           end
 
+          context "when another subscription was billed for the same fixed charge on this invoice" do
+            let(:other_subscription) { create(:subscription, customer:, plan: subscription.plan) }
+
+            before { create(:fixed_charge_fee, invoice:, fixed_charge:, subscription: other_subscription) }
+
+            it "bills the current subscription exactly once" do
+              expect { fixed_charge_service.call }.to change { invoice.fees.fixed_charge.where(subscription:).count }.by(1)
+              expect { fixed_charge_service.call }.not_to change { invoice.fees.fixed_charge.count }
+            end
+          end
+
           it "sets correct boundaries on the fee properties" do
             result = fixed_charge_service.call
             expect(result).to be_success

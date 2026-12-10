@@ -4025,7 +4025,7 @@ RSpec.describe Invoice do
     let(:fixed_charge2) { create(:fixed_charge, plan:) }
 
     before do
-      create(:fixed_charge_fee, fixed_charge: fixed_charge1, invoice:)
+      create(:fixed_charge_fee, fixed_charge: fixed_charge1, invoice:, subscription:)
       fixed_charge2
     end
 
@@ -4033,10 +4033,27 @@ RSpec.describe Invoice do
 
     context "when all fixed charges have fees" do
       before do
-        create(:fixed_charge_fee, fixed_charge: fixed_charge2, invoice:)
+        create(:fixed_charge_fee, fixed_charge: fixed_charge2, invoice:, subscription:)
       end
 
       it { expect(invoice).to be_all_fixed_charges_have_fees }
+
+      context "when the invoice includes another subscription on the same plan" do
+        let(:other_subscription) { create(:subscription, plan:, customer: subscription.customer) }
+        let(:invoice) { create(:invoice, :subscription, subscriptions: [subscription, other_subscription]) }
+
+        it { expect(invoice).not_to be_all_fixed_charges_have_fees }
+
+        context "when both subscriptions have fees for each fixed charge" do
+          before do
+            [fixed_charge1, fixed_charge2].each do |fixed_charge|
+              create(:fixed_charge_fee, fixed_charge:, invoice:, subscription: other_subscription)
+            end
+          end
+
+          it { expect(invoice).to be_all_fixed_charges_have_fees }
+        end
+      end
     end
 
     context "without subscription" do
