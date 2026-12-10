@@ -18,16 +18,16 @@ module AdjustedFees
     def call
       return result.forbidden_failure! if forbidden?
 
+      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount])
+        return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
+      end
+
       fee = find_or_create_fee
       return result unless result.success?
       return result.validation_failure!(errors: {adjusted_fee: ["already_exists"]}) if fee.adjusted_fee
 
       charge = fee.charge
       return result.validation_failure!(errors: {charge: ["invalid_charge_model"]}) if disabled_charge_model?(charge)
-
-      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount])
-        return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
-      end
 
       unit_precise_amount_cents = AdjustedFee.parse_unit_precise_amount(params[:unit_precise_amount]) * fee.amount.currency.subunit_to_unit
       adjusted_fee = AdjustedFee.new(
