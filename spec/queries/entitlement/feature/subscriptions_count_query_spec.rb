@@ -57,5 +57,20 @@ RSpec.describe Entitlement::Feature::SubscriptionsCountQuery do
         feature5.id => 5
       })
     end
+
+    context "when a plan feature is removed and re-added" do
+      let(:assignment) { create(:entitlement, organization:, plan: plan1, feature: feature1) }
+      let(:replacement) { create(:entitlement, organization:, plan: plan1, feature: feature1) }
+
+      before { assignment }
+
+      it "counts only the current assignment" do
+        expect(subject.call.fetch(feature1.id)).to eq(2)
+        assignment.discard!
+        expect(subject.call).not_to have_key(feature1.id)
+        replacement
+        expect(subject.call.fetch(feature1.id)).to eq(2)
+      end
+    end
   end
 end
