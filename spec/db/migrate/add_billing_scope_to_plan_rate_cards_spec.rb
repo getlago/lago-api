@@ -16,11 +16,11 @@ RSpec.describe AddBillingScopeToPlanRateCards do
 
   after { PlanRateCard.reset_column_information }
 
-  it "preserves segment billing for existing cards, defaults new cards to cycle and can be retried" do
+  it "defaults existing and new cards to cycle billing and can be retried" do
     migrate
     migrate
 
-    expect(existing_card.reload.billing_scope).to eq("segment")
+    expect(existing_card.reload.billing_scope).to eq("cycle")
     expect(new_card.reload.billing_scope).to eq("cycle")
     expect(PlanRateCard.columns_hash.fetch("billing_scope").default).to eq("cycle")
     expect(PlanRateCard.columns_hash.fetch("billing_scope").null).to be(false)
