@@ -878,6 +878,31 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
       end
 
+      context "with a map of a feature that applies and one that does not" do
+        let(:entitlements_params) { {"storage" => {"limit" => 20}, "seats" => {"max" => 60}} }
+
+        it "fails with value_already_exist on feature and grants neither" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(feature: ["value_already_exist"])
+          expect(contract.entitlements.reload).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "with require_applied_features: true too" do
+        subject(:result) do
+          described_class.call(contract:, entitlements_params:, require_applied_features: true, require_unapplied_features: true)
+        end
+
+        let(:entitlements_params) { {"storage" => {"limit" => 20}} }
+
+        it "raises an ArgumentError" do
+          expect { result }.to raise_error(ArgumentError, /exclude each other/)
+        end
+      end
+
       context "when only a contract row grants the feature" do
         let(:entitlements_params) { {"storage" => {"limit" => 20}} }
 

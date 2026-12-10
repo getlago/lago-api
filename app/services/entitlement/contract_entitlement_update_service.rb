@@ -26,6 +26,10 @@ module Entitlement
       require_applied_features: false,
       require_unapplied_features: false
     )
+      if require_applied_features && require_unapplied_features
+        raise ArgumentError, "require_applied_features and require_unapplied_features exclude each other"
+      end
+
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
       @partial = partial
