@@ -3,8 +3,8 @@
 module Api
   module V2
     module Plans
-      # Lists, shows and removes the entitlements of a catalog plan, and sets one of their privilege values, with the v2
-      # response and errors.
+      # Lists, shows and removes the entitlements of a catalog plan, and sets or removes one of their privilege values,
+      # with the v2 response and errors.
       class EntitlementsController < Api::V2::BaseController
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
@@ -61,14 +61,32 @@ module Api
           end
         end
 
+        def destroy_value
+          entitlement = find_entitlement(params[:feature_code])
+          return not_found_error(resource: "feature") unless entitlement
+
+          result = ::Entitlement::PlanEntitlementPrivilegeDestroyService.call(
+            entitlement:,
+            privilege_code: params[:privilege_code],
+            missing_value_resource: "entitlement_value"
+          )
+
+          if result.success?
+            render_plan_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
+        end
+
         private
 
         attr_reader :catalog_plan
 
-        # A partial unique index allows one kept entitlement per feature and catalog plan.
-        def find_entitlement
+        # A partial unique index allows one kept entitlement per feature and catalog plan. The join leaves out a
+        # discarded feature.
+        def find_entitlement(feature_code = params[:code])
           catalog_plan.entitlements
-            .for_feature_code(params[:code])
+            .for_feature_code(feature_code)
             .preload(:catalog_plan, :feature, values: :privilege)
             .first
         end

@@ -960,6 +960,253 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     include_examples "an update of one value", :patch
   end
 
+  describe "DELETE /api/v2/plans/:plan_code/entitlements/:feature_code/values/:privilege_code" do
+    subject(:request) do
+      delete_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements/#{feature_code}/values/#{privilege_code}#{query}")
+    end
+
+    let(:plan_code) { catalog_plan.code }
+    let(:feature_code) { feature.code }
+    let(:privilege_code) { privilege.code }
+    let(:query) { "" }
+    let(:other_privilege) { create(:privilege, organization:, feature:, code: "label", name: nil, value_type: "string") }
+    let(:value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "60") }
+    let(:other_value) { create(:entitlement_value, organization:, entitlement:, privilege: other_privilege, value: "gold") }
+
+    before do
+      value
+      other_value
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+    end
+
+    include_examples "requires API permission", "plan", "write"
+
+    it "removes the value, keeps the others and renders the entitlement" do
+      created_at = entitlement.updated_at
+
+      travel_to(1.hour.from_now) do
+        request
+      end
+
+      expect(response).to have_http_status(:success)
+      expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
+      expect(entitlement.reload.updated_at).to be > created_at
+      expect(value.reload).to be_discarded
+      expect(other_value.reload).not_to be_discarded
+    end
+
+    context "with the entitlement_events flag" do
+      before do
+        organization.enable_feature_flag!(:entitlement_events)
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+      end
+
+      it "sends one plan_entitlement.updated webhook and activity log" do
+        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+          .with("plan_entitlement.updated", entitlement).exactly(:once)
+
+        expect(response).to have_http_status(:success)
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          entitlement, "plan_entitlement.updated", after_commit: true,
+          changes: {
+            "values" => [
+              match_array([{privilege_code: "max", value: 60}, {privilege_code: "label", value: "gold"}]),
+              [{privilege_code: "label", value: "gold"}]
+            ]
+          },
+          activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "label", value: "gold"}])
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).once
+      end
+    end
+
+    it "sends nothing without the entitlement_events flag" do
+      expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+      expect(response).to have_http_status(:success)
+      expect(Utils::ActivityLog).not_to have_received(:produce)
+    end
+
+    context "when the value was already removed" do
+      it "returns not found on a second identical request" do
+        request
+        expect(response).to have_http_status(:success)
+
+        delete_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements/#{feature_code}/values/#{privilege_code}")
+
+        expect(response).to be_v2_not_found_error("entitlement_value")
+      end
+    end
+
+    context "with a privilege of the feature that the plan sets no value for" do
+      let(:value) { nil }
+
+      before { privilege }
+
+      it "returns not found and writes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("entitlement_value")
+      end
+    end
+
+    context "with a value of another catalog plan on the same feature and privilege" do
+      let(:other_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature:) }
+      let(:foreign_value) { create(:entitlement_value, organization:, entitlement: other_entitlement, privilege:, value: "10") }
+
+      before { foreign_value }
+
+      it "removes only the value of the requested plan" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(value.reload).to be_discarded
+        expect(foreign_value.reload).not_to be_discarded
+      end
+    end
+
+    context "with codes containing a dot and a slash" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "a.b") }
+      let(:feature) { create(:feature, organization:, code: "seats/v2", name: "Seats", description: nil) }
+      let(:privilege) { create(:privilege, organization:, feature:, code: "max.users", name: nil, value_type: "integer") }
+
+      it "removes the value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
+        expect(value.reload).to be_discarded
+      end
+    end
+
+    context "with an unknown plan code" do
+      let(:plan_code) { "unknown" }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("plan")
+      end
+    end
+
+    context "with the catalog plan of another organization" do
+      let(:plan_code) { create(:catalog_plan, organization: create(:organization), code: "shared").code }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("plan")
+      end
+    end
+
+    context "with a legacy plan code" do
+      let(:plan_code) { create(:plan, organization:, code: "legacy").code }
+
+      before { allow(Entitlement::PlanEntitlementPrivilegeDestroyService).to receive(:call).and_call_original }
+
+      it "returns not found without calling the service" do
+        request
+
+        expect(response).to be_v2_not_found_error("plan")
+        expect(Entitlement::PlanEntitlementPrivilegeDestroyService).not_to have_received(:call)
+      end
+    end
+
+    context "with a feature the plan does not grant" do
+      let(:feature_code) { create(:feature, organization:, code: "storage").code }
+
+      it "returns not found and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a discarded feature" do
+      before { feature.discard! }
+
+      it "returns not found and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a privilege the feature lacks" do
+      let(:privilege_code) { "unknown" }
+
+      it "returns not found and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("privilege")
+      end
+    end
+
+    context "with a privilege of another feature" do
+      let(:privilege_code) do
+        create(:privilege, organization:, feature: create(:feature, organization:, code: "storage"), code: "quota").code
+      end
+
+      it "returns not found and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("privilege")
+      end
+    end
+
+    context "with a discarded privilege" do
+      before { privilege.discard! }
+
+      it "returns not found and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to be_v2_not_found_error("privilege")
+      end
+    end
+
+    context "with expands" do
+      let(:query) { "?expands[]=feature" }
+
+      it "returns expand_not_supported" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(
+          code: "expand_not_supported",
+          details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["feature"]}}]
+        )
+      end
+    end
+
+    context "with a pagination parameter" do
+      let(:query) { "?limit=1" }
+
+      it "returns a not_paginated error and removes nothing" do
+        expect { request }.not_to change(Entitlement::EntitlementValue.kept, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: "limit", meta: {}}])
+      end
+    end
+
+    context "without the product catalog", product_catalog: false do
+      it "returns feature_unavailable" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "feature_unavailable", details: [])
+      end
+    end
+
+    context "without an API key" do
+      it "returns unauthorized" do
+        delete "/api/v2/plans/#{plan_code}/entitlements/#{feature_code}/values/#{privilege_code}"
+
+        expect(response).to have_http_status(:unauthorized)
+      end
+    end
+  end
+
   def entitlement_json(entitlement, values)
     entitlement = Entitlement::Entitlement.with_discarded.find(entitlement.id)
 

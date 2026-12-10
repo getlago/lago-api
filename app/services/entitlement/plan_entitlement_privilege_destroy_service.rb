@@ -7,9 +7,11 @@ module Entitlement
 
     Result = BaseResult[:entitlement]
 
-    def initialize(entitlement:, privilege_code:)
+    # Phase 1 callers report a missing value as privilege, and the v2 value endpoint reports it as entitlement_value.
+    def initialize(entitlement:, privilege_code:, missing_value_resource: "privilege")
       @entitlement = entitlement
       @privilege_code = privilege_code
+      @missing_value_resource = missing_value_resource
       super
     end
 
@@ -23,9 +25,11 @@ module Entitlement
 
     def call
       return result.not_found_failure!(resource: "entitlement") unless entitlement
+      # The privilege's default scope leaves out a discarded privilege, even when an old value still points to it.
+      return result.not_found_failure!(resource: "privilege") unless entitlement.feature.privileges.exists?(code: privilege_code)
 
       entitlement_value = find_entitlement_value
-      return result.not_found_failure!(resource: "privilege") unless entitlement_value
+      return result.not_found_failure!(resource: missing_value_resource) unless entitlement_value
 
       if catalog_plan?
         destroy_catalog_plan_value
@@ -40,7 +44,7 @@ module Entitlement
 
     private
 
-    attr_reader :entitlement, :privilege_code
+    attr_reader :entitlement, :privilege_code, :missing_value_resource
 
     def owner
       entitlement.owner_plan
@@ -51,7 +55,7 @@ module Entitlement
       entitlement.catalog_plan_id.present?
     end
 
-    # The value and the entitlement are read again under the lock: a concurrent removal answers not found privilege.
+    # The value and the entitlement are read again under the lock: a concurrent removal answers the missing-value resource.
     # lock! reloads the catalog plan, which clears the query cache, so the reads below hit the database.
     def destroy_catalog_plan_value
       ActiveRecord::Base.transaction do
@@ -59,7 +63,7 @@ module Entitlement
 
         locked_value = find_entitlement_value
         entitlement_before = reload_plan_entitlement(entitlement.id)
-        result.not_found_failure!(resource: "privilege").raise_if_error! unless locked_value && entitlement_before
+        result.not_found_failure!(resource: missing_value_resource).raise_if_error! unless locked_value && entitlement_before
 
         events = catalog_plan_entitlement_events?(entitlement.organization)
         values_before = render_plan_entitlement_values(entitlement_before) if events
@@ -77,7 +81,7 @@ module Entitlement
         lock_plan!(entitlement.plan)
 
         # The value was loaded before the lock: a concurrent delete may have discarded it since.
-        result.not_found_failure!(resource: "privilege").raise_if_error! if entitlement_value.reload.discarded?
+        result.not_found_failure!(resource: missing_value_resource).raise_if_error! if entitlement_value.reload.discarded?
 
         entitlement_value.discard!
       end

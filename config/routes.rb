@@ -83,17 +83,23 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
+        # The phase 1 privilege destroy is drawn before the value destroy, so `.../seats/privileges/values/max` stays
+        # the removal of privilege `values/max`. A phase 2 feature code containing `/privileges/`, or a phase 2
+        # privilege code containing `privileges/`, reaches it instead (`seats/values/privileges/max` is privilege `max`
+        # of feature `seats/values`).
+        resources :entitlements, only: [], param: :code, code: /.*/, controller: "plans/legacy_entitlements" do
+          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
+        end
         # Drawn before the phase 1 entitlement routes, the merge and the wallets: the greedy :plan_code would read a
-        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first.
+        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first. Drawn before the greedy
+        # :code destroy too, so a phase 1 feature code containing `/values/` reaches the value destroy.
         resources :entitlements, param: :feature_code, feature_code: /.*/, only: [], controller: "plans/entitlements" do
           match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+          delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
         end
-        # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
-        # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
-        # The phase 1 writes (replace, merge, privilege destroy) are served by the legacy controller.
-        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
-          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/, controller: "plans/legacy_entitlements"
-        end
+        # Ahead of the legacy nested routes: every entitlement action is native. The phase 1 writes (replace, merge,
+        # privilege destroy) are served by the legacy controller.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
         post :entitlements, controller: "plans/legacy_entitlements", action: :create
         patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
