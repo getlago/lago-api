@@ -3,17 +3,9 @@
 module Api
   module V2
     module Contracts
-      # The phase 1 entitlements of a contract (list, update, feature and privilege removal):
-      # the v1 request body, the v2 contract entitlement shape and the v2 errors.
-      class LegacyEntitlementsController < Api::V2::BaseController
-        include Api::EntitlementsErrors
-        include Api::V2::ContractEntitlementsScope
-
-        # The list is returned whole.
-        def index
-          render_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
-        end
-
+      # The phase 1 writes of the contract entitlements (update with the v1 request body, privilege removal).
+      # It reuses the contract lookup and the v2 shape of EntitlementsController; only these actions are routed here.
+      class LegacyEntitlementsController < EntitlementsController
         def update
           permitted = params.slice(:entitlements).permit(entitlements: {})
           # An empty map is valid: it changes nothing. A missing or non-map value is a 400.
@@ -28,17 +20,6 @@ module Api
             render_entitlements(result.entitlements)
           else
             render_entitlements_error(result)
-          end
-        end
-
-        # Renders the entitlement as it applied before the removal.
-        def destroy
-          result = ::Entitlement::ContractFeatureRemoveService.call(contract:, feature_code: params[:code])
-
-          if result.success?
-            render_entitlement(result.entitlement)
-          else
-            render_error_response(result)
           end
         end
 
