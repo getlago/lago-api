@@ -976,4 +976,98 @@ describe Api::V2::ContractWallets::TransactionsController do
       end
     end
   end
+
+  describe "POST /api/v2/contracts/:external_id/wallets/:wallet_code/transactions/:id/void" do
+    subject { post_with_token(organization, path, request_body) }
+
+    let(:contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", currency: "USD", balance_cents: 7_500) }
+    let(:entry_id) { wallet_transaction.id }
+    let(:path) { "/api/v2/contracts/#{external_id}/wallets/#{wallet_code}/transactions/#{entry_id}/void" }
+    let(:void_params) { {credit_amount: "25", external_id: "void-42"} }
+    let(:request_body) { {wallet_transaction: void_params} }
+
+    before { wallet_transaction }
+
+    include_examples "requires API permission", "contract_wallet", "write"
+    include_examples "requires the catalog_wallets flag"
+    include_examples "requires the contract wallet"
+
+    it "voids the amount from the entry" do
+      subject
+
+      expect(response).to have_http_status(:ok)
+      expect(json[:wallet_transaction].keys).to eq(keys)
+      expect(json[:wallet_transaction]).to include(
+        external_id: "void-42",
+        lago_wallet_id: contract_wallet.id,
+        direction: "outbound",
+        status: "settled",
+        reason: "void",
+        credit_amount_cents: 2_500,
+        credit_amount: "25.00"
+      )
+      expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500 - 2_500)
+      expect(contract_wallet.reload.balance_cents).to eq(7_500 - 2_500)
+    end
+
+    context "without an amount" do
+      let(:void_params) { {external_id: "void-42"} }
+
+      it "voids what the entry has left" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:wallet_transaction]).to include(credit_amount_cents: 7_500)
+        expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(0)
+      end
+    end
+
+    context "with more than the entry has left" do
+      let(:void_params) { {credit_amount: "75.01", external_id: "void-42"} }
+
+      it "refuses it" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "exceeds_remaining_credit", field: "credit_amount", meta: {}}])
+        expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500)
+      end
+    end
+
+    context "with a pending entry" do
+      let(:wallet_transaction) do
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 10_000)
+      end
+
+      it "refuses it" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "wallet_transaction_not_spendable", details: [])
+      end
+    end
+
+    context "with an entry of another wallet" do
+      let(:entry_id) do
+        other_wallet = create(:catalog_wallet, organization:, customer:, contract:, code: "other_credits", currency: "USD")
+        create(:catalog_wallet_transaction, organization:, catalog_wallet: other_wallet).id
+      end
+
+      it "returns a not found error" do
+        subject
+
+        expect(response).to be_v2_not_found_error("wallet_transaction")
+      end
+    end
+
+    context "without the wallet_transaction root" do
+      let(:request_body) { {} }
+
+      it "returns a bad request" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
+  end
 end
