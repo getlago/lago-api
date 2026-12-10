@@ -150,6 +150,33 @@ RSpec.describe Payments::ManualCreateService do
             expect(result.payment).to have_attributes(payment_type: "manual", amount_cents: 10000)
             expect(invoice.reload.payment_status).to eq("succeeded")
           end
+
+          context "when the purchase has a pending entry" do
+            let(:wallet) { create(:catalog_wallet, organization:, customer:) }
+            let(:wallet_transaction) do
+              create(
+                :catalog_wallet_transaction,
+                :pending,
+                organization:,
+                catalog_wallet: wallet,
+                invoice:,
+                invoice_requires_successful_payment: nil,
+                purchase_amount_cents: 10000,
+                credit_amount_cents: 10000
+              )
+            end
+
+            before { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 10000) }
+
+            it "finalizes the purchase and settles its entry" do
+              service.call
+              perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+
+              expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "succeeded")
+              expect(invoice.number).not_to include("DRAFT")
+              expect(wallet_transaction.reload).to be_settled
+            end
+          end
         end
 
         context "when the organization issues receipts" do
