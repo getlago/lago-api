@@ -20,13 +20,39 @@ RSpec.describe Auth::Okta::AuthorizeService do
       expect(result.url).to include(okta_integration.client_id)
     end
 
-    it "caches the bare email under the state for 90 seconds" do
-      allow(Rails.cache).to receive(:write).and_call_original
+    context "when caching the state" do
+      before { allow(Rails.cache).to receive(:write).and_call_original }
 
-      result = service.call
-      state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
+      it "caches the bare email under the state for 90 seconds" do
+        result = service.call
+        state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
 
-      expect(Rails.cache).to have_received(:write).with(state, email, expires_in: 90.seconds)
+        expect(Rails.cache).to have_received(:write).with(state, email, expires_in: 90.seconds)
+      end
+    end
+
+    context "when the email is not a plain address" do
+      let(:email) { {email: "victim@victimcorp.com", x: "@evil"}.to_json }
+
+      it "returns an invalid_email_format failure without a url" do
+        result = service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages.values.flatten).to include("invalid_email_format")
+        expect(result.url).to be_nil
+      end
+
+      context "with a value that is not an email" do
+        let(:email) { "not-an-email" }
+
+        it "returns an invalid_email_format failure without a url" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages.values.flatten).to include("invalid_email_format")
+          expect(result.url).to be_nil
+        end
+      end
     end
 
     context "when domain is not configured with an integration" do

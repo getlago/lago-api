@@ -16,6 +16,8 @@ module Auth
       end
 
       def call
+        raise ValidationError, "invalid_email_format" unless email.is_a?(String) && email.match?(Regex::EMAIL)
+
         check_invite(email) if invite_token.present?
         check_okta_integration(email)
 
