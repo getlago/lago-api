@@ -101,6 +101,12 @@ describe ContractWallets::VoidEntryService do
     end
   end
 
+  context "with an amount on an entry that has nothing left" do
+    before { entry.update!(remaining_credit_amount_cents: 0) }
+
+    it_behaves_like "an invalid void", :credit_amount, "exceeds_remaining_credit"
+  end
+
   context "with more than the entry has left" do
     let(:params) { {credit_amount: "100.01", external_id:} }
 
@@ -126,8 +132,8 @@ describe ContractWallets::VoidEntryService do
   end
 
   {
-    "pending" => {status: :pending, settled_at: nil},
-    "failed" => {status: :failed, settled_at: nil, failed_at: Time.current},
+    "pending" => {status: :pending, settled_at: nil, remaining_credit_amount_cents: 0},
+    "failed" => {status: :failed, settled_at: nil, failed_at: Time.current, remaining_credit_amount_cents: 0},
     "outbound" => {direction: :outbound, reason: :void, purchase_amount_cents: nil, remaining_credit_amount_cents: nil}
   }.each do |label, attributes|
     context "with a #{label} entry" do
@@ -141,6 +147,37 @@ describe ContractWallets::VoidEntryService do
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
         expect(result.error.code).to eq("wallet_transaction_not_spendable")
       end
+
+      context "without an amount" do
+        let(:params) { {external_id:} }
+
+        it "answers that the entry can't be spent, not that it is empty" do
+          expect(result.error.code).to eq("wallet_transaction_not_spendable")
+        end
+      end
+    end
+  end
+
+  context "with a terminated contract whose wallet is still live" do
+    let(:contract_wallet) do
+      create(:catalog_wallet, organization:, customer:, contract: create(:contract, :terminated, organization:, customer:),
+        currency: "USD", balance_cents: 10_000)
+    end
+
+    it "voids it, as a wallet stays live until it is terminated" do
+      expect(result).to be_success
+      expect(entry.reload.remaining_credit_amount_cents).to eq(10_000 - 3_025)
+    end
+  end
+
+  context "with a wallet deleted since it was loaded" do
+    before { CatalogWallet.find(contract_wallet.id).discard! }
+
+    it_behaves_like "a refused void"
+
+    it "answers that the wallet is not found" do
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("contract_wallet")
     end
   end
 
@@ -188,6 +225,15 @@ describe ContractWallets::VoidEntryService do
 
       it_behaves_like "an invalid void", :external_id, "value_already_exists"
     end
+  end
+
+  context "with an external id already used to void another entry" do
+    before do
+      other_entry = create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 5_000)
+      described_class.call(contract_wallet:, wallet_transaction: other_entry, params:)
+    end
+
+    it_behaves_like "an invalid void", :external_id, "value_already_exists"
   end
 
   context "with an external id already used by a top-up" do

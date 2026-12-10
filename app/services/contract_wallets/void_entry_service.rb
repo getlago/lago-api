@@ -50,7 +50,10 @@ module ContractWallets
 
           entry.reload
           next result.forbidden_failure!(code: "wallet_transaction_not_spendable") unless entry.inbound? && entry.settled?
-          next result.forbidden_failure!(code: "wallet_transaction_empty") unless entry.remaining_credit_amount_cents.positive?
+          # Only a whole void can find nothing to take; an amount above what is left is the ledger's 422.
+          if credit_amount_cents.nil? && !entry.remaining_credit_amount_cents.positive?
+            next result.forbidden_failure!(code: "wallet_transaction_empty")
+          end
 
           # An amount above what is left is refused by the ledger, under the same lock.
           amount_cents = credit_amount_cents || entry.remaining_credit_amount_cents

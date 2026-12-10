@@ -1034,9 +1034,48 @@ describe Api::V2::ContractWallets::TransactionsController do
       end
     end
 
+    context "with an invalid request" do
+      [
+        ["credit_amount is null", {credit_amount: nil}, "credit_amount", "value_is_mandatory", {}],
+        ["credit_amount is a number", {credit_amount: 25}, "credit_amount", "value_is_invalid", {}],
+        ["external_id is missing", {external_id: :absent}, "external_id", "value_is_mandatory", {}],
+        ["external_id is blank", {external_id: ""}, "external_id", "value_is_mandatory", {}],
+        ["external_id is 256 characters", {external_id: "a" * 256}, "external_id", "value_is_too_long", {max_length: 255}],
+        ["external_id is a list", {external_id: ["void-42"]}, "external_id", "value_is_invalid", {}]
+      ].each do |description, changes, field, error_code, meta|
+        context "when #{description}" do
+          let(:void_params) do
+            absent = changes.select { |_, value| value == :absent }.keys
+            super().merge(changes).except(*absent)
+          end
+
+          it "returns a validation error and leaves the entry alone" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json).to eq(code: "validation_errors", details: [{code: error_code, field:, meta:}])
+            expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500)
+          end
+        end
+      end
+    end
+
+    context "when the customer's wallets stay locked" do
+      before { allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock) }
+
+      it "returns a concurrency conflict and leaves the entry alone" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "concurrency_conflict", field: "base", meta: {}}])
+        expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500)
+      end
+    end
+
     context "with a pending entry" do
       let(:wallet_transaction) do
-        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 10_000)
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 10_000,
+          remaining_credit_amount_cents: 0)
       end
 
       it "refuses it" do
