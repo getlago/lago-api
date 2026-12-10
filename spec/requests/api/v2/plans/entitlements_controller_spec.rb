@@ -1560,6 +1560,27 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
+    context "with a form encoded body" do
+      subject(:request) do
+        post "/api/v2/plans/#{plan_code}/entitlements", params: request_params,
+          headers: {"Accept" => "application/json", "Authorization" => "Bearer #{organization.api_keys.first.value}"}
+      end
+
+      it "grants the feature with its values" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+      end
+
+      context "when values is not a list" do
+        let(:values) { "okta" }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_invalid", field: "values", meta: {}}]}
+      end
+    end
+
     context "without the entitlement key" do
       let(:request_params) { {feature_code: "sso", values:} }
 
