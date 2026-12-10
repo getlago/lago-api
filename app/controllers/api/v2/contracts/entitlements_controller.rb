@@ -38,6 +38,11 @@ module Api
           entitlement = params[:entitlement]
           return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
 
+          # permit drops a values that is not a list of objects, and a single object would fail on map.
+          values = entitlement[:values]
+          values_list = values.nil? || (values.is_a?(Array) && values.all?(ActionController::Parameters))
+          return validation_errors(errors: {values: ["value_is_invalid"]}) unless values_list
+
           result = ::Entitlement::ContractEntitlementGrantService.call(
             contract:,
             feature_code: create_params[:feature_code],

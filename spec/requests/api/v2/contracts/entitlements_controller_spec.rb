@@ -638,6 +638,32 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       include_examples "a grant not found", "feature"
     end
 
+    [
+      ["values is a string", "limit"],
+      ["values is an object", {privilege_code: "limit", value: 10}],
+      ["an item is not an object", ["limit"]]
+    ].each do |name, raw_values|
+      context "when #{name}" do
+        let(:values) { raw_values }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_invalid", field: "values", meta: {}}]}
+      end
+    end
+
+    context "with a numeric privilege_code" do
+      let(:values) { [{privilege_code: 5, value: 10}] }
+
+      before { create(:privilege, organization:, feature: beta_reports, code: "5", name: nil, value_type: "integer") }
+
+      it "grants the privilege of the same string code" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: beta_reports_render([{privilege_code: "5", value: 10, plan_value: nil, source: "contract"}]))
+      end
+    end
+
     context "with an invalid integer value" do
       let(:values) { [{privilege_code: "tier", value: "gold"}, {privilege_code: "limit", value: "many"}] }
 

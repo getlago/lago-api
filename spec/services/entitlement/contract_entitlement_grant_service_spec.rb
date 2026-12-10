@@ -115,6 +115,18 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
         end
       end
 
+      context "with a boolean privilege granted with false" do
+        let(:values) { [{"privilege_code" => "enabled", "value" => false}] }
+
+        before { create(:privilege, organization:, feature: beta_reports, code: "enabled", value_type: "boolean") }
+
+        it "grants it with the false value" do
+          expect(result).to be_success
+          expect(render(result.entitlement)[:values])
+            .to eq([{privilege_code: "enabled", value: false, plan_value: nil, source: "contract"}])
+        end
+      end
+
       context "with nil values" do
         let(:values) { nil }
 

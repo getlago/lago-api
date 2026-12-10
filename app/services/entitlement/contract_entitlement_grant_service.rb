@@ -40,7 +40,11 @@ module Entitlement
     attr_reader :contract, :feature_code, :values
 
     def items
-      @items ||= Array(values).map(&:with_indifferent_access)
+      # A JSON number is a code too: the update indexes privileges by their string code.
+      @items ||= Array(values).map do |item|
+        item = item.with_indifferent_access
+        item.merge(privilege_code: item[:privilege_code]&.to_s)
+      end
     end
 
     # Checked before the update, which keeps one value per privilege code, answers a nil privilege code with a not
