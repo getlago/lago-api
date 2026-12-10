@@ -1149,6 +1149,64 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         expect { pull_taxes_service.call }.not_to have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
       end
 
+      it "leaves the finalization to the payment" do
+        expect { pull_taxes_service.call }.not_to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
+      end
+
+      context "when the entry settles at finalization" do
+        let(:wallet_transaction) do
+          create(
+            :catalog_wallet_transaction,
+            :pending,
+            organization:,
+            catalog_wallet:,
+            invoice:,
+            invoice_requires_successful_payment: false,
+            purchase_amount_cents: 8_000,
+            credit_amount_cents: 10_000
+          )
+        end
+
+        it "applies the provider taxes and keeps the invoice open with a pending entry" do
+          expect(pull_taxes_service.call).to be_success
+
+          expect(invoice.reload).to have_attributes(
+            status: "open",
+            tax_status: "succeeded",
+            taxes_amount_cents: 800,
+            total_amount_cents: 8_800
+          )
+          expect(wallet_transaction.reload).to be_pending
+        end
+
+        it "finalizes the purchase in a job once the taxes commit" do
+          expect { pull_taxes_service.call }
+            .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
+        end
+
+        it "requests no payment and sends no invoice.created" do
+          expect { pull_taxes_service.call }
+            .to not_have_enqueued_job(Invoices::Payments::CreateJob)
+            .and not_have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
+            .and not_have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
+        end
+
+        context "when the provider refuses the purchase" do
+          let(:body) do
+            File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json"))
+          end
+
+          it "closes the invoice and fails the entry" do
+            expect { pull_taxes_service.call }
+              .to not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
+              .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+
+            expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+            expect(wallet_transaction.reload).to be_failed
+          end
+        end
+      end
+
       context "when the organization has used a checkout URL" do
         before { create(:payment_intent, invoice: create(:invoice, customer:, organization:)) }
 

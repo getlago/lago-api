@@ -83,12 +83,25 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
-        # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
-        # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
-        resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
+        # The phase 1 privilege destroy is drawn before the value destroy, so `.../seats/privileges/values/max` stays
+        # the removal of privilege `values/max`. A phase 2 feature code containing `/privileges/`, or a phase 2
+        # privilege code containing `privileges/`, reaches it instead (`seats/values/privileges/max` is privilege `max`
+        # of feature `seats/values`).
+        resources :entitlements, only: [], param: :code, code: /.*/, controller: "plans/legacy_entitlements" do
           delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
         end
-        patch :entitlements, controller: "plans/entitlements", action: :update
+        # Drawn before the phase 1 entitlement routes, the merge and the wallets: the greedy :plan_code would read a
+        # privilege code `entitlements` or `wallets/...` as theirs. The rate cards stay first. Drawn before the greedy
+        # :code destroy too, so a phase 1 feature code containing `/values/` reaches the value destroy.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: [], controller: "plans/entitlements" do
+          match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+          delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
+        end
+        # Ahead of the legacy nested routes: every entitlement action is native. The phase 1 writes (replace, merge,
+        # privilege destroy) are served by the legacy controller.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
+        post :entitlements, controller: "plans/legacy_entitlements", action: :create
+        patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do
@@ -115,9 +128,17 @@ Rails.application.routes.draw do
         post :publish, on: :member
         resources :alerts, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "contracts/alerts"
         get :entitlements, on: :member, to: "contracts/entitlements#index"
-        patch :entitlements, on: :member, to: "contracts/entitlements#update"
+        # The constraint keeps a dotted feature code whole instead of reading its suffix as a format.
+        get "entitlements/:code", on: :member, to: "contracts/entitlements#show", constraints: {code: /.*/}
+        patch :entitlements, on: :member, to: "contracts/legacy_entitlements#update"
         # Drawn before the feature removal, so that the greedy feature code does not swallow the privilege path.
-        delete "entitlements/:code/privileges/:privilege_code", on: :member, to: "contracts/entitlements#destroy_privilege",
+        delete "entitlements/:code/privileges/:privilege_code", on: :member, to: "contracts/legacy_entitlements#destroy_privilege",
+          constraints: {code: /.*/, privilege_code: /.*/}
+        # Sets one privilege value; drawn with codes as greedy as the privilege removal's.
+        match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
+        # Resets one privilege value to the plan; drawn before the feature removal, like the privilege removal.
+        delete "entitlements/:code/values/:privilege_code", on: :member, to: "contracts/entitlements#destroy_value",
           constraints: {code: /.*/, privilege_code: /.*/}
         delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_rate_cards" do

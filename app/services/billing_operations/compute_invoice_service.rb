@@ -23,7 +23,7 @@ module BillingOperations
         attach_metered_fees(operation, segments, filtered_aggregations)
       end
 
-      invoice.fees.reload
+      load_invoice_fees
       totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
         apply_credit_notes if context == :finalize && totals_result.success?
@@ -56,6 +56,20 @@ module BillingOperations
         source.association(:applied_taxes).reset
       end
       ActiveRecord::Associations::Preloader.new(records: sources, associations: :taxes).call
+    end
+
+    # Taxes and totals read the invoice's fees. Reusing the computed instances keeps one copy of each
+    # fee, and of its card, in the transaction until the batch commits.
+    def load_invoice_fees
+      computed = outputs.values.flatten.index_by(&:id)
+      # The scope reads the database, while a loaded association can predate a draft refresh.
+      scope = invoice.association(:fees).scope
+      ids = scope.pluck(:id)
+      missing_ids = ids - computed.keys
+      others = missing_ids.empty? ? {} : scope.where(id: missing_ids).index_by(&:id)
+
+      # A draft refresh takes no lock, so another one can delete a fee between the two reads.
+      invoice.association(:fees).target = ids.filter_map { computed[it] || others[it] }
     end
 
     def preload_fee_taxes

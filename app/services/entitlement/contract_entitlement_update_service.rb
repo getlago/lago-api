@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 module Entitlement
-  # Merges an entitlements map into the overrides of a contract. A value equal to the catalog plan
-  # value drops the override, as on v1 subscriptions. With `partial: false` (GraphQL), each feature of the map takes
-  # exactly the values sent: a privilege left out no longer applies to the contract. REST keeps merging.
+  # Merges an entitlements map into the overrides of a contract. By default (GraphQL), a value equal to the catalog
+  # plan value drops the override, as on v1 subscriptions; with `pinned: true` (REST), it is kept as a contract value.
+  # With `partial: false` (GraphQL), each feature of the map takes exactly the values sent: a privilege left out no
+  # longer applies to the contract. REST keeps merging. With `require_applied_features: true`, a feature of the map
+  # that does not apply to the contract is not found, checked under the locks rather than granted back.
   class ContractEntitlementUpdateService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::OverrideOwnerConcern
@@ -14,10 +16,12 @@ module Entitlement
 
     Result = BaseResult[:entitlements, :failed_field]
 
-    def initialize(contract:, entitlements_params:, partial: true)
+    def initialize(contract:, entitlements_params:, partial: true, pinned: false, require_applied_features: false)
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
       @partial = partial
+      @pinned = pinned
+      @require_applied_features = require_applied_features
       super
     end
 
@@ -32,6 +36,7 @@ module Entitlement
           contract.catalog_plan&.lock!("FOR SHARE")
           lock_entry_features!
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
+          refuse_unapplied_features!(entitlements_before) if require_applied_features
         end
         # NOTE: Without entitlement_events, the write logs and sends nothing.
         events = entitlements_params.present? && render_contract_entitlement_events?(contract)
@@ -57,7 +62,7 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params, :partial, :features_by_code
+    attr_reader :contract, :entitlements_params, :partial, :pinned, :require_applied_features, :features_by_code
     delegate :organization, to: :contract
     alias_method :partial?, :partial
 
@@ -69,6 +74,15 @@ module Entitlement
       entitlements_params.each_key do |feature_code|
         not_found_at!(:"entitlements.#{feature_code}", "feature") unless features_by_code.key?(feature_code)
       end
+    end
+
+    # A plan entitlement or feature delete does not lock the contract: the check reads the entitlements under the
+    # catalog plan and feature locks, so a feature removed meanwhile is not granted back.
+    def refuse_unapplied_features!(entitlements_before)
+      applied_feature_ids = entitlements_before.map(&:entitlement_feature_id)
+      return if features_by_code.values.all? { applied_feature_ids.include?(it.id) }
+
+      result.not_found_failure!(resource: "feature").raise_if_error!
     end
 
     def update_entitlements
@@ -98,7 +112,8 @@ module Entitlement
           plan_entitlement: plan_entitlements_by_feature_id[feature.id],
           sub_entitlement: contract_entitlements_by_feature_id[feature.id],
           path:,
-          partial:
+          partial:,
+          pinned:
         )
       end
     end
@@ -125,7 +140,8 @@ module Entitlement
     end
 
     # The effective entitlements of the contract (catalog plan ones, plus contract rows, minus removals) and the
-    # effective values of each, by feature code. An override equal to the plan value is not a row of its own.
+    # effective values of each, by feature code. Without `pinned`, an override equal to the plan value is not a row of
+    # its own.
     def contract_counts(entitlements)
       {entitlements: entitlements.size, values: entitlements.to_h { [it.code, it.privileges.size] }}
     end

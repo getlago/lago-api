@@ -325,14 +325,37 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
         expect(fetch.usage_buckets).to be_nil
       end
 
-      it "refuses a segment when the metric was edited after it opened" do
-        travel_to(started_at + 1.hour) { billable_metric.update!(field_name: "other_field") }
+      it "serves a segment whose metric was edited after it opened, as the fields the pipeline reads stay locked" do
+        pipeline_fields = %w[code aggregation_type field_name expression recurring]
+        read_before_edit = billable_metric.attributes.slice(*pipeline_fields)
+        travel_to(started_at + 1.hour) do
+          BillableMetrics::UpdateService.call!(
+            billable_metric:,
+            params: {name: "Renamed", description: "Edited", code: "other_code", aggregation_type: "max_agg",
+                     field_name: "other_field", expression: "1 + 1", recurring: true}
+          )
+        end
+
+        expect(billable_metric.reload).to have_attributes(name: "Renamed", **read_before_edit.symbolize_keys)
+        expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+      end
+
+      it "serves a segment whose product was edited after it opened" do
+        travel_to(started_at + 1.hour) do
+          Products::UpdateService.call!(product:, params: {name: "Renamed", description: "Edited"})
+        end
+
+        expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+      end
+
+      it "refuses a segment when the metric was discarded after it opened" do
+        billable_metric.update_columns(deleted_at: started_at + 1.hour) # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
 
-      it "refuses a segment when the product was edited after it opened" do
-        travel_to(started_at + 1.hour) { product.touch } # rubocop:disable Rails/SkipsModelValidations
+      it "refuses a segment when the product was discarded after it opened" do
+        product.update_columns(deleted_at: started_at + 1.hour) # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
@@ -352,19 +375,19 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
       end
 
       it "refuses a segment when the change lands just before it, within the replication lag" do
-        travel_to(started_at - 5.minutes) { billable_metric.update!(field_name: "other_field") }
+        billable_metric.update_columns(deleted_at: started_at - 5.minutes) # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end
 
       it "serves a segment when the change lands exactly at the margin" do
-        travel_to(started_at - described_class::DIMENSION_CHANGE_MARGIN) { billable_metric.update!(field_name: "other_field") }
+        billable_metric.update_columns(deleted_at: started_at - described_class::DIMENSION_CHANGE_MARGIN) # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
       end
 
       it "refuses a segment when the change lands one second inside the margin" do
-        travel_to(started_at - described_class::DIMENSION_CHANGE_MARGIN + 1.second) { billable_metric.update!(field_name: "other_field") }
+        billable_metric.update_columns(deleted_at: started_at - described_class::DIMENSION_CHANGE_MARGIN + 1.second) # rubocop:disable Rails/SkipsModelValidations
 
         expect(fetch.usage_buckets).to be_nil
       end

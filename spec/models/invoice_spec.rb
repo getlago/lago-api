@@ -34,6 +34,7 @@ RSpec.describe Invoice do
       expect(invoice).to have_many(:billing_operations)
       expect(invoice).to have_many(:contract_fees).class_name("Fee")
       expect(invoice).to have_many(:catalog_fees).class_name("Fee")
+      expect(invoice).to have_one(:purchased_catalog_wallet_transaction).class_name("CatalogWalletTransaction").inverse_of(:invoice)
       expect(invoice).to have_many(:contracts).through(:contract_fees)
       expect(invoice).to belong_to(:x402_connection).class_name("X402::Connection").optional
       expect(invoice).to have_many(:x402_settlements).class_name("X402::Settlement").inverse_of(:invoice)
@@ -75,6 +76,15 @@ RSpec.describe Invoice do
       it "returns the invoice payments, last updated first" do
         expect(invoice.customer_payments).to eq([newer_payment, older_payment])
       end
+    end
+
+    it "returns only the entry the purchase bought as its purchased entry" do
+      wallet = create(:catalog_wallet, organization:)
+      create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: wallet, invoice:)
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, invoice:, purchase_amount_cents: 0)
+      bought = create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, invoice:, purchase_amount_cents: 8_000)
+
+      expect(invoice.purchased_catalog_wallet_transaction).to eq(bought)
     end
   end
 
@@ -482,6 +492,20 @@ RSpec.describe Invoice do
         expect(invoice.finalized_at).to eq(Time.current)
       end
     end
+
+    context "when the invoice is a closed credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, status: :closed) }
+
+      it "is set when the invoice is finalized" do
+        expect(invoice.finalized_at).to be_nil
+
+        freeze_time do
+          invoice.finalized!
+
+          expect(invoice.finalized_at).to eq(Time.current)
+        end
+      end
+    end
   end
 
   describe "#progressive_billing_last_applied_usage_threshold" do
@@ -652,6 +676,26 @@ RSpec.describe Invoice do
         expect(invoice.sequential_id).to eq(3)
         expect(invoice.billing_entity_sequential_id).to eq(3)
         # expect(invoice.organization_sequential_id).to eq(3)
+      end
+    end
+
+    context "when the invoice is a closed credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, organization_sequential_id: 0, status: :closed)
+      end
+
+      it "assigns a sequential id when the invoice is finalized" do
+        expect(invoice.sequential_id).to be_nil
+
+        invoice.finalized!
+
+        expect(invoice.sequential_id).to eq(1)
+      end
+
+      it "does not assign a sequential id while the invoice stays closed" do
+        invoice.update!(payment_due_date: invoice.payment_due_date + 1.day)
+
+        expect(invoice.reload.sequential_id).to be_nil
       end
     end
   end
@@ -1317,6 +1361,25 @@ RSpec.describe Invoice do
       expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-001-001")
     end
 
+    context "when the invoice is a closed credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, status: :closed) }
+      let(:billing_entity_id_substring) { billing_entity.id.last(4).upcase }
+
+      it "replaces the draft number when the invoice is finalized" do
+        expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-DRAFT")
+
+        invoice.finalized!
+
+        expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-001-001")
+      end
+
+      it "keeps the draft number while the invoice stays closed" do
+        invoice.update!(payment_due_date: invoice.payment_due_date + 1.day)
+
+        expect(invoice.reload.number).to eq("LAG-#{billing_entity_id_substring}-DRAFT")
+      end
+    end
+
     context "with billing entity numbering" do
       let(:billing_entity) { create(:billing_entity, organization:, name: "lago", document_numbering: "per_billing_entity") }
 
@@ -1326,6 +1389,33 @@ RSpec.describe Invoice do
         billing_entity_id_substring = billing_entity.id.last(4).upcase
 
         expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-#{Time.now.utc.strftime("%Y%m")}-001")
+      end
+
+      context "when the invoice is a closed credit purchase" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, status: :closed) }
+        let(:billing_entity_id_substring) { billing_entity.id.last(4).upcase }
+
+        it "assigns a billing entity number when the invoice is finalized" do
+          expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-DRAFT")
+
+          invoice.finalized!
+
+          expect(invoice).to have_attributes(
+            number: "LAG-#{billing_entity_id_substring}-#{Time.now.utc.strftime("%Y%m")}-001",
+            sequential_id: 1,
+            billing_entity_sequential_id: 1
+          )
+        end
+
+        it "keeps the draft number while the invoice stays closed" do
+          invoice.update!(payment_due_date: invoice.payment_due_date + 1.day)
+
+          expect(invoice.reload).to have_attributes(
+            number: "LAG-#{billing_entity_id_substring}-DRAFT",
+            sequential_id: nil,
+            billing_entity_sequential_id: nil
+          )
+        end
       end
 
       context "with existing invoices in current month" do
@@ -2449,6 +2539,79 @@ RSpec.describe Invoice do
 
     context "when the invoice is a subscription invoice" do
       let(:invoice) { build(:invoice, :subscription, status:, tax_status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#receipt_awaits_finalization?" do
+    subject(:receipt_awaits_finalization?) { invoice.receipt_awaits_finalization? }
+
+    let(:invoice) { build(:invoice, :credit_purchase, status:) }
+    let(:status) { :open }
+
+    it { is_expected.to be(true) }
+
+    context "when the purchase is closed" do
+      let(:status) { :closed }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the purchase is finalized" do
+      let(:status) { :finalized }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription, status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#credit_purchase_settles_at_finalization?" do
+    subject(:credit_purchase_settles_at_finalization?) { invoice.credit_purchase_settles_at_finalization? }
+
+    let(:invoice) { create(:invoice, :credit_purchase, status: :open) }
+    let(:invoice_requires_successful_payment) { false }
+
+    before do
+      create(
+        :catalog_wallet_transaction,
+        :pending,
+        organization: invoice.organization,
+        invoice:,
+        invoice_requires_successful_payment:,
+        purchase_amount_cents: 8_000
+      )
+    end
+
+    it { is_expected.to be(true) }
+
+    context "when the entry leaves the payment requirement unset" do
+      let(:invoice_requires_successful_payment) { nil }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the entry requires the payment" do
+      let(:invoice_requires_successful_payment) { true }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is not a purchase" do
+      let(:invoice) { create(:invoice, :subscription, status: :open) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "without an entry" do
+      subject(:credit_purchase_settles_at_finalization?) { other_invoice.credit_purchase_settles_at_finalization? }
+
+      let(:other_invoice) { create(:invoice, :credit_purchase, status: :open) }
 
       it { is_expected.to be(false) }
     end

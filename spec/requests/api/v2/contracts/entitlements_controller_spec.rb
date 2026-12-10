@@ -216,188 +216,72 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     end
   end
 
-  describe "PATCH /api/v2/contracts/:external_id/entitlements" do
-    subject(:request) do
-      patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements#{query}", request_params)
-    end
+  describe "GET /api/v2/contracts/:external_id/entitlements/:code" do
+    subject(:request) { get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/#{feature_code}", params) }
 
     let(:external_id) { contract.external_id }
-    let(:query) { "" }
-    let(:request_params) { {entitlements: {seats: {max: 60}}} }
+    let(:feature_code) { "seats" }
+    let(:params) { {} }
 
-    shared_examples "a refused write" do |status, body|
-      it "refuses the write" do
-        request
+    include_examples "requires API permission", "contract", "read"
 
-        expect(response).to have_http_status(status)
-        expect(json).to eq(body)
-        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
-      end
-    end
-
-    include_examples "requires API permission", "contract", "write"
-
-    it "merges the value as an override and returns every entitlement" do
+    it "returns the entitlement of the catalog plan", :bullet do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlements: [seats(value: 60, source: "contract")])
-      expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])
+      expect(json).to eq(
+        entitlement: {
+          lago_contract_id: contract.id,
+          feature_code: "seats",
+          source: "plan",
+          values: [{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}]
+        }
+      )
     end
 
-    context "with a pagination parameter" do
-      let(:query) { "?limit=1" }
+    context "with a contract override of a plan feature" do
+      let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
 
-      it "returns a not_paginated error and writes nothing" do
-        request
+      before { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80) }
 
-        expect(response).to have_http_status(:bad_request)
-        expect(json).to eq(code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: "limit", meta: {}}])
-        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
-      end
-    end
-
-    context "with a feature that only the contract grants" do
-      let(:request_params) { {entitlements: {sso: {domains: "lago.com"}}} }
-
-      before do
-        sso = create(:feature, organization:, code: "sso", name: "SSO", description: nil)
-        create(:privilege, organization:, feature: sso, code: "domains", name: nil, value_type: "string")
-      end
-
-      it "adds it before the older catalog plan entitlements" do
+      it "returns the plan feature with the overridden value" do
         request
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(
-          entitlements: [
-            {
-              lago_contract_id: contract.id,
-              feature_code: "sso",
-              source: "contract",
-              values: [{privilege_code: "domains", value: "lago.com", plan_value: nil, source: "contract"}]
-            },
-            seats(value: 50, source: "plan")
-          ]
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "seats",
+            source: "plan",
+            values: [{privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
+          }
         )
       end
     end
 
-    context "with an empty map" do
-      let(:request_params) { {entitlements: {}} }
+    context "with a feature that only the contract grants, whose code contains a dot" do
+      let(:feature_code) { "storage.v2" }
 
-      it "changes nothing" do
+      before do
+        storage = create(:feature, organization:, code: "storage.v2", name: "Storage", description: nil)
+        limit = create(:privilege, organization:, feature: storage, code: "limit", name: "Limit", value_type: "integer")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: limit, value: 10)
+      end
+
+      it "returns it with the contract source" do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlements: [seats(value: 50, source: "plan")])
-      end
-    end
-
-    context "with more entitlements or values than a contract holds" do
-      let(:feature_count) { 0 }
-      let(:value_count) { 1 }
-      let(:feature_codes) { bulk_create_features(organization, feature_count).keys }
-      # max and 50 more integer privileges: 51 privileges on seats.
-      let(:seats_privileges) { [privilege, *create_list(:privilege, 50, organization:, feature:, value_type: "integer")] }
-      let(:request_params) do
-        {entitlements: feature_codes.index_with { {} }.merge("seats" => seats_privileges.first(value_count).to_h { [it.code, 1] })}
-      end
-
-      before do
-        feature_codes
-        seats_privileges
-      end
-
-      context "with 200 entitlements after the write" do
-        let(:feature_count) { 199 }
-
-        it "accepts them" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json[:entitlements].size).to eq(200) # 199 bulk features + seats of the catalog plan
-        end
-      end
-
-      context "with 201 entitlements after the write" do
-        let(:feature_count) { 200 }
-
-        include_examples "a refused write", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "too_many_entitlements", field: "base", meta: {max_items: 200}}]}
-      end
-
-      context "with 50 values on an entitlement after the write" do
-        let(:value_count) { 50 }
-
-        it "accepts them" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json[:entitlements].sole[:values].size).to eq(50)
-        end
-      end
-
-      context "with 51 values on an entitlement after the write" do
-        let(:value_count) { 51 }
-
-        include_examples "a refused write", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "too_many_values", field: "entitlements.seats", meta: {max_items: 50}}]}
-      end
-
-      context "with both limits crossed" do
-        let(:feature_count) { 200 }
-        let(:value_count) { 51 }
-
-        include_examples "a refused write", :unprocessable_content,
-          {
-            code: "validation_errors",
-            details: [
-              {code: "too_many_entitlements", field: "base", meta: {max_items: 200}},
-              {code: "too_many_values", field: "entitlements.seats", meta: {max_items: 50}}
-            ]
+        expect(json).to eq(
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "storage.v2",
+            source: "contract",
+            values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
           }
+        )
       end
-    end
-
-    context "with a pending and an active contract sharing the external id" do
-      let(:pending_contract) do
-        create(:contract, :pending, organization:, customer:, catalog_plan:, external_id: "contract-1", code: "renewal")
-      end
-
-      before { pending_contract }
-
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}]}
-
-      context "with the code of the pending one" do
-        let(:query) { "?contract_code=renewal" }
-
-        it "writes on the pending one" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(pending_contract.entitlements.count).to eq(1)
-          expect(contract.entitlements).to be_empty
-        end
-      end
-
-      context "with an unknown code" do
-        let(:query) { "?contract_code=unknown" }
-
-        it "returns a not found error" do
-          request
-
-          expect(response).to be_v2_not_found_error("contract")
-        end
-      end
-    end
-
-    context "with a terminated contract" do
-      let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
-
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
     end
 
     context "with an external id containing a dot" do
@@ -407,7 +291,136 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlements: [seats(value: 60, source: "contract")])
+        expect(json).to eq(
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "seats",
+            source: "plan",
+            values: [{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}]
+          }
+        )
+      end
+    end
+
+    context "with an unknown feature code" do
+      let(:feature_code) { "unknown" }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a feature the contract is never granted" do
+      let(:feature_code) { "sso" }
+
+      before { create(:feature, organization:, code: "sso", name: "SSO", description: nil) }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a plan feature removed from the contract" do
+      before { create(:subscription_feature_removal, :contract, organization:, contract:, feature:) }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a feature code of another organization" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan: nil, external_id: "contract-1") }
+      let(:feature_code) { "sso" }
+
+      before do
+        other_organization = create(:organization)
+        other_feature = create(:feature, organization: other_organization, code: "sso", name: "SSO", description: nil)
+        # The entitlement row is the contract's, so only the organization-scoped feature lookup refuses it.
+        create(:entitlement, :contract, organization:, contract:, feature: other_feature)
+      end
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with a discarded feature" do
+      let(:feature_code) { "sso" }
+
+      before do
+        sso = create(:feature, organization:, code: "sso", name: "SSO", description: nil)
+        create(:entitlement, :contract, organization:, contract:, feature: sso)
+        sso.discard!
+      end
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+      end
+    end
+
+    context "with contracts sharing the external id" do
+      let(:pending_contract) do
+        create(:contract, :pending, organization:, customer:, catalog_plan: nil, external_id: "contract-1", code: "renewal")
+      end
+
+      before do
+        pending_contract
+        sso = create(:feature, organization:, code: "sso", name: "SSO", description: nil)
+        create(:entitlement, :contract, organization:, contract: pending_contract, feature: sso)
+      end
+
+      it "returns a value_is_mandatory error on the contract code" do
+        request
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}])
+      end
+
+      context "with the code of one of them" do
+        let(:params) { {contract_code: "renewal"} }
+        let(:feature_code) { "sso" }
+
+        it "reads that one" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(
+            entitlement: {lago_contract_id: pending_contract.id, feature_code: "sso", source: "contract", values: []}
+          )
+        end
+      end
+
+      context "with an unknown code" do
+        let(:params) { {contract_code: "unknown"} }
+
+        it "returns not found" do
+          request
+
+          expect(response).to be_v2_not_found_error("contract")
+        end
+      end
+
+      [{contract_code: ""}, {contract_code: ["x"]}].each do |invalid_params|
+        context "with the contract code #{invalid_params[:contract_code].inspect}" do
+          let(:params) { invalid_params }
+
+          it "returns a value_is_invalid error on the contract code" do
+            request
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "contract_code", meta: {}}])
+          end
+        end
       end
     end
 
@@ -422,66 +435,50 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     end
 
     context "with a contract of another organization" do
-      let(:other_organization) { create(:organization) }
       let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
+      let(:other_organization) { create(:organization) }
 
       it "returns not found" do
         request
 
         expect(response).to be_v2_not_found_error("contract")
-        expect(contract.entitlements).to be_empty
       end
     end
 
-    context "without entitlements" do
-      let(:request_params) { {} }
+    %w[page per_page limit after].each do |name|
+      context "with the #{name} pagination parameter" do
+        let(:params) { {name => "1"} }
 
-      include_examples "a refused write", :bad_request,
-        {code: "missing_parameter", details: [{code: "missing", field: "entitlements", meta: {}}]}
+        it "returns a not_paginated error" do
+          request
+
+          expect(response).to have_http_status(:bad_request)
+          expect(json).to eq(code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: name, meta: {}}])
+        end
+      end
     end
 
-    context "with an invalid value" do
-      let(:request_params) { {entitlements: {seats: {max: "many"}}} }
+    context "with an expansion" do
+      let(:params) { {expands: ["contract"]} }
 
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_invalid", field: "entitlements.seats.max", meta: {}}]}
-    end
+      it "returns expand_not_supported" do
+        request
 
-    context "with a null feature value" do
-      let(:request_params) { {entitlements: {seats: nil}} }
-
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_invalid", field: "entitlements.seats", meta: {}}]}
-    end
-
-    context "with a blank feature value" do
-      let(:request_params) { {entitlements: {seats: ""}} }
-
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_invalid", field: "entitlements.seats", meta: {}}]}
-    end
-
-    context "with an unknown privilege" do
-      let(:request_params) { {entitlements: {seats: {max: 60, unknown: 1}}} }
-
-      include_examples "a refused write", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "resource_not_found", field: "entitlements.seats.unknown", meta: {resource: "privilege"}}]}
-    end
-
-    context "with a select value outside the options" do
-      let(:request_params) { {entitlements: {seats: {invitation: "fax"}}} }
-
-      before { create(:privilege, organization:, feature:, code: "invitation", name: nil, value_type: "select", config: {select_options: %w[email phone]}) }
-
-      include_examples "a refused write", :unprocessable_content,
-        {
-          code: "validation_errors",
-          details: [{code: "value_not_in_select_options", field: "entitlements.seats.invitation", meta: {allowed_values: %w[email phone]}}]
-        }
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(
+          code: "expand_not_supported",
+          details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["contract"]}}]
+        )
+      end
     end
 
     context "without the product catalog", product_catalog: false do
-      include_examples "a refused write", :forbidden, {code: "feature_unavailable", details: []}
+      it "returns feature_unavailable" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "feature_unavailable", details: [])
+      end
     end
   end
 
@@ -623,6 +620,30 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect(json).to eq(
           entitlement: contract_entitlement_render(
             feature_code: "storage/privileges/limit",
+            source: "contract",
+            values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+          )
+        )
+        expect(storage_entitlement.reload).to be_discarded
+      end
+    end
+
+    # The value reset route matches a literal /values/, so an encoded code reaches the feature removal.
+    context "with an encoded feature code containing /values/" do
+      let(:code) { "storage%2Fvalues%2Flimit" }
+      let(:storage) { create(:feature, organization:, code: "storage/values/limit") }
+      let(:limit) { create(:privilege, organization:, feature: storage, code: "limit", value_type: "integer") }
+      let(:storage_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
+
+      before { create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: limit, value: 10) }
+
+      it "removes the feature" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          entitlement: contract_entitlement_render(
+            feature_code: "storage/values/limit",
             source: "contract",
             values: [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
           )
@@ -773,64 +794,50 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     end
   end
 
-  describe "DELETE /api/v2/contracts/:external_id/entitlements/:code/privileges/:privilege_code" do
+  describe "PUT /api/v2/contracts/:external_id/entitlements/:code/values/:privilege_code" do
     subject(:request) do
-      delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/#{code}/privileges/#{privilege_code}#{query}")
+      put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/#{feature_code}/values/#{privilege_code}#{query}", request_params)
     end
 
     let(:external_id) { contract.external_id }
-    let(:code) { "seats" }
+    let(:feature_code) { "seats" }
     let(:privilege_code) { "max" }
     let(:query) { "" }
-    let(:sso) { create(:privilege, organization:, feature:, code: "sso", name: "SSO", value_type: "boolean", created_at: 2.days.ago) }
-    let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
-    let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80) }
-    let(:sso_plan_value) { {privilege_code: "sso", value: true, plan_value: true, source: "plan"} }
-    # seats once max is removed: only the plan value of sso is left.
-    let(:seats_without_max) { contract_entitlement_render(feature_code: "seats", source: "plan", values: [sso_plan_value]) }
+    let(:request_params) { {value: 50} }
 
-    before do
-      create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: true)
-      contract_value
+    # The seats entitlement of the contract, in the v2 contract entitlement shape.
+    def seats(values, owner: contract)
+      {lago_contract_id: owner.id, feature_code: "seats", source: "plan", values:}
     end
 
-    shared_examples "a refused privilege removal" do |status, body|
-      it "refuses the removal" do
+    shared_examples "a refused value write" do |status, body|
+      it "refuses the write" do
         request
 
         expect(response).to have_http_status(status)
         expect(json).to eq(body)
+        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
         expect(contract.entitlement_removals.reload).to be_empty
-        expect(contract_value.reload).not_to be_discarded
-        expect(contract_entitlement.reload).not_to be_discarded
         expect(SendWebhookJob).not_to have_been_enqueued
       end
     end
 
     include_examples "requires API permission", "contract", "write"
 
-    it "removes the value and returns the entitlement after the removal" do
+    it "keeps a value equal to the catalog plan value as a contract value" do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlement: seats_without_max)
-      expect(contract_value.reload).to be_discarded
-      # The contract row has no value left and the plan grants seats, so it is discarded too.
-      expect(contract_entitlement.reload).to be_discarded
-      expect(contract.entitlement_removals.reload.map { [it.entitlement_privilege_id, it.entitlement_feature_id] })
-        .to eq([[privilege.id, nil]])
-
-      get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements")
-      expect(json).to eq(entitlements: [seats_without_max])
+      expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
+      expect(contract.entitlements.sole.values.map { [it.privilege.code, it.value] }).to eq([["max", "50"]])
     end
 
-    it "keeps the value of another contract on the same catalog plan" do
-      other_contract = create(:contract, organization:, customer:, catalog_plan:, external_id: "contract-2")
-
+    it "still reads the pinned value after a catalog plan value change" do
       request
+      plan_entitlement.values.find_by(privilege:).update!(value: "70")
+      get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats")
 
-      expect(response).to have_http_status(:success)
-      expect(Entitlement::SubscriptionEntitlement.for_contract(other_contract).sole.privileges.map(&:code)).to eq(%w[sso max])
+      expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 50, plan_value: 70, source: "contract"}]))
     end
 
     it "sends no event without the entitlement_events feature flag" do
@@ -841,245 +848,639 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
     end
 
+    context "with PATCH" do
+      subject(:request) do
+        patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params)
+      end
+
+      it "keeps a value equal to the catalog plan value as a contract value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
+        expect(contract.entitlements.sole.values.map { [it.privilege.code, it.value] }).to eq([["max", "50"]])
+      end
+    end
+
+    context "with a value different from the catalog plan value" do
+      let(:request_params) { {value: 80} }
+
+      it "stores it as a contract value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]))
+      end
+    end
+
     context "with the entitlement_events feature flag" do
       before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
-      it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
-        before_values = [sso_plan_value, {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
+      it "sends one contract_entitlement.updated webhook and activity log, as the source moves to the contract" do
+        pinned = seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}])
 
         expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.updated", contract, {contract_entitlement: seats_without_max})
+          .with("contract_entitlement.updated", contract, {contract_entitlement: pinned})
 
-        expect(json).to eq(entitlement: seats_without_max)
         expect(SendWebhookJob).to have_been_enqueued.once
         expect(Utils::ActivityLog).to have_received(:produce).with(
           contract, "contract_entitlement.updated", after_commit: true,
-          activity_object: seats_without_max,
-          changes: {"values" => [before_values, [sso_plan_value]]}
+          activity_object: pinned,
+          changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], pinned[:values]]}
         ).once
         expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract.updated", any_args)
       end
 
-      context "when the value was already removed" do
-        before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/privileges/max") }
+      context "when the same value was already pinned" do
+        before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
 
         it "sends nothing" do
           expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
-          expect(response).to be_v2_not_found_error("privilege")
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        end
+      end
+
+      context "with a null value" do
+        let(:request_params) { {value: nil} }
+
+        it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
+          expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([])})
+
+          expect(SendWebhookJob).to have_been_enqueued.once
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            contract, "contract_entitlement.updated", after_commit: true,
+            activity_object: seats([]),
+            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], []]}
+          ).once
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        end
+
+        context "when the plan value was already removed" do
+          before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
+
+          it "sends nothing" do
+            expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+            expect(response).to be_v2_not_found_error("privilege")
+            expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          end
         end
       end
     end
 
-    context "when the value was already removed" do
-      before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/privileges/max") }
+    context "with a null value" do
+      let(:request_params) { {value: nil} }
 
-      it "returns not found and adds no removal" do
-        request
-
-        expect(response).to be_v2_not_found_error("privilege")
-        expect(contract.entitlement_removals.reload.map(&:entitlement_privilege_id)).to eq([privilege.id])
-      end
-    end
-
-    context "when a PATCH sets the value again" do
-      it "lists it again" do
-        request
-        patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlements: {seats: {max: 60}}})
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(
-          entitlements: [
-            contract_entitlement_render(
-              feature_code: "seats",
-              source: "plan",
-              values: [sso_plan_value, {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}]
-            )
-          ]
-        )
-        expect(contract.entitlement_removals.reload).to be_empty
-      end
-    end
-
-    context "with a privilege that only the contract sets" do
-      let(:privilege_code) { "admins" }
-      let(:admins) { create(:privilege, organization:, feature:, code: "admins", name: "Admins", value_type: "integer", created_at: 1.day.ago) }
-
-      before { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: admins, value: 4) }
-
-      it "removes the value and stores no removal" do
+      it "removes the catalog plan value for the contract and returns the entitlement after the removal" do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(
-          entitlement: contract_entitlement_render(
-            feature_code: "seats",
-            source: "plan",
-            values: [sso_plan_value, {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
-          )
-        )
-        expect(contract.entitlement_removals.reload).to be_empty
-        expect(contract_entitlement.reload).not_to be_discarded
+        expect(json).to eq(entitlement: seats([]))
+        expect(contract.entitlement_removals.reload.map { [it.entitlement_privilege_id, it.entitlement_feature_id] })
+          .to eq([[privilege.id, nil]])
+        expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])
+      end
+
+      context "when the plan value was already removed" do
+        before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
+
+        it "returns not found and adds no removal" do
+          request
+
+          expect(response).to be_v2_not_found_error("privilege")
+          expect(contract.entitlement_removals.reload.map(&:entitlement_privilege_id)).to eq([privilege.id])
+        end
+      end
+
+      context "with a privilege the catalog plan sets no value for" do
+        let(:privilege_code) { "admins" }
+
+        before { create(:privilege, organization:, feature:, code: "admins", name: nil, value_type: "integer") }
+
+        include_examples "a refused value write", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "value", meta: {}}]}
+      end
+
+      context "with an unknown feature" do
+        let(:feature_code) { "unknown" }
+
+        include_examples "a refused value write", :not_found,
+          {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
+      end
+
+      context "with an unknown privilege" do
+        let(:privilege_code) { "unknown" }
+
+        include_examples "a refused value write", :not_found,
+          {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "privilege"}}]}
+      end
+
+      context "with a terminated contract" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+        include_examples "a refused value write", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
       end
     end
 
-    context "with the last value of a feature that only the contract grants" do
-      let(:storage) { create(:feature, organization:, code: "storage") }
-      let(:limit) { create(:privilege, organization:, feature: storage, code: "limit", value_type: "integer") }
-      let(:storage_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
-      let(:limit_value) { create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: limit, value: 10) }
-      let(:code) { "storage" }
+    context "with a feature that only the contract grants, whose feature and privilege codes contain a dot" do
+      let(:feature_code) { "storage.v2" }
+      let(:privilege_code) { "limit.gb" }
+      let(:request_params) { {value: 20} }
+
+      before do
+        storage = create(:feature, organization:, code: "storage.v2", name: "Storage", description: nil)
+        limit = create(:privilege, organization:, feature: storage, code: "limit.gb", name: "Limit", value_type: "integer")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: limit, value: 10)
+      end
+
+      it "updates its value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "storage.v2",
+            source: "contract",
+            values: [{privilege_code: "limit.gb", value: 20, plan_value: nil, source: "contract"}]
+          }
+        )
+      end
+    end
+
+    context "with an encoded feature code containing /values/" do
+      let(:feature_code) { "storage%2Fvalues%2Flimit" }
       let(:privilege_code) { "limit" }
-
-      before { limit_value }
-
-      it "keeps the feature granted without values and stores no removal" do
-        request
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage", source: "contract", values: []))
-        expect(limit_value.reload).to be_discarded
-        expect(storage_entitlement.reload).not_to be_discarded
-        expect(contract.entitlement_removals.reload).to be_empty
-      end
-    end
-
-    context "with a feature and a privilege code containing a dot" do
-      let(:code) { "storage.v2" }
-      let(:privilege_code) { "max.admins" }
+      let(:request_params) { {value: 20} }
 
       before do
-        storage = create(:feature, organization:, code: "storage.v2")
-        max_admins = create(:privilege, organization:, feature: storage, code: "max.admins", value_type: "integer")
-        storage_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
-        create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: max_admins, value: 2)
+        storage = create(:feature, organization:, code: "storage/values/limit", name: "Storage", description: nil)
+        limit = create(:privilege, organization:, feature: storage, code: "limit", name: "Limit", value_type: "integer")
+        contract_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: limit, value: 10)
       end
 
-      it "removes the value" do
+      it "updates its value" do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage.v2", source: "contract", values: []))
-      end
-    end
-
-    # As on the plan privilege removal: a feature code may contain a slash.
-    context "with a feature code containing a slash" do
-      let(:code) { "storage/v2" }
-
-      before do
-        storage = create(:feature, organization:, code: "storage/v2")
-        limit = create(:privilege, organization:, feature: storage, code: "max", value_type: "integer")
-        storage_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
-        create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: limit, value: 2)
-      end
-
-      it "removes the value" do
-        request
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage/v2", source: "contract", values: []))
+        expect(json).to eq(
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "storage/values/limit",
+            source: "contract",
+            values: [{privilege_code: "limit", value: 20, plan_value: nil, source: "contract"}]
+          }
+        )
       end
     end
 
     context "with an unknown feature" do
-      let(:code) { "unknown" }
+      let(:feature_code) { "unknown" }
 
-      include_examples "a refused privilege removal", :not_found,
+      include_examples "a refused value write", :not_found,
         {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
     end
 
-    context "with an unknown privilege" do
-      let(:privilege_code) { "unknown" }
-
-      include_examples "a refused privilege removal", :not_found,
-        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "privilege"}}]}
-    end
-
-    context "with a privilege of another feature" do
-      let(:privilege_code) { "limit" }
-
-      before { create(:privilege, organization:, feature: create(:feature, organization:, code: "storage"), code: "limit") }
-
-      include_examples "a refused privilege removal", :not_found,
-        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "privilege"}}]}
-    end
-
     context "with a feature of another organization" do
-      let(:code) { "storage" }
+      let(:feature_code) { "storage" }
       let(:privilege_code) { "limit" }
 
       before do
         other_organization = create(:organization)
         storage = create(:feature, organization: other_organization, code: "storage")
-        create(:privilege, organization: other_organization, feature: storage, code: "limit")
+        create(:privilege, organization: other_organization, feature: storage, code: "limit", value_type: "integer")
       end
 
-      include_examples "a refused privilege removal", :not_found,
+      include_examples "a refused value write", :not_found,
         {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
     end
 
-    context "with a feature that does not apply to the contract" do
-      let(:code) { "storage" }
+    context "with a feature the contract is never granted" do
+      let(:feature_code) { "storage" }
       let(:privilege_code) { "limit" }
 
-      before { create(:privilege, organization:, feature: create(:feature, organization:, code: "storage"), code: "limit") }
+      before { create(:privilege, organization:, feature: create(:feature, organization:, code: "storage"), code: "limit", value_type: "integer") }
 
-      include_examples "a refused privilege removal", :not_found,
+      include_examples "a refused value write", :not_found,
         {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
     end
 
-    context "with a privilege that has no value on the contract" do
-      let(:privilege_code) { "admins" }
+    context "with a plan feature removed from the contract" do
+      let(:removal) { create(:subscription_feature_removal, :contract, organization:, contract:, feature:) }
 
-      before { create(:privilege, organization:, feature:, code: "admins", value_type: "integer") }
+      before { removal }
 
-      include_examples "a refused privilege removal", :not_found,
+      it "returns not found and keeps the removal" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+        expect(contract.entitlement_removals.reload).to eq([removal])
+        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
+      end
+    end
+
+    context "with an unknown privilege" do
+      let(:privilege_code) { "unknown" }
+
+      include_examples "a refused value write", :not_found,
         {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "privilege"}}]}
     end
 
-    context "with a pending and an active contract sharing the external id" do
-      let(:pending_contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, external_id: "contract-1", code: "renewal") }
+    context "without a value" do
+      let(:request_params) { {} }
 
-      before { pending_contract }
+      include_examples "a refused value write", :bad_request,
+        {code: "missing_parameter", details: [{code: "missing", field: "value", meta: {}}]}
+    end
 
-      include_examples "a refused privilege removal", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}]}
+    context "with a value of the wrong type" do
+      let(:request_params) { {value: "many"} }
 
-      context "with the code of the pending one" do
-        let(:query) { "?contract_code=renewal" }
+      include_examples "a refused value write", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_invalid", field: "value", meta: {}}]}
+    end
 
-        it "removes it from the pending one" do
-          request
+    context "with an object value" do
+      let(:request_params) { {value: {max: 60}} }
 
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "seats", source: "plan", owner: pending_contract, values: [sso_plan_value]))
-          expect(pending_contract.entitlement_removals.map(&:entitlement_privilege_id)).to eq([privilege.id])
-          expect(contract.entitlement_removals.reload).to be_empty
-          expect(contract_value.reload).not_to be_discarded
-        end
-      end
+      include_examples "a refused value write", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_invalid", field: "value", meta: {}}]}
+    end
 
-      context "with the code of the active one" do
-        let(:query) { "?contract_code=#{contract.code}" }
+    context "with a select value outside the options" do
+      let(:privilege_code) { "invitation" }
+      let(:request_params) { {value: "fax"} }
 
-        it "removes it from the active one" do
-          request
+      before { create(:privilege, organization:, feature:, code: "invitation", name: nil, value_type: "select", config: {select_options: %w[email phone]}) }
 
-          expect(response).to have_http_status(:success)
-          expect(contract_value.reload).to be_discarded
-          expect(pending_contract.entitlement_removals).to be_empty
-        end
-      end
+      include_examples "a refused value write", :unprocessable_content,
+        {
+          code: "validation_errors",
+          details: [{code: "value_not_in_select_options", field: "value", meta: {allowed_values: %w[email phone]}}]
+        }
     end
 
     context "with a terminated contract" do
       let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
 
-      include_examples "a refused privilege removal", :unprocessable_content,
+      include_examples "a refused value write", :unprocessable_content,
         {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+    end
+
+    context "with a draft contract" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+      it "writes the value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
+      end
+    end
+
+    context "with a pending and an active contract sharing the external id" do
+      let(:pending_contract) do
+        create(:contract, :pending, organization:, customer:, catalog_plan:, external_id: "contract-1", code: "renewal")
+      end
+
+      before { pending_contract }
+
+      include_examples "a refused value write", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}]}
+
+      context "with the code of the pending one" do
+        let(:query) { "?contract_code=renewal" }
+
+        it "writes the value on it" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(
+            entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}], owner: pending_contract)
+          )
+          expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
+          expect(pending_contract.entitlements.sole.values.map(&:value)).to eq(["50"])
+        end
+      end
+    end
+
+    context "with an unknown external id" do
+      let(:external_id) { "unknown" }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("contract")
+      end
+    end
+
+    context "with a contract of another organization" do
+      let(:other_organization) { create(:organization) }
+      let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
+
+      it "returns not found and writes nothing" do
+        request
+
+        expect(response).to be_v2_not_found_error("contract")
+        expect(contract.entitlements).to be_empty
+      end
+    end
+
+    context "without the product catalog", product_catalog: false do
+      include_examples "a refused value write", :forbidden, {code: "feature_unavailable", details: []}
+    end
+  end
+
+  describe "DELETE /api/v2/contracts/:external_id/entitlements/:code/values/:privilege_code" do
+    subject(:request) do
+      delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/#{feature_code}/values/#{privilege_code}#{query}")
+    end
+
+    let(:external_id) { contract.external_id }
+    let(:feature_code) { "seats" }
+    let(:privilege_code) { "max" }
+    let(:query) { "" }
+    let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
+    let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80) }
+    let(:plan_value) { {privilege_code: "max", value: 50, plan_value: 50, source: "plan"} }
+    let(:pinned_value) { {privilege_code: "max", value: 80, plan_value: 50, source: "contract"} }
+
+    before { contract_value }
+
+    # The seats entitlement of the contract, in the v2 contract entitlement shape.
+    def seats(values, owner: contract)
+      {lago_contract_id: owner.id, feature_code: "seats", source: "plan", values:}
+    end
+
+    shared_examples "a refused value reset" do |status, body|
+      it "refuses the reset" do
+        request
+
+        expect(response).to have_http_status(status)
+        expect(json).to eq(body)
+        expect(contract_value.reload).not_to be_discarded
+        expect(SendWebhookJob).not_to have_been_enqueued
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      end
+    end
+
+    include_examples "requires API permission", "contract", "write"
+
+    it "drops the contract value and returns the catalog plan value" do
+      request
+
+      expect(response).to have_http_status(:success)
+      expect(json).to eq(entitlement: seats([plan_value]))
+      expect(contract_value.reload).to be_discarded
+      expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])
+    end
+
+    it "sends no event without the entitlement_events feature flag" do
+      request
+
+      expect(response).to have_http_status(:success)
+      expect(SendWebhookJob).not_to have_been_enqueued
+      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+    end
+
+    context "when the value was already reset" do
+      before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max") }
+
+      it "returns not found" do
+        request
+
+        expect(response).to be_v2_not_found_error("entitlement_value")
+        expect(json).to eq(
+          code: "resource_not_found",
+          details: [{code: "resource_not_found", field: "base", meta: {resource: "entitlement_value"}}]
+        )
+        expect(contract_value.reload).to be_discarded
+      end
+    end
+
+    context "with a catalog plan value the contract never overrode" do
+      let(:contract_value) { nil }
+
+      it "returns not found and writes nothing" do
+        request
+
+        expect(response).to be_v2_not_found_error("entitlement_value")
+        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
+        expect(contract.entitlement_removals.reload).to be_empty
+      end
+    end
+
+    context "with a catalog plan value removed for the contract" do
+      let(:contract_value) { nil }
+      let(:removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege:) }
+      let(:other_contract) { create(:contract, organization:, customer:, catalog_plan:, external_id: "contract-2") }
+      let(:other_removal) { create(:subscription_feature_removal, :contract, organization:, contract: other_contract, privilege:) }
+
+      before do
+        removal
+        other_removal
+      end
+
+      it "brings the catalog plan value back for this contract only" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: seats([plan_value]))
+        expect(removal.reload).to be_discarded
+        expect(other_removal.reload).not_to be_discarded
+      end
+    end
+
+    context "with the entitlement_events feature flag" do
+      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+      it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the reset" do
+        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+          .with("contract_entitlement.updated", contract, {contract_entitlement: seats([plan_value])})
+
+        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract, "contract_entitlement.updated", after_commit: true,
+          activity_object: seats([plan_value]),
+          changes: {"values" => [[pinned_value], [plan_value]]}
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+      end
+
+      context "when the value was already reset" do
+        before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max") }
+
+        it "sends nothing more" do
+          expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to be_v2_not_found_error("entitlement_value")
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        end
+      end
+
+      context "with a terminated contract" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+        include_examples "a refused value reset", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+      end
+    end
+
+    context "with a feature that only the contract grants, whose feature and privilege codes contain a dot" do
+      let(:feature_code) { "storage.v2" }
+      let(:privilege_code) { "limit.gb" }
+      let(:storage) { create(:feature, organization:, code: "storage.v2", name: "Storage", description: nil) }
+      let(:limit) { create(:privilege, organization:, feature: storage, code: "limit.gb", name: "Limit", value_type: "integer") }
+      let(:storage_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
+      let(:contract_value) { create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: limit, value: 10) }
+
+      it "drops the value and keeps the feature granted" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: {lago_contract_id: contract.id, feature_code: "storage.v2", source: "contract", values: []})
+        expect(contract_value.reload).to be_discarded
+        expect(storage_entitlement.reload).not_to be_discarded
+      end
+    end
+
+    # The feature removal is drawn after this route and matches the encoded code whole, so the reset must reach it.
+    context "with an encoded feature code containing /values/" do
+      let(:feature_code) { "storage%2Fvalues%2Flimit" }
+      let(:privilege_code) { "limit" }
+      let(:storage) { create(:feature, organization:, code: "storage/values/limit", name: "Storage", description: nil) }
+      let(:limit) { create(:privilege, organization:, feature: storage, code: "limit", name: "Limit", value_type: "integer") }
+      let(:storage_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
+      let(:contract_value) { create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: limit, value: 10) }
+
+      it "drops the value and keeps the feature granted" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          entitlement: {lago_contract_id: contract.id, feature_code: "storage/values/limit", source: "contract", values: []}
+        )
+        expect(contract_value.reload).to be_discarded
+        expect(storage_entitlement.reload).not_to be_discarded
+      end
+    end
+
+    context "with an unknown feature" do
+      let(:feature_code) { "unknown" }
+
+      include_examples "a refused value reset", :not_found,
+        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
+    end
+
+    context "with a feature of another organization" do
+      let(:feature_code) { "storage" }
+      let(:privilege_code) { "limit" }
+
+      before do
+        other_organization = create(:organization)
+        storage = create(:feature, organization: other_organization, code: "storage")
+        create(:privilege, organization: other_organization, feature: storage, code: "limit", value_type: "integer")
+      end
+
+      include_examples "a refused value reset", :not_found,
+        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
+    end
+
+    context "with a feature the contract is never granted" do
+      let(:feature_code) { "storage" }
+      let(:privilege_code) { "limit" }
+
+      before { create(:privilege, organization:, feature: create(:feature, organization:, code: "storage"), code: "limit", value_type: "integer") }
+
+      include_examples "a refused value reset", :not_found,
+        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
+    end
+
+    context "with a plan feature removed from the contract" do
+      let(:contract_value) { nil }
+      let(:removal) { create(:subscription_feature_removal, :contract, organization:, contract:, feature:) }
+
+      before { removal }
+
+      it "returns not found and keeps the removal" do
+        request
+
+        expect(response).to be_v2_not_found_error("feature")
+        expect(contract.entitlement_removals.reload).to eq([removal])
+      end
+    end
+
+    context "with an unknown privilege" do
+      let(:privilege_code) { "unknown" }
+
+      include_examples "a refused value reset", :not_found,
+        {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "privilege"}}]}
+    end
+
+    context "with a terminated contract" do
+      let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+      include_examples "a refused value reset", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+
+      context "with an unknown feature" do
+        let(:feature_code) { "unknown" }
+
+        include_examples "a refused value reset", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+      end
+    end
+
+    context "with a canceled contract" do
+      let(:contract) { create(:contract, :canceled, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+      include_examples "a refused value reset", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+    end
+
+    context "with a draft contract" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, external_id: "contract-1") }
+
+      it "drops the contract value" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(entitlement: seats([plan_value]))
+        expect(contract_value.reload).to be_discarded
+      end
+    end
+
+    context "with a pending and an active contract sharing the external id" do
+      let(:pending_contract) do
+        create(:contract, :pending, organization:, customer:, catalog_plan:, external_id: "contract-1", code: "renewal")
+      end
+      let(:pending_entitlement) { create(:entitlement, :contract, organization:, contract: pending_contract, feature:) }
+      let(:pending_value) { create(:entitlement_value, organization:, entitlement: pending_entitlement, privilege:, value: 90) }
+
+      before { pending_value }
+
+      include_examples "a refused value reset", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}]}
+
+      context "with the code of the pending one" do
+        let(:query) { "?contract_code=renewal" }
+
+        it "drops the value of the pending one only" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(entitlement: seats([plan_value], owner: pending_contract))
+          expect(pending_value.reload).to be_discarded
+          expect(contract_value.reload).not_to be_discarded
+        end
+      end
     end
 
     context "with an unknown external id" do
@@ -1095,34 +1496,18 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
     context "with a contract of another organization" do
       let(:other_organization) { create(:organization) }
-      let(:other_customer) { create(:customer, organization: other_organization) }
-      let(:other_contract) { create(:contract, organization: other_organization, customer: other_customer) }
-      let(:external_id) { other_contract.external_id }
+      let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
+      let(:contract_value) { nil }
 
       it "returns not found" do
         request
 
         expect(response).to be_v2_not_found_error("contract")
-        expect(other_contract.entitlement_removals).to be_empty
       end
     end
 
-    context "with a pagination parameter" do
-      let(:query) { "?page=1" }
-
-      include_examples "a refused privilege removal", :bad_request,
-        {code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: "page", meta: {}}]}
-    end
-
-    context "with an expansion" do
-      let(:query) { "?expands[]=contract" }
-
-      include_examples "a refused privilege removal", :bad_request,
-        {code: "expand_not_supported", details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["contract"]}}]}
-    end
-
     context "without the product catalog", product_catalog: false do
-      include_examples "a refused privilege removal", :forbidden, {code: "feature_unavailable", details: []}
+      include_examples "a refused value reset", :forbidden, {code: "feature_unavailable", details: []}
     end
   end
 end

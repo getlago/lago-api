@@ -182,4 +182,24 @@ describe CatalogWalletTransaction do
       expect(create(:catalog_wallet_transaction, catalog_wallet: existing.catalog_wallet, external_id: nil)).to be_persisted
     end
   end
+
+  describe "#settles_at_finalization?" do
+    subject(:transaction) { build(:catalog_wallet_transaction, :pending, invoice_requires_successful_payment:) }
+
+    let(:invoice_requires_successful_payment) { false }
+
+    it { is_expected.to be_settles_at_finalization }
+
+    context "when the entry has no payment to wait for" do
+      let(:invoice_requires_successful_payment) { nil }
+
+      it { is_expected.not_to be_settles_at_finalization }
+    end
+
+    context "when the invoice must be paid first" do
+      let(:invoice_requires_successful_payment) { true }
+
+      it { is_expected.not_to be_settles_at_finalization }
+    end
+  end
 end
