@@ -134,6 +134,9 @@ Rails.application.routes.draw do
         # Drawn before the feature removal, so that the greedy feature code does not swallow the privilege path.
         delete "entitlements/:code/privileges/:privilege_code", on: :member, to: "contracts/legacy_entitlements#destroy_privilege",
           constraints: {code: /.*/, privilege_code: /.*/}
+        # Sets one privilege value; drawn with codes as greedy as the privilege removal's.
+        match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
         delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_rate_cards" do
           scope module: :contract_rate_cards do
