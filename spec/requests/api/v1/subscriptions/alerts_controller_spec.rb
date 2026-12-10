@@ -53,6 +53,23 @@ RSpec.describe Api::V1::Subscriptions::AlertsController do
       end
     end
 
+    context "with several billable metric alerts", :bullet do
+      let(:alert) { nil }
+      let(:alerts) do
+        create_list(:billable_metric_current_usage_amount_alert, 2, subscription_external_id: external_id, organization:)
+      end
+
+      before do
+        alerts.each { |alert| create(:billable_metric_filter, billable_metric: alert.billable_metric, key: "region", values: %w[us eu]) }
+      end
+
+      it "returns the billable metric filters without N+1 queries" do
+        subject
+
+        expect(json[:alerts].map { |alert| alert[:billable_metric][:filters] }).to eq([[{key: "region", values: %w[eu us]}]] * 2)
+      end
+    end
+
     context "when there is no alerts" do
       let(:alert) { nil }
 
