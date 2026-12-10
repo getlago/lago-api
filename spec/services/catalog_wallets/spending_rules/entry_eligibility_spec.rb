@@ -33,9 +33,8 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
     )
   end
   let(:window_started_at) { Time.zone.parse("2026-03-01 00:00:00") }
-  let(:window_ended_at) { Time.zone.parse("2026-04-01 00:00:00") }
   let(:fee_input) do
-    CatalogWallets::SpendingRules::FeeInput.new(fee:, window_started_at:, window_ended_at:, ranking_amount: BigDecimal("0"))
+    CatalogWallets::SpendingRules::FeeInput.new(fee:, window_started_at:, ranking_amount: BigDecimal("0"))
   end
 
   it "lets a settled inbound top-up pay a product fee of its contract" do
@@ -92,111 +91,27 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
     end
   end
 
-  describe "period rule" do
-    context "with a top-up settled one minute before the window end" do
-      let(:settled_at) { Time.zone.parse("2026-03-31 23:59:00") }
+  describe "settlement time" do
+    context "with a top-up settled after the fee's window" do
+      let(:settled_at) { Time.zone.parse("2026-04-02 08:00:00") }
 
       it { is_expected.to be(true) }
     end
 
-    context "with a top-up settled at the window end" do
-      let(:settled_at) { Time.zone.parse("2026-04-01 00:00:00") }
-
-      it { is_expected.to be(false) }
-    end
-
-    context "with a settled entry without settled_at" do
-      let(:settled_at) { nil }
-
-      it { is_expected.to be(false) }
-    end
-
-    context "with the April billing_cycle grant" do
-      let(:source_cycle_started_at) { Time.zone.parse("2026-04-01 00:00:00") }
-      let(:settled_at) { Time.zone.parse("2026-04-01 00:17:00") }
+    context "with the next cycle's billing_cycle grant" do
       let(:entry) do
         build(
           :catalog_wallet_transaction,
           :billing_cycle_grant,
           organization:,
           catalog_wallet: wallet,
-          source_cycle_started_at:,
-          settled_at:
+          source_cycle_started_at: Time.zone.parse("2026-04-01 00:00:00"),
+          settled_at: Time.zone.parse("2026-04-01 00:17:00")
         )
       end
 
-      it "does not pay March" do
-        expect(eligible).to be(false)
-      end
-
-      context "when the fee's window ends on 1 May" do
-        let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
-
-        it { is_expected.to be(true) }
-
-        context "when the grant settled late on 3 April" do
-          let(:settled_at) { Time.zone.parse("2026-04-03 09:00:00") }
-
-          it { is_expected.to be(true) }
-        end
-      end
-    end
-
-    context "with the March billing_cycle grant settled late on 2 April" do
-      let(:entry) do
-        build(
-          :catalog_wallet_transaction,
-          :billing_cycle_grant,
-          organization:,
-          catalog_wallet: wallet,
-          source_cycle_started_at: Time.zone.parse("2026-03-01 00:00:00"),
-          settled_at: Time.zone.parse("2026-04-02 08:00:00")
-        )
-      end
-
-      it "pays March" do
+      it "pays the fee" do
         expect(eligible).to be(true)
-      end
-    end
-
-    context "with a billing_cycle grant without source_cycle_started_at" do
-      let(:entry) do
-        build(
-          :catalog_wallet_transaction,
-          :billing_cycle_grant,
-          organization:,
-          catalog_wallet: wallet,
-          source_cycle_started_at: nil,
-          settled_at:
-        )
-      end
-
-      it "counts from settled_at" do
-        expect(eligible).to be(true)
-      end
-
-      context "when it settled after the window end" do
-        let(:settled_at) { Time.zone.parse("2026-04-02 08:00:00") }
-
-        it { is_expected.to be(false) }
-      end
-    end
-
-    context "with an ongoing_balance grant settled after the window end" do
-      let(:entry) do
-        build(
-          :catalog_wallet_transaction,
-          :billing_cycle_grant,
-          organization:,
-          catalog_wallet: wallet,
-          allocation_type: "ongoing_balance",
-          source_cycle_started_at: Time.zone.parse("2026-03-01 00:00:00"),
-          settled_at: Time.zone.parse("2026-04-02 08:00:00")
-        )
-      end
-
-      it "counts from settled_at" do
-        expect(eligible).to be(false)
       end
     end
   end
@@ -212,7 +127,6 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
           terminated_at: Time.zone.parse("2026-04-15 00:00:00")
         )
       end
-      let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
 
       context "when the fee's window started before the termination and ends after it" do
         let(:window_started_at) { Time.zone.parse("2026-04-01 00:00:00") }
@@ -244,7 +158,6 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
           terminated_at: Time.zone.parse("2026-04-15 00:00:00")
         )
       end
-      let(:window_ended_at) { Time.zone.parse("2026-05-01 00:00:00") }
 
       context "when the fee's window starts between the planned end and the termination" do
         let(:window_started_at) { Time.zone.parse("2026-04-12 00:00:00") }
@@ -264,7 +177,6 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
     context "with an active contract ending on 15 April" do
       let(:contract) { build_stubbed(:contract, organization:, customer:, ended_at: Time.zone.parse("2026-04-15 00:00:00")) }
       let(:window_started_at) { Time.zone.parse("2026-05-01 00:00:00") }
-      let(:window_ended_at) { Time.zone.parse("2026-06-01 00:00:00") }
 
       it { is_expected.to be(true) }
     end
