@@ -39,18 +39,6 @@ module Integrations
 
           private
 
-          # Xero falls back to the account code default TaxType when a line
-          # has none, so every line carries the mapped tax_type, if any.
-          def with_tax_type(line)
-            tax_type = line_tax_type
-
-            if tax_type
-              line["tax_type"] = tax_type
-            end
-
-            line
-          end
-
           # Xero accepts zero-amount line items, so we bypass the
           # zero-amount fee filter defined in BasePayload (see #2656).
           def fees

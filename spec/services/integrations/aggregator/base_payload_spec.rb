@@ -50,8 +50,8 @@ RSpec.describe Integrations::Aggregator::BasePayload do
     end
   end
 
-  describe "#line_tax_type" do
-    subject(:line_tax_type) { payload.send(:line_tax_type) }
+  describe "#with_tax_type" do
+    subject(:line) { payload.send(:with_tax_type, {"item_code" => "item-1"}) }
 
     let(:integration) { create(:xero_integration, organization:) }
 
@@ -59,41 +59,41 @@ RSpec.describe Integrations::Aggregator::BasePayload do
       create(:xero_collection_mapping, integration:, organization:, billing_entity:, mapping_type: :tax, settings:)
     end
 
-    it "returns the tax type of the tax mapping" do
+    it "sets the tax type of the tax mapping on the line" do
       create_tax_mapping(settings: {tax_type: "OUTPUT2"})
 
-      expect(line_tax_type).to eq("OUTPUT2")
+      expect(line).to eq("item_code" => "item-1", "tax_type" => "OUTPUT2")
     end
 
-    it "returns the Billing Entity tax type over the organization one" do
+    it "sets the Billing Entity tax type over the organization one" do
       create_tax_mapping(settings: {tax_type: "INPUT2"})
       create_tax_mapping(settings: {tax_type: "OUTPUT2"}, billing_entity:)
 
-      expect(line_tax_type).to eq("OUTPUT2")
+      expect(line).to eq("item_code" => "item-1", "tax_type" => "OUTPUT2")
     end
 
-    it "returns the organization tax type when no Billing Entity mapping exists" do
+    it "sets the organization tax type when no Billing Entity mapping exists" do
       create_tax_mapping(settings: {tax_type: "INPUT2"})
 
-      expect(line_tax_type).to eq("INPUT2")
+      expect(line).to eq("item_code" => "item-1", "tax_type" => "INPUT2")
     end
 
-    it "returns nil when the tax mapping has no tax type" do
+    it "omits the key when the tax mapping has no tax type" do
       create_tax_mapping(settings: {external_id: "xero-123"})
 
-      expect(line_tax_type).to be_nil
+      expect(line).to eq("item_code" => "item-1")
     end
 
-    it "returns nil when the tax type is blank" do
+    it "omits the key when the tax type is blank" do
       create_tax_mapping(settings: {tax_type: ""})
 
-      expect(line_tax_type).to be_nil
+      expect(line).to eq("item_code" => "item-1")
     end
 
-    it "returns nil without a tax mapping" do
+    it "omits the key without a tax mapping" do
       create(:xero_collection_mapping, integration:, organization:, mapping_type: :account)
 
-      expect(line_tax_type).to be_nil
+      expect(line).to eq("item_code" => "item-1")
     end
   end
 end

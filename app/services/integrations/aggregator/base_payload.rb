@@ -113,8 +113,12 @@ module Integrations
         tax_item&.tax_nexus.present? && tax_item&.tax_type.present? && tax_item&.tax_code.present?
       end
 
-      def line_tax_type
-        tax_item&.tax_type.presence
+      # Xero falls back to the account code default TaxType when a line
+      # has none, so every line carries the mapped tax_type, if any.
+      def with_tax_type(line)
+        tax_type = tax_item&.tax_type.presence
+        line["tax_type"] = tax_type if tax_type
+        line
       end
 
       def formatted_date(date)
