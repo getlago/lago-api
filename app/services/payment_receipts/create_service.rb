@@ -16,6 +16,7 @@ module PaymentReceipts
       return result.forbidden_failure! unless organization.issue_receipts_enabled?
       return result if payment.payable.customer.partner_account?
       return result if payment.payable_payment_status.to_s != "succeeded"
+      return result if purchase_awaits_finalization?
 
       if payment.payment_receipt
         result.payment_receipt = payment.payment_receipt
@@ -39,6 +40,13 @@ module PaymentReceipts
     private
 
     attr_reader :payment, :organization, :billing_entity
+
+    # Read under the invoice lock, which a finalization step in progress holds until it commits.
+    def purchase_awaits_finalization?
+      return false unless payment.payable.is_a?(Invoice) && payment.payable.credit_purchase?
+
+      ActiveRecord::Base.transaction { payment.payable.reload(lock: true).receipt_awaits_finalization? }
+    end
 
     def should_deliver_email?
       License.premium? && billing_entity.email_settings.include?("payment_receipt.created")

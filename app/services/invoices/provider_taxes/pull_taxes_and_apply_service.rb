@@ -50,6 +50,7 @@ module Invoices
         end
 
         provider_taxes = taxes_result.fees
+        settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
 
         ActiveRecord::Base.transaction do
           invoice.reload
@@ -76,6 +77,7 @@ module Invoices
 
           invoice.save!
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
           customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
 
@@ -83,7 +85,8 @@ module Invoices
         end
 
         if invoice.gated?
-          Invoices::Payments::CreateService.call_async(invoice:)
+          # A purchase that settles at finalization requests its payment once finalized.
+          Invoices::Payments::CreateService.call_async(invoice:) unless settles_at_finalization
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")

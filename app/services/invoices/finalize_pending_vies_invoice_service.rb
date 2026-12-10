@@ -20,6 +20,8 @@ module Invoices
       end
       return result if customer.vies_check_in_progress?
 
+      settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
+
       ActiveRecord::Base.transaction do
         invoice.issuing_date = issuing_date
         invoice.payment_due_date = payment_due_date
@@ -39,13 +41,15 @@ module Invoices
         Invoices::TransitionToFinalStatusService.call(invoice:)
 
         invoice.save!
+        Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
         invoice.reload
 
         result.invoice = invoice
       end
 
       if invoice.gated?
-        after_commit { create_payment }
+        # A purchase that settles at finalization requests its payment once finalized.
+        after_commit { create_payment } unless settles_at_finalization
       elsif invoice.finalized?
         after_commit do
           SendWebhookJob.perform_later(webhook_type, invoice)

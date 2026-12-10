@@ -271,6 +271,40 @@ describe "Billing Subscriptions Scenario" do
 
         it_behaves_like "a subscription billing without duplicated invoices"
       end
+
+      context "when the prorated amount has no exact Float representation" do
+        let(:timezone) { "America/New_York" }
+        let(:customer) { create(:customer, organization:, timezone:, currency: "USD") }
+        let(:plan) do
+          create(
+            :plan,
+            organization:,
+            amount_cents: 10_000,
+            amount_currency: "USD",
+            interval: plan_interval,
+            pay_in_advance: true
+          )
+        end
+
+        it "exposes the exact precise unit amount of the subscription fee" do
+          travel_to(DateTime.new(2026, 12, 4, 12)) do
+            create_subscription(
+              {
+                external_customer_id: customer.external_id,
+                external_id: customer.external_id,
+                plan_code: plan.code,
+                billing_time:
+              }
+            )
+          end
+
+          fee = customer.subscriptions.first.fees.subscription.sole
+          expect(fee.amount_cents).to eq(9032) # 10_000 cents * 28 of 31 days (4 to 31 Dec) = 9032.26
+
+          get_with_token(organization, "/api/v1/fees/#{fee.id}")
+          expect(json[:fee][:precise_unit_amount]).to eq("90.32") # 9032 cents / 100
+        end
+      end
     end
 
     context "with anniversary billing" do

@@ -353,6 +353,77 @@ RSpec.describe Invoices::UpdateService do
       end
     end
 
+    context "when invoice type is credit_purchase" do
+      let(:invoice_status) { :open }
+      let(:invoice) { create(:invoice, :credit_purchase, status: invoice_status, payment_overdue: false) }
+
+      context "when payment_status is succeeded" do
+        let(:update_args) { {payment_status: "succeeded"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+        end
+
+        it "enqueues neither PrepaidCreditJob nor ResolveJob" do
+          expect { result }
+            .to not_have_enqueued_job(Invoices::PrepaidCreditJob)
+            .and not_have_enqueued_job(Subscriptions::ActivationRules::Payment::ResolveJob)
+        end
+      end
+
+      context "when payment_status is failed" do
+        let(:update_args) { {payment_status: "failed"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+        end
+      end
+
+      context "when payment_status is pending" do
+        let(:update_args) { {payment_status: "pending"} }
+
+        it "does not enqueue ResolveCreditPurchasePaymentJob" do
+          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        end
+      end
+
+      context "when the purchase is closed" do
+        let(:invoice_status) { :closed }
+        let(:update_args) { {payment_status: "succeeded"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+        end
+      end
+
+      context "when the purchase is finalized" do
+        let(:invoice_status) { :finalized }
+        let(:update_args) { {payment_status: "failed"} }
+
+        it "does not enqueue ResolveCreditPurchasePaymentJob" do
+          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        end
+
+        it "keeps the invoice finalized with a failed payment" do
+          result
+
+          expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "failed")
+        end
+      end
+    end
+
+    context "when a subscription invoice payment fails" do
+      let(:invoice) { create(:invoice, status: :open, invoice_type: :subscription, payment_overdue: false) }
+      let(:update_args) { {payment_status: "failed"} }
+
+      it "does not enqueue ResolveCreditPurchasePaymentJob" do
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+      end
+    end
+
     context "when invoice is subscription_gated and payment_status changes" do
       let(:subscription) do
         create(:subscription, :incomplete, :with_activation_rules,

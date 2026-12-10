@@ -8,12 +8,12 @@ module CatalogWallets
 
       Result = BaseResult[:wallet_transaction, :replayed]
 
-      def initialize(wallet:, reason:, consumptions:, invoice: nil, idempotency_key: nil, request_digest: nil)
+      def initialize(wallet:, reason:, consumptions:, invoice: nil, external_id: nil, request_digest: nil)
         @wallet = wallet
         @reason = reason.to_s
         @consumptions = consumptions
         @invoice = invoice
-        @idempotency_key = idempotency_key
+        @external_id = external_id
         @request_digest = request_digest
         super
 
@@ -26,14 +26,14 @@ module CatalogWallets
         with_ledger_lock(wallet) do
           # Under the lock, so a retried caller sees the debit it already committed and doesn't spend the credit twice.
           if (earlier = earlier_debit)
-            # A key is unique per wallet across every kind of entry, a top-up included.
+            # An external id is unique per wallet across every kind of entry, a top-up included.
             unless earlier.outbound? && earlier.reason == reason
-              next result.single_validation_failure!(field: :idempotency_key, error_code: "already_exists")
+              next result.single_validation_failure!(field: :external_id, error_code: "value_already_exists")
             end
 
             # The rows of a retry can differ, since entries are picked by what they have left: only the request tells.
             if earlier.request_digest != request_digest
-              next result.single_validation_failure!(field: :idempotency_key, error_code: "used_for_another_request")
+              next result.single_validation_failure!(field: :external_id, error_code: "value_already_exists")
             end
 
             result.wallet_transaction = earlier
@@ -64,7 +64,7 @@ module CatalogWallets
 
       private
 
-      attr_reader :wallet, :reason, :consumptions, :invoice, :idempotency_key, :request_digest
+      attr_reader :wallet, :reason, :consumptions, :invoice, :external_id, :request_digest
 
       def check_arguments!
         raise ArgumentError, "Invalid reason: #{reason}. Valid reasons are: #{REASONS.join(", ")}" unless REASONS.include?(reason)
@@ -88,25 +88,25 @@ module CatalogWallets
       def check_void_arguments!
         raise ArgumentError, "A void takes no invoice" if invoice
         raise ArgumentError, "A void takes no fee" if consumptions.any? { it[:fee] }
-        raise ArgumentError, "An idempotency key can't be blank" unless idempotency_key.nil? || idempotency_key.present?
-        raise ArgumentError, "An idempotency key and a request digest come together" if idempotency_key.nil? != request_digest.nil?
+        raise ArgumentError, "An external id can't be blank" unless external_id.nil? || external_id.present?
+        raise ArgumentError, "An external id and a request digest come together" if external_id.nil? != request_digest.nil?
         raise ArgumentError, "A request digest is a SHA-256 hex digest" unless request_digest.nil? || SHA256_HEX.match?(request_digest)
       end
 
       def check_invoice_application_arguments!
         raise ArgumentError, "An invoice application needs an invoice" if invoice.nil?
-        raise ArgumentError, "An invoice application takes no idempotency key" if idempotency_key || request_digest
+        raise ArgumentError, "An invoice application takes no external id" if external_id || request_digest
         raise ArgumentError, "The invoice must belong to the wallet's customer" if invoice.customer_id != wallet.customer_id
         raise ArgumentError, "The invoice must be in the wallet's currency" if invoice.currency != wallet.currency
         raise ArgumentError, "Each fee must belong to the invoice" unless consumptions.all? { it[:fee].nil? || it[:fee].invoice_id == invoice.id }
       end
 
-      # An invoice identifies its application; a void has nothing to tell a retry from a second void but the caller's key.
+      # An invoice identifies its application; a void has nothing to tell a retry from a second void but the caller's external id.
       def earlier_debit
         if reason == "invoice_application"
           wallet.transactions.outbound.invoice_application.where(invoice:).order(:created_at).first
-        elsif idempotency_key
-          wallet.transactions.find_by(idempotency_key:)
+        elsif external_id
+          wallet.transactions.find_by(external_id:)
         end
       end
 
@@ -124,7 +124,7 @@ module CatalogWallets
           settled_at: Time.current,
           reason:,
           invoice:,
-          idempotency_key:,
+          external_id:,
           request_digest:,
           credit_amount_cents: debits.values.sum
         )

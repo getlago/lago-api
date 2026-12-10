@@ -139,6 +139,25 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
         expect(sent_webhooks).to eq(["contract_entitlement.updated"])
       end
 
+      context "with a plan privilege left out" do
+        let(:privileges) { [{privilegeCode: "max", value: "60"}] }
+
+        # admins (1 day old) is newer than max (2 days old), so it comes first.
+        it "sends the left-out value with a null value in the webhook, and leaves it out of the mutation output" do
+          values = [
+            {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
+            {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+          ]
+          contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values:}
+
+          expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.updated", contract, {contract_entitlement:})
+
+          expect(sent_webhooks).to eq(["contract_entitlement.updated"])
+          expect(execution["data"]["updateContractEntitlement"]["privileges"].map { it["code"] }).to eq(["max"])
+        end
+      end
+
       context "when the same input was already sent" do
         before do
           execute_graphql(
