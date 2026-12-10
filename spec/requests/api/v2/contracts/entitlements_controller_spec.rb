@@ -458,6 +458,20 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
+    context "with an expansion" do
+      let(:params) { {expands: ["contract"]} }
+
+      it "returns expand_not_supported" do
+        request
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(
+          code: "expand_not_supported",
+          details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["contract"]}}]
+        )
+      end
+    end
+
     context "without the product catalog", product_catalog: false do
       it "returns feature_unavailable" do
         request
