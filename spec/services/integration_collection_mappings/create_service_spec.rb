@@ -203,5 +203,20 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
         expect(service_call.error).to be_nil
       end
     end
+
+    context "with a xero tax mapping" do
+      let(:integration) { create(:xero_integration, organization:) }
+      let(:create_args) { {mapping_type: :tax, integration_id: integration.id, tax_type: "OUTPUT2"} }
+
+      it "creates the mapping with its tax type" do
+        result = nil
+        expect { result = service_call }.to change(IntegrationCollectionMappings::XeroCollectionMapping, :count).by(1)
+
+        expect(result).to be_success
+        mapping = result.integration_collection_mapping.reload
+        expect(mapping).to be_a(IntegrationCollectionMappings::XeroCollectionMapping)
+        expect(mapping).to have_attributes(mapping_type: "tax", tax_type: "OUTPUT2")
+      end
+    end
   end
 end

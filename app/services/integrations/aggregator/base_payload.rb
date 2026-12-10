@@ -113,6 +113,10 @@ module Integrations
         tax_item&.tax_nexus.present? && tax_item&.tax_type.present? && tax_item&.tax_code.present?
       end
 
+      def line_tax_type
+        tax_item&.tax_type.presence
+      end
+
       def formatted_date(date)
         date&.strftime("%Y-%m-%d")
       end

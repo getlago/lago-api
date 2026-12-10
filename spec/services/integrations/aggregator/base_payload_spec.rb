@@ -49,4 +49,51 @@ RSpec.describe Integrations::Aggregator::BasePayload do
       expect(payload.product_item(fee)).to eq(fallback_mapping)
     end
   end
+
+  describe "#line_tax_type" do
+    subject(:line_tax_type) { payload.send(:line_tax_type) }
+
+    let(:integration) { create(:xero_integration, organization:) }
+
+    def create_tax_mapping(settings:, billing_entity: nil)
+      create(:xero_collection_mapping, integration:, organization:, billing_entity:, mapping_type: :tax, settings:)
+    end
+
+    it "returns the tax type of the tax mapping" do
+      create_tax_mapping(settings: {tax_type: "OUTPUT2"})
+
+      expect(line_tax_type).to eq("OUTPUT2")
+    end
+
+    it "returns the Billing Entity tax type over the organization one" do
+      create_tax_mapping(settings: {tax_type: "INPUT2"})
+      create_tax_mapping(settings: {tax_type: "OUTPUT2"}, billing_entity:)
+
+      expect(line_tax_type).to eq("OUTPUT2")
+    end
+
+    it "returns the organization tax type when no Billing Entity mapping exists" do
+      create_tax_mapping(settings: {tax_type: "INPUT2"})
+
+      expect(line_tax_type).to eq("INPUT2")
+    end
+
+    it "returns nil when the tax mapping has no tax type" do
+      create_tax_mapping(settings: {external_id: "xero-123"})
+
+      expect(line_tax_type).to be_nil
+    end
+
+    it "returns nil when the tax type is blank" do
+      create_tax_mapping(settings: {tax_type: ""})
+
+      expect(line_tax_type).to be_nil
+    end
+
+    it "returns nil without a tax mapping" do
+      create(:xero_collection_mapping, integration:, organization:, mapping_type: :account)
+
+      expect(line_tax_type).to be_nil
+    end
+  end
 end
