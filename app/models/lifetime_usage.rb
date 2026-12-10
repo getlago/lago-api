@@ -46,10 +46,11 @@ end
 #
 # Indexes
 #
-#  index_lifetime_usages_on_organization_id             (organization_id)
-#  index_lifetime_usages_on_recalculate_current_usage   (recalculate_current_usage) WHERE ((deleted_at IS NULL) AND (recalculate_current_usage = true))
-#  index_lifetime_usages_on_recalculate_invoiced_usage  (recalculate_invoiced_usage) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true))
-#  index_lifetime_usages_on_subscription_id             (subscription_id) UNIQUE
+#  index_lifetime_usages_flagged_invoiced_by_organization  (organization_id,id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true))
+#  index_lifetime_usages_on_organization_id                (organization_id)
+#  index_lifetime_usages_on_recalculate_current_usage      (recalculate_current_usage) WHERE ((deleted_at IS NULL) AND (recalculate_current_usage = true))
+#  index_lifetime_usages_on_recalculate_invoiced_usage     (recalculate_invoiced_usage) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true))
+#  index_lifetime_usages_on_subscription_id                (subscription_id) UNIQUE
 #
 # Foreign Keys
 #
