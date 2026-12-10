@@ -219,6 +219,7 @@ RSpec.configure do |config|
   default_cache_store = Rails.cache
   config.after do |example|
     Rails.cache = default_cache_store if example.metadata[:cache]
+    CurrentContext.reset
   end
 
   config.around do |example|
