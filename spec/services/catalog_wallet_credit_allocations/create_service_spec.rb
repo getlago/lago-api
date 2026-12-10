@@ -390,6 +390,162 @@ describe CatalogWalletCreditAllocations::CreateService do
     end
   end
 
+  context "with a plan wallet" do
+    subject(:result) { described_class.call(plan_wallet:, params:) }
+
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+
+    before { plan_rate_card }
+
+    it "creates the billing_cycle credit allocation" do
+      expect(result).to be_success
+      expect(result.credit_allocation).to be_a(PlanWalletCreditAllocation)
+      expect(result.credit_allocation.reload).to have_attributes(
+        organization:,
+        plan_wallet:,
+        code: "monthly_credits",
+        trigger: "billing_cycle",
+        product:,
+        product_filter: nil,
+        credit_amount_cents: 10_000,
+        priority: 10,
+        billing_cycles: nil
+      )
+    end
+
+    it "logs the creation" do
+      result
+
+      expect(Utils::ActivityLog).to have_received(:produce)
+        .with(result.credit_allocation, "plan_wallet_credit_allocation.created", after_commit: true)
+    end
+
+    it "enqueues no job" do
+      expect { result }.not_to have_enqueued_job
+    end
+
+    it "locks the plan wallet" do
+      statements = capture_sql { result }
+
+      expect(statements).to include(a_string_matching(/FROM "plan_wallets".*FOR UPDATE/))
+    end
+
+    it "checks the pricing under a share lock on the plan rate cards" do
+      statements = capture_sql { result }
+
+      expect(statements).to include(a_string_matching(/FROM "plan_rate_cards".*FOR SHARE OF plan_rate_cards/))
+    end
+
+    context "when events are off" do
+      subject(:result) { described_class.call(plan_wallet:, params:, emit_events: false) }
+
+      it "creates the credit allocation without logging it" do
+        expect(result).to be_success
+        expect(result.credit_allocation).to be_persisted
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "with an ongoing_balance credit allocation" do
+      let(:params) { ongoing_balance_params }
+
+      it "creates it" do
+        expect(result).to be_success
+        expect(result.credit_allocation.reload).to have_attributes(
+          trigger: "ongoing_balance",
+          credit_amount_cents: 5_000,
+          threshold_amount_cents: 0,
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false
+        )
+      end
+    end
+
+    context "with a product priced only on another plan" do
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, rate_card:) }
+
+      it "fails on product_code and writes nothing" do
+        expect { result }.not_to change(PlanWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({product_code: ["product_not_priced"]})
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "when the wallet has a kept credit allocation with that code" do
+      before { create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "monthly_credits") }
+
+      it "fails on the code and writes nothing" do
+        expect { result }.not_to change(PlanWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({code: ["value_already_exist"]})
+      end
+
+      context "when a concurrent request wrote it after the uniqueness check" do
+        let(:uniqueness_check) { PlanWalletCreditAllocation.validators_on(:code).grep(ActiveRecord::Validations::UniquenessValidator).sole }
+
+        before { allow(uniqueness_check).to receive(:validate_each) }
+
+        it "fails on the code through the unique index and writes nothing" do
+          expect { result }.not_to change(PlanWalletCreditAllocation, :count)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({code: ["value_already_exist"]})
+        end
+      end
+    end
+
+    context "when the wallet has a kept ongoing_balance credit allocation" do
+      let(:params) { ongoing_balance_params }
+
+      before { create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "first_top_up") }
+
+      it "fails on the trigger and writes nothing" do
+        expect { result }.not_to change(PlanWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({trigger: ["value_already_exist"]})
+      end
+    end
+
+    context "when the plan has a live contract" do
+      before { create(:contract, organization:, customer:, catalog_plan:) }
+
+      it "creates the credit allocation" do
+        expect(result).to be_success
+      end
+    end
+
+    context "when the wallet is deleted" do
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, deleted_at: Time.current) }
+
+      it "fails and writes nothing" do
+        expect { result }.not_to change(PlanWalletCreditAllocation, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.error_code).to eq("plan_wallet_not_found")
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "without a wallet" do
+      let(:plan_wallet) { nil }
+
+      before { allow(CatalogWalletCreditAllocations::ValidateParamsService).to receive(:call) }
+
+      it "fails without validating the request" do
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("wallet_not_found")
+        expect(CatalogWalletCreditAllocations::ValidateParamsService).not_to have_received(:call)
+      end
+    end
+  end
+
   context "without a wallet" do
     let(:catalog_wallet) { nil }
 
@@ -397,7 +553,7 @@ describe CatalogWalletCreditAllocations::CreateService do
 
     it "fails without validating the request" do
       expect(result).not_to be_success
-      expect(result.error.error_code).to eq("contract_wallet_not_found")
+      expect(result.error.error_code).to eq("wallet_not_found")
       expect(CatalogWalletCreditAllocations::ValidateParamsService).not_to have_received(:call)
     end
   end

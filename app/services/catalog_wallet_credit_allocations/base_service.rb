@@ -13,8 +13,16 @@ module CatalogWalletCreditAllocations
 
     private
 
-    def lock_wallet(catalog_wallet)
-      lock_contract_wallet(catalog_wallet, terminated_code: "wallet_terminated")
+    def lock_wallet(wallet)
+      lock_catalog_wallet(wallet, terminated_code: "wallet_terminated")
+    end
+
+    def activity_type(owner, event)
+      if owner.is_a?(PlanWallet) || owner.is_a?(PlanWalletCreditAllocation)
+        "plan_wallet_credit_allocation.#{event}"
+      else
+        "contract_wallet_credit_allocation.#{event}"
+      end
     end
 
     def record_failure!(record)

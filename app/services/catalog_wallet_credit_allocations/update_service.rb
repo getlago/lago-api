@@ -21,7 +21,7 @@ module CatalogWalletCreditAllocations
       changed = changed_immutable_attributes
       return result.validation_failure!(errors: changed.index_with { ["value_cannot_be_changed"] }) if changed.any?
 
-      validation = ValidateParamsService.call(catalog_wallet: credit_allocation.catalog_wallet, params:, credit_allocation:)
+      validation = ValidateParamsService.call(wallet: credit_allocation.catalog_wallet, params:, credit_allocation:)
       return result.fail_with_error!(validation.error) unless validation.success?
 
       ActiveRecord::Base.transaction do

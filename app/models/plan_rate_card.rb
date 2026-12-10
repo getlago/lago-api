@@ -16,6 +16,10 @@ class PlanRateCard < ApplicationRecord
 
   default_scope -> { kept }
 
+  scope :for_slice, ->(product_id, product_filter_id) {
+    joins(:rate_card).where(rate_cards: {product_id:, product_filter_id:})
+  }
+
   validates :rate_card_id, uniqueness: {scope: :catalog_plan_id, conditions: -> { where(deleted_at: nil) }}
   validates :units, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
 
