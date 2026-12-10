@@ -17,7 +17,10 @@ module Events
       # An event matches a filter when every key of the filter is a property of the event whose
       # value, as a string, is one the filter allows.
       def matching_filters(properties)
-        properties = properties.slice(*metric_keys)
+        # Most charges have no filters: their events skip the metric keys lookup, and may have no properties.
+        return [] if filters.empty?
+
+        properties = (properties || {}).slice(*metric_keys)
 
         candidates = event_buckets.flat_map do |key, buckets|
           properties.key?(key) ? buckets.fetch(properties[key].to_s, []) : []

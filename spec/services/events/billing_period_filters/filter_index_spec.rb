@@ -43,6 +43,22 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
     it "does not match a filter on a key the event lacks" do
       expect(filter_index.matching_filters({"size" => "1024"})).to eq([])
       expect(filter_index.matching_filters({})).to eq([])
+      expect(filter_index.matching_filters(nil)).to eq([])
+    end
+
+    context "when the charge has no filters" do
+      before { charge.filters.each(&:destroy!) }
+
+      it "matches nothing without reading the metric keys" do
+        filter_index
+        queries = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| queries << payload[:sql] }
+
+        expect(filter_index.matching_filters(nil)).to eq([])
+        expect(queries).to eq([])
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
     end
   end
 
