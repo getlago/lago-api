@@ -96,14 +96,15 @@ describe CatalogWalletSelector do
         .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
     end
 
-    it "refuses a product on a product filters selector" do
-      selector = build(
-        :catalog_wallet_selector,
-        selector_type: "product_filters",
-        fee_type: nil,
-        product_filter: create(:product_filter),
-        product: create(:product)
-      )
+    it "refuses a product selector without a product" do
+      selector = build(:catalog_wallet_selector, selector_type: "product", fee_type: nil, product_filter: create(:product_filter))
+
+      expect { selector.save!(validate: false) }
+        .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
+    end
+
+    it "refuses a product filters selector without a product filter" do
+      selector = build(:catalog_wallet_selector, selector_type: "product_filters", fee_type: nil, product: create(:product))
 
       expect { selector.save!(validate: false) }
         .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
