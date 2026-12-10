@@ -81,7 +81,8 @@ module InvoiceIndex
             invoices,
             key: "invoices",
             organization_id: current_organization.id,
-            params: params.permit(*WHITELIST)
+            # The customer comes from the path or from a param outside WHITELIST: keep each customer's count apart.
+            params: params.permit(*WHITELIST).merge(customer_external_id:)
           ),
           includes: %i[customer integration_customers metadata applied_taxes]
         )
