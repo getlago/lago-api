@@ -214,8 +214,17 @@ module Api
       end
 
       # COUNT(*) over an organization's events is the slowest part of the list: cache it as invoices do.
+      # A subscription's count is indexed and clients reconcile it with their logs, so it stays exact.
       def cached_pagination_metadata(events, key:)
-        pagination_metadata(events, key:, organization_id: current_organization.id, params: index_filters)
+        return pagination_metadata(events) if index_filters[:external_subscription_id].present?
+
+        pagination_metadata(
+          events,
+          key:,
+          organization_id: current_organization.id,
+          # The events of a ClickHouse organization live in another store, with another count.
+          params: index_filters.merge(clickhouse_events_store: current_organization.clickhouse_events_store?)
+        )
       end
 
       def event_metadata

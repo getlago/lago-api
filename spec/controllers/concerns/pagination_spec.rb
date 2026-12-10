@@ -74,13 +74,23 @@ RSpec.describe Pagination do
     subject(:result) { instance.pagination_metadata(records, key:, organization_id:, params:) }
 
     let(:params) { {"per_page" => "10", "page" => "1", "status" => "active"}.with_indifferent_access }
-    let(:records) { double("records", current_page: 1, limit_value: 10) }
+    let(:records) { double("records", length: 10, current_page: 1, limit_value: 10) }
 
     before { instance._count_total(key:, organization_id:, params:) { 99 } }
 
     it "uses cached count instead of records.total_count" do
       expect(result["total_count"]).to eq(99)
       expect(result["total_pages"]).to eq(10)
+    end
+
+    context "when the page is short" do
+      let(:records) { double("records", length: 3, total_count: 3, current_page: 1, limit_value: 10) }
+
+      it "re-calculates from records" do
+        expect(result["total_count"]).to eq(3)
+        expect(result["total_pages"]).to eq(1)
+        expect(result["next_page"]).to be_nil
+      end
     end
   end
 
@@ -123,7 +133,7 @@ RSpec.describe Pagination do
       instance._count_total(key: "invoices", organization_id:, params: params_asc) { 77 }
 
       params_desc = {"metadata" => {"b" => "2", "a" => "1"}, "page" => "1", "per_page" => "10"}.with_indifferent_access
-      records = double("records", current_page: 1, limit_value: 10)
+      records = double("records", length: 10, current_page: 1, limit_value: 10)
       result = instance.pagination_metadata(records, key:, organization_id:, params: params_desc)
       expect(result["total_count"]).to eq(77)
     end
@@ -170,7 +180,7 @@ RSpec.describe Pagination do
     it "does not share cache across different queries" do
       params = {"per_page" => "10", "page" => "1", "status" => "active"}.with_indifferent_access
       instance._count_total(key: "invoices", organization_id:, params:) { 99 }
-      records = double("records", current_page: 1, limit_value: 10)
+      records = double("records", length: 10, current_page: 1, limit_value: 10)
       result = instance.pagination_metadata(records, key:, organization_id:, params:)
       expect(result["total_count"]).to eq(99)
 
