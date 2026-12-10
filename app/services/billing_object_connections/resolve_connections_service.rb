@@ -5,9 +5,9 @@ module BillingObjectConnections
   # * for each connection in params[:connections], it returns a hash in the form
   #   { behavior:, code:, connection: }
   # * connection is looked up on the customer based on the provided behavior and code
-  # * with cache set to true, preloads all payment and integration customers to avoid
-  #   N+1 queries
-  # * raises a connection_not_found validation error if the code doesn't match any of
+  # * with cache set to true, reads the customer's payment and integration customers
+  #   associations instead of querying per category (preload them on a collection)
+  # * fails with connection_not_found validation error if the code doesn't match any of
   #   the customer's connections within the corresponding category, the service
   class ResolveConnectionsService < BaseService
     Result = BaseResult[:connections]
@@ -26,6 +26,8 @@ module BillingObjectConnections
       return result if connections.blank? || customer.nil?
 
       connections.each do |category, choice|
+        next if choice.blank?
+
         connection = resolve_connection(category.to_s, choice)
 
         if specific?(choice) && connection.nil?
@@ -59,7 +61,7 @@ module BillingObjectConnections
     end
 
     def resolve_behavior(choice)
-      if choice[:code].present?
+      if specific?(choice)
         BillingObjectConnection::BEHAVIORS[:specific]
       else
         choice[:behavior] || BillingObjectConnection::INHERIT_BEHAVIOR
