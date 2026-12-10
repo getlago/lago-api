@@ -10,14 +10,8 @@ module UsageMonitoring
 
       private
 
-      # Templates lock the plan wallet, so a copy sees one version of them
       def lock_wallet(wallet)
-        if wallet.is_a?(PlanWallet)
-          wallet.lock!
-          result.not_found_failure!(resource: "plan_wallet") if wallet.discarded?
-        else
-          lock_contract_wallet(wallet, terminated_code: "wallet_alerts_read_only")
-        end
+        lock_catalog_wallet(wallet, terminated_code: "wallet_alerts_read_only")
       end
 
       def wallet_of(alert)
