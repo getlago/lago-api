@@ -655,6 +655,100 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     end
   end
 
+  # The phase 1 writes are removed: these paths reach the plan update or the feature destroy instead.
+  shared_examples "a refused phase 1 write" do
+    it "changes no entitlement and sends no event" do
+      expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+      expect(entitlement.reload).not_to be_discarded
+      expect(value.reload).to have_attributes(value: "30", deleted_at: nil)
+      # The plan update wraps itself in a log of its record, which logs nothing when no plan is found.
+      expect(Utils::ActivityLog).not_to have_received(:produce).with(be_present, any_args)
+    end
+  end
+
+  describe "PATCH /api/v2/plans/:plan_code/entitlements" do
+    subject(:request) { patch_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/entitlements", {entitlements: {seats: {max: 40}}}) }
+
+    let(:value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "30") }
+
+    before do
+      value
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      organization.enable_feature_flag!(:entitlement_events)
+    end
+
+    it "answers the missing plan parameter of the plan update" do
+      request
+
+      expect(response).to have_http_status(:bad_request)
+      expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "plan", meta: {}}])
+    end
+
+    include_examples "a refused phase 1 write"
+  end
+
+  describe "DELETE /api/v2/plans/:plan_code/entitlements/:feature_code/privileges/:privilege_code" do
+    subject(:request) { delete_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/entitlements/seats/privileges/max") }
+
+    let(:value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "30") }
+
+    before do
+      value
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      organization.enable_feature_flag!(:entitlement_events)
+    end
+
+    it "reads the path as an unknown feature code" do
+      request
+
+      expect(response).to be_v2_not_found_error("feature")
+    end
+
+    include_examples "a refused phase 1 write"
+  end
+
+  describe "PUT and PATCH /api/v2/plans/:plan_code/entitlements/:code" do
+    let(:value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "30") }
+
+    before do
+      value
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      organization.enable_feature_flag!(:entitlement_events)
+    end
+
+    %i[put patch].each do |http_method|
+      context "with #{http_method.upcase} and no plan body" do
+        subject(:request) do
+          public_send(:"#{http_method}_with_token", organization, "/api/v2/plans/#{catalog_plan.code}/entitlements/seats", {entitlement: {privileges: {max: 40}}})
+        end
+
+        it "answers the missing plan parameter of the plan update" do
+          request
+
+          expect(response).to have_http_status(:bad_request)
+          expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "plan", meta: {}}])
+        end
+
+        include_examples "a refused phase 1 write"
+      end
+
+      context "with #{http_method.upcase} and a plan body" do
+        subject(:request) do
+          public_send(:"#{http_method}_with_token", organization, "/api/v2/plans/#{catalog_plan.code}/entitlements/seats", {plan: {name: "New name"}})
+        end
+
+        it "reads the path as an unknown plan code and keeps the plan" do
+          expect { request }.not_to change { catalog_plan.reload.name }
+
+          expect(response).to be_v2_not_found_error("plan")
+        end
+
+        include_examples "a refused phase 1 write"
+      end
+    end
+  end
+
   shared_examples "an update of one value" do |http_method|
     subject(:request) do
       public_send(:"#{http_method}_with_token", organization, "/api/v2/plans/#{plan_code}/entitlements/#{feature_code}/values/#{privilege_code}#{query}", request_params)

@@ -83,25 +83,14 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
-        # The phase 1 privilege destroy is drawn before the value destroy, so `.../seats/privileges/values/max` stays
-        # the removal of privilege `values/max`. A phase 2 feature code containing `/privileges/`, or a phase 2
-        # privilege code containing `privileges/`, reaches it instead (`seats/values/privileges/max` is privilege `max`
-        # of feature `seats/values`).
-        resources :entitlements, only: [], param: :code, code: /.*/, controller: "plans/legacy_entitlements" do
-          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
-        end
-        # The grant (collection POST) and the value update and removal. Drawn before the phase 1 entitlement routes,
-        # the merge and the wallets: the greedy :plan_code would read a privilege code `entitlements` or `wallets/...`
-        # as theirs. The rate cards stay first. Drawn before the greedy :code destroy too, so a phase 1 feature code
-        # containing `/values/` reaches the value destroy.
+        # The grant and the value routes are drawn before the wallets and the greedy :code destroy, so a privilege code
+        # `entitlements` or `wallets/...` stays theirs and a feature code containing `/values/` reaches the value destroy.
         resources :entitlements, param: :feature_code, feature_code: /.*/, only: %i[create], controller: "plans/entitlements" do
           match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
           delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
         end
-        # Ahead of the legacy nested routes: every entitlement action is native. The phase 1 writes (merge,
-        # privilege destroy) are served by the legacy controller.
+        # The greedy :code takes the rest of the path, so `.../seats/privileges/max` is the removal of a feature.
         resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
-        patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do

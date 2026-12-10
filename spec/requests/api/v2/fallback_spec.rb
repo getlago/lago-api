@@ -57,10 +57,11 @@ RSpec.describe "API v2 fallback to v1", v2_timestamps: false do
       expect(entitlement.values.sole.value).to eq("30")
     end
 
-    it "no longer updates them through the v1 controller, as PATCH is native" do
+    it "no longer updates them through the v1 controller, as PATCH reaches the native plan update" do
       patch_with_token(organization, "/api/v2/plans/#{plan.code}/entitlements", {entitlements: {seats: {max: 40}}})
 
-      expect(response).to be_v2_not_found_error("plan")
+      expect(response).to have_http_status(:bad_request)
+      expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "plan", meta: {}}])
       expect(entitlement.values.sole.value).to eq("30")
     end
 
