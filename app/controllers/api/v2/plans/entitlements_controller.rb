@@ -58,12 +58,10 @@ module Api
             return validation_errors(errors: {feature_code: ["value_is_invalid"]})
           end
 
-          # permit per item rather than params.expect, which raises on a root holding only a blank values and drops an
-          # empty list; permit keeps an explicit null value, which the service refuses as value_is_mandatory.
           result = ::Entitlement::PlanEntitlementGrantService.call(
             plan: catalog_plan,
-            feature_code: entitlement.permit(:feature_code)[:feature_code],
-            values: entitlement[:values].presence&.map { it.permit(:privilege_code, :value).to_h }
+            feature_code: create_params[:feature_code],
+            values: create_params[:values].presence&.map(&:to_h)
           )
 
           if result.success?
@@ -112,6 +110,12 @@ module Api
         private
 
         attr_reader :catalog_plan
+
+        # Not params.expect, which raises on a root holding only a blank values. permit keeps an explicit null value,
+        # which the service refuses as value_is_mandatory.
+        def create_params
+          @create_params ||= params[:entitlement].permit(:feature_code, values: %i[privilege_code value])
+        end
 
         # A partial unique index allows one kept entitlement per feature and catalog plan. The join leaves out a
         # discarded feature.
