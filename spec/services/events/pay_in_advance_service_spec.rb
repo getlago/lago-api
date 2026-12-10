@@ -440,5 +440,34 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
     end
+
+    context "when a Postgres event is processed after the organization switched to clickhouse" do
+      around do |example|
+        previous = ENV.to_h.slice("LAGO_KAFKA_BOOTSTRAP_SERVERS", "LAGO_KAFKA_RAW_EVENTS_TOPIC")
+        ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"] = "kafka:9092"
+        ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"] = "raw_events"
+        example.run
+      ensure
+        %w[LAGO_KAFKA_BOOTSTRAP_SERVERS LAGO_KAFKA_RAW_EVENTS_TOPIC].each { ENV[it] = previous[it] }
+      end
+
+      before { organization.update!(clickhouse_events_store: true) }
+
+      it "enqueues a job to perform the pay_in_advance aggregation" do
+        expect { in_advance_service.call }
+          .to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+          .with(metered_item: have_attributes(charge:, event: have_attributes(id: event.id)))
+      end
+
+      context "when a fee already exists for the transaction" do
+        before do
+          create(:fee, subscription:, invoice: nil, pay_in_advance_event_transaction_id: event.transaction_id)
+        end
+
+        it "does not enqueue a job" do
+          expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+        end
+      end
+    end
   end
 end
