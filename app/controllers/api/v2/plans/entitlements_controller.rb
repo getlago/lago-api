@@ -30,7 +30,7 @@ module Api
 
         # Renders the removed entitlement with the values it had, which stay loaded after the discard, and its deleted_at.
         def destroy
-          entitlement = find_entitlement(params[:feature_code])
+          entitlement = find_entitlement
           return not_found_error(resource: "feature") unless entitlement
 
           result = ::Entitlement::PlanEntitlementDestroyService.call(entitlement:)
