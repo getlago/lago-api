@@ -22,6 +22,12 @@ module Auth
       end
     end
 
+    # Paired with sso_state_email: a value matching Regex::EMAIL never parses to a JSON object, so the bare email
+    # written to the state is always read back as the old shape.
+    def check_sso_email_format(email)
+      raise self.class::ValidationError, "invalid_email_format" unless email.match?(Regex::EMAIL)
+    end
+
     # Ties the session to the organization and identity provider that authenticated the user.
     def sso_token_claims
       {
