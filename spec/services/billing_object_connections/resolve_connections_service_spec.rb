@@ -27,11 +27,21 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
     context "when the customer is nil" do
       let(:customer) { nil }
-      let(:params) { {connections: {payment: {code: "stripe_us"}}} }
+      let(:params) { {connections: {tax: {behavior: "skip"}}} }
 
-      it "returns no connections" do
-        expect(result).to be_success
-        expect(result.connections).to eq({})
+      it "fails with customer not found" do
+        expect { subject }.to raise_error(BaseService::NotFoundFailure) do |error|
+          expect(error.error_code).to eq("customer_not_found")
+        end
+      end
+
+      context "when connections are empty" do
+        let(:params) { {connections: {}} }
+
+        it "returns no connections" do
+          expect(result).to be_success
+          expect(result.connections).to eq({})
+        end
       end
     end
 
