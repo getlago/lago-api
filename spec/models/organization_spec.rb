@@ -1094,4 +1094,144 @@ RSpec.describe Organization do
       it { expect(organization.agent_storefront_enabled?).to be(false) }
     end
   end
+
+  describe "wallet stamping flag callback" do
+    let(:organization) { create(:organization) }
+    let(:flag) { "top_prio_wallet_stamping" }
+    let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
+
+    it "enqueues the fan-out for the turned-on state with the database time of the flip" do
+      organization
+      database_time = ActiveRecord::Base.connection.select_value("SELECT clock_timestamp()")
+
+      travel_to(Time.zone.parse("2020-01-01")) { organization.enable_feature_flag!(flag) }
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, a_kind_of(Time))
+      flipped_at = enqueued_flip_time
+      expect(flipped_at).to be_between(database_time, database_time + 1.minute)
+      expect(flipped_at.usec).not_to eq(0)
+    end
+
+    it "forgets the flip time of a rolled-back flip" do
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+
+        raise ActiveRecord::Rollback
+      end
+      organization.update!(name: "Renamed")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "rolls the flip back when the database clock cannot be read" do
+      organization
+      allow(described_class.connection).to receive(:select_value).and_call_original
+      allow(described_class.connection).to receive(:select_value).with("SELECT clock_timestamp()").and_raise(ActiveRecord::StatementInvalid)
+
+      expect { organization.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::StatementInvalid)
+
+      expect(organization.reload.feature_flags).not_to include(flag)
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "enqueues the fan-out for the turned-off state when the flag is disabled" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.disable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false, a_kind_of(Time)).exactly(:once)
+    end
+
+    def enqueued_flip_time
+      job = ActiveJob::Base.queue_adapter.enqueued_jobs.find { it["job_class"] == "WalletStamps::FanOutFlagChangeJob" }
+      ActiveJob::Arguments.deserialize(job["arguments"]).last
+    end
+
+    it "enqueues when the flag is written with update!" do
+      organization.update!(feature_flags: organization.feature_flags | [flag])
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+    end
+
+    it "enqueues for the sandbox when the admin toggle is mirrored by the sandbox sync" do
+      sandbox = create(:organization, :sandbox, production_organization: organization)
+
+      Admin::ApplyFeatureChangeService.call!(
+        actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+      )
+
+      expect(sandbox.reload.feature_flags).to include(flag)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(sandbox, true, anything)
+    end
+
+    it "enqueues when the flag is flipped through the admin service" do
+      Admin::ApplyFeatureChangeService.call!(
+        actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+      )
+
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+    end
+
+    it "enqueues nothing when the flip is rolled back" do
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+
+        raise ActiveRecord::Rollback
+      end
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "enqueues only once the transaction around the flip has committed" do
+      enqueued_inside = nil
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+        enqueued_inside = ActiveJob::Base.queue_adapter.enqueued_jobs.count { it["job_class"] == "WalletStamps::FanOutFlagChangeJob" }
+      end
+
+      expect(enqueued_inside).to eq(0)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.exactly(:once)
+    end
+
+    it "does not enqueue when the flag is enabled while already on" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.enable_feature_flag!(flag)
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when another feature flag changes" do
+      organization.enable_feature_flag!("wallet_traceability")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when another feature flag changes while this one stays on" do
+      organization = create(:organization, feature_flags: [flag])
+
+      organization.update!(feature_flags: [flag, "wallet_traceability"])
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when an unrelated attribute changes" do
+      organization.update!(name: "Renamed")
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "does not enqueue when the organization is created without the flag" do
+      create(:organization)
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+  end
 end

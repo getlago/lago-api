@@ -401,4 +401,29 @@ RSpec.describe WalletStamps::RecomputeService do
       end
     end
   end
+
+  describe "after_flag_on" do
+    subject(:result) { described_class.call(customer:, after_flag_on: true) }
+
+    before { create_wallet("wallet_a") }
+
+    it "appends the code at now + D although an older row already carries it" do
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: Time.zone.parse("2026-12-05 09:00:00"))
+
+      expect { result }.to change(stamps, :count).from(1).to(2)
+      expect(stamps.last).to have_attributes(wallet_code: "wallet_a", effective_from:)
+    end
+
+    it "appends nothing the second time" do
+      described_class.call!(customer:, after_flag_on: true)
+
+      expect { result }.not_to change(WalletStamp, :count)
+    end
+
+    it "keeps the dedupe of the refresh path" do
+      create(:wallet_stamp, customer:, organization:, wallet_code: "wallet_a", effective_from: Time.zone.parse("2026-12-05 09:00:00"))
+
+      expect { described_class.call!(customer:) }.not_to change(WalletStamp, :count)
+    end
+  end
 end

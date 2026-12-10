@@ -6,8 +6,10 @@ module WalletStamps
 
     DEFAULT_DELAY_SECONDS = 120
 
-    def initialize(customer:)
+    def initialize(customer:, after_flag_on: false, flipped_at: nil)
       @customer = customer
+      @after_flag_on = after_flag_on
+      @flipped_at = flipped_at
       super
     end
 
@@ -23,7 +25,9 @@ module WalletStamps
         latest = latest_stamp
 
         if latest.nil? || latest.effective_from <= effective_from
-          result.wallet_stamp = append(wallet_code, effective_from) unless latest&.wallet_code == wallet_code
+          unless latest&.wallet_code == wallet_code && !force?(wallet_code)
+            result.wallet_stamp = append(wallet_code, effective_from, force: force?(wallet_code))
+          end
         else
           result.wallet_stamp = append(wallet_code, effective_from)
 
@@ -39,14 +43,18 @@ module WalletStamps
 
     private
 
-    attr_reader :customer
+    attr_reader :customer, :after_flag_on, :flipped_at
 
     def flag_enabled?(organization)
       organization.feature_flag_enabled?(:top_prio_wallet_stamping)
     end
 
-    def append(wallet_code, effective_from)
-      WalletStamps::AppendService.call!(customer:, wallet_code:, effective_from:).wallet_stamp
+    def force?(wallet_code)
+      after_flag_on && wallet_code.present?
+    end
+
+    def append(wallet_code, effective_from, force: false)
+      WalletStamps::AppendService.call!(customer:, wallet_code:, effective_from:, force:, flipped_at:).wallet_stamp
     end
 
     def delay
