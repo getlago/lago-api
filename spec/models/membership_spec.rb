@@ -105,26 +105,8 @@ RSpec.describe Membership do
       let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
       let(:membership) { create(:membership, organization: sandbox, roles: %i[admin]) }
 
-      it "does not hold the permissions its production manages" do
-        expect(permissions_hash).to include("authentication_methods:update" => false)
-      end
-
-      it "holds every other permission, its own members and roles included" do
-        expect(permissions_hash.except(*described_class::SANDBOX_DENIED_PERMISSIONS).values).to all(be true)
-        expect(permissions_hash).to include(
-          "customers:view" => true,
-          "organization:integrations:create" => true,
-          "organization:members:create" => true,
-          "organization:members:update" => true,
-          "organization:members:delete" => true,
-          "roles:create" => true,
-          "roles:update" => true,
-          "roles:delete" => true
-        )
-      end
-
-      it "only denies permissions that exist" do
-        expect(Permission.permissions_hash.keys).to include(*described_class::SANDBOX_DENIED_PERMISSIONS)
+      it "holds every permission, its own members, roles and login methods included" do
+        expect(permissions_hash.values).to all(be true)
       end
     end
 

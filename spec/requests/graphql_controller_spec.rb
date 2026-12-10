@@ -326,7 +326,7 @@ RSpec.describe GraphqlController do
       # Create the member and its admin role outside the count expectations
       before { membership }
 
-      it "reports the permissions its production manages as not held, and its own members and roles as held" do
+      it "reports its own members, roles and login methods as held" do
         query = <<~GQL
           query {
             currentUser {
@@ -350,7 +350,7 @@ RSpec.describe GraphqlController do
           rolesCreate: true,
           rolesUpdate: true,
           rolesDelete: true,
-          authenticationMethodsUpdate: false,
+          authenticationMethodsUpdate: true,
           customersView: true,
           organizationIntegrationsCreate: true
         )
@@ -393,17 +393,19 @@ RSpec.describe GraphqlController do
         GQL
 
         expect { post "/graphql", headers:, params: {query:} }.not_to change(Integrations::OktaIntegration, :count)
-        expect(json[:errors].sole[:extensions]).to include(code: "forbidden", required_permissions: ["authentication_methods:update"])
+        expect(json[:errors].sole[:extensions]).to include(code: "sandbox_managed_by_production")
       end
 
-      it "ignores the login methods sent to updateOrganization" do
+      it "sets the sandbox's own login methods" do
         query = <<~GQL
           mutation { updateOrganization(input: {authenticationMethods: [email_password]}) { authenticationMethods } }
         GQL
 
-        expect { post "/graphql", headers:, params: {query:} }.not_to change { sandbox.reload.authentication_methods }
+        post "/graphql", headers:, params: {query:}
+
         expect(json[:errors]).to be_nil
-        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(sandbox.authentication_methods)
+        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(%w[email_password])
+        expect(production.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
     end
 

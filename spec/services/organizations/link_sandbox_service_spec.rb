@@ -3,12 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Organizations::LinkSandboxService do
-  subject(:result) { described_class.call(production_organization: production, sandbox_organization: target, actor:) }
+  subject(:result) { described_class.call(production_organization: production, sandbox_organization: target) }
 
   include_context "with self-serve enabled"
   include_context "with mocked security logger"
 
-  let(:actor) { create(:user) }
   let(:production) { create(:organization, premium_integrations: %w[okta]) }
   let(:target) { create(:organization) }
   let(:member) { create(:user) }
@@ -180,10 +179,11 @@ RSpec.describe Organizations::LinkSandboxService do
       end
     end
 
-    it "refuses a target whose free login methods are stricter" do
+    it "links a target with other login methods and keeps them" do
       target.update!(authentication_methods: %w[google_oauth])
 
-      expect(refusal).to eq("sandbox_has_stricter_authentication")
+      expect(result).to be_success
+      expect(target.reload.authentication_methods).to eq(%w[google_oauth])
     end
 
     it "writes nothing when it refuses" do
@@ -247,7 +247,7 @@ RSpec.describe Organizations::LinkSandboxService do
 
       link = Thread.new do
         ApplicationRecord.connection_pool.with_connection do
-          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+          described_class.call(production_organization: production, sandbox_organization: target)
         end
       end
 
@@ -277,7 +277,7 @@ RSpec.describe Organizations::LinkSandboxService do
 
       link = Thread.new do
         ApplicationRecord.connection_pool.with_connection do
-          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+          described_class.call(production_organization: production, sandbox_organization: target)
         end
       end
 
@@ -323,7 +323,7 @@ RSpec.describe Organizations::LinkSandboxService do
 
         link = Thread.new do
           ApplicationRecord.connection_pool.with_connection do
-            described_class.call(production_organization: production, sandbox_organization: target, actor:)
+            described_class.call(production_organization: production, sandbox_organization: target)
           end
         end
 

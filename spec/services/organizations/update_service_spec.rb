@@ -463,32 +463,20 @@ RSpec.describe Organizations::UpdateService do
 
       before { sandbox }
 
-      it "gives the sandbox the same login methods" do
+      it "keeps the sandbox's own login methods" do
         expect(update_service.call).to be_success
-        expect(sandbox.reload.authentication_methods).to eq(["email_password"])
+        expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
     end
 
     context "when the organization is a sandbox" do
       let(:organization) { create(:organization, :sandbox, authentication_methods: %w[email_password google_oauth]) }
+      let(:params) { {authentication_methods: ["email_password"], legal_name: "Foobar"} }
 
-      context "with other login methods" do
-        let(:params) { {authentication_methods: ["email_password"], legal_name: "Foobar"} }
-
-        it "refuses the update" do
-          expect(update_service.call.error.code).to eq("sandbox_managed_by_production")
-          expect(organization.reload).to have_attributes(authentication_methods: %w[email_password google_oauth],
-            legal_name: nil)
-        end
-      end
-
-      context "with the same login methods" do
-        let(:params) { {authentication_methods: %w[google_oauth email_password], legal_name: "Foobar"} }
-
-        it "updates the other fields" do
-          expect(update_service.call).to be_success
-          expect(organization.reload.legal_name).to eq("Foobar")
-        end
+      it "sets its own login methods, leaving its production's" do
+        expect(update_service.call).to be_success
+        expect(organization.reload).to have_attributes(authentication_methods: %w[email_password], legal_name: "Foobar")
+        expect(organization.production_organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
     end
 

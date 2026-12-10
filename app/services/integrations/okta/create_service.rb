@@ -25,7 +25,6 @@ module Integrations
 
           integration.save!
           organization.enable_okta_authentication!
-          ::Organizations::SyncSandboxSettingsService.call!(organization:)
           result.integration = integration
         end
 

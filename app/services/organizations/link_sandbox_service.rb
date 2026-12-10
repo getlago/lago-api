@@ -2,20 +2,19 @@
 
 module Organizations
   # Turns an existing organization into the sandbox of a production organization, then mirrors production's settings
-  # onto it and turns off e-invoicing on its billing entities, which a sandbox cannot use. Members, roles and invites
-  # stay as they are: the link grants no access to either organization. Refuses every link that would leave the
-  # target with a live payment provider, or with something production does not mirror: its own SSO, settings the copy
-  # would remove, or a looser login.
+  # onto it and turns off e-invoicing on its billing entities, which a sandbox cannot use. Members, roles, invites and
+  # login methods stay as they are: the link grants no access to either organization. Refuses every link that would leave the
+  # target with a live payment provider, or with something production does not mirror: its own SSO, or settings the
+  # copy would remove.
   class LinkSandboxService < BaseService
     Result = BaseResult[:organization, :sandbox_organization, :settings_changes]
 
     LOCK_KEY = "organization_sandbox_link"
     LOCK_TIMEOUT_SECONDS = 5
 
-    def initialize(production_organization:, sandbox_organization:, actor: nil)
+    def initialize(production_organization:, sandbox_organization:)
       @production_organization = production_organization
       @sandbox_organization = sandbox_organization
-      @actor = actor
       super
     end
 
@@ -64,7 +63,7 @@ module Organizations
 
     private
 
-    attr_reader :production_organization, :sandbox_organization, :actor
+    attr_reader :production_organization, :sandbox_organization
 
     def link
       sandbox_organization.update!(environment: "sandbox", production_organization:)
@@ -73,7 +72,7 @@ module Organizations
       sandbox_organization.billing_entities.where(einvoicing: true)
         .update_all(einvoicing: false, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
 
-      result.settings_changes = SyncSandboxSettingsService.call!(organization: production_organization, actor:).changes
+      result.settings_changes = SyncSandboxSettingsService.call!(organization: production_organization).changes
 
       after_commit { ApiKeys::CacheService.expire_all_cache(sandbox_organization) }
       result.organization = production_organization
@@ -106,8 +105,6 @@ module Organizations
         "sandbox_has_extra_feature_flags"
       elsif target.x402_connections.any?(&:mainnet?)
         "sandbox_has_mainnet_x402_connection"
-      elsif ((production.authentication_methods & AuthenticationMethods::FREE_AUTHENTICATION_METHODS) - target.authentication_methods).any?
-        "sandbox_has_stricter_authentication"
       end
     end
   end

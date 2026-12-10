@@ -8,11 +8,6 @@ class Membership < ApplicationRecord
     :revoked
   ].freeze
 
-  # Login methods follow production, so a sandbox membership never holds the permission to change them.
-  SANDBOX_DENIED_PERMISSIONS = %w[
-    authentication_methods:update
-  ].freeze
-
   enum :status, STATUSES
 
   belongs_to :organization
@@ -43,7 +38,6 @@ class Membership < ApplicationRecord
   def permissions_hash
     Permission.permissions_hash.dup.tap do |h|
       roles.each { |role| role.permissions_hash.each { |key, val| h[key] ||= val } }
-      SANDBOX_DENIED_PERMISSIONS.each { |key| h[key] = false } if organization.sandbox?
     end
   end
 

@@ -58,10 +58,9 @@ RSpec.describe Integrations::Okta::CreateService do
           sandbox
         end
 
-        it "gives the sandbox the Okta login method, without an integration of its own" do
+        it "leaves the sandbox's login methods and integrations alone" do
           expect(service_call).to be_success
-          expect(sandbox.reload).to have_attributes(premium_integrations: ["okta"],
-            authentication_methods: include("okta"))
+          expect(sandbox.reload.authentication_methods).not_to include("okta")
           expect(sandbox.integrations).to be_empty
         end
       end

@@ -37,10 +37,7 @@ module Organizations
           BillingEntities::UpdateService.call(billing_entity: organization.default_billing_entity, params: params)
         update_billing_entity_result.raise_if_error!
 
-        if @authentication_methods_diff
-          notify_authentication_methods_change
-          SyncSandboxSettingsService.call!(organization:, actor: user)
-        end
+        notify_authentication_methods_change if @authentication_methods_diff
       end
 
       ApiKeys::CacheService.expire_all_cache(organization)
@@ -112,14 +109,10 @@ module Organizations
       organization.document_locale = billing[:document_locale] if billing.key?(:document_locale)
     end
 
-    # Locks the row before anything is assigned (the lock reloads it), so a sandbox linked meanwhile is seen. A sandbox
-    # keeps the methods of its production: resubmitting the same set is accepted, another one is refused.
+    # Locks the row before anything is assigned (the lock reloads it), so the new methods are compared with the last
+    # committed ones, which the SSO integration services also change under this lock.
     def lock_for_authentication_methods
       SandboxLockService.call!(organization:, allow_sandbox: true)
-      return unless organization.sandbox?
-      return if requested_authentication_methods.sort == organization.authentication_methods.sort
-
-      result.forbidden_failure!(code: "sandbox_managed_by_production").raise_if_error!
     end
 
     # A `null` is an empty list, which the model refuses with a validation error.

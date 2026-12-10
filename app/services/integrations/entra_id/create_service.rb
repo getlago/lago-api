@@ -26,7 +26,6 @@ module Integrations
 
           integration.save!
           organization.enable_entra_id_authentication!
-          ::Organizations::SyncSandboxSettingsService.call!(organization:)
           result.integration = integration
         end
 

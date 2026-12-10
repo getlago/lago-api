@@ -3,11 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Organizations::SyncSandboxSettingsService do
-  subject(:result) { described_class.call(organization: production, actor:) }
+  subject(:result) { described_class.call(organization: production) }
 
-  include_context "with mocked security logger"
-
-  let(:actor) { create(:user) }
   let(:feature_flag) { FeatureFlag::DEFINITION.keys.first }
   let(:production) do
     create(:organization, premium_integrations: %w[okta security_logs], feature_flags: [feature_flag],
@@ -22,20 +19,15 @@ RSpec.describe Organizations::SyncSandboxSettingsService do
 
   it "copies the settings and lists what changed" do
     expect(result.sandbox_organization.reload).to have_attributes(premium_integrations: %w[okta security_logs],
-      feature_flags: [feature_flag], authentication_methods: %w[email_password okta])
+      feature_flags: [feature_flag])
     expect(result.changes).to eq(
       premium_integrations: {added: %w[okta security_logs], removed: %w[netsuite]},
-      feature_flags: {added: [feature_flag], removed: []},
-      authentication_methods: {added: %w[okta], removed: %w[google_oauth]}
+      feature_flags: {added: [feature_flag], removed: []}
     )
   end
 
-  it "logs the login methods change on the sandbox with the actor" do
-    result
-
-    expect(security_logger).to have_received(:produce).with(organization: sandbox, log_type: "organization",
-      log_event: "organization.authentication_methods_updated", user: actor,
-      resources: {authentication_methods: {deleted: %w[google_oauth], added: %w[okta]}})
+  it "keeps the sandbox's own login methods" do
+    expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
   end
 
   it "expires the sandbox API key cache" do

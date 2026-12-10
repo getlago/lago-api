@@ -22,7 +22,7 @@ module Admin
       end
 
       ActiveRecord::Base.transaction do
-        link = ::Organizations::LinkSandboxService.call!(production_organization:, sandbox_organization:, actor:)
+        link = ::Organizations::LinkSandboxService.call!(production_organization:, sandbox_organization:)
         create_audit_logs!(link.organization, link.sandbox_organization, link.settings_changes)
 
         result.organization = link.organization

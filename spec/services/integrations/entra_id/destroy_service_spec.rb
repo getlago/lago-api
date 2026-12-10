@@ -72,46 +72,20 @@ RSpec.describe Integrations::EntraId::DestroyService do
     end
 
     context "when the organization has a sandbox" do
-      let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+      let(:sandbox) do
+        create(:organization, :sandbox, production_organization: organization, premium_integrations: ["entra_id"],
+          authentication_methods: %w[email_password entra_id])
+      end
 
       before do
         organization.update!(premium_integrations: ["entra_id"], authentication_methods: %w[email_password entra_id])
         sandbox
-        Organizations::SyncSandboxSettingsService.call!(organization:)
       end
 
-      it "removes the Entra ID login method from the sandbox too" do
-        expect(sandbox.reload.authentication_methods).to include("entra_id")
-
+      it "keeps the sandbox's own login methods" do
         expect(destroy_service.call).to be_success
-        expect(sandbox.reload.authentication_methods).to eq(["email_password"])
-      end
-
-      context "when the sandbox fails a validation" do
-        before { sandbox.update_column(:document_url_expiration_days, 5) } # rubocop:disable Rails/SkipsModelValidations
-
-        it "answers a validation error and keeps the integration" do
-          result = destroy_service.call
-
-          expect(result.error).to be_a(BaseService::ValidationFailure)
-          expect(result.error.messages.keys).to eq([:document_url_expiration_days])
-          expect(Integrations::BaseIntegration.exists?(integration.id)).to be(true)
-        end
-      end
-    end
-
-    context "when the sandbox sync fails" do
-      before do
-        allow(Organizations::SyncSandboxSettingsService).to receive(:call!)
-          .and_raise(BaseResult.new.service_failure!(code: "sync_failed", message: "Sync failed").error)
-      end
-
-      it "keeps the integration and sends no security log" do
-        result = destroy_service.call
-
-        expect(result.error.code).to eq("sync_failed")
-        expect(Integrations::BaseIntegration.exists?(integration.id)).to be(true)
-        expect(security_logger).not_to have_received(:produce)
+        expect(organization.reload.authentication_methods).to eq(["email_password"])
+        expect(sandbox.reload.authentication_methods).to eq(%w[email_password entra_id])
       end
     end
 
