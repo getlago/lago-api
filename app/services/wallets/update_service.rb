@@ -25,7 +25,6 @@ module Wallets
       return result.forbidden_failure! if invoice_usage_on_expiration_forbidden?
       return result unless valid_expiration_at?(expiration_at: params[:expiration_at])
       return result unless valid_expiration_change?
-      return result unless valid_code_change?
       return result unless valid_recurring_transaction_rules?
       return result unless valid_limitations?
       return result unless valid_payment_method?
@@ -42,6 +41,8 @@ module Wallets
       end
 
       ActiveRecord::Base.transaction do
+        validate_code_change! if code_changing?
+
         wallet.name = params[:name] if params.key?(:name)
         wallet.code = params[:code] if params[:code]
         wallet.priority = params[:priority] if params[:priority]
@@ -158,14 +159,27 @@ module Wallets
       false
     end
 
-    # Events stamped with the current code, billed or not, can only be paid by a wallet with that same code.
-    def valid_code_change?
-      return true unless params[:code] && params[:code].to_s != wallet.code.to_s
-      return true if wallet.code.blank?
-      return true unless WalletStamp.exists?(customer_id: wallet.customer_id, wallet_code: wallet.code)
+    def code_changing?
+      params[:code] && params[:code].to_s != wallet.code.to_s
+    end
 
-      result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
-      false
+    # Stamped usage can only be paid by a wallet with exactly the stamped code, so neither the current code can be
+    # given up nor a stamped one taken. The lock is the one the stamp recompute holds while it reads wallet codes;
+    # as an advisory transaction lock it is kept until this transaction commits, after the save.
+    def validate_code_change!
+      Customers::LockService.call!(customer: wallet.customer, scope: :wallet_stamp) do
+        if wallet.code.present? && stamped_code?(wallet.code)
+          result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
+        elsif stamped_code?(params[:code])
+          result.single_validation_failure!(field: :code, error_code: "value_already_exist")
+        end
+      end
+
+      result.raise_if_error!
+    end
+
+    def stamped_code?(code)
+      WalletStamp.exists?(customer_id: wallet.customer_id, wallet_code: code.to_s)
     end
 
     def valid_limitations?

@@ -75,6 +75,14 @@ RSpec.describe Wallets::CreateService do
         expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
       end
 
+      it "takes the stamp lock" do
+        allow(Customers::LockService).to receive(:call!).and_call_original
+
+        service_result
+
+        expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+      end
+
       it "accepts an explicit code that was never stamped" do
         params[:code] = "other_code"
 

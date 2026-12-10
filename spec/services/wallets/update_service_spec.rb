@@ -342,6 +342,48 @@ RSpec.describe Wallets::UpdateService do
         end
       end
 
+      context "when the requested code was stamped on a terminated wallet" do
+        let(:stamped) { false }
+
+        before do
+          create(:wallet, customer:, code: "wallet_c", status: :terminated)
+          create(:wallet_stamp, customer:, wallet_code: "wallet_c")
+        end
+
+        it "refuses the code and leaves the wallet untouched" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_c"})
+
+          expect(result).not_to be_success
+          expect(result.error.messages[:code]).to eq(["value_already_exist"])
+          expect(wallet.reload.code).to eq("wallet_a")
+          expect(customer.reload).not_to be_awaiting_wallet_refresh
+        end
+      end
+
+      context "with the stamp lock" do
+        let(:stamped) { false }
+
+        before { allow(Customers::LockService).to receive(:call!).and_call_original }
+
+        it "takes the lock when the code changes" do
+          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+        end
+
+        it "does not take it when the code is unchanged" do
+          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+
+          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+        end
+
+        it "does not take it without a code" do
+          described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+
+          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+        end
+      end
+
       context "when the wallet's code was never stamped, on a flagged organization" do
         let(:stamped) { false }
 
