@@ -208,6 +208,15 @@ RSpec.describe Auth::AttemptsThrottle do
       end
     end
 
+    it "rounds the seconds left up, so a client that waits that long is not refused once more" do
+      travel_to(opened_at + 0.9.seconds, with_usec: true) { described_class.hit!(:scim_requests_per_token, "token-id") }
+
+      travel_to(opened_at + 30.seconds) do
+        # The window ends at 10:01:00.9, 30.9 seconds later.
+        expect(described_class.retry_after(:scim_requests_per_token, "token-id")).to eq(31)
+      end
+    end
+
     it "answers the seconds left for a longer rule" do
       travel_to(opened_at) { described_class.hit!(:scim_failed_auth_per_ip, "203.0.113.10") }
 
@@ -229,7 +238,7 @@ RSpec.describe Auth::AttemptsThrottle do
     context "when the recorded window end is already past" do
       before do
         allow(cache).to receive(:read).and_call_original
-        allow(cache).to receive(:read).with(/:reset_at\z/).and_return((opened_at + 55.seconds).to_i)
+        allow(cache).to receive(:read).with(/:reset_at\z/).and_return((opened_at + 55.seconds).to_f)
       end
 
       it "answers at least one second" do

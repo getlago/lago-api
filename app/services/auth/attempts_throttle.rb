@@ -59,10 +59,12 @@ module Auth
       agent_claim_verify_per_code: Rule.new(limit: 5, period: 10.minutes, identifier: :code),
       # Every authenticated SCIM request, keyed on the token id (never the secret).
       scim_requests_per_token: Rule.new(limit: 600, period: 1.minute, identifier: :scim_token),
-      # Failed SCIM authentications only. Identity providers share egress IPs between their tenants, so a well-formed
-      # token is counted per (network, token id) and a dead token blocks only itself; malformed or missing tokens are
-      # counted per network, and that counter never refuses a well-formed token.
+      # Failed SCIM authentications only; a token with the right secret is never refused by either counter. Identity
+      # providers share egress IPs between their tenants, so a wrong secret on a known token id is counted per
+      # (network, token id) and a dead token only blocks itself from that network.
       scim_failed_auth_per_token: Rule.new(limit: 30, period: 10.minutes, identifier: %i[ip_network scim_token]),
+      # A malformed or missing token, or an unknown token id, is counted and refused per network, so random ids
+      # cannot get past the per-network bound.
       scim_failed_auth_per_ip: Rule.new(limit: 30, period: 10.minutes, identifier: :ip_network)
     }.freeze
 
@@ -91,14 +93,15 @@ module Auth
       key = cache_key(rule_name, *identifiers)
       count = store.increment(key, 1, expires_in: rule.period)
       if count.to_i == 1
-        store.write(reset_key(key), (Time.current + rule.period).to_i, expires_in: rule.period)
+        store.write(reset_key(key), (Time.current + rule.period).to_f, expires_in: rule.period)
       end
 
       count.to_i > rule.limit
     end
 
-    # Seconds until the window of the rule resets, at least 1. The rule period when no window end is recorded (a blank
-    # identifier, no hit yet, or a store error).
+    # Seconds until the window of the rule resets, rounded up and at least 1, so a client that waits that long is not
+    # refused once more. The rule period when no window end is recorded (a blank identifier, no hit yet, or a store
+    # error).
     def retry_after(rule_name, *identifiers)
       period = RULES.fetch(rule_name).period.to_i
       return period if identifiers.any?(&:blank?)
@@ -107,7 +110,7 @@ module Auth
       if reset_at.nil?
         period
       else
-        [reset_at.to_i - Time.current.to_i, 1].max
+        [(reset_at.to_f - Time.current.to_f).ceil, 1].max
       end
     end
 
@@ -153,6 +156,8 @@ module Auth
       when :public_key then identifier.to_s.strip
       when :ip_network then ip_prefix(identifier, ipv6_prefix: 64)
       when :ip_block then ip_prefix(identifier, ipv6_prefix: 48)
+      # :scim_token lands here on purpose: token ids are UUIDs, which PostgreSQL matches in any case, so both casings
+      # of one id share a counter.
       else identifier.to_s.strip.downcase
       end
     end
