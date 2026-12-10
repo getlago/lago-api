@@ -89,9 +89,36 @@ describe CatalogWalletSelector do
         .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
     end
 
+    it "refuses two targets on one selector" do
+      selector = build(:catalog_wallet_selector, product: create(:product))
+
+      expect { selector.save!(validate: false) }
+        .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
+    end
+
+    it "refuses a product on a product filters selector" do
+      selector = build(
+        :catalog_wallet_selector,
+        selector_type: "product_filters",
+        fee_type: nil,
+        product_filter: create(:product_filter),
+        product: create(:product)
+      )
+
+      expect { selector.save!(validate: false) }
+        .to raise_error(ActiveRecord::StatementInvalid, /catalog_wallet_selectors_target_matches_type/)
+    end
+
     it "refuses the same selector twice on a wallet" do
       existing = create(:catalog_wallet_selector)
       duplicate = build(:catalog_wallet_selector, catalog_wallet: existing.catalog_wallet)
+
+      expect { duplicate.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+
+    it "refuses the same selector twice on a plan wallet" do
+      existing = create(:catalog_wallet_selector, :plan_level)
+      duplicate = build(:catalog_wallet_selector, :plan_level, plan_wallet: existing.plan_wallet)
 
       expect { duplicate.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
     end
