@@ -15,6 +15,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to have_many(:billing_object_connections).with_foreign_key(:integration_customer_id).dependent(:destroy) }
+  it { is_expected.to have_many(:invoice_connections).with_foreign_key(:integration_customer_id).dependent(:nullify) }
 
   it { expect(described_class.table_name).to eq("integration_customers") }
 
