@@ -36,5 +36,28 @@ module CatalogWallets
       CatalogWallets::ApplyTaxesService.call!(wallet:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
       CatalogWalletSelectors::ReplaceService.call!(wallet:, scope: params[:scope]) unless params[:scope].nil?
     end
+
+    # The list goes to the credit allocation service element by element: it must be a list of objects.
+    def malformed_credit_allocation
+      allocations = params[:credit_allocations]
+
+      if allocations.nil?
+        nil
+      elsif !allocations.is_a?(Array)
+        :credit_allocations
+      elsif (index = allocations.index { !it.is_a?(Hash) })
+        BaseService::ValidationFailure.item_field(:credit_allocations, index, :base)
+      end
+    end
+
+    def create_credit_allocations!(**wallet)
+      (params[:credit_allocations] || []).each_with_index do |allocation_params, index|
+        # A unique violation aborts the transaction: nothing may run SQL between a credit allocation's
+        # failure and the rollback.
+        CatalogWalletCreditAllocations::CreateService.call!(**wallet, params: allocation_params, emit_events: false)
+      rescue BaseService::ValidationFailure => e
+        result.fail_with_error!(e.remap(result) { BaseService::ValidationFailure.item_field(:credit_allocations, index, it) }).raise_if_error!
+      end
+    end
   end
 end

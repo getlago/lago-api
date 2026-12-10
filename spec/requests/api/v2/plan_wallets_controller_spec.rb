@@ -181,6 +181,68 @@ describe Api::V2::PlanWalletsController do
       end
     end
 
+    context "with the credit_allocations expansion", :bullet do
+      let(:query) { {expands: %w[credit_allocations]} }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+      let(:monthly_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_credits", billing_cycles: 3,
+          created_at: 2.days.ago)
+      end
+      let(:storage_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "storage_credits", created_at: 3.days.ago)
+      end
+      let(:refill_allocation) do
+        create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "top_up", created_at: 1.day.ago)
+      end
+      let(:deleted_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "old_credits", deleted_at: Time.current)
+      end
+      let(:other_wallet_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet: create(:plan_wallet, organization:, catalog_plan:, code: "other"),
+          product:, code: "other_credits")
+      end
+      let(:allocations) { [storage_allocation, monthly_allocation, refill_allocation, deleted_allocation, other_wallet_allocation] }
+
+      before { allocations }
+
+      it "embeds the kept credit allocations in the plan shape as the credit allocation endpoint lists them" do
+        subject
+        expanded = json[:plan_wallet]
+
+        expect(response).to have_http_status(:success)
+        expect(expanded.keys).to eq(flat_keys + [:credit_allocations])
+        expect(expanded[:credit_allocations].map { it.slice(:code, :plan_code, :lago_wallet_id, :billing_cycles) }).to eq([
+          {code: "top_up", plan_code: "pro", lago_wallet_id: plan_wallet.id, billing_cycles: nil},
+          {code: "monthly_credits", plan_code: "pro", lago_wallet_id: plan_wallet.id, billing_cycles: 3},
+          {code: "storage_credits", plan_code: "pro", lago_wallet_id: plan_wallet.id, billing_cycles: nil}
+        ])
+        expect(expanded[:credit_allocations].first.keys).not_to include(:granted_billing_cycles, :remaining_billing_cycles, :external_contract_id)
+
+        get_with_token(organization, "/api/v2/plans/#{plan_code}/wallets/#{code}/credit_allocations")
+
+        expect(expanded[:credit_allocations]).to eq(json[:credit_allocations])
+      end
+
+      it "reads the credit allocations and their products once, whatever their number" do
+        statements = capture_sql { subject }
+
+        expect(response).to have_http_status(:success)
+        expect(statements.grep(/FROM "plan_wallet_credit_allocations"/).size).to eq(1)
+        expect(statements.grep(/FROM "products"/).size).to eq(1)
+      end
+
+      context "when the wallet template has no credit allocations" do
+        let(:allocations) { [] }
+
+        it "embeds an empty list" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan_wallet][:credit_allocations]).to eq([])
+        end
+      end
+    end
+
     context "when it does not exist" do
       let(:code) { "unknown" }
 
@@ -435,14 +497,102 @@ describe Api::V2::PlanWalletsController do
       end
     end
 
-    context "with credit allocations" do
-      let(:create_params) { super().merge(credit_allocations: [{code: "top_up", trigger: "ongoing_balance", credit_amount: "50", priority: 1}]) }
+    context "with nested credit allocations" do
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+      let(:billing_cycle_params) do
+        {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, rate_amount: "1.0"}
+      end
+      let(:ongoing_balance_params) do
+        {
+          code: "top_up",
+          trigger: "ongoing_balance",
+          credit_amount: "50",
+          threshold_credits: "0",
+          purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false,
+          priority: 1
+        }
+      end
+      let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params] }
+      let(:create_params) { super().merge(credit_allocations:) }
 
-      it "adds the wallet template without them" do
-        expect { subject }.to change(PlanWallet, :count).by(1)
+      before { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+
+      it "adds the wallet template with its credit allocations and renders the wallet template alone" do
+        subject
 
         expect(response).to have_http_status(:success)
-        expect(PlanWalletCreditAllocation.count).to eq(0)
+        expect(json[:plan_wallet].keys).to eq(flat_keys)
+        expect(catalog_plan.wallets.sole.credit_allocations.map { [it.code, it.credit_amount_cents, it.threshold_amount_cents] })
+          .to match_array([["monthly_credits", 10_000, nil], ["top_up", 5_000, 0]])
+      end
+
+      context "when a credit allocation has an unknown key" do
+        before { allow(PlanWallets::CreateService).to receive(:call).and_call_original }
+
+        it "passes each credit allocation to the service without it" do
+          subject
+
+          expect(PlanWallets::CreateService).to have_received(:call).with(
+            catalog_plan:,
+            params: hash_including("credit_allocations" => [billing_cycle_params.except(:rate_amount).stringify_keys, ongoing_balance_params.stringify_keys])
+          )
+        end
+      end
+
+      context "when a credit allocation has too many decimals" do
+        let(:ongoing_balance_params) { super().merge(credit_amount: "100.005") }
+
+        it "returns a validation error on that credit allocation and adds nothing" do
+          expect { subject }.not_to change { [PlanWallet.count, PlanWalletCreditAllocation.count] }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "credit_allocations[1].credit_amount", meta: {}}])
+        end
+      end
+
+      context "when the plan does not price the product" do
+        let(:billing_cycle_params) { super().merge(product_code: create(:product, organization:).code) }
+
+        it "returns a validation error on the product of that credit allocation and adds nothing" do
+          expect { subject }.not_to change { [PlanWallet.count, PlanWalletCreditAllocation.count] }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "product_not_priced", field: "credit_allocations[0].product_code", meta: {}}])
+        end
+      end
+
+      context "with two ongoing_balance credit allocations" do
+        let(:credit_allocations) { [ongoing_balance_params, ongoing_balance_params.merge(code: "second_top_up")] }
+
+        it "returns a validation error on the trigger of the second credit allocation and adds nothing" do
+          expect { subject }.not_to change { [PlanWallet.count, PlanWalletCreditAllocation.count] }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_already_exist", field: "credit_allocations[1].trigger", meta: {}}])
+        end
+      end
+
+      context "with a null list" do
+        let(:credit_allocations) { nil }
+
+        it "adds the wallet template without credit allocations" do
+          expect { subject }.to change(PlanWallet, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(PlanWalletCreditAllocation.count).to eq(0)
+        end
+      end
+
+      context "with a null element" do
+        let(:credit_allocations) { [nil] }
+
+        it "adds the wallet template without credit allocations" do
+          expect { subject }.to change(PlanWallet, :count).by(1)
+
+          expect(response).to have_http_status(:success)
+          expect(PlanWalletCreditAllocation.count).to eq(0)
+        end
       end
     end
 
@@ -470,13 +620,16 @@ describe Api::V2::PlanWalletsController do
         ["an empty list of fee types", {scope: [{type: "contract", fee_types: []}]}, "value_is_invalid", "scope[0].fee_types"],
         ["an unknown fee type", {scope: [{type: "contract", fee_types: ["usage"]}]}, "value_is_invalid", "scope[0].fee_types", {allowed_values: %w[fixed metered]}],
         ["a product that does not exist", {scope: [{type: "contract", fee_types: ["metered"]}, {type: "contract", product_code: "unknown"}]}, "product_not_found", "scope[1].product_code"],
-        ["a product filter that does not exist", {scope: [{type: "contract", product_code: "api_calls", product_filter_codes: ["unknown"]}]}, "product_filter_not_found", "scope[0].product_filter_codes"]
+        ["a product filter that does not exist", {scope: [{type: "contract", product_code: "api_calls", product_filter_codes: ["unknown"]}]}, "product_filter_not_found", "scope[0].product_filter_codes"],
+        ["credit allocations that are a string", {credit_allocations: "monthly"}, "value_is_invalid", "credit_allocations"],
+        ["credit allocations that are an object", {credit_allocations: {code: "monthly"}}, "value_is_invalid", "credit_allocations"],
+        ["a credit allocation that is not an object", {credit_allocations: ["monthly"]}, "value_is_invalid", "credit_allocations[0]"]
       ].each do |description, overrides, code, field, meta|
         context "with #{description}" do
           let(:create_params) { super().merge(overrides) }
 
           it "returns a validation error on #{field} and adds nothing" do
-            expect { subject }.not_to change { [PlanWallet.count, CatalogWalletSelector.count, CatalogWalletAppliedTax.count] }
+            expect { subject }.not_to change { [PlanWallet.count, PlanWalletCreditAllocation.count, CatalogWalletSelector.count, CatalogWalletAppliedTax.count] }
 
             expect(response).to have_http_status(:unprocessable_content)
             expect(json[:code]).to eq("validation_errors")
@@ -664,6 +817,17 @@ describe Api::V2::PlanWalletsController do
         expect(response).to have_http_status(:success)
         expect(json[:plan_wallet]).to include(lago_id: plan_wallet.id, priority: 20)
         expect(PlanWalletCreditAllocation.count).to eq(0)
+      end
+
+      context "when the wallet template has credit allocations" do
+        before { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, code: "monthly_credits") }
+
+        it "leaves them unchanged" do
+          expect { subject }.not_to change { plan_wallet.credit_allocations.reload.map(&:attributes) }
+
+          expect(response).to have_http_status(:success)
+          expect(plan_wallet.credit_allocations.reload.map(&:code)).to eq(["monthly_credits"])
+        end
       end
     end
 

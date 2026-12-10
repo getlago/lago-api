@@ -11,7 +11,10 @@ module Api
       serializable_with ::V2::PlanWalletSerializer
 
       def create
-        result = ::PlanWallets::CreateService.call(catalog_plan: find_catalog_plan, params: plan_wallet_params)
+        result = ::PlanWallets::CreateService.call(
+          catalog_plan: find_catalog_plan,
+          params: plan_wallet_params.merge(nested_credit_allocations_params(:plan_wallet))
+        )
 
         if result.success?
           render_plan_wallet(result.plan_wallet)
