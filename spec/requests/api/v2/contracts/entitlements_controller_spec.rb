@@ -627,6 +627,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect(storage_entitlement.reload).to be_discarded
       end
     end
+
     # The value reset route matches a literal /values/, so an encoded code reaches the feature removal.
     context "with an encoded feature code containing /values/" do
       let(:code) { "storage%2Fvalues%2Flimit" }
@@ -650,7 +651,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect(storage_entitlement.reload).to be_discarded
       end
     end
-
 
     context "with an unknown feature" do
       let(:code) { "unknown" }
