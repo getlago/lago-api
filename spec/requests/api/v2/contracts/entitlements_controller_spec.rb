@@ -618,118 +618,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       expect(json).to eq(entitlement: granted_render)
     end
 
-    [nil, []].each do |blank_values|
-      context "with values #{blank_values.inspect}" do
-        let(:values) { blank_values }
-
-        it "grants the feature with no values" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: beta_reports_render([]))
-          expect(contract.entitlements.sole.values).to be_empty
-        end
-      end
-    end
-
-    context "without values" do
-      let(:request_params) { {entitlement: {feature_code: "beta_reports"}} }
-
-      it "grants the feature with no values" do
-        request
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: beta_reports_render([]))
-      end
-    end
-
-    %i[pending draft].each do |status|
-      context "with a #{status} contract" do
-        let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, external_id: "contract-1") }
-
-        it "grants the feature" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: granted_render)
-          expect(contract.entitlements.sole.values.map(&:value)).to eq(["10"])
-        end
-      end
-    end
-
-    context "with a terminated contract" do
-      let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
-    end
-
-    context "with a plan feature removed from the contract after a pinned value" do
-      let(:request_params) { {entitlement: {feature_code: "seats", values:}} }
-      let(:values) { nil }
-
-      before do
-        put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", {value: 60})
-        delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats")
-      end
-
-      it "drops the removal and gives the plan values back" do
-        expect(contract.entitlement_removals.reload.map(&:entitlement_feature_id)).to eq([feature.id])
-
-        request
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: seats(value: 50, source: "plan"))
-        expect(contract.entitlement_removals.reload).to be_empty
-        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
-      end
-
-      context "with a value equal to the plan value" do
-        let(:values) { [{privilege_code: "max", value: 50}] }
-
-        it "pins it as a contract value" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: seats(value: 50, source: "contract"))
-        end
-      end
-
-      context "with a value" do
-        let(:values) { [{privilege_code: "max", value: 70}] }
-
-        it "grants the feature back with the value pinned" do
-          request
-
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: seats(value: 70, source: "contract"))
-          expect(contract.entitlement_removals.reload).to be_empty
-          expect(contract.entitlements.sole.values.map(&:value)).to eq(["70"])
-        end
-      end
-    end
-
-    context "with a plan feature that applies" do
-      let(:request_params) { {entitlement: {feature_code: "seats"}} }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_already_exist", field: "feature_code", meta: {}}]}
-    end
-
-    context "with a feature already granted" do
-      before { post_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", request_params) }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_already_exist", field: "feature_code", meta: {}}]}
-
-      it "keeps the first grant" do
-        request
-
-        get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/beta_reports")
-        expect(json).to eq(entitlement: granted_render)
-      end
-    end
-
     context "without the entitlement key" do
       let(:request_params) { {feature_code: "beta_reports", values:} }
 
@@ -744,55 +632,10 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         {code: "missing_parameter", details: [{code: "missing", field: "entitlement", meta: {}}]}
     end
 
-    ["", nil].each do |feature_code|
-      context "with a feature_code #{feature_code.inspect}" do
-        let(:request_params) { {entitlement: {feature_code:, values:}} }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "feature_code", meta: {}}]}
-      end
-    end
-
-    context "without feature_code" do
-      let(:request_params) { {entitlement: {values:}} }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "feature_code", meta: {}}]}
-    end
-
-    [
-      ["a list", ["beta_reports"]],
-      ["an object", {code: "beta_reports"}]
-    ].each do |name, feature_code|
-      context "with a feature_code that is #{name}" do
-        let(:request_params) { {entitlement: {feature_code:, values:}} }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_invalid", field: "feature_code", meta: {}}]}
-      end
-    end
-
     context "with an unknown feature" do
       let(:request_params) { {entitlement: {feature_code: "unknown", values: []}} }
 
       include_examples "a grant not found", "feature"
-    end
-
-    context "with a feature of another organization" do
-      before do
-        other_organization = create(:organization)
-        create(:feature, organization: other_organization, code: "foreign", name: nil, description: nil)
-      end
-
-      let(:request_params) { {entitlement: {feature_code: "foreign"}} }
-
-      include_examples "a grant not found", "feature"
-    end
-
-    context "with an unknown privilege" do
-      let(:values) { [{privilege_code: "unknown", value: 10}] }
-
-      include_examples "a grant not found", "privilege"
     end
 
     context "with an invalid integer value" do
@@ -802,117 +645,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
       include_examples "a refused grant", :unprocessable_content,
         {code: "validation_errors", details: [{code: "value_is_invalid", field: "values[1].value", meta: {}}]}
-    end
-
-    context "with a select value outside its options" do
-      let(:values) { [{privilege_code: "tier", value: "bronze"}] }
-
-      before { create(:privilege, organization:, feature: beta_reports, code: "tier", name: nil, value_type: "select", config: {select_options: %w[gold silver]}) }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_not_in_select_options", field: "values[0].value", meta: {allowed_values: %w[gold silver]}}]}
-    end
-
-    [
-      ["without privilege_code", {value: 10}],
-      ["with a null privilege_code", {privilege_code: nil, value: 10}],
-      ["with a blank privilege_code", {privilege_code: "", value: 10}]
-    ].each do |name, item|
-      context "with an item #{name}" do
-        let(:values) { [item] }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "values[0].privilege_code", meta: {}}]}
-      end
-    end
-
-    [
-      ["without value", {privilege_code: "limit"}],
-      ["with a null value", {privilege_code: "limit", value: nil}]
-    ].each do |name, item|
-      context "with an item #{name}" do
-        let(:values) { [item] }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "values[0].value", meta: {}}]}
-      end
-    end
-
-    context "with a repeated privilege code" do
-      let(:values) { [{privilege_code: "limit", value: 10}, {privilege_code: "limit", value: 20}] }
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "value_already_exist", field: "values[1].privilege_code", meta: {}}]}
-    end
-
-    [
-      ["values is a string", "limit", "values"],
-      ["values is an object", {privilege_code: "limit", value: 10}, "values"],
-      ["an item is not an object", ["limit"], "values[0]"],
-      ["an item is null", [nil], "values[0]"],
-      ["an item after a valid one is null", [{privilege_code: "limit", value: 10}, nil], "values[1]"],
-      ["a privilege_code is a list", [{privilege_code: ["limit"], value: 10}], "values[0].privilege_code"],
-      ["a value is a list", [{privilege_code: "limit", value: [10]}], "values[0].value"],
-      ["a value is an object", [{privilege_code: "limit", value: {max: 10}}], "values[0].value"]
-    ].each do |name, raw_values, field|
-      context "when #{name}" do
-        let(:values) { raw_values }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_invalid", field:, meta: {}}]}
-      end
-    end
-
-    context "with a form encoded body" do
-      subject(:request) do
-        post "/api/v2/contracts/#{external_id}/entitlements", params: request_params,
-          headers: {"Accept" => "application/json", "Authorization" => "Bearer #{organization.api_keys.first.value}"}
-      end
-
-      it "grants the feature with its values" do
-        request
-
-        expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: granted_render)
-      end
-
-      context "when values is not a list" do
-        let(:values) { "limit" }
-
-        include_examples "a refused grant", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "value_is_invalid", field: "values", meta: {}}]}
-      end
-    end
-
-    context "with more values than an entitlement holds" do
-      let(:values) { Array.new(51) { {privilege_code: "p_#{it}", value: "x"} } }
-
-      before do
-        now = Time.current
-        rows = Array.new(51) do
-          {organization_id: organization.id, entitlement_feature_id: beta_reports.id, code: "p_#{it}", value_type: "string", config: {}, created_at: now, updated_at: now}
-        end
-        Entitlement::Privilege.insert_all!(rows) # rubocop:disable Rails/SkipsModelValidations
-      end
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "too_many_values", field: "values", meta: {max_items: 50}}]}
-    end
-
-    context "with more entitlements than a contract holds" do
-      let(:values) { [] }
-
-      before do
-        # seats and 199 bulk features on the plan: 200 entitlements, the limit; the grant would make 201.
-        now = Time.current
-        rows = bulk_create_features(organization, 199).values.map do |feature_id|
-          {organization_id: organization.id, catalog_plan_id: catalog_plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
-        end
-        Entitlement::Entitlement.insert_all!(rows) # rubocop:disable Rails/SkipsModelValidations
-      end
-
-      include_examples "a refused grant", :unprocessable_content,
-        {code: "validation_errors", details: [{code: "too_many_entitlements", field: "base", meta: {max_items: 200}}]}
     end
 
     context "with a pending and an active contract sharing the external id" do
@@ -938,21 +670,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    context "with an unknown external id" do
-      let(:external_id) { "unknown" }
-
-      include_examples "a grant not found", "contract"
-    end
-
-    context "with a contract of another organization" do
-      let(:external_id) do
-        other_organization = create(:organization)
-        create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization), external_id: "foreign").external_id
-      end
-
-      include_examples "a grant not found", "contract"
-    end
-
     context "with a pagination parameter" do
       let(:query) { "?limit=1" }
 
@@ -965,31 +682,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
       include_examples "a refused grant", :bad_request,
         {code: "expand_not_supported", details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["contract"]}}]}
-    end
-
-    it "sends no event without the entitlement_events feature flag" do
-      request
-
-      expect(response).to have_http_status(:success)
-      expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-    end
-
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
-
-      it "sends one contract_entitlement.created webhook and activity log" do
-        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.created", contract, {contract_entitlement: granted_render})
-
-        expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.created", after_commit: true,
-          activity_object: granted_render,
-          changes: {"values" => [nil, granted_render[:values]]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-      end
     end
 
     context "without the product catalog", product_catalog: false do

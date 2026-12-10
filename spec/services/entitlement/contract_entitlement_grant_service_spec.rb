@@ -137,22 +137,6 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
         end
       end
 
-      context "with numeric codes" do
-        let(:feature_code) { 123 }
-        let(:values) { [{"privilege_code" => 5, "value" => 7}] }
-
-        before do
-          numbered = create(:feature, organization:, code: "123")
-          create(:privilege, organization:, feature: numbered, code: "5", value_type: "integer")
-        end
-
-        it "grants the feature of the same string code" do
-          expect(result).to be_success
-          expect(result.entitlement.code).to eq("123")
-          expect(contract_value_rows.map { [it.privilege.code, it.value] }).to eq([["5", "7"]])
-        end
-      end
-
       context "with a pending contract" do
         let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
 

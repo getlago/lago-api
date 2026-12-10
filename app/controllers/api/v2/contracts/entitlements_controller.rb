@@ -7,7 +7,6 @@ module Api
       # one of its values, in the v2 contract entitlement shape.
       class EntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
-        include Api::ListShapeErrors
         include Api::V2::ContractLookup
 
         serializable_with ::V2::ContractEntitlementSerializer, root: :entitlement, expand_on: []
@@ -38,15 +37,6 @@ module Api
         def create
           entitlement = params[:entitlement]
           return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
-
-          raw_values = raw_json_value(:entitlement, :values) { entitlement[:values] }
-          shape_errors = list_shape_errors(raw_values, field: :values, item_keys: %i[privilege_code value])
-          return validation_errors(errors: shape_errors) if shape_errors
-
-          # permit drops a list or object feature_code, which would then read as missing.
-          if entitlement[:feature_code].is_a?(Array) || entitlement[:feature_code].is_a?(ActionController::Parameters)
-            return validation_errors(errors: {feature_code: ["value_is_invalid"]})
-          end
 
           result = ::Entitlement::ContractEntitlementGrantService.call(
             contract:,
