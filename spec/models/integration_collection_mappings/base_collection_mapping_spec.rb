@@ -8,7 +8,7 @@ RSpec.describe IntegrationCollectionMappings::BaseCollectionMapping do
   let_it_be(:organization) { create_default(:organization) }
 
   let(:mapping_types) do
-    %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit credit_note account currencies]
+    %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit credit_note account currencies refund_account]
   end
 
   it_behaves_like "paper_trail traceable"
