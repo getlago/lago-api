@@ -1101,14 +1101,26 @@ RSpec.describe Organization do
     let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
 
     it "enqueues the fan-out for the turned-on state with the database time of the flip" do
+      organization
       database_time = ActiveRecord::Base.connection.select_value("SELECT clock_timestamp()")
 
-      organization.enable_feature_flag!(flag)
+      travel_to(Time.zone.parse("2020-01-01")) { organization.enable_feature_flag!(flag) }
 
       expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, a_kind_of(Time))
       flipped_at = enqueued_flip_time
       expect(flipped_at).to be_between(database_time, database_time + 1.minute)
       expect(flipped_at.usec).not_to eq(0)
+    end
+
+    it "rolls the flip back when the database clock cannot be read" do
+      organization
+      allow(described_class.connection).to receive(:select_value).and_call_original
+      allow(described_class.connection).to receive(:select_value).with("SELECT clock_timestamp()").and_raise(ActiveRecord::StatementInvalid)
+
+      expect { organization.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::StatementInvalid)
+
+      expect(organization.reload.feature_flags).not_to include(flag)
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
     end
 
     it "enqueues the fan-out for the turned-off state when the flag is disabled" do

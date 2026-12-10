@@ -288,7 +288,9 @@ class Organization < ApplicationRecord
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
-  after_commit :enqueue_wallet_stamps_fan_out, on: :update, if: :wallet_stamping_flag_changed?
+  after_update :remember_wallet_stamping_flip_time, if: :wallet_stamping_flag_changed?
+  after_commit :enqueue_wallet_stamps_fan_out, on: :update, if: -> { @wallet_stamping_flipped_at }
+  after_rollback :forget_wallet_stamping_flip_time
 
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
@@ -436,12 +438,21 @@ class Organization < ApplicationRecord
     before.include?(flag) != after.include?(flag)
   end
 
-  def database_time
-    self.class.connection.select_value("SELECT clock_timestamp()").utc
+  # Read inside the flip's transaction, so that a failing query rolls the flip back instead of leaving it
+  # committed without its fan-out. It is the clock that stamps wallet_stamps.created_at.
+  def remember_wallet_stamping_flip_time
+    @wallet_stamping_flipped_at = self.class.connection.select_value("SELECT clock_timestamp()").utc
+  end
+
+  def forget_wallet_stamping_flip_time
+    @wallet_stamping_flipped_at = nil
   end
 
   def enqueue_wallet_stamps_fan_out
-    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping), database_time)
+    flipped_at = @wallet_stamping_flipped_at
+    @wallet_stamping_flipped_at = nil
+
+    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping), flipped_at)
   end
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.

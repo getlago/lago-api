@@ -31,7 +31,9 @@ RSpec.describe WalletStamps::RecomputeJob do
 
     described_class.perform_now(customer, true, flipped_at)
 
-    expect { described_class.perform_now(customer, true, flipped_at) }.not_to change(WalletStamp, :count)
+    travel_to(3.minutes.from_now) do
+      expect { described_class.perform_now(customer, true, flipped_at) }.not_to change(WalletStamp, :count)
+    end
   end
 
   it "writes nothing when the flag is off by the time it runs" do
