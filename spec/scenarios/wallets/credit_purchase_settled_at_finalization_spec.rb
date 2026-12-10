@@ -76,7 +76,7 @@ describe "Credit purchase settled at finalization", :premium do
     expect(fetch_wallet).to include(balance_cents: 10_000) # the 10_000 credits
     expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "settled")
     expect(
-      a_request(:post, payment_intents_url).with(body: hash_including("amount" => "9600", "currency" => "eur"))
+      a_request(:post, payment_intents_url).with(body: hash_including("amount" => "9600", "currency" => "eur", "description" => / - Invoice ACM-8924-001-001\z/))
     ).to have_been_made.once
     expect(invoice.payments.sole).to have_attributes(
       provider_payment_id: "pi_purchase",
@@ -121,7 +121,7 @@ describe "Credit purchase settled at finalization", :premium do
       expect(nango_action_payloads.pluck("action_name"))
         .to eq(%w[anrok-create-ephemeral-transaction anrok-create-or-update-transaction])
       expect(
-        a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8800", "currency" => "eur"))
+        a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8800", "currency" => "eur", "description" => / - Invoice ACM-8924-001-001\z/))
       ).to have_been_made.once
       expect(invoice.payments.sole).to have_attributes(amount_cents: 8_800, payable_payment_status: "succeeded")
     end
@@ -151,7 +151,7 @@ describe "Credit purchase settled at finalization", :premium do
       expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "settled")
       expect(a_request(:any, %r{api.nango.dev})).not_to have_been_made
       expect(
-        a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8000", "currency" => "eur"))
+        a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8000", "currency" => "eur", "description" => / - Invoice ACM-8924-001-001\z/))
       ).to have_been_made.once
       expect(invoice.payments.sole).to have_attributes(amount_cents: 8_000, payable_payment_status: "succeeded")
     end
