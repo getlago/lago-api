@@ -20,6 +20,15 @@ RSpec.describe Auth::Okta::AuthorizeService do
       expect(result.url).to include(okta_integration.client_id)
     end
 
+    it "caches the bare email under the state for 90 seconds" do
+      allow(Rails.cache).to receive(:write).and_call_original
+
+      result = service.call
+      state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
+
+      expect(Rails.cache).to have_received(:write).with(state, email, expires_in: 90.seconds)
+    end
+
     context "when domain is not configured with an integration" do
       let(:email) { "foo@bar.com" }
 
