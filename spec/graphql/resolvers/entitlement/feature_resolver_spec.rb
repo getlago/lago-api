@@ -84,10 +84,16 @@ RSpec.describe Resolvers::Entitlement::FeatureResolver, :premium do
       expect(attached).to be(true)
     end
 
-    it "is true when a contract entitlement references the feature" do
+    it "is true when an entitlement of a non-canceled contract references the feature" do
       create(:entitlement, :contract, feature:)
 
       expect(attached).to be(true)
+    end
+
+    it "is false when only an entitlement of a canceled contract references the feature" do
+      create(:entitlement, feature:, plan: nil, contract: create(:contract, :canceled, organization:))
+
+      expect(attached).to be(false)
     end
 
     it "is false when only a subscription entitlement override references the feature" do

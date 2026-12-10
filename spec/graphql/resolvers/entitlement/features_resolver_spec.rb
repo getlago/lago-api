@@ -106,6 +106,8 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
       create(:entitlement, feature: plan_feature, plan: create(:plan, organization:))
       contract_feature = create(:feature, organization:, code: "contract_feature")
       create(:entitlement, :contract, feature: contract_feature)
+      canceled_contract_feature = create(:feature, organization:, code: "canceled_contract_feature")
+      create(:entitlement, feature: canceled_contract_feature, plan: nil, contract: create(:contract, :canceled, organization:))
       subscription_feature = create(:feature, organization:, code: "subscription_feature")
       create(:entitlement, :subscription, feature: subscription_feature)
       create(:feature, organization:, code: "unused_feature")
@@ -117,6 +119,7 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
       expect(result["data"]["features"]["collection"].to_h { [it["code"], it["attachedToPlanOrContract"]] }).to eq(
         "plan_feature" => true,
         "contract_feature" => true,
+        "canceled_contract_feature" => false,
         "subscription_feature" => false,
         "unused_feature" => false
       )
