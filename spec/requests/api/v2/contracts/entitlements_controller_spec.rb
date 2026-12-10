@@ -991,13 +991,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
         it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
           expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([])})
+            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}])})
 
           expect(SendWebhookJob).to have_been_enqueued.once
           expect(Utils::ActivityLog).to have_received(:produce).with(
             contract, "contract_entitlement.updated", after_commit: true,
-            activity_object: seats([]),
-            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], []]}
+            activity_object: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]),
+            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], [{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]]}
           ).once
           expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
         end
@@ -1022,7 +1022,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: seats([]))
+        expect(json).to eq(entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]))
         expect(contract.entitlement_removals.reload.map { [it.entitlement_privilege_id, it.entitlement_feature_id] })
           .to eq([[privilege.id, nil]])
         expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])

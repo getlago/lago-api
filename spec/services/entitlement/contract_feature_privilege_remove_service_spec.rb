@@ -350,7 +350,9 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       end
 
       context "when the catalog plan sets the value" do
-        let(:after_render) { contract_entitlement_render(source: "plan", values: []) }
+        let(:after_render) do
+          contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: nil, plan_value: 10, source: "contract"}])
+        end
 
         before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
 
