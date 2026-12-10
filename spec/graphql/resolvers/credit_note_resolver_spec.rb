@@ -80,9 +80,9 @@ RSpec.describe Resolvers::CreditNoteResolver do
         }
       GQL
     end
-    let(:anrok_customer) { create(:anrok_customer, customer:, is_default: true) }
+    let(:anrok_customer) { create(:anrok_customer, customer:) }
     # Only one tax connection passes validation until several are allowed per customer.
-    let(:avalara_customer) { build(:avalara_customer, customer:, category: "tax").tap { it.save!(validate: false) } }
+    let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
 
     before do
       create(:integration_resource, integration: anrok_customer.integration, syncable: credit_note, resource_type: :credit_note, external_id: "anrok-id")

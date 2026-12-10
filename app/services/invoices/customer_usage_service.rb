@@ -114,7 +114,6 @@ module Invoices
         issuing_date: boundaries.issuing_date,
         currency: plan.amount_currency
       )
-      # Never saved: the usage is taxed with the connection its subscription is invoiced under.
       invoice.build_tax_connection(organization:, integration_customer: subscription.effective_tax_connection)
 
       invoice.fees = compute_charge_fees

@@ -417,11 +417,8 @@ class Customer < ApplicationRecord
     update!(awaiting_wallet_refresh: true)
   end
 
-  # The customer's only tax connection, or its default one when it has several. Read from the
-  # loaded connections, as a previewed customer only has them in memory.
   def tax_customer
-    connections = integration_customers.select(&:tax_kind?)
-    connections.one? ? connections.first : connections.detect(&:is_default?)
+    default_connection(:tax)
   end
 
   def payment_connection(code = nil)
@@ -447,6 +444,14 @@ class Customer < ApplicationRecord
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:manual]
     else
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:connected]
+    end
+  end
+
+    def default_connection(category)
+    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
+      payment_connection
+    else
+      integration_connection(category)
     end
   end
 

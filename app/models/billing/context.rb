@@ -144,11 +144,12 @@ module Billing
       end
     end
 
-    # Contracts have no connection overrides, so they use the customer's tax connection.
     def tax_integration_customer
-      return record.effective_tax_connection if subscription?
-
-      customer.tax_customer
+     if subscription?
+       record.effective_tax_connection 
+     else
+       customer.default_connection(:tax)
+     end
     end
 
     private

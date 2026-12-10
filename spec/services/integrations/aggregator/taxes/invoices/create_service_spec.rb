@@ -427,14 +427,14 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
     end
 
     context "when the invoice snapshotted another tax connection" do
-      let(:integration_customer) { create(:avalara_customer, customer:, is_default: true) }
+      let(:integration_customer) { create(:avalara_customer, customer:) }
       let(:body) do
         path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")
         File.read(path)
       end
       # Only one tax connection passes validation until several are allowed per customer.
       let(:snapshotted_customer) do
-        build(:anrok_customer, integration:, customer:, external_customer_id: customer.external_id, category: "tax")
+        build(:anrok_customer, integration:, customer:, external_customer_id: customer.external_id, is_default: false)
           .tap { it.save!(validate: false) }
       end
 
