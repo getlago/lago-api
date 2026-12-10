@@ -144,6 +144,17 @@ describe ContractWallets::VoidEntryService do
     end
   end
 
+  context "with a terminated wallet" do
+    before { contract_wallet.update!(terminated_at: Time.current) }
+
+    it_behaves_like "a refused void"
+
+    it "answers that the wallet is terminated, as v1" do
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("wallet_is_terminated")
+    end
+  end
+
   context "when the request is retried" do
     before { described_class.call(contract_wallet:, wallet_transaction: entry, params:) }
 
@@ -160,6 +171,15 @@ describe ContractWallets::VoidEntryService do
       it "returns the first void" do
         expect(result.replayed).to be(true)
         expect(result.wallet_transaction.credit_amount_cents).to eq(10_000)
+      end
+    end
+
+    context "when the wallet was terminated since" do
+      before { contract_wallet.update!(terminated_at: Time.current) }
+
+      it "returns the first void" do
+        expect(result.replayed).to be(true)
+        expect(result.wallet_transaction.credit_amount_cents).to eq(3_025)
       end
     end
 

@@ -1047,6 +1047,18 @@ describe Api::V2::ContractWallets::TransactionsController do
       end
     end
 
+    context "with a terminated wallet" do
+      before { contract_wallet.update!(terminated_at: Time.current) }
+
+      it "refuses it" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "wallet_is_terminated", details: [])
+        expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500)
+      end
+    end
+
     context "with an entry of another wallet" do
       let(:entry_id) do
         other_wallet = create(:catalog_wallet, organization:, customer:, contract:, code: "other_credits", currency: "USD")

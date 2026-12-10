@@ -46,6 +46,8 @@ module ContractWallets
             next replay(earlier)
           end
 
+          next result.forbidden_failure!(code: "wallet_is_terminated") if contract_wallet.terminated_at?
+
           entry.reload
           next result.forbidden_failure!(code: "wallet_transaction_not_spendable") unless entry.inbound? && entry.settled?
           next result.forbidden_failure!(code: "no_remaining_amount") unless entry.remaining_credit_amount_cents.positive?
