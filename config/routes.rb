@@ -120,14 +120,11 @@ Rails.application.routes.draw do
         post :entitlements, on: :member, to: "contracts/entitlements#create"
         # The constraint keeps a dotted feature code whole instead of reading its suffix as a format.
         get "entitlements/:code", on: :member, to: "contracts/entitlements#show", constraints: {code: /.*/}
-        patch :entitlements, on: :member, to: "contracts/legacy_entitlements#update"
-        # Drawn before the feature removal, so that the greedy feature code does not swallow the privilege path.
-        delete "entitlements/:code/privileges/:privilege_code", on: :member, to: "contracts/legacy_entitlements#destroy_privilege",
-          constraints: {code: /.*/, privilege_code: /.*/}
-        # Sets one privilege value; drawn with codes as greedy as the privilege removal's.
+        # Sets one privilege value; both codes are greedy.
         match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
           constraints: {code: /.*/, privilege_code: /.*/}
-        # Resets one privilege value to the plan; drawn before the feature removal, like the privilege removal.
+        # Resets one privilege value to the plan; drawn before the feature removal, whose greedy code would take it.
+        # That greedy code reads `seats/privileges/max` as one feature code.
         delete "entitlements/:code/values/:privilege_code", on: :member, to: "contracts/entitlements#destroy_value",
           constraints: {code: /.*/, privilege_code: /.*/}
         delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
