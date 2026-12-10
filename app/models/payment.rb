@@ -120,7 +120,7 @@ class Payment < ApplicationRecord
   private
 
   def validate_manual_payment_credit_invoice_amount_cents
-    return if !payable.is_a?(Invoice) || payment_type_provider? || !payable.credit?
+    return if !payable.is_a?(Invoice) || payment_type_provider? || !(payable.credit? || payable.credit_purchase?)
     return if amount_cents == payable.total_amount_cents
 
     errors.add(:amount_cents, :invalid_amount)
