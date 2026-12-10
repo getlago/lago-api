@@ -779,25 +779,25 @@ class Invoice < ApplicationRecord
   # Checks that every charge has at least one fee without a filter (charge_filter_id IS NULL)
   # This "base fee" is created for charges without filters, or for unmatched events when filters exist
   def all_charges_have_base_fees?
-    !Charge.exists?(
-      Charge.joins(plan: :subscriptions)
-        .where(subscriptions: {id: subscriptions.select(:id)})
-        .where.not(
-          id: fees.charge.where(charge_filter_id: nil).select(:charge_id)
-        )
-    )
+    matching_fees = fees.charge.where(charge_filter_id: nil)
+      .where("fees.charge_id = charges.id AND fees.subscription_id = subscriptions.id")
+
+    Charge.joins(plan: :subscriptions)
+      .where(subscriptions: {id: subscriptions.select(:id)})
+      .where.not(matching_fees.select(1).arel.exists)
+      .none?
   end
 
   # Checks that every charge filter has a corresponding fee
   # Only relevant for charges that have filters defined
   def all_charge_filters_have_fees?
-    !ChargeFilter.exists?(
-      ChargeFilter.joins(charge: {plan: :subscriptions})
-        .where(subscriptions: {id: subscriptions.select(:id)})
-        .where.not(
-          id: fees.charge.where.not(charge_filter_id: nil).select(:charge_filter_id)
-        )
-    )
+    matching_fees = fees.charge
+      .where("fees.charge_filter_id = charge_filters.id AND fees.subscription_id = subscriptions.id")
+
+    ChargeFilter.joins(charge: {plan: :subscriptions})
+      .where(subscriptions: {id: subscriptions.select(:id)})
+      .where.not(matching_fees.select(1).arel.exists)
+      .none?
   end
 
   def should_assign_sequential_id?
