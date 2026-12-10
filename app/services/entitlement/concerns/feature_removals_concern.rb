@@ -27,8 +27,17 @@ module Entitlement
           .update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
       end
 
+      # Returns the number of values discarded.
       def discard_contract_privilege_value(contract_entitlement, privilege)
         contract_entitlement.values.where(privilege:).update_all(discarded_columns) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      # Unlike discard_privilege_removals, discards the removal of one contract only: other owners keep theirs.
+      # Returns the number of removals discarded.
+      def discard_contract_privilege_removal(contract, privilege)
+        SubscriptionFeatureRemoval
+          .where(organization_id: contract.organization_id, contract_id: contract.id, entitlement_privilege_id: privilege.id)
+          .update_all(discarded_columns) # rubocop:disable Rails/SkipsModelValidations
       end
 
       # A contract stores a removal only when its plan sets the value. The unique index keeps one removal per privilege.

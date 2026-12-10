@@ -7,6 +7,7 @@ module Entitlement
     include Concerns::OverrideOwnerConcern
     include Concerns::ContractEntitlementEventsConcern
     include Concerns::FeatureRemovalsConcern
+    include Concerns::ContractPrivilegeConcern
 
     # entitlement: the feature as it applies to the contract after the removal.
     Result = BaseResult[:feature_code, :privilege_code, :entitlement]
@@ -29,7 +30,7 @@ module Entitlement
         lock_contract!(contract)
         lock_feature_for_removal!(feature)
         before_render = find_contract_entitlement_before!
-        delete_contract_entitlement_value_if_exists
+        discard_contract_privilege_value_keeping_contract_only_row
         add_contract_privilege_removal_if_value_is_in_plan(contract, feature, privilege)
         send_contract_entitlement_updated_events(before_render)
       end
@@ -44,24 +45,6 @@ module Entitlement
     private
 
     attr_reader :contract, :feature_code, :privilege_code, :require_plan_value
-    delegate :organization, to: :contract
-
-    def feature
-      @feature ||= organization.features.find_by(code: feature_code)
-    end
-
-    def privilege
-      @privilege ||= organization.privileges.find_by(code: privilege_code, feature:)
-    end
-
-    # A privilege delete holds the feature lock, so the privilege read before it may be discarded since.
-    def find_privilege!
-      result.not_found_failure!(resource: "privilege").raise_if_error! if privilege.nil? || privilege.reload.discarded?
-    end
-
-    def contract_entitlement
-      SubscriptionEntitlement.for_contract_feature(contract, feature)
-    end
 
     # Read under the contract lock, so that of two concurrent removals the second one finds nothing. A feature that
     # does not apply to the contract, then a privilege unknown on it, or a value that it does not have (never set or
@@ -82,26 +65,6 @@ module Entitlement
       unless contract_plan_sets_value?(contract, feature, privilege)
         result.single_validation_failure!(field: :value, error_code: "value_is_mandatory").raise_if_error!
       end
-    end
-
-    # The plan still grants the feature, or the contract-only row is kept, so the feature still applies, unless a plan
-    # entitlement or feature delete, which does not lock the contract, committed in between.
-    def send_contract_entitlement_updated_events(before_render)
-      result.entitlement = contract_entitlement
-      result.not_found_failure!(resource: "feature").raise_if_error! unless result.entitlement
-
-      if before_render
-        send_contract_entitlement_events(contract, [[before_render, render_contract_entitlement(result.entitlement)]])
-      end
-    end
-
-    def delete_contract_entitlement_value_if_exists
-      entitlement = contract.entitlements.find_by(feature:)
-      return unless entitlement
-
-      discard_contract_privilege_value(entitlement, privilege)
-
-      discard_empty_contract_entitlement(entitlement) if contract_plan_entitlements(contract).where(feature:).exists?
     end
   end
 end
