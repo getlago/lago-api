@@ -1100,24 +1100,40 @@ RSpec.describe Organization do
     let(:flag) { "top_prio_wallet_stamping" }
     let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
 
-    it "enqueues the fan-out for the turned-on state when the flag is enabled" do
-      organization.enable_feature_flag!(flag)
+    it "enqueues the fan-out for the turned-on state with the flip time when the flag is enabled" do
+      freeze_time do
+        organization.enable_feature_flag!(flag)
 
-      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+        expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, Time.current)
+      end
     end
 
     it "enqueues the fan-out for the turned-off state when the flag is disabled" do
       organization = create(:organization, feature_flags: [flag])
 
-      organization.disable_feature_flag!(flag)
+      freeze_time do
+        organization.disable_feature_flag!(flag)
 
-      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false).exactly(:once)
+        expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, false, Time.current).exactly(:once)
+      end
     end
 
-    it "enqueues when the flag is written with update! as the sandbox sync does" do
+    it "enqueues when the flag is written with update!" do
       organization.update!(feature_flags: organization.feature_flags | [flag])
 
-      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+    end
+
+    it "enqueues for the sandbox when the admin toggle is mirrored by the sandbox sync" do
+      sandbox = create(:organization, :sandbox, production_organization: organization)
+
+      Admin::ApplyFeatureChangeService.call!(
+        actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+      )
+
+      expect(sandbox.reload.feature_flags).to include(flag)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(sandbox, true, anything)
     end
 
     it "enqueues when the flag is flipped through the admin service" do
@@ -1125,7 +1141,32 @@ RSpec.describe Organization do
         actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
       )
 
-      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+    end
+
+    it "enqueues nothing when the flip is rolled back" do
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+
+        raise ActiveRecord::Rollback
+      end
+
+      expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+    end
+
+    it "enqueues only once the transaction around the flip has committed" do
+      enqueued_inside = nil
+      organization
+
+      ActiveRecord::Base.transaction do
+        organization.enable_feature_flag!(flag)
+        enqueued_inside = ActiveJob::Base.queue_adapter.enqueued_jobs.count { it["job_class"] == "WalletStamps::FanOutFlagChangeJob" }
+      end
+
+      expect(enqueued_inside).to eq(0)
+      expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.exactly(:once)
     end
 
     it "does not enqueue when the flag is enabled while already on" do

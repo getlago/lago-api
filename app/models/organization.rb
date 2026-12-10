@@ -437,7 +437,7 @@ class Organization < ApplicationRecord
   end
 
   def enqueue_wallet_stamps_fan_out
-    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping))
+    WalletStamps::FanOutFlagChangeJob.perform_later(self, feature_flag_enabled?(:top_prio_wallet_stamping), Time.current)
   end
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.

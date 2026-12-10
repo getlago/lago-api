@@ -113,4 +113,20 @@ RSpec.describe WalletStamps::AppendService do
 
     expect(stamps).to be_empty
   end
+
+  context "with force" do
+    subject(:result) { described_class.call(customer:, wallet_code:, effective_from:, force: true) }
+
+    it "repeats the code of a row that has already taken effect" do
+      create(:wallet_stamp, customer:, organization:, wallet_code:, effective_from: 1.day.ago.change(usec: 0))
+
+      expect { result }.to change(stamps, :count).from(1).to(2)
+    end
+
+    it "does not repeat the code of a row that is still pending" do
+      create(:wallet_stamp, customer:, organization:, wallet_code:, effective_from: 1.minute.from_now.change(usec: 0))
+
+      expect { described_class.call!(customer:, wallet_code:, effective_from: 2.minutes.from_now, force: true) }.not_to change(WalletStamp, :count)
+    end
+  end
 end

@@ -2,34 +2,44 @@
 
 module WalletStamps
   class FanOutFlagChangeJob < ApplicationJob
-    queue_as do
-      organization = arguments.first
-      Utils::DedicatedWorkerConfig.queue_for(
-        organization&.id,
-        dedicated: Utils::DedicatedWorkerConfig::DEDICATED_WALLETS_QUEUE,
-        default: ActiveModel::Type::Boolean.new.cast(ENV["SIDEKIQ_WALLETS"]) ? :wallets : :low_priority
-      )
-    end
+    BATCH_SIZE = 1000
 
-    def perform(organization, enabled)
-      return unless organization.feature_flag_enabled?(:top_prio_wallet_stamping) == enabled
+    queue_as :low_priority
 
-      job_class = enabled ? WalletStamps::RecomputeJob : WalletStamps::StopJob
-      customers = enabled ? customers_with_active_subscription(organization) : customers_with_stamps(organization)
+    def perform(organization, enabled, flipped_at = nil)
+      flipped_at ||= Time.current
 
-      customers.find_in_batches(batch_size: 1000) do |batch|
-        ApplicationJob.perform_all_later(batch.map { job_class.new(it) })
+      if enabled
+        return unless organization.feature_flag_enabled?(:top_prio_wallet_stamping)
+
+        enqueue_all(customer_ids_with_stampable_wallet(organization)) { WalletStamps::RecomputeJob.new(it, true) }
+      else
+        ids = customer_ids_with_stampable_wallet(organization) | customer_ids_with_stamps(organization)
+
+        enqueue_all(ids) { WalletStamps::StopJob.new(it, flipped_at) }
       end
     end
 
     private
 
-    def customers_with_active_subscription(organization)
-      organization.customers.where(id: Subscription.active.where(organization_id: organization.id).select(:customer_id))
+    def enqueue_all(customer_ids, &)
+      customer_ids.each_slice(BATCH_SIZE) do |ids|
+        customers = Customer.where(id: ids).select(:id, :organization_id)
+
+        ApplicationJob.perform_all_later(customers.map(&))
+      end
     end
 
-    def customers_with_stamps(organization)
-      organization.customers.where(id: WalletStamp.where(organization_id: organization.id).select(:customer_id))
+    def customer_ids_with_stampable_wallet(organization)
+      Customer
+        .where(organization_id: organization.id)
+        .where(id: Subscription.active.where(organization_id: organization.id).select(:customer_id))
+        .where(id: Wallet.active.where(organization_id: organization.id).where.not(code: [nil, ""]).select(:customer_id))
+        .ids
+    end
+
+    def customer_ids_with_stamps(organization)
+      WalletStamp.where(organization_id: organization.id).distinct.pluck(:customer_id)
     end
   end
 end

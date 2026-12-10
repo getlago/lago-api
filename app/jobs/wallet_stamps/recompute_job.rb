@@ -2,22 +2,15 @@
 
 module WalletStamps
   class RecomputeJob < ApplicationJob
-    queue_as do
-      customer = arguments.first
-      Utils::DedicatedWorkerConfig.queue_for(
-        customer&.organization_id,
-        dedicated: Utils::DedicatedWorkerConfig::DEDICATED_WALLETS_QUEUE,
-        default: ActiveModel::Type::Boolean.new.cast(ENV["SIDEKIQ_WALLETS"]) ? :wallets : :low_priority
-      )
-    end
+    queue_as :low_priority
 
     retry_on BaseService::LockAcquisitionFailure,
       BaseLockService::FailedToAcquireLock,
       attempts: MAX_LOCK_RETRY_ATTEMPTS,
       wait: random_lock_retry_delay
 
-    def perform(customer)
-      WalletStamps::RecomputeService.call!(customer:)
+    def perform(customer, after_flag_on = false)
+      WalletStamps::RecomputeService.call!(customer:, after_flag_on:)
     end
   end
 end
