@@ -55,6 +55,21 @@ RSpec.describe Auth::EntraId::AuthorizeService do
         end
       end
 
+      [["an empty email", ""], ["a whitespace-only email", "  "]].each do |description, blank_email|
+        context "with #{description}" do
+          let(:email) { blank_email }
+
+          it "is not refused by this guard and still fails on the domain check" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages.values.flatten).to include("domain_not_configured")
+            expect(result.error.messages.values.flatten).not_to include("invalid_email_format")
+            expect(result.url).to be_nil
+          end
+        end
+      end
+
       context "with an address that parses to a JSON object" do
         let(:email) { "{}//@bar.com" }
 

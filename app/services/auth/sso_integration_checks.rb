@@ -23,9 +23,10 @@ module Auth
     end
 
     # True when the bare email written to the state is read back unchanged, so a JSON-shaped value the dual read
-    # would misread is refused, and every other value accepted today still is. Never raises.
+    # would misread is refused, and every other value accepted today still is. A blank email cannot be JSON-shaped
+    # and keeps failing on the later checks as before. Never raises.
     def sso_state_round_trips?(email)
-      sso_state_email(email) == email
+      email.blank? || sso_state_email(email) == email
     end
 
     # Ties the session to the organization and identity provider that authenticated the user.
