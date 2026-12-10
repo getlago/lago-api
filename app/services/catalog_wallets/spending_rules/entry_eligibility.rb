@@ -13,7 +13,7 @@ module CatalogWallets
           entry.inbound? && entry.settled? &&
           SelectorMatcher.match?(wallet.selectors, fee) &&
           settled_in_time?(entry, fee_input.window_ended_at) &&
-          within_termination?(wallet.contract, fee_input.window_ended_at)
+          within_termination?(wallet.contract, fee_input.window_started_at)
       end
 
       def self.settled_in_time?(entry, window_ended_at)
@@ -21,8 +21,9 @@ module CatalogWallets
         counted_from.present? && counted_from < window_ended_at
       end
 
-      def self.within_termination?(contract, window_ended_at)
-        !contract.terminated? || window_ended_at <= contract.billing_ends_at
+      # As v1, which pays the invoice of a window the termination cuts short: the window only has to start before it.
+      def self.within_termination?(contract, window_started_at)
+        !contract.terminated? || window_started_at < contract.billing_ends_at
       end
 
       private_class_method :settled_in_time?, :within_termination?
