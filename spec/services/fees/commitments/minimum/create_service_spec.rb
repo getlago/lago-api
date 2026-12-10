@@ -31,6 +31,21 @@ RSpec.describe Fees::Commitments::Minimum::CreateService do
     end
   end
 
+  context "when the minimum commitment amount does not convert exactly to a Float" do
+    before { create(:commitment, :minimum_commitment, plan:, amount_cents: 9032) }
+
+    it "stores the exact precise unit amount" do
+      result = service_call
+
+      expect(result).to be_success
+      expect(result.fee.reload).to have_attributes(
+        amount_cents: 9032,
+        unit_amount_cents: 9032,
+        precise_unit_amount: BigDecimal("90.32") # 9032 cents of shortfall / 100
+      )
+    end
+  end
+
   context "when plan has a minimum commitment" do
     before { create(:commitment, :minimum_commitment, plan:) }
 
