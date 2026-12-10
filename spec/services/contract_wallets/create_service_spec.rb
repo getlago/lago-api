@@ -27,8 +27,6 @@ describe ContractWallets::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates an empty wallet on the contract with its taxes, scope and metadata" do
     expect { result }.to change(contract.wallets, :count).by(1)
 
@@ -56,7 +54,7 @@ describe ContractWallets::CreateService do
   it "logs the creation" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(result.contract_wallet, "contract_wallet.created", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet.created").with(result.contract_wallet).after_commit
   end
 
   it "locks the contract without holding back the rows that reference it" do

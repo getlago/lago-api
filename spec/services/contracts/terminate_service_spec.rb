@@ -10,8 +10,6 @@ RSpec.describe Contracts::TerminateService do
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce_after_commit) }
-
   # Bills as the hourly clock does: due operations are persisted first, then processed.
   def bill(timestamp)
     BillingOperations::ScheduleService.call!(customer:, timestamp:)
@@ -24,7 +22,7 @@ RSpec.describe Contracts::TerminateService do
       expect(result).to be_success
       expect(contract.reload).to have_attributes(status: "terminated", terminated_at: Time.current)
       expect(contract.canceled_at).to be_nil
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.terminated")
+      expect(Utils::ActivityLog).to have_produced("contract.terminated").with(contract).after_commit
     end
   end
 
@@ -543,7 +541,7 @@ RSpec.describe Contracts::TerminateService do
         expect(result).to be_success
         expect(contract.reload).to have_attributes(status: "canceled", canceled_at: Time.current)
         expect(contract.terminated_at).to be_nil
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.canceled")
+        expect(Utils::ActivityLog).to have_produced("contract.canceled").with(contract).after_commit
       end
     end
 
@@ -576,7 +574,7 @@ RSpec.describe Contracts::TerminateService do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.canceled", contract)
         expect(result).to be_success
         expect(contract.reload).to have_attributes(status: "canceled", canceled_at: Time.current, terminated_at: nil)
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.canceled")
+        expect(Utils::ActivityLog).to have_produced("contract.canceled").with(contract).after_commit
 
         bill(Time.current)
 
@@ -666,8 +664,8 @@ RSpec.describe Contracts::TerminateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).not_to be_success
       expect(result.error.messages[:contract]).to eq(["cannot_terminate"])
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.terminated", any_args)
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.canceled", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.terminated").after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.canceled").after_commit
     end
   end
 
@@ -678,8 +676,8 @@ RSpec.describe Contracts::TerminateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).not_to be_success
       expect(result.error.messages[:contract]).to eq(["cannot_terminate"])
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.terminated", any_args)
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.canceled", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.terminated").after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.canceled").after_commit
     end
   end
 

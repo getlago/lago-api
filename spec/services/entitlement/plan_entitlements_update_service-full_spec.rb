@@ -68,7 +68,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
       it "does not produce an activity log" do
         subject
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -494,7 +494,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(::V2::PlanEntitlementSerializer).not_to have_received(:new)
         end
       end
@@ -505,7 +505,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
         it "logs nothing and still sends the webhooks" do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).twice
 
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
 
         context "when the organization has no webhook endpoint" do
@@ -574,35 +574,27 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           {privilege_code: "max", value: 25}
         ]
         added = plan.entitlements.sole
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          added, "plan_entitlement.created", after_commit: true,
-          changes: {"values" => [nil, added_values]},
-          activity_object: {
-            lago_id: added.id,
-            plan_code: plan.code,
-            feature_code: "seats",
-            values: added_values,
-            created_at: added.created_at.iso8601,
-            updated_at: added.updated_at.iso8601,
-            deleted_at: nil
-          }
-        )
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(added).after_commit.with_options(changes: {"values" => [nil, added_values]}, activity_object: {
+          lago_id: added.id,
+          plan_code: plan.code,
+          feature_code: "seats",
+          values: added_values,
+          created_at: added.created_at.iso8601,
+          updated_at: added.updated_at.iso8601,
+          deleted_at: nil
+        })
         dropped = Entitlement::Entitlement.with_discarded.find(old_entitlement.id)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          old_entitlement, "plan_entitlement.deleted", after_commit: true,
-          changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]},
-          activity_object: {
-            lago_id: old_entitlement.id,
-            plan_code: plan.code,
-            feature_code: "sso",
-            values: [{privilege_code: "provider", value: "okta"}],
-            created_at: dropped.created_at.iso8601,
-            updated_at: dropped.updated_at.iso8601,
-            deleted_at: dropped.deleted_at.iso8601
-          }
-        )
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(old_entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]}, activity_object: {
+          lago_id: old_entitlement.id,
+          plan_code: plan.code,
+          feature_code: "sso",
+          values: [{privilege_code: "provider", value: "okta"}],
+          created_at: dropped.created_at.iso8601,
+          updated_at: dropped.updated_at.iso8601,
+          deleted_at: dropped.deleted_at.iso8601
+        })
         expect(dropped.deleted_at).to be_present
-        expect(Utils::ActivityLog).to have_received(:produce).twice
+        expect(Utils::ActivityLog).to have_produced.twice
       end
 
       context "with an added, a changed, a dropped and an unchanged entitlement" do
@@ -626,22 +618,10 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           result
 
           added_entitlement = plan.entitlements.find_by!(feature: storage_feature)
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            added_entitlement, "plan_entitlement.created", after_commit: true,
-            changes: {"values" => [nil, [{privilege_code: "gb", value: 100}]]},
-            activity_object: hash_including(lago_id: added_entitlement.id, values: [{privilege_code: "gb", value: 100}])
-          )
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            changed_entitlement, "plan_entitlement.updated", after_commit: true,
-            changes: {"values" => [[{privilege_code: "max", value: 10}], [{privilege_code: "max", value: 25}]]},
-            activity_object: hash_including(lago_id: changed_entitlement.id, values: [{privilege_code: "max", value: 25}])
-          )
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            old_entitlement, "plan_entitlement.deleted", after_commit: true,
-            changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]},
-            activity_object: hash_including(lago_id: old_entitlement.id, values: [{privilege_code: "provider", value: "okta"}])
-          )
-          expect(Utils::ActivityLog).to have_received(:produce).exactly(3).times
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(added_entitlement).after_commit.with_options(changes: {"values" => [nil, [{privilege_code: "gb", value: 100}]]}, activity_object: hash_including(lago_id: added_entitlement.id, values: [{privilege_code: "gb", value: 100}]))
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(changed_entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "max", value: 10}], [{privilege_code: "max", value: 25}]]}, activity_object: hash_including(lago_id: changed_entitlement.id, values: [{privilege_code: "max", value: 25}]))
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(old_entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]}, activity_object: hash_including(lago_id: old_entitlement.id, values: [{privilege_code: "provider", value: "okta"}]))
+          expect(Utils::ActivityLog).to have_produced.exactly(3).times
         end
 
         it "sends one webhook of the matching type for each changed entitlement, in one bulk push" do
@@ -697,7 +677,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
           expect(result).to be_success
           expect(result.entitlements).to eq([old_entitlement])
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -777,7 +757,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect(result).not_to be_success
           expect(result.error.error_code).to eq("plan_not_found")
           expect(old_entitlement.reload).not_to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(SendWebhookJob).not_to have_been_enqueued
         end
       end

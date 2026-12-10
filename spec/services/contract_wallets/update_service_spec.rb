@@ -19,8 +19,6 @@ describe ContractWallets::UpdateService do
     {name: "Credits", invoice_display_name: "Prepaid credits", priority: 20, top_up_min_amount_cents: nil, top_up_max_amount_cents: 50_000}
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the wallet's own fields" do
     expect(result).to be_success
     expect(result.contract_wallet.reload).to have_attributes(
@@ -39,7 +37,7 @@ describe ContractWallets::UpdateService do
   it "logs the update" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(contract_wallet, "contract_wallet.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet.updated").with(contract_wallet).after_commit
   end
 
   it "locks the contract without holding back the rows that reference it" do

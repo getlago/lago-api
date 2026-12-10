@@ -18,7 +18,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     before do
       privilege
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     include_examples "requires API permission", "plan", "write"
@@ -39,22 +38,18 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
         entitlement = catalog_plan.entitlements.sole
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.created", after_commit: true,
-          changes: {"values" => [nil, [{privilege_code: "max", value: 50}]]},
-          activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 50}])
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(entitlement).after_commit.with_options(changes: {"values" => [nil, [{privilege_code: "max", value: 50}]]}, activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 50}])).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       it "writes no activity log and sends no webhook when the same call runs again" do
         post_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements", request_params)
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
 
         expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to have_http_status(:success)
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
 
@@ -62,7 +57,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
       expect(response).to have_http_status(:success)
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "with an entitlement left out of the body" do
@@ -547,7 +542,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       provider
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end
@@ -573,12 +567,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
       sso_entitlement = catalog_plan.entitlements.find_by!(feature: sso)
       expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", sso_entitlement)
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        sso_entitlement, "plan_entitlement.created", after_commit: true,
-        changes: {"values" => [nil, [{privilege_code: "provider", value: "okta"}]]},
-        activity_object: hash_including(lago_id: sso_entitlement.id, values: [{privilege_code: "provider", value: "okta"}])
-      ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(sso_entitlement).after_commit.with_options(changes: {"values" => [nil, [{privilege_code: "provider", value: "okta"}]]}, activity_object: hash_including(lago_id: sso_entitlement.id, values: [{privilege_code: "provider", value: "okta"}])).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "without the entitlement_events flag" do
@@ -588,18 +578,18 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to have_http_status(:success)
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
     it "writes no activity log and sends no webhook when the same call runs again" do
       patch_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements", request_params)
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
 
       expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
       expect(response).to have_http_status(:success)
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "with a value of an existing feature" do
@@ -633,12 +623,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect(response).to have_http_status(:success)
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.updated", entitlement)
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", catalog_plan.entitlements.find_by!(feature: sso))
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.updated", after_commit: true,
-          changes: {"values" => [[{privilege_code: "max", value: 50}], [{privilege_code: "max", value: 60}]]},
-          activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 60}])
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).twice
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "max", value: 50}], [{privilege_code: "max", value: 60}]]}, activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 60}])).once
+        expect(Utils::ActivityLog).to have_produced.twice
       end
     end
 
@@ -659,7 +645,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       it "writes no activity log and sends no webhook, as nothing changes" do
         expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -716,7 +702,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       it "sends no activity log" do
         request
 
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -1336,7 +1322,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end
@@ -1383,7 +1368,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(entitlement.reload).to be_discarded
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -1407,13 +1392,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     it "produces one plan_entitlement.deleted activity log and no plan.updated" do
       request
 
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(
-          entitlement, "plan_entitlement.deleted", after_commit: true,
-          changes: {"values" => [[{privilege_code: "max", value: 30}], nil]},
-          activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 30}])
-        ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "max", value: 30}], nil]}, activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 30}])).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "with a feature code containing a dot" do
@@ -1604,7 +1584,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       value
       kept_value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
       organization.enable_feature_flag!(:entitlement_events)
     end
@@ -1640,7 +1619,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(value.reload).to be_discarded
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -1671,12 +1650,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     it "produces one plan_entitlement.updated activity log and no plan.updated" do
       request
 
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        entitlement, "plan_entitlement.updated", after_commit: true,
-        changes: {"values" => [[{privilege_code: "min", value: 5}, {privilege_code: "max", value: 30}], [{privilege_code: "min", value: 5}]]},
-        activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "min", value: 5}])
-      ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(changes: {"values" => [[{privilege_code: "min", value: 5}, {privilege_code: "max", value: 30}], [{privilege_code: "min", value: 5}]]}, activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "min", value: 5}])).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "with the last value of the entitlement" do

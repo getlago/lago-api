@@ -10,14 +10,6 @@ RSpec.describe ContractRateCards::DestroyService do
   let(:contract) { create(:contract, :pending, organization:, customer:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "discards the card and its phases and overrides" do
     override = create(:rate_override, organization:)
     phase = create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override)
@@ -36,14 +28,8 @@ RSpec.describe ContractRateCards::DestroyService do
       "contract_rate_card.deleted",
       contract_rate_card
     )
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract_rate_card,
-      "contract_rate_card.deleted",
-      after_commit: true
-    )
-    activity_call = activity_log_calls.sole
-    expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(activity_call.fetch(:kwargs)).to eq(after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.deleted").with(contract_rate_card).after_commit
+    expect(Utils::ActivityLog).to have_produced.once
     expect(phase.reload).to be_discarded
     expect(override.reload).to be_discarded
     expect(contract_rate_card.reload.rate_phases).to be_empty
@@ -59,7 +45,8 @@ RSpec.describe ContractRateCards::DestroyService do
     expect do
       described_class.call(contract_rate_card:, emit_events: false)
     end.not_to have_enqueued_job(SendWebhookJob)
-    expect(activity_log_calls.map { |call| call[:args][1] }).not_to include("contract_rate_card.deleted", "contract_rate_card.updated")
+    expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.deleted")
+    expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
     expect(phase.reload).to be_discarded
     expect(override.reload).to be_discarded
   end
@@ -70,7 +57,7 @@ RSpec.describe ContractRateCards::DestroyService do
     it "fails with a contract_locked error" do
       expect(result).not_to be_success
       expect(result.error.messages[:contract]).to eq(["contract_locked"])
-      expect(activity_log_calls).to be_empty
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 
@@ -92,7 +79,6 @@ RSpec.describe ContractRateCards::DestroyService do
 
     before do
       phase
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
     end
 

@@ -47,7 +47,6 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
   before do
     entitlement_value
     other_entitlement
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   it_behaves_like "requires current user"
@@ -62,7 +61,7 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
     expect(entitlement_value.reload).to be_discarded
     expect(other_entitlement.reload).not_to be_discarded
     expect(catalog_plan.entitlements.reload).to eq([other_entitlement])
-    expect(Utils::ActivityLog).not_to have_received(:produce)
+    expect(Utils::ActivityLog).not_to have_produced
   end
 
   context "with the entitlement_events flag" do
@@ -80,8 +79,7 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
 
       values = [{privilege_code: "max", value: 50}]
       deleted = Entitlement::Entitlement.with_discarded.find(entitlement.id)
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        entitlement, "plan_entitlement.deleted", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(entitlement).after_commit.with_options(
         changes: {"values" => [values, nil]},
         activity_object: {
           lago_id: entitlement.id,
@@ -93,7 +91,7 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
           deleted_at: deleted.deleted_at.iso8601
         }
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
   end
 

@@ -10,8 +10,6 @@ RSpec.describe Products::UpdateService do
   let(:product) { create(:product, organization:, name: "Before", code: "before") }
   let(:params) { {name: "After", description: "new", invoice_display_name: "Display"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the mutable attributes" do
     expect(result).to be_success
     expect(result.product.name).to eq("After")
@@ -60,7 +58,7 @@ RSpec.describe Products::UpdateService do
     update_result = described_class.call(product:, params: {name: "After"})
 
     expect(update_result).to be_success
-    expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product.updated").with(product).after_commit
   end
 
   it "enqueues a product.updated webhook" do
@@ -73,7 +71,7 @@ RSpec.describe Products::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product.updated", product)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product.updated").with(product).after_commit
     end
   end
 
@@ -83,7 +81,7 @@ RSpec.describe Products::UpdateService do
     it "updates and publishes the product event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product.updated", product)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product, "product.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product.updated").with(product).after_commit
     end
   end
 
