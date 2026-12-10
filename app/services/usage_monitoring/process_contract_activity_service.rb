@@ -20,7 +20,13 @@ module UsageMonitoring
       # open at that instant, so it is never stamped with a time from the other side of a renewal.
       measured_at = Time.current
       begin
-        usage = Contracts::CurrentUsageService.call!(contract:, timestamp: measured_at, apply_taxes: false) # Never use taxes for alerting
+        usage = Contracts::CurrentUsageService.call!(
+          contract:,
+          timestamp: measured_at,
+          apply_taxes: false, # Never use taxes for alerting
+          use_usage_buckets: true,
+          latency_caller: "alerts"
+        )
       rescue
         # As for subscriptions, a usage that failed to build is not retried: the next activity evaluates the contract again
         delete_activity
