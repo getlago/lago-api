@@ -447,7 +447,7 @@ class Customer < ApplicationRecord
     end
   end
 
-    def default_connection(category)
+  def default_connection(category)
     if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
       payment_connection
     else

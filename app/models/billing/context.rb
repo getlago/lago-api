@@ -145,11 +145,11 @@ module Billing
     end
 
     def tax_integration_customer
-     if subscription?
-       record.effective_tax_connection 
-     else
-       customer.default_connection(:tax)
-     end
+      if subscription?
+        record.effective_tax_connection
+      else
+        customer.default_connection(:tax)
+      end
     end
 
     private
