@@ -81,6 +81,18 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
           {contract_entitlement: contract_render([{privilege_code: "max_admins", value: 3, plan_value: 3, source: "contract"}])}
         )
       end
+
+      it "keeps the pinned value when the app saves the feature again with the same value" do
+        result
+
+        # What GraphQL updateContractEntitlement sends when an admin saves the feature unchanged.
+        Entitlement::ContractEntitlementUpdateService.call!(
+          contract:, entitlements_params: {"seats" => {"max_admins" => 3}}, partial: false
+        )
+
+        plan_value.update!(value: "5")
+        expect(contract_entitlement_render).to eq(contract_render([{privilege_code: "max_admins", value: 3, plan_value: 5, source: "contract"}]))
+      end
     end
 
     context "with a privilege of the feature that the plan does not set" do

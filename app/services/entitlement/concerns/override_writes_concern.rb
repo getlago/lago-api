@@ -45,12 +45,16 @@ module Entitlement
       end
 
       # With `keep_plan_values: true` (contract REST writes), a value equal to the plan value is stored, not dropped.
-      def update_values_for_owner(plan_entitlement, sub_entitlement, keep_plan_values: false)
+      # With `keep_stored_values: true` (contracts), a stored value equal to the sent one is kept, so a value pinned
+      # through REST survives a save of the same value that would otherwise drop it as equal to the plan.
+      def update_values_for_owner(plan_entitlement, sub_entitlement, keep_plan_values: false, keep_stored_values: false)
         privilege_params.each do |privilege_code, value|
           privilege = find_privilege!(privilege_code)
 
           plan_val = plan_entitlement&.values&.find { it.privilege.code == privilege_code }
           sub_val = sub_entitlement&.values&.find { it.privilege.code == privilege_code }
+
+          next if keep_stored_values && sub_val && value_is_the_same?(privilege.value_type, value, sub_val.value)
 
           if !keep_plan_values && plan_val && value_is_the_same?(privilege.value_type, value, plan_val.value)
             sub_val&.discard!

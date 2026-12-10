@@ -62,14 +62,16 @@ module Entitlement
         delete_feature_entitlement_removals
         create_entitlement_and_values_for_owner
       # A full input replaces the overrides outside the params, so it restores the plan default even with some.
-      elsif !pinned? && plan_entitlement && privilege_params_same_as_plan?(plan_entitlement) && (!partial? || !contract_overrides_outside_params?)
+      # A stored contract value that the params send again stays, so a pinned value survives an unchanged save.
+      elsif !pinned? && plan_entitlement && privilege_params_same_as_plan?(plan_entitlement) &&
+          !stored_contract_values_sent? && (!partial? || !contract_overrides_outside_params?)
         restore_plan_default(sub_entitlement)
       else
         delete_feature_entitlement_removals
 
         sub_entitlement = self.sub_entitlement || create_entitlement_for_owner
         remove_missing_contract_values(plan_entitlement, sub_entitlement) unless partial?
-        update_values_for_owner(plan_entitlement, sub_entitlement, keep_plan_values: pinned?)
+        update_values_for_owner(plan_entitlement, sub_entitlement, keep_plan_values: pinned?, keep_stored_values: true)
         discard_empty_contract_entitlement(sub_entitlement) if plan_entitlement
       end
     end
@@ -83,6 +85,15 @@ module Entitlement
       privileges.each do |privilege|
         discard_contract_privilege_value(sub_entitlement, privilege)
         add_contract_privilege_removal_if_value_is_in_plan(contract, feature, privilege)
+      end
+    end
+
+    def stored_contract_values_sent?
+      return false unless sub_entitlement
+
+      sub_entitlement.values.any? do |value|
+        code = value.privilege.code
+        privilege_params.key?(code) && value_is_the_same?(value.privilege.value_type, privilege_params[code], value.value)
       end
     end
 
