@@ -114,6 +114,7 @@ module Invoices
         issuing_date: boundaries.issuing_date,
         currency: plan.amount_currency
       )
+      invoice.build_tax_connection(organization:, integration_customer: subscription.effective_tax_connection)
 
       invoice.fees = compute_charge_fees
 
@@ -337,11 +338,11 @@ module Invoices
     end
 
     def customer_provider_taxation?
-      @customer_provider_taxation ||= invoice.customer.tax_customer
+      @customer_provider_taxation ||= invoice.tax_integration_customer
     end
 
     def tax_provider
-      customer.tax_customer.integration.provider_key
+      invoice.tax_integration_customer.integration.provider_key
     end
 
     # Only the charges being computed are billed, so restricting the event lookup to their codes

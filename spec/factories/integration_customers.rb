@@ -20,6 +20,8 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::AnrokCustomer" }
     external_customer_id { SecureRandom.uuid }
+    category { "tax" }
+    is_default { true }
 
     settings do
       {sync_with_provider: true}
@@ -32,6 +34,8 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::AvalaraCustomer" }
     external_customer_id { SecureRandom.uuid }
+    category { "tax" }
+    is_default { true }
 
     settings do
       {sync_with_provider: true}

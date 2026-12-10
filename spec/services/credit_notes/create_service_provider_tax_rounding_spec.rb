@@ -40,7 +40,7 @@ RSpec.describe CreditNotes::CreateService, :premium do
   end
 
   context "when the current customer no longer has a tax provider" do
-    before { allow(invoice.customer).to receive(:tax_customer).and_return(nil) }
+    before { allow(invoice.customer).to receive(:legacy_tax_customer).and_return(nil) }
 
     it "uses the recorded taxes rather than the current integration" do
       expect(estimate.taxes_amount_cents).to eq(6)

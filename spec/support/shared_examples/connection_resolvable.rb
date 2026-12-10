@@ -189,7 +189,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
   describe "#effective_tax_connection" do
     context "when the customer has a default tax connection" do
       let!(:default_connection) do
-        create(:anrok_customer, customer: resolution_customer, organization:, is_default: true)
+        create(:anrok_customer, customer: resolution_customer, organization:)
       end
 
       it "returns the customer default" do
@@ -197,7 +197,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
       end
 
       context "when the object pins a specific connection", skip: "Unskip it when IntegrationCustomer#only_one_tax_integration_per_customer is removed" do
-        let(:override_connection) { create(:avalara_customer, customer: resolution_customer, organization:) }
+        let(:override_connection) { create(:avalara_customer, customer: resolution_customer, organization:, is_default: false) }
 
         before do
           create(:billing_object_connection, owner: resolvable, organization:, category: :tax,
@@ -221,7 +221,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
 
       if fallback
         context "when fallback_connection is redefined and pins a specific connection", skip: "Unskip it when IntegrationCustomer#only_one_tax_integration_per_customer is removed" do
-          let(:fallback_connection) { create(:avalara_customer, customer: resolution_customer, organization:) }
+          let(:fallback_connection) { create(:avalara_customer, customer: resolution_customer, organization:, is_default: false) }
 
           before do
             create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :tax,

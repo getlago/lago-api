@@ -81,13 +81,13 @@ module Invoices
       # transactionFrozenForFiling error means that tax is already reported to the tax authority
       # We should call negate action instead
       def frozen_transaction?(tax_result)
-        return false unless invoice.customer.anrok_customer
+        return false unless invoice.tax_integration_customer.is_a?(IntegrationCustomers::AnrokCustomer)
 
         !tax_result.success? && tax_result.error.code == "transactionFrozenForFiling"
       end
 
       def locked_transaction?(tax_result)
-        return false unless invoice.customer.avalara_customer
+        return false unless invoice.tax_integration_customer.is_a?(IntegrationCustomers::AvalaraCustomer)
 
         !tax_result.success? && tax_result.error.code == "CannotModifyLockedTransaction"
       end
