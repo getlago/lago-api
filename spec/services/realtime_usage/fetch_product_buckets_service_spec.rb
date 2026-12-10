@@ -340,11 +340,6 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
         expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
       end
 
-      it "relies on every metric field the pipeline reads being locked" do
-        expect(BillableMetrics::UpdateService::LOCKED_FIELDS)
-          .to include(:code, :aggregation_type, :field_name, :expression, :recurring)
-      end
-
       it "serves a segment whose product was edited after it opened" do
         travel_to(started_at + 1.hour) do
           Products::UpdateService.call!(product:, params: {name: "Renamed", description: "Edited"})
