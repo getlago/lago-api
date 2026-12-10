@@ -15,17 +15,6 @@ class CatalogWalletCreditAllocation < ApplicationRecord
     select(arel_table[Arel.star], Arel::Nodes::Grouping.new(grants.arel).as("granted_billing_cycles"))
   }
 
-  # The billing_cycle credit allocations on the slice a rate card prices. One on a filter stores only its filter.
-  scope :naming_slice_of, ->(rate_card) {
-    slice = if rate_card.product_filter_id
-      {product_filter_id: rate_card.product_filter_id}
-    else
-      {product_id: rate_card.product_id, product_filter_id: nil}
-    end
-
-    billing_cycle.where(slice)
-  }
-
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
 end
 

@@ -3,6 +3,7 @@
 module PlanRateCards
   # Removes a rate card from a plan. A plan with contracts is immutable:
   # pricing changes go through a new plan and a contract migration.
+  # A card whose slice a kept plan wallet credit allocation names stays until that credit allocation goes.
   class DestroyService < BaseService
     Result = BaseResult[:plan_rate_card]
 
@@ -28,6 +29,10 @@ module PlanRateCards
           return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
         end
 
+        if attached_to_credit_allocations?
+          return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_credit_allocations")
+        end
+
         phases = plan_rate_card.rate_phases.to_a
         RateOverride.where(id: phases.filter_map(&:rate_override_id)).discard_all!
         plan_rate_card.rate_phases.discard_all!
@@ -44,5 +49,13 @@ module PlanRateCards
     private
 
     attr_reader :plan_rate_card, :emit_events
+
+    def attached_to_credit_allocations?
+      plan_rate_card.organization.catalog_wallets_enabled? &&
+        PlanWalletCreditAllocation
+          .where(plan_wallet_id: plan_rate_card.catalog_plan.wallets.select(:id))
+          .naming_slice_of(plan_rate_card.rate_card)
+          .exists?
+    end
   end
 end
