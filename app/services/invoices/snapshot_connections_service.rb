@@ -2,8 +2,9 @@
 
 module Invoices
   # Creates invoice_connections for an invoice based on a connections snapshot.
-  # Connections are passed as a hash of { category => connection }, with an entry for each category.
-  # Stores the connection id for each category, or nil if no connection is assigned.
+  # Connections are passed as a hash of { category => connection }, with string or symbol keys.
+  # Creates one row per category, storing the connection id, or nil when the category has no connection.
+  # The snapshot is taken once, when the invoice is created, and draft refreshes keep it.
   # Runs only when the organization has the multi_connection flag enabled.
   class SnapshotConnectionsService < BaseService
     Result = BaseResult[:invoice]
@@ -21,7 +22,7 @@ module Invoices
       return result unless invoice.organization.feature_flag_enabled?(:multi_connection)
       return result unless connections
 
-      InvoiceConnection.insert_all(invoice_connections) # rubocop:disable Rails/SkipsModelValidations
+      InvoiceConnection.insert_all!(invoice_connections) # rubocop:disable Rails/SkipsModelValidations
 
       result
     end
@@ -31,7 +32,9 @@ module Invoices
     attr_reader :invoice, :connections
 
     def invoice_connections
-      connections.map do |category, connection|
+      InvoiceConnection::CATEGORIES.values.map do |category|
+        connection = connections[category]
+
         {
           invoice_id: invoice.id,
           organization_id: invoice.organization_id,
@@ -43,7 +46,7 @@ module Invoices
     end
 
     def payment?(category)
-      category == BillingObjectConnection::CATEGORIES[:payment]
+      category == InvoiceConnection::CATEGORIES[:payment]
     end
   end
 end
