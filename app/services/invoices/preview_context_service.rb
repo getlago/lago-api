@@ -39,7 +39,7 @@ module Invoices
     attr_reader :params, :organization, :billing_entity
 
     def subscription_params
-      params.slice(:billing_time, :plan_code, :subscription_at, :subscriptions, :payment_term)
+      params.slice(:billing_time, :plan_code, :subscription_at, :subscriptions, :payment_term, :connections)
     end
 
     def new_customer_billing_entity

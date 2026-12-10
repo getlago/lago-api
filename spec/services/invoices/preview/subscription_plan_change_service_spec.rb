@@ -215,5 +215,115 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
         end
       end
     end
+
+    context "with connections" do
+      subject(:result) { described_class.call(current_subscription:, target_plan_code:, params:) }
+
+      let(:organization) { create(:organization) }
+      let(:customer) { create(:customer, organization:) }
+      let(:current_plan) { create(:plan, organization:) }
+      let(:target_plan) { create(:plan, organization:, pay_in_advance: true, amount_cents: current_plan.amount_cents) }
+      let(:target_plan_code) { target_plan.code }
+      let(:current_subscription) { create(:subscription, customer:, plan: current_plan, organization:) }
+      let(:params) { {connections:} }
+      let(:connections) { {payment: {code: "gocardless_eu"}} }
+      let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        gocardless
+        create(:billing_object_connection, owner: current_subscription, organization:, category: :payment, behavior: :specific, payment_provider_customer: stripe)
+      end
+
+      it "builds the connections on the new subscription only" do
+        expect { result }.not_to change(BillingObjectConnection, :count)
+
+        expect(result).to be_success
+        expect(result.subscriptions.second.billing_object_connections).to contain_exactly(
+          have_attributes(category: "payment", behavior: "specific", payment_provider_customer: gocardless, new_record?: true)
+        )
+        expect(result.subscriptions.first.effective_payment_connection).to eq(stripe)
+      end
+
+      context "when no connections are sent" do
+        let(:params) { {} }
+
+        it "carries over the connections of the current subscription" do
+          expect { result }.not_to change(BillingObjectConnection, :count)
+
+          expect(result).to be_success
+          expect(result.subscriptions.second.billing_object_connections).to contain_exactly(
+            have_attributes(
+              organization_id: organization.id,
+              category: "payment",
+              behavior: "specific",
+              payment_provider_customer: stripe,
+              integration_customer: nil,
+              new_record?: true
+            )
+          )
+          expect(result.subscriptions.second.effective_payment_connection).to eq(stripe)
+        end
+
+        context "when the current subscription skips a category" do
+          before do
+            create(:billing_object_connection, owner: current_subscription, organization:, category: :tax, behavior: :skip)
+          end
+
+          it "carries over the skip" do
+            expect(result).to be_success
+            expect(result.subscriptions.second.billing_object_connections).to contain_exactly(
+              have_attributes(category: "payment", behavior: "specific", payment_provider_customer: stripe),
+              have_attributes(category: "tax", behavior: "skip", integration_customer: nil)
+            )
+          end
+        end
+
+        context "when the current subscription has no overrides" do
+          before { current_subscription.billing_object_connections.delete_all }
+
+          it "builds no connections on the new subscription" do
+            expect(result).to be_success
+            expect(result.subscriptions.second.billing_object_connections).to be_empty
+          end
+        end
+      end
+
+      context "when empty connections are sent" do
+        let(:params) { {connections: {}} }
+
+        it "does not carry over the connections of the current subscription" do
+          expect(result).to be_success
+          expect(result.subscriptions.second.billing_object_connections).to be_empty
+        end
+      end
+
+      context "when a connection code is unknown" do
+        let(:connections) { {payment: {code: "unknown"}} }
+
+        it "fails with a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when connections are invalid" do
+        let(:connections) { {unknown: {behavior: "skip"}} }
+
+        it "fails with a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages[:connections]).to eq(["invalid_connection_category"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden failure" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+    end
   end
 end

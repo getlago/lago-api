@@ -1718,6 +1718,55 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with connections for the new subscription" do
+      let(:customer) { create(:customer, organization:, currency: "EUR") }
+      let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:xero) { create(:xero_customer, customer:, is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        create(:stripe_customer, customer:, code: "stripe_us", is_default: true)
+        gocardless
+        xero
+
+        preview_params[:customer] = {external_id: customer.external_id}
+        preview_params[:connections] = {payment: {code: "gocardless_eu"}, tax: {behavior: "skip"}}
+      end
+
+      it "previews the subscription with those connections" do
+        expect { subject }.not_to change(BillingObjectConnection, :count)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:subscriptions].first[:connections]).to eq(
+          payment: {behavior: "specific", code: "gocardless_eu"},
+          tax: {behavior: "skip", code: nil},
+          accounting: {behavior: "inherit", code: xero.code},
+          crm: {behavior: "inherit", code: nil}
+        )
+      end
+
+      context "when a connection code is unknown" do
+        before { preview_params[:connections] = {payment: {code: "unknown"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+    end
+
     context "with exact time" do
       let(:timestamp) { Time.zone.parse("15 Mar 2024") }
 

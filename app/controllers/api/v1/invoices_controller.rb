@@ -399,6 +399,12 @@ module Api
             :frequency_duration,
             :frequency_duration_remaining
           ],
+          connections: [
+            payment: [:behavior, :code],
+            tax: [:behavior, :code],
+            accounting: [:behavior, :code],
+            crm: [:behavior, :code]
+          ],
           customer: [
             :external_id,
             :name,
