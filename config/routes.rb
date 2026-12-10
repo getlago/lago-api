@@ -91,11 +91,14 @@ Rails.application.routes.draw do
         end
         # The greedy :code takes the rest of the path, so `.../seats/privileges/max` is the removal of a feature.
         resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
-        # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
-        # wallet code by the index.
+        # Every route with a credit allocation or alert code is drawn before every list route: the wallet code
+        # is greedy, so a credit allocation coded `alerts` would otherwise be read as the alerts of wallet
+        # "{code}/credit_allocations".
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do
           scope module: :plan_wallets do
+            resources :credit_allocations, param: :code, code: /.*/, only: %i[show update destroy]
             resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
+            resources :credit_allocations, only: %i[index create]
             resources :alerts, only: %i[index create]
           end
         end
