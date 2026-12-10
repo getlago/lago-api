@@ -111,8 +111,17 @@ module Fees
       end
 
       # Preserve preloaded associations on all fees (including cached ones) to avoid N+1 queries
+      if persists_fees?
+        organization = billing_context.organization
+        billing_entity = billing_context.applicable_billing_entity
+      end
       fees.each do |fee|
         fee.association(:billable_metric).target = selected_metered_item.billable_metric
+        # Saving validates both records: without them, each fee keeps its own copy until the commit.
+        if persists_fees?
+          fee.association(:organization).target = organization if organization.id == fee.organization_id
+          fee.association(:billing_entity).target = billing_entity if billing_entity&.id == fee.billing_entity_id
+        end
         if selected_metered_item.filter_id
           fee.association(selected_metered_item.filter_association).target = selected_metered_item.selected_filter
         end
@@ -363,6 +372,10 @@ module Fees
       end
 
       new_fee
+    end
+
+    def persists_fees?
+      !(options.current_usage? || options.invoice_preview? || options.snapshot_backfill?)
     end
 
     def should_persist_fee?(fee, fees)
