@@ -56,22 +56,23 @@ RSpec.describe Memberships::CreateService do
     context "when the organization has a sandbox" do
       let(:organization) { create(:organization, :with_sandbox) }
 
-      it "adds the member to the sandbox too" do
+      it "does not add the member to the sandbox" do
         result = create_service.call
 
         expect(result).to be_success
-        expect(organization.sandbox_organization.memberships.active.pluck(:user_id)).to eq([user.id])
+        expect(organization.sandbox_organization.memberships).to be_empty
       end
     end
 
     context "when the organization is a sandbox" do
       let(:organization) { create(:organization, :sandbox) }
 
-      it "refuses it and creates nothing" do
+      it "adds the member to the sandbox only" do
         result = create_service.call
 
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-        expect(organization.memberships).to be_empty
+        expect(result).to be_success
+        expect(organization.memberships.active.pluck(:user_id)).to eq([user.id])
+        expect(organization.production_organization.memberships).to be_empty
       end
     end
   end

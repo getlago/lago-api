@@ -16,7 +16,7 @@ module Roles
 
     def call
       ActiveRecord::Base.transaction do
-        Organizations::SandboxLockService.call!(organization:)
+        Organizations::SandboxLockService.call!(organization:, allow_sandbox: true)
         return result.forbidden_failure! unless License.premium?
         return result.forbidden_failure!(code: "premium_integration_missing") unless organization.custom_roles_enabled?
         return result.forbidden_failure!(code: "cannot_grant_permissions") if granting_permissions_not_held?
@@ -27,7 +27,6 @@ module Roles
           description:,
           permissions:
         )
-        Roles::SyncSandboxService.call!(role:, actor: acting_membership.user)
 
         after_commit { register_security_log(role) }
         result.role = role

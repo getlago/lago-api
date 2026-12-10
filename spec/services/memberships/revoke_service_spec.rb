@@ -102,28 +102,24 @@ RSpec.describe Memberships::RevokeService do
         create(:membership, user: membership.user, organization: sandbox, roles: %i[finance])
       end
 
-      it "revokes the sandbox membership too" do
+      it "keeps the sandbox membership" do
         expect(revoke_service.call).to be_success
-        expect(sandbox.memberships.active.where(user: membership.user)).to be_empty
-      end
-
-      it "keeps both memberships when the sandbox cannot be synced" do
-        allow(Memberships::SyncSandboxService).to receive(:call!)
-          .and_raise(BaseResult.new.forbidden_failure!(code: "sandbox_managed_by_production").error)
-
-        expect(revoke_service.call).to be_failure
-        expect(membership.reload).to be_active
+        expect(membership.reload).to be_revoked
+        expect(sandbox.memberships.active.where(user: membership.user)).to exist
       end
     end
 
     context "when the membership belongs to a sandbox" do
-      let(:membership) { create(:membership, organization: create(:organization, :sandbox)) }
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:membership) { create(:membership, organization: sandbox) }
 
-      it "refuses it" do
+      before { create(:membership, user:, organization: sandbox, roles: %i[admin]) }
+
+      it "revokes it" do
         result = revoke_service.call
 
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-        expect(membership.reload).to be_active
+        expect(result).to be_success
+        expect(membership.reload).to be_revoked
       end
     end
 

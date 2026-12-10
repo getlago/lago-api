@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Locks an organization, then its sandbox, for a write that changes what a sandbox mirrors. Every such write goes
-  # through here, so they all lock in the same mode and order and read `sandbox?` only once the row is locked.
+  # Locks an organization, then its sandbox, for a write that changes what a sandbox mirrors, or an organization's
+  # members, roles or invites. Every such write goes through here, so they all lock in the same mode and order and read
+  # `sandbox?` only once the row is locked.
   # Call it before assigning anything to the organization: the lock reloads the row.
   class SandboxLockService < BaseService
     Result = BaseResult[:organization, :sandbox_organization, :production_organization]

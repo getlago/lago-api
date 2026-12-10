@@ -17,7 +17,7 @@ module Invites
 
       ActiveRecord::Base.transaction do
         # The order acceptance locks in: an acceptance committed while this waited is seen below.
-        Organizations::SandboxLockService.call!(organization: invite.organization)
+        Organizations::SandboxLockService.call!(organization: invite.organization, allow_sandbox: true)
         invite.lock!
         return result.forbidden_failure!(code: "cannot_update_accepted_invite") if invite.accepted?
         return result.forbidden_failure!(code: "cannot_update_revoked_invite") if invite.revoked?

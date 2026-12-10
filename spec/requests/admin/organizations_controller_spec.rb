@@ -156,12 +156,12 @@ RSpec.describe Admin::OrganizationsController, type: [:request, :admin] do
     end
 
     it "answers a refusal with its code" do
-      create(:membership, organization: target)
+      create(:organization, :sandbox, production_organization: target)
 
       admin_post("/admin/organizations/#{organization.id}/link_sandbox", {sandbox_organization_id: target.id}, admin_headers)
 
       expect(response).to have_http_status(:forbidden)
-      expect(json[:code]).to eq("sandbox_has_other_members")
+      expect(json[:code]).to eq("sandbox_has_sandbox")
     end
   end
 end

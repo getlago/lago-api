@@ -21,9 +21,10 @@ RSpec.describe Roles::CreateService do
     context "when the organization is a sandbox", :premium do
       let(:organization) { create(:organization, :sandbox, premium_integrations: ["custom_roles"]) }
 
-      it "refuses it" do
-        expect { result }.not_to change(Role, :count)
-        expect(result.error.code).to eq("sandbox_managed_by_production")
+      it "creates the role in the sandbox only" do
+        expect(result).to be_success
+        expect(organization.roles.sole).to have_attributes(code:, name:, description:, permissions:)
+        expect(organization.production_organization.roles).to be_empty
       end
     end
 
@@ -39,9 +40,9 @@ RSpec.describe Roles::CreateService do
 
         before { sandbox }
 
-        it "creates the sandbox copy" do
+        it "does not copy the role to the sandbox" do
           expect(result).to be_success
-          expect(sandbox.roles.sole).to have_attributes(code:, name:, description:, permissions:)
+          expect(sandbox.roles).to be_empty
         end
       end
 

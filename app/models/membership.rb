@@ -10,12 +10,6 @@ class Membership < ApplicationRecord
 
   # Production manages these and mirrors them onto its sandbox, so a sandbox membership never holds them.
   SANDBOX_DENIED_PERMISSIONS = %w[
-    organization:members:create
-    organization:members:update
-    organization:members:delete
-    roles:create
-    roles:update
-    roles:delete
     authentication_methods:update
   ].freeze
 
