@@ -121,9 +121,12 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       context "when the value is already removed" do
         before { described_class.call(contract:, feature_code:, privilege_code:) }
 
-        it "fails with a privilege not found and sends nothing more" do
+        it "still renders the removed value" do
           expect(V2::ContractEntitlementSerializer.new(Entitlement::SubscriptionEntitlement.for_contract(contract).sole).serialize)
             .to eq(after_render)
+        end
+
+        it "fails with a privilege not found and sends nothing more" do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::NotFoundFailure)
           expect(result.error.resource).to eq("privilege")
