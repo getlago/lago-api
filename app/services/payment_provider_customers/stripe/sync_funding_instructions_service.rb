@@ -5,6 +5,8 @@ module PaymentProviderCustomers
     class SyncFundingInstructionsService < BaseService
       Result = BaseResult[:funding_instructions]
 
+      def self.section_code(customer) = "funding_instructions_#{customer.id}"
+
       def initialize(stripe_customer)
         @stripe_customer = stripe_customer
         super
@@ -25,15 +27,21 @@ module PaymentProviderCustomers
       delegate :customer, to: :stripe_customer
 
       def create_invoice_section_with_funding_info(funding_instructions)
-        section = find_or_create_invoice_section(funding_instructions)
-        return unless section
+        # The payment methods can change during the Stripe call: re-read them under the lock the detach takes.
+        ::Customers::LockService.call!(customer:, scope: :funding_instructions) do
+          stripe_customer.reload
+          next unless stripe_customer.customer_balance?
 
-        section_ids = customer.selected_invoice_custom_sections.ids | [section.id]
-        Customers::ManageInvoiceCustomSectionsService.call(
-          customer: customer,
-          skip_invoice_custom_sections: false,
-          section_ids: section_ids
-        )
+          section = find_or_create_invoice_section(funding_instructions)
+          next unless section
+
+          section_ids = customer.selected_invoice_custom_sections.ids | [section.id]
+          Customers::ManageInvoiceCustomSectionsService.call(
+            customer: customer,
+            skip_invoice_custom_sections: false,
+            section_ids: section_ids
+          )
+        end
       end
 
       def find_or_create_invoice_section(funding_instructions)
@@ -110,7 +118,7 @@ module PaymentProviderCustomers
       end
 
       def funding_instructions_code
-        "funding_instructions_#{customer.id}"
+        self.class.section_code(customer)
       end
 
       def preferred_locale
@@ -123,8 +131,8 @@ module PaymentProviderCustomers
 
       def eligible_for_funding_instructions?
         stripe_customer.provider_customer_id.present? &&
-          stripe_customer.provider_payment_methods&.include?("customer_balance") &&
-          !customer.system_generated_invoice_custom_sections.exists?(code: "funding_instructions_#{customer.id}")
+          stripe_customer.customer_balance? &&
+          !customer.system_generated_invoice_custom_sections.exists?(code: funding_instructions_code)
       end
     end
   end

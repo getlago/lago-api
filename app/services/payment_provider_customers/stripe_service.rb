@@ -242,7 +242,7 @@ module PaymentProviderCustomers
 
     def sync_funding_instructions
       return if stripe_customer.provider_customer_id.blank?
-      return unless stripe_customer.provider_payment_methods&.include?("customer_balance")
+      return unless stripe_customer.customer_balance?
 
       PaymentProviderCustomers::StripeSyncFundingInstructionsJob.perform_later(stripe_customer)
     end

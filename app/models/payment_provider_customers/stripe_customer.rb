@@ -23,6 +23,8 @@ module PaymentProviderCustomers
       provider_payment_methods == ["shared_payment_token"]
     end
 
+    def customer_balance? = Array(provider_payment_methods).include?("customer_balance")
+
     def provider_payment_methods_with_setup
       provider_payment_methods & PAYMENT_METHODS_WITH_SETUP
     end

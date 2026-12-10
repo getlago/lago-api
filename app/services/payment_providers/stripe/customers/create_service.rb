@@ -37,7 +37,11 @@ module PaymentProviders
           end
 
           provider_customer = handle_provider_payment_methods(provider_customer:, params:)
-          provider_customer.save!
+          # Locked so a running funding instructions sync cannot attach the section again after the detach.
+          ::Customers::LockService.call!(customer:, scope: :funding_instructions) do
+            provider_customer.save!
+            detach_funding_instructions_section(provider_customer)
+          end
 
           result.provider_customer = provider_customer
 
@@ -77,6 +81,19 @@ module PaymentProviders
           end
 
           provider_customer
+        end
+
+        # The bank transfer section is only attached for customer_balance, so it must not stay on later invoices once
+        # that method is gone. Only the join is removed: the section is reused if customer_balance comes back.
+        def detach_funding_instructions_section(provider_customer)
+          return if provider_customer.customer_balance?
+
+          funding_sections = organization.system_generated_invoice_custom_sections
+            .where(code: PaymentProviderCustomers::Stripe::SyncFundingInstructionsService.section_code(customer))
+          customer.applied_invoice_custom_sections.where(invoice_custom_section: funding_sections).destroy_all
+
+          customer.system_generated_invoice_custom_sections.reset
+          customer.applied_invoice_custom_sections.reset
         end
 
         def create_customer_on_provider_service(async)

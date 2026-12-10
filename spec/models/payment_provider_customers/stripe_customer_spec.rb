@@ -154,6 +154,14 @@ RSpec.describe PaymentProviderCustomers::StripeCustomer do
     end
   end
 
+  describe "#customer_balance?" do
+    it "returns true only when the payment methods include customer_balance" do
+      expect(build(:stripe_customer, provider_payment_methods: %w[customer_balance])).to be_customer_balance
+      expect(build(:stripe_customer, provider_payment_methods: %w[sepa_debit card])).not_to be_customer_balance
+      expect(build(:stripe_customer, provider_payment_methods: nil)).not_to be_customer_balance
+    end
+  end
+
   describe "#require_provider_payment_id?" do
     it { expect(stripe_customer).to be_require_provider_payment_id }
   end
