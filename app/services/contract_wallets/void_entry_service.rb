@@ -70,6 +70,13 @@ module ContractWallets
       result
     rescue BaseLockService::FailedToAcquireLock => e
       result.lock_acquisition_failure!(message: e.message, error: e)
+    rescue ActiveRecord::RecordNotUnique => e
+      # Not unique_index_failure!, whose value_already_exist differs from what a sequential retry answers.
+      if violated_unique_index(e) == "index_catalog_wallet_transactions_on_wallet_and_external_id"
+        result.single_validation_failure!(field: :external_id, error_code: "value_already_exists")
+      else
+        raise
+      end
     rescue BaseService::FailedResult => e
       result.fail_with_error!(e.result.error)
     end

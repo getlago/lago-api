@@ -89,12 +89,12 @@ module Api
           FILTERS.index_with { params[it] }
         end
 
-        # Read raw rather than permitted, so that a null or a value of another shape is refused by the service
-        # instead of dropped.
         def top_up_params
           request_params(TOP_UP_PARAMS)
         end
 
+        # Read raw rather than permitted, so that a null or a value of another shape is refused by the service
+        # instead of dropped.
         def request_params(keys)
           body = params.require(:wallet_transaction)
           raise ActionController::ParameterMissing, :wallet_transaction unless body.is_a?(ActionController::Parameters)

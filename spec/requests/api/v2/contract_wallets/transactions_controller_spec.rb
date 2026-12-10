@@ -1118,6 +1118,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         subject
 
         expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "wallet_transaction", meta: {}}])
       end
     end
   end

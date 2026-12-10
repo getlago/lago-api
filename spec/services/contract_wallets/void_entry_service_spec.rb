@@ -236,6 +236,26 @@ describe ContractWallets::VoidEntryService do
     it_behaves_like "an invalid void", :external_id, "value_already_exists"
   end
 
+  context "when a concurrent request wrote the external id after the lookup" do
+    before do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, external_id:)
+
+      allow(contract_wallet).to receive(:transactions).and_wrap_original do |original|
+        original.call.tap { |transactions| allow(transactions).to receive(:find_by).and_return(nil) }
+      end
+    end
+
+    it_behaves_like "an invalid void", :external_id, "value_already_exists"
+  end
+
+  context "when the write breaks another unique index" do
+    before { allow(CatalogWallets::Ledger::DebitService).to receive(:call!).and_raise(ActiveRecord::RecordNotUnique) }
+
+    it "raises the violation" do
+      expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+  end
+
   context "with an external id already used by a top-up" do
     before { entry.update!(external_id:) }
 
