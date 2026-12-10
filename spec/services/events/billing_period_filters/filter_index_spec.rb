@@ -16,6 +16,7 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
   let(:eu_small_filter) { create_filter(3.days.ago, region => ["eu"], size => ["512"]) }
   let(:small_filter) { create_filter(2.days.ago, size => ["512"]) }
   let(:all_regions_filter) { create_filter(1.day.ago, region => [ChargeFilterValue::ALL_FILTER_VALUES]) }
+  let(:filters) { [eu_filter, eu_small_filter, small_filter, all_regions_filter] }
 
   def create_filter(updated_at, values_by_metric_filter)
     create(:charge_filter, charge:, updated_at:).tap do |filter|
@@ -25,7 +26,7 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
     end
   end
 
-  before { [eu_filter, eu_small_filter, small_filter, all_regions_filter] }
+  before { filters }
 
   describe "#matching_filters" do
     it "returns the filters allowing every property of the event, in the order of the filters" do
@@ -47,7 +48,7 @@ RSpec.describe Events::BillingPeriodFilters::FilterIndex do
     end
 
     context "when the charge has no filters" do
-      before { charge.filters.each(&:destroy!) }
+      let(:filters) { [] }
 
       it "matches nothing without reading the metric keys" do
         filter_index
