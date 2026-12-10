@@ -163,11 +163,11 @@ module Wallets
     end
 
     # Stamped usage can only be paid by a wallet with that code, so a stamped code is not handed out again. Stamps
-    # outlive the flag, so the check always runs; the lock of the stamp recompute, which only writes under the flag,
-    # is kept until the transaction commits.
+    # outlive the flag, so the check runs whenever the customer has any; the lock of the stamp recompute is kept until
+    # the transaction commits.
     def claim_code!(wallet, generated:)
-      with_stamp_lock do
-        next unless stamped_code?(wallet.code)
+      WalletStamps::CodeLock.call(customer:) do |stamps|
+        next unless stamps && stamped_code?(wallet.code)
 
         if generated
           wallet.code += "_#{Time.current.to_i}"
@@ -177,12 +177,6 @@ module Wallets
       end
 
       result.raise_if_error!
-    end
-
-    def with_stamp_lock(&)
-      return yield unless organization_flag_enabled?(:top_prio_wallet_stamping)
-
-      Customers::LockService.call!(customer:, scope: :wallet_stamp, &)
     end
 
     def stamped_code?(code)

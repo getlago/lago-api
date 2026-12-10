@@ -563,6 +563,20 @@ RSpec.describe Orders::SubscriptionCreation::ExecuteService, :premium do
         end
       end
 
+      it "takes no stamp lock for a flagged organization when the deal has no wallet items" do
+        Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+        customer.reload
+        scopes = []
+        allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+          scopes << kwargs[:scope]
+          original.call(**kwargs, &block)
+        end
+
+        expect(execute_service.call).to be_success
+
+        expect(scopes).not_to include(:wallet_stamp)
+      end
+
       context "when the deal names a billing entity" do
         let(:issuing_entity) { create(:billing_entity, organization:) }
         let(:quote_version) do
@@ -640,7 +654,7 @@ RSpec.describe Orders::SubscriptionCreation::ExecuteService, :premium do
           let(:calls) { [] }
 
           before do
-            allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+            allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
               calls << [:lock, kwargs[:scope]]
               original.call(**kwargs, &block)
             end
@@ -661,10 +675,18 @@ RSpec.describe Orders::SubscriptionCreation::ExecuteService, :premium do
             expect(customer.wallets.count).to eq(1)
           end
 
-          it "is not taken without the flag" do
+          it "is not taken without the flag when the customer has no stamps" do
             execute_service.call
 
             expect(calls).not_to include([:lock, :wallet_stamp])
+          end
+
+          it "is taken without the flag when the customer has stamps" do
+            create(:wallet_stamp, customer:, wallet_code: "other")
+
+            execute_service.call
+
+            expect(calls.index([:lock, :wallet_stamp])).to be < calls.index(:subscription)
           end
         end
 

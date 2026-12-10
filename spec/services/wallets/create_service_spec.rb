@@ -76,27 +76,38 @@ RSpec.describe Wallets::CreateService do
       end
 
       context "with the stamp lock" do
-        before { allow(Customers::LockService).to receive(:call!).and_call_original }
+        let(:lock_scopes) { [] }
 
-        it "takes the lock when the organization has the flag" do
-          Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
-          customer.reload
-
-          service_result
-
-          expect(Customers::LockService).to have_received(:call!).with(customer:, scope: :wallet_stamp)
+        before do
+          allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+            lock_scopes << kwargs[:scope]
+            original.call(**kwargs, &block)
+          end
         end
 
-        it "takes no lock without the flag, and still refuses a stamped explicit code" do
-          params[:code] = "new_wallet"
+        it "is taken by an organization without the flag whose customer has stamps" do
+          expect(service_result).to be_success
 
-          expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
-          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+          expect(lock_scopes).to include(:wallet_stamp)
         end
 
-        it "takes no lock without the flag, and still suffixes a stamped generated code" do
-          expect(service_result.wallet.code).to match(/\Anew_wallet_\d+\z/)
-          expect(Customers::LockService).not_to have_received(:call!).with(hash_including(scope: :wallet_stamp))
+        context "when the organization has the flag" do
+          before do
+            Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+            customer.reload
+          end
+
+          it "suffixes a stamped generated code under the lock" do
+            expect(service_result.wallet.code).to match(/\Anew_wallet_\d+\z/)
+            expect(lock_scopes).to include(:wallet_stamp)
+          end
+
+          it "refuses a stamped explicit code under the lock" do
+            params[:code] = "new_wallet"
+
+            expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
+            expect(lock_scopes).to include(:wallet_stamp)
+          end
         end
       end
 
@@ -105,6 +116,24 @@ RSpec.describe Wallets::CreateService do
 
         expect(service_result).to be_success
         expect(service_result.wallet.code).to eq("other_code")
+      end
+    end
+
+    context "when the customer has no stamps and the organization has no flag" do
+      it "takes no lock and reads wallet_stamps once" do
+        scopes = []
+        allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+          scopes << kwargs[:scope]
+          original.call(**kwargs, &block)
+        end
+        queries = []
+        callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "wallet_stamps"') }
+
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { service_result }
+
+        expect(service_result).to be_success
+        expect(scopes).not_to include(:wallet_stamp)
+        expect(queries.size).to eq(1)
       end
     end
 

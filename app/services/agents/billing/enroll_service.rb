@@ -24,24 +24,7 @@ module Agents
 
           customer = registration.customer || create_customer
           result.wallet = registration.wallet
-          lock_wallet_stamps(customer) unless result.wallet
-          if result.wallet && result.wallet.currency != plan.amount_currency
-            result.single_validation_failure!(field: :plan_code, error_code: "currencies_does_not_match").raise_if_error!
-          end
-
-          current = registration.subscription
-          if current && (current.plan.parent_id || current.plan_id) == plan.id
-            result.subscription = current
-          else
-            result.forbidden_failure!(code: "too_many_requests").raise_if_error! if current && plan_change_at_limit?
-
-            # A new subscription on the agent's external id, or Lago's plan change when one is active.
-            result.subscription = create_subscription(customer)
-            apply_topup_limits if result.wallet
-            count_plan_change if current
-          end
-
-          result.wallet ||= create_wallet(customer)
+          with_wallet_stamp_lock(customer) { enroll(customer) }
         end
 
         result
@@ -71,12 +54,32 @@ module Agents
         ::Auth::AttemptsThrottle.hit!(:agent_plan_change_per_registration, registration.id)
       end
 
-      # Wallets::CreateService takes this lock under the flag and then writes the customer row, while
+      # Wallets::CreateService takes the stamp lock for customers with stamps, and then writes the customer row, while
       # Subscriptions::CreateService locks the row first: the lock comes before the customer row here too.
-      def lock_wallet_stamps(customer)
-        return unless storefront.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
+      def with_wallet_stamp_lock(customer, &block)
+        return yield if result.wallet
 
-        ::Customers::LockService.call!(customer:, scope: :wallet_stamp) {}
+        ::WalletStamps::CodeLock.call(customer:) { yield }
+      end
+
+      def enroll(customer)
+        if result.wallet && result.wallet.currency != plan.amount_currency
+          result.single_validation_failure!(field: :plan_code, error_code: "currencies_does_not_match").raise_if_error!
+        end
+
+        current = registration.subscription
+        if current && (current.plan.parent_id || current.plan_id) == plan.id
+          result.subscription = current
+        else
+          result.forbidden_failure!(code: "too_many_requests").raise_if_error! if current && plan_change_at_limit?
+
+          # A new subscription on the agent's external id, or Lago's plan change when one is active.
+          result.subscription = create_subscription(customer)
+          apply_topup_limits if result.wallet
+          count_plan_change if current
+        end
+
+        result.wallet ||= create_wallet(customer)
       end
 
       def create_customer

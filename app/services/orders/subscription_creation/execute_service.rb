@@ -26,12 +26,12 @@ module Orders
         end
       end
 
-      # Wallets::CreateService takes this lock under the flag and then writes the customer row, while
+      # Wallets::CreateService takes this lock for customers with stamps and then writes the customer row, while
       # Subscriptions::CreateService locks the row first: the lock comes before the customer row here too.
       def with_wallet_stamp_lock(&block)
-        return yield if wallet_credit_items.empty? || !order.customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
+        return yield if wallet_credit_items.empty?
 
-        ::Customers::LockService.call(customer: order.customer, scope: :wallet_stamp, &block).value
+        ::WalletStamps::CodeLock.call(customer: order.customer) { yield }
       end
 
       # AppliedCoupons::CreateService takes this lock and then writes the customer row, while

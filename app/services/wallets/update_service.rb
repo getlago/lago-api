@@ -164,11 +164,15 @@ module Wallets
     end
 
     # Stamped usage can only be paid by a wallet with exactly the stamped code, so neither the current code can be
-    # given up nor a stamped one taken. Stamps outlive the flag, so the check always runs. Under the flag the lock is
-    # the one the stamp recompute holds while it reads wallet codes; as an advisory transaction lock it is kept until
-    # this transaction commits, after the save.
+    # given up nor a stamped one taken. Stamps outlive the flag and renames are rare, so the check and the lock the
+    # stamp recompute holds always apply; as an advisory transaction lock it is kept until this transaction commits,
+    # after the save.
     def validate_code_change!
-      with_stamp_lock do
+      # Same order as invoicing and termination: the wallet row, then the stamp lock, then the customer row. The row is
+      # locked without reloading the wallet, which holds the changes assigned so far.
+      Wallet.where(id: wallet.id).lock.pick(:id)
+
+      Customers::LockService.call!(customer: wallet.customer, scope: :wallet_stamp) do
         if wallet.code.present? && stamped_code?(wallet.code)
           result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
         elsif stamped_code?(params[:code])
@@ -177,12 +181,6 @@ module Wallets
       end
 
       result.raise_if_error!
-    end
-
-    def with_stamp_lock(&)
-      return yield unless organization_flag_enabled?(:top_prio_wallet_stamping)
-
-      Customers::LockService.call!(customer: wallet.customer, scope: :wallet_stamp, &)
     end
 
     def stamped_code?(code)
