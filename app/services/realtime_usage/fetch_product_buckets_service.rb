@@ -93,7 +93,9 @@ module RealtimeUsage
 
     # Per product, the latest change to what the pipeline matched its events with: the contract
     # gaining the product (its first live card), the product, its metric, and their filters. A card
-    # added for a product the contract already had changes nothing: rows have no card.
+    # added for a product the contract already had changes nothing: rows have no card. Of the product
+    # and its metric only a discard counts: the columns the pipeline reads are set once, or locked
+    # while a product uses the metric (BillableMetrics::UpdateService::LOCKED_FIELDS).
     def dimensions_changed_at
       @dimensions_changed_at ||= begin
         products = billing_segments.map { it.contract_rate_card.rate_card.product }.uniq
@@ -124,8 +126,8 @@ module RealtimeUsage
             product.id,
             [
               first_cards[product.id],
-              product.updated_at,
-              product.billable_metric.updated_at,
+              product.deleted_at,
+              product.billable_metric.deleted_at,
               product_filters[product.id],
               product_filter_values[product.id],
               metric_filters[product.billable_metric_id]
