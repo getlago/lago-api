@@ -20,6 +20,8 @@ module Entitlement
     scope :newest_first, -> { order(created_at: :desc, id: :asc) }
     # The join hides the entitlement of a discarded feature, so lookups by code answer it not found.
     scope :for_feature_code, ->(code) { joins(:feature).where(entitlement_features: {code:}) }
+    # Subscription-level overrides aside.
+    scope :on_plan_or_contract, -> { where.not(plan_id: nil).or(where.not(catalog_plan_id: nil)).or(where.not(contract_id: nil)) }
 
     validates_with ParentPresenceValidator,
       parents: %i[plan catalog_plan subscription contract],

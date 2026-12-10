@@ -12,6 +12,7 @@ RSpec.describe Types::Entitlement::FeatureObject do
     expect(subject).to have_field(:description).of_type("String")
     expect(subject).to have_field(:name).of_type("String")
 
+    expect(subject).to have_field(:attached_to_plan_or_contract).of_type("Boolean!")
     expect(subject).to have_field(:privileges).of_type("[PrivilegeObject!]!")
 
     expect(subject).to have_field(:privileges_count).of_type("Int!")

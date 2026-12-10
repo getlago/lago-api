@@ -7858,6 +7858,10 @@ enum FeatureFlagEnum {
 }
 
 type FeatureObject {
+  """
+  Whether a plan or a contract entitlement references the feature
+  """
+  attachedToPlanOrContract: Boolean!
   code: String!
   createdAt: ISO8601DateTime!
   description: String
@@ -14405,6 +14409,16 @@ type Query {
   Query the pricing units of current organization
   """
   pricingUnits(limit: Int, page: Int, searchTerm: String): PricingUnitCollection!
+
+  """
+  Query a single privilege
+  """
+  privilege(
+    """
+    Unique ID of the privilege
+    """
+    id: ID!
+  ): PrivilegeObject!
 
   """
   Query a single product of an organization

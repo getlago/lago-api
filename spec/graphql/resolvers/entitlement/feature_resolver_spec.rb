@@ -57,6 +57,53 @@ RSpec.describe Resolvers::Entitlement::FeatureResolver, :premium do
     expect(feature_response["privileges"].first["config"]).to eq({"selectOptions" => nil})
   end
 
+  describe "attachedToPlanOrContract" do
+    let(:query) do
+      <<~GQL
+        query($featureId: ID!) {
+          feature(id: $featureId) { attachedToPlanOrContract }
+        }
+      GQL
+    end
+
+    let(:attached) { subject["data"]["feature"]["attachedToPlanOrContract"] }
+
+    it "is false when no entitlement references the feature" do
+      expect(attached).to be(false)
+    end
+
+    it "is true when a plan entitlement references the feature" do
+      create(:entitlement, feature:, plan: create(:plan, organization:))
+
+      expect(attached).to be(true)
+    end
+
+    it "is true when a catalog plan entitlement references the feature" do
+      create(:entitlement, :catalog_plan, feature:)
+
+      expect(attached).to be(true)
+    end
+
+    it "is true when a contract entitlement references the feature" do
+      create(:entitlement, :contract, feature:)
+
+      expect(attached).to be(true)
+    end
+
+    it "is false when only a subscription entitlement override references the feature" do
+      create(:entitlement, :subscription, feature:)
+
+      expect(attached).to be(false)
+    end
+
+    it "is false when the plan and contract entitlements are discarded" do
+      create(:entitlement, feature:, plan: create(:plan, organization:)).discard!
+      create(:entitlement, :contract, feature:).discard!
+
+      expect(attached).to be(false)
+    end
+  end
+
   context "when feature is not found" do
     let(:variables) { {featureId: "invalid"} }
 
