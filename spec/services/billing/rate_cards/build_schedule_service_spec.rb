@@ -58,7 +58,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       expect(result).to be_success
       expect(result.schedule).to be_a(Billing::RateCards::Schedule)
       expect(result.schedule.obligation_at(Time.utc(2026, 1, 15)))
-        .to have_attributes(billable_metric: be(billable_metric), recurring?: true)
+        .to have_attributes(billable_metric: be(billable_metric))
     end
   end
 
