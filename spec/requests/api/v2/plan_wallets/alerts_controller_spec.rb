@@ -228,6 +228,17 @@ RSpec.describe Api::V2::PlanWallets::AlertsController do
       end
     end
 
+    context "when its code is the last segment of the credit allocations route" do
+      let(:alert) { create(:plan_wallet_alert, organization:, plan_wallet:, code: "credit_allocations") }
+
+      it "returns the alert, not the wallet's credit allocations" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:alert][:code]).to eq("credit_allocations")
+      end
+    end
+
     context "when it does not exist" do
       let(:code) { "unknown" }
 
