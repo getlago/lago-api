@@ -3,7 +3,8 @@
 require "rails_helper"
 
 RSpec.describe "Metered rate changes on a January cycle-end invoice" do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:clickhouse_events_store) { false }
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil, clickhouse_events_store:) }
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD") }
   let(:start) { Time.utc(2027, 1, 1) }
   let(:first_price_at) { start }
@@ -38,18 +39,18 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
       effective_date: start.to_date, billing_anchor_date: start.to_date, next_billing_at: close)
   end
 
-  def add_rate(at: switch)
+  def add_rate(at: switch, effective_from: switch, code: "new")
     travel_to(at) do
       api_call do
         post_with_token(organization, "/api/v2/rate_cards/#{card.code}/rates", {rate: {
-          code: "new", effective_from: switch.iso8601, billing_interval_unit: "month", rate_model: new_model,
+          code:, effective_from: effective_from.iso8601, billing_interval_unit: "month", rate_model: new_model,
           rate_properties: new_price.except(:pricing_group_keys)
         }})
       end
 
       # REST no longer writes pricing group keys, but billing still uses stored keys.
       if new_price.key?(:pricing_group_keys)
-        rate = card.rates.find_by!(code: "new")
+        rate = card.rates.find_by!(code:)
         rate.update!(rate_properties: rate.rate_properties.merge("pricing_group_keys" => new_price.fetch(:pricing_group_keys)))
       end
     end
@@ -57,16 +58,40 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
 
   def event(at, value, received_at: at, amount_cents: nil, **properties)
     travel_to(received_at) do
-      create_event({code: metric.code, external_contract_id: contract.external_id, timestamp: at.utc.strftime("%s.%6N"),
-                    precise_total_amount_cents: amount_cents, properties: {value:, **properties}}.compact)
+      params = {code: metric.code, external_contract_id: contract.external_id, timestamp: at.utc.strftime("%s.%6N"),
+                precise_total_amount_cents: amount_cents, properties: {value:, **properties}}.compact
+      if clickhouse_events_store
+        record_clickhouse_contract_event(params, at, value)
+      else
+        create_event(params)
+      end
+    end
+  end
+
+  def record_clickhouse_contract_event(params, timestamp, value)
+    transaction_id = SecureRandom.uuid
+    api_call { post_with_token(organization, "/api/v1/events", {event: params.merge(transaction_id:)}) }
+    # Mirror Kafka enrichment so the scenario can run without a consumer.
+    attributes = {
+      organization_id: organization.id, code: params.fetch(:code), transaction_id:, timestamp:,
+      properties: params.fetch(:properties), value: value.to_s, decimal_value: value.to_d, enriched_at: Time.current
+    }
+    if organization.product_events_pipeline?
+      Clickhouse::ProductEventsEnriched.create!(**attributes, external_contract_id: contract.external_id)
+    else
+      Clickhouse::EventsEnriched.create!(**attributes, external_subscription_id: contract.external_id)
     end
   end
 
   def usage_cents(at)
+    rate_card_usage(at).fetch(:segments).pluck(:amount_cents)
+  end
+
+  def rate_card_usage(at)
     travel_to(at) do
       get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage", {apply_taxes: false})
       expect(response).to have_http_status(:ok)
-      json.fetch(:current_usage).fetch(:rate_cards).sole.fetch(:segments).pluck(:amount_cents)
+      json.fetch(:current_usage).fetch(:rate_cards).sole
     end
   end
 
@@ -230,6 +255,289 @@ RSpec.describe "Metered rate changes on a January cycle-end invoice" do
         let(:old_price) { super().merge(pricing_group_keys: %w[region region]) }
 
         include_examples "invoices volume tiers independently by region"
+      end
+    end
+  end
+
+  context "with negative Sum carryover across tiered rates" do
+    let(:new_price) do
+      {"#{new_model}_ranges": [{to_value: "10", per_unit_amount: "2", flat_amount: "0"},
+        {to_value: nil, per_unit_amount: "1", flat_amount: "0"}]}
+    end
+    let(:lower_tier_unit_amount_cents) { 200 } # $2 per unit.
+
+    shared_examples "bills only usage exceeding the carried deficit" do
+      [[-5, 5], [-20, 0]].each do |opening_units, billable_units|
+        it "bills #{billable_units} units after #{opening_units} carried units and 10 new units" do
+          event(start, opening_units)
+          add_rate
+          event(switch, 10)
+
+          # Only units above zero are billable, all in the lower tier.
+          new_amount_cents = billable_units * lower_tier_unit_amount_cents
+          usage = rate_card_usage(switch + 1.day)
+          expect(usage.slice(:units, :events_count, :amount_cents))
+            .to eq(units: billable_units.to_d.to_s, events_count: 2, amount_cents: new_amount_cents)
+          expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents))
+            .to eq([["0.0", 1, 0], [billable_units.to_d.to_s, 1, new_amount_cents]])
+
+          invoice = bill
+          expect(invoice.total_amount_cents).to eq(new_amount_cents)
+          expect(segment_fees(invoice)).to eq([["old", 0, 0], ["new", billable_units, new_amount_cents]])
+          expect(invoice.fees.pluck(:events_count)).to eq([1, 1])
+        end
+      end
+    end
+
+    context "when the new rate is graduated" do
+      let(:new_model) { :graduated }
+
+      include_examples "bills only usage exceeding the carried deficit"
+
+      it "prices fractional recovery across tiers after consuming the opening deficit" do
+        event(start, -5)
+        add_rate
+        event(switch, "15.5")
+
+        # -5 + 15.5 leaves 10.5 units: ten at $2 and half a unit at $1.
+        amount_cents = 10 * 200 + 50
+        expect(rate_card_usage(switch + 1.day).slice(:units, :events_count, :amount_cents))
+          .to eq(units: "10.5", events_count: 2, amount_cents:)
+
+        invoice = bill
+        expect(invoice.total_amount_cents).to eq(amount_cents)
+        expect(segment_fees(invoice)).to eq([["old", 0, 0], ["new", "10.5".to_d, amount_cents]])
+        fee = invoice.fees.find_by!(rate_card_rate: card.rates.find_by!(code: "new"))
+        expect(fee.amount_details.fetch("graduated_ranges").map { |range| range.values_at("units", "per_unit_amount", "per_unit_total_amount") })
+          .to eq([["10.0", "2.0", "20.0"], ["0.5", "1.0", "0.5"]])
+      end
+
+      context "with a third rate" do
+        let(:third_rate_at) { Time.utc(2027, 1, 24) }
+
+        it "carries the unpaid balance past a zero-charge segment without billing the cycle twice" do
+          event(start, -20)
+          add_rate
+          event(switch, 10)
+          add_rate(at: third_rate_at, effective_from: third_rate_at, code: "third")
+          event(third_rate_at, 15)
+
+          # -20 + 10 leaves -10 for the third rate; 15 - 10 leaves five units at $2.
+          amount_cents = 5 * 200
+          usage = rate_card_usage(third_rate_at + 1.day)
+          expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "5.0", events_count: 3, amount_cents:)
+          expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents))
+            .to eq([["0.0", 1, 0], ["0.0", 1, 0], ["5.0", 1, amount_cents]])
+
+          invoice = bill
+          travel_to(close) { clock_job { BillingOperations::ScheduleJob.perform_now(customer.id) } }
+          expect(customer.invoices.reload.pluck(:id)).to eq([invoice.id])
+          expect(invoice.reload.total_amount_cents).to eq(amount_cents)
+          expect(segment_fees(invoice)).to eq([["old", 0, 0], ["new", 0, 0], ["third", 5, amount_cents]])
+          expect(invoice.fees.pluck(:events_count)).to eq([1, 1, 1])
+        end
+
+        it "recovers a later deficit without crediting usage billed by the opening rate" do
+          event(start, 5)
+          add_rate
+          event(switch, -10)
+          add_rate(at: third_rate_at, effective_from: third_rate_at, code: "third")
+          event(third_rate_at, 10)
+
+          # Keep five opening units at $1. The middle rate leaves 5 - 10 = -5, so the third bills (10 - 5) at $2.
+          opening_amount_cents = 5 * 100
+          recovery_amount_cents = 5 * 200
+          amount_cents = opening_amount_cents + recovery_amount_cents
+          usage = rate_card_usage(third_rate_at + 1.day)
+          expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "10.0", events_count: 3, amount_cents:)
+          expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents))
+            .to eq([["5.0", 1, opening_amount_cents], ["0.0", 1, 0], ["5.0", 1, recovery_amount_cents]])
+
+          invoice = bill
+          expect(invoice).to have_attributes(currency: "USD", total_amount_cents: amount_cents)
+          expect(segment_fees(invoice)).to eq([["old", 5, opening_amount_cents], ["new", 0, 0], ["third", 5, recovery_amount_cents]])
+          opening_fee = invoice.fees.find_by!(rate_card_rate: card.rates.find_by!(code: "old"))
+          expect(opening_fee.properties.values_at("from_datetime", "to_datetime")).to eq(fee_coverage(start, switch))
+        end
+      end
+    end
+
+    context "when the new rate is volume" do
+      let(:new_model) { :volume }
+
+      include_examples "bills only usage exceeding the carried deficit"
+
+      it "prices only the fractional recovery at the upper tier after consuming the opening deficit" do
+        event(start, -5)
+        add_rate
+        event(switch, "15.5")
+
+        # -5 + 15.5 leaves 10.5 units, all at the reached tier's $1 price.
+        amount_cents = 1050
+        expect(rate_card_usage(switch + 1.day).slice(:units, :events_count, :amount_cents))
+          .to eq(units: "10.5", events_count: 2, amount_cents:)
+
+        invoice = bill
+        expect(invoice.total_amount_cents).to eq(amount_cents)
+        expect(segment_fees(invoice)).to eq([["old", 0, 0], ["new", "10.5".to_d, amount_cents]])
+        fee = invoice.fees.find_by!(rate_card_rate: card.rates.find_by!(code: "new"))
+        expect(fee.amount_details).to eq(
+          "flat_unit_amount" => "0.0", "per_unit_amount" => "1.0", "per_unit_total_amount" => "10.5"
+        )
+      end
+
+      it "keeps the event count when new units offset the deficit exactly" do
+        event(start, -10)
+        add_rate
+        event(switch, 10)
+
+        # -10 + 10 leaves no billable units, but both events were observed.
+        expect(rate_card_usage(switch + 1.day).slice(:units, :events_count, :amount_cents))
+          .to eq(units: "0.0", events_count: 2, amount_cents: 0)
+        invoice = bill
+        expect(segment_fees(invoice)).to eq([["old", 0, 0], ["new", 0, 0]])
+        expect(invoice.fees.pluck(:events_count)).to eq([1, 1])
+      end
+
+      context "with regional ClickHouse events", clickhouse: true do
+        let(:clickhouse_events_store) { true }
+        let(:old_price) { super().merge(pricing_group_keys: ["region"]) }
+        let(:new_price) { super().merge(pricing_group_keys: ["region"]) }
+        let(:third_rate_at) { Time.utc(2027, 1, 24) }
+
+        around do |example|
+          topic = ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"]
+          ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+          example.run
+        ensure
+          ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = topic
+        end
+
+        it "bills net units and carries the remaining deficit separately for each region" do
+          event(start, -5, region: "EU")
+          event(start, -20, region: "APAC")
+          event(start, 8, region: "US")
+          add_rate
+          event(switch, 10, region: "EU")
+          event(switch, 10, region: "APAC")
+          event(switch, 5, region: "US")
+          add_rate(at: third_rate_at, effective_from: third_rate_at, code: "third")
+          event(third_rate_at, 15, region: "APAC")
+
+          # EU bills (10 - 5) at $2. US bills five at $1 after reaching 13.
+          # APAC carries -20 + 10 = -10, then bills (15 - 10) at $2.
+          amount_cents = (8 + 5) * 100 + (5 + 5) * 200
+          usage = rate_card_usage(third_rate_at + 1.day)
+          expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "23.0", events_count: 7, amount_cents:)
+          invoice = bill
+          expect(invoice).to have_attributes(status: "finalized", total_amount_cents: amount_cents)
+          expect(invoice.fees.map { |fee| [fee.rate_card_rate.code, fee.grouped_by.fetch("region"), fee.units, fee.amount_cents, fee.events_count] })
+            .to match_array([
+              ["old", "EU", 0, 0, 1], ["old", "APAC", 0, 0, 1], ["old", "US", 8, 8 * 100, 1],
+              ["new", "EU", 5, 5 * 200, 1], ["new", "APAC", 0, 0, 1], ["new", "US", 5, 5 * 100, 1],
+              ["third", "APAC", 5, 5 * 200, 1]
+            ])
+        end
+      end
+
+      context "with a regional draft invoice", :premium do
+        let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD", invoice_grace_period: 3) }
+        let(:old_price) { super().merge(pricing_group_keys: ["region"]) }
+        let(:new_price) { super().merge(pricing_group_keys: ["region"]) }
+        let(:opening_fees) do
+          [["old", "EU", 0, 0, 1, fee_coverage(start, switch)], ["old", "US", 8, 8 * 100, 1, fee_coverage(start, switch)]]
+        end
+
+        def regional_volume_fees(invoice)
+          invoice.fees.map do |fee|
+            [fee.rate_card_rate.code, fee.grouped_by.fetch("region"), fee.units, fee.amount_cents, fee.events_count,
+              fee.properties.values_at("from_datetime", "to_datetime")]
+          end
+        end
+
+        it "refreshes the late region independently without repricing earlier fees" do
+          event(start, -5, region: "EU")
+          event(start, 8, region: "US")
+          add_rate
+          event(switch, 10, region: "EU")
+          event(switch, 5, region: "US")
+
+          # EU bills (10 - 5) at $2; US reaches 8 + 5 = 13, but bills only the five new units at $1.
+          usage = rate_card_usage(switch + 1.day)
+          expect(usage.slice(:units, :events_count, :amount_cents))
+            .to eq(units: "18.0", events_count: 4, amount_cents: (8 + 5) * 100 + 5 * 200)
+          invoice = bill
+          expect(invoice).to have_attributes(status: "draft", total_amount_cents: (8 + 5) * 100 + 5 * 200)
+          expect(regional_volume_fees(invoice)).to match_array(opening_fees + [
+            ["new", "EU", 5, 5 * 200, 1, fee_coverage(switch, close)],
+            ["new", "US", 5, 5 * 100, 1, fee_coverage(switch, close)]
+          ])
+          operation = invoice.billing_operations.sole
+          expect(operation.segments.pluck(:started_at, :ended_at)).to eq([[start, switch], [switch, close]])
+
+          event(switch + 1.day, 1, region: "EU", received_at: close + 1.hour)
+          travel_to(close + 2.hours) do
+            2.times do
+              api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
+
+              # Only EU changes: 11 - 5 leaves six units at $2, from two observations.
+              expect(invoice.reload).to have_attributes(status: "draft", total_amount_cents: (8 + 5) * 100 + 6 * 200)
+              expect(regional_volume_fees(invoice)).to match_array(opening_fees + [
+                ["new", "EU", 6, 6 * 200, 2, fee_coverage(switch, close)],
+                ["new", "US", 5, 5 * 100, 1, fee_coverage(switch, close)]
+              ])
+              expect(invoice.billing_operations.sole).to eq(operation)
+              expect(operation.segments.reload.pluck(:started_at, :ended_at)).to eq([[start, switch], [switch, close]])
+            end
+          end
+        end
+      end
+    end
+
+    context "when the new rate is graduated percentage", :premium do
+      let(:new_model) { :graduated_percentage }
+      let(:new_price) do
+        {graduated_percentage_ranges: [{to_value: "10", rate: "20", flat_amount: "0"},
+          {to_value: nil, rate: "10", flat_amount: "0"}]}
+      end
+      let(:lower_tier_unit_amount_cents) { 20 } # 20% of $1 per unit.
+
+      include_examples "bills only usage exceeding the carried deficit"
+    end
+
+    context "with a flat fee and an eventless regional segment" do
+      let(:old_price) { super().merge(pricing_group_keys: ["region"]) }
+      let(:new_price) do
+        {pricing_group_keys: ["region"], "#{new_model}_ranges": [
+          {to_value: "10", per_unit_amount: "2", flat_amount: "3"},
+          {to_value: nil, per_unit_amount: "1", flat_amount: "0"}
+        ]}
+      end
+
+      %i[graduated volume].each do |model|
+        context "when the new rate is #{model}" do
+          let(:new_model) { model }
+
+          [[-5, 0], [0, 3 * 100]].each do |opening_units, amount_cents|
+            it "charges #{amount_cents} cents on zero new events after #{opening_units} carried units" do
+              event(start, opening_units) # No region property: the old event belongs to the null region.
+              add_rate
+
+              # A deficit suppresses the flat fee; an exact zero still pays the first tier's $3.
+              usage = rate_card_usage(switch + 1.hour)
+              expect(usage.slice(:units, :events_count, :amount_cents)).to eq(units: "0.0", events_count: 1, amount_cents:)
+              expect(usage.fetch(:segments).pluck(:units, :events_count, :amount_cents))
+                .to eq([["0.0", 1, 0], ["0.0", 0, amount_cents]])
+
+              invoice = bill
+              expect(invoice.total_amount_cents).to eq(amount_cents)
+              old_fee = invoice.fees.find_by!(rate_card_rate: card.rates.find_by!(code: "old"))
+              expect(old_fee).to have_attributes(grouped_by: {"region" => nil}, units: 0, events_count: 1, amount_cents: 0)
+              expect(invoice.fees.where(rate_card_rate: card.rates.find_by!(code: "new")).pluck(:units, :events_count, :amount_cents))
+                .to eq(amount_cents.zero? ? [] : [[0, 0, amount_cents]])
+            end
+          end
+        end
       end
     end
   end

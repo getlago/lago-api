@@ -205,7 +205,12 @@ module Fees
         breakdowns_by_group:
       )
 
-      filter_non_persistable_fees_for_caching(charge_fees)
+      # Rebuilding a zero fee would lose its opening debt and charge the zero-unit flat fee.
+      if selected_metered_item.billing_segment && (aggregation_result.aggregations || [aggregation_result]).any? { |group| group.carryover_units&.negative? }
+        charge_fees
+      else
+        filter_non_persistable_fees_for_caching(charge_fees)
+      end
     end
 
     def aggregate_only?(item) = @cycle_usage_tracker.aggregate_only?(item.billing_segment)

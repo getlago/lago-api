@@ -56,7 +56,7 @@ module ChargeModels
     def matching_range
       return @matching_range if defined?(@matching_range)
 
-      @matching_range = range_for(number_of_units + carryover_units)
+      @matching_range = range_for(number_of_units + tier_offset)
     end
 
     def range_for(tier_units)
