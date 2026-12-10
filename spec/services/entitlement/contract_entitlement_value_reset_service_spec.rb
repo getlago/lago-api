@@ -77,9 +77,14 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
 
   shared_examples "a not found" do |resource|
     it "fails with a #{resource} not found, writes nothing and sends nothing" do
+      values_before = kept_contract_values
+      removals_before = removal_rows
+
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::NotFoundFailure)
       expect(result.error.resource).to eq(resource)
+      expect(kept_contract_values).to eq(values_before)
+      expect(removal_rows).to eq(removals_before)
       expect_no_event
     end
   end
