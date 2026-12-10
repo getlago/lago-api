@@ -113,6 +113,20 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           }
         ]
       end
+
+      context "when the tax collection mapping has a tax_type" do
+        let(:tax_mapping_on_billing_entity) do
+          settings = {external_id: "tax_on_billing_entity", external_account_code: "18", external_name: "tax_on_billing_entity", tax_type: "OUTPUT2"}
+          create_collection_mapping(:tax, billing_entity:, settings:)
+        end
+
+        it "sends the tax_type on every line item without changing the amounts" do
+          expected = build_expected_payload(default_mapping_codes)
+          expected.first["fees"].each { |line| line["tax_type"] = "OUTPUT2" }
+
+          expect(payload).to match(expected)
+        end
+      end
     end
 
     context "with a single billable metric charge" do
