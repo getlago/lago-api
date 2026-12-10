@@ -19,7 +19,7 @@ RSpec.describe CopyToProduction::Items::CatalogPlanItem do
   # The targets are named by code in `scope`.
   it_behaves_like "a copy to production item copying every column", CatalogWalletSelector,
     attributes: described_class::SELECTOR_ATTRIBUTES,
-    left_out: %w[plan_wallet_id catalog_wallet_id product_category_id product_id product_filter_id]
+    left_out: %w[plan_wallet_id catalog_wallet_id product_id product_filter_id]
   it_behaves_like "a copy to production item copying every column", UsageMonitoring::PlanWalletAlert,
     attributes: described_class::ALERT_ATTRIBUTES, left_out: %w[plan_wallet_id]
   it_behaves_like "a copy to production item copying every column", UsageMonitoring::CatalogWalletAlertThreshold,

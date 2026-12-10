@@ -4,7 +4,7 @@ module CatalogWalletSelectors
   class ReplaceService < BaseService
     Result = BaseResult[:selectors]
 
-    TARGET_COLUMNS = %i[selector_type fee_type product_category_id product_id product_filter_id].freeze
+    TARGET_COLUMNS = %i[selector_type fee_type product_id product_filter_id].freeze
 
     def initialize(wallet:, scope:)
       @wallet = wallet

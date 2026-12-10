@@ -6,8 +6,7 @@ describe CatalogWalletSelectors::ReplaceService do
   subject(:result) { described_class.call(wallet:, scope:) }
 
   let_it_be(:organization) { create(:organization) }
-  let_it_be(:product_category) { create(:product_category, organization:, code: "ai") }
-  let_it_be(:product) { create(:product, organization:, product_category:, code: "api_calls") }
+  let_it_be(:product) { create(:product, organization:, code: "api_calls") }
   let_it_be(:product_filter) { create(:product_filter, organization:, product:, code: "premium_model") }
 
   let(:wallet) { create(:plan_wallet, organization:) }
@@ -22,7 +21,7 @@ describe CatalogWalletSelectors::ReplaceService do
   def targets(selectors)
     selectors.map do |selector|
       selector.attributes.symbolize_keys
-        .slice(:selector_type, :fee_type, :product_category_id, :product_id, :product_filter_id, :with_product_filters)
+        .slice(:selector_type, :fee_type, :product_id, :product_filter_id, :with_product_filters)
         .compact
     end
   end

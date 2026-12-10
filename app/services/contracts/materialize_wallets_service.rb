@@ -8,7 +8,7 @@ module Contracts
       code name invoice_display_name currency tax_application priority top_up_min_amount_cents top_up_max_amount_cents
     ].freeze
     SELECTOR_ATTRIBUTES = %w[
-      selector_type fee_type product_category_id product_id product_filter_id with_product_filters
+      selector_type fee_type product_id product_filter_id with_product_filters
     ].freeze
     CREDIT_ALLOCATION_ATTRIBUTES = %w[
       code trigger product_id product_filter_id billing_cycles threshold_amount_cents credit_amount_cents
