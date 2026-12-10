@@ -16,6 +16,8 @@ class ScimIdentity < ApplicationRecord
 
   default_scope -> { kept }
 
+  # resource_id has no foreign key: it is a membership id when resource_type is user, and a scim_group id when it is
+  # group. Both belong to the identity's organization.
   validates :resource_id, presence: true
 end
 

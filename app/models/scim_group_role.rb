@@ -7,11 +7,14 @@ class ScimGroupRole < ApplicationRecord
 
   belongs_to :organization
   belongs_to :scim_group, -> { with_discarded }
+  # with_discarded only so an existing row still reads its role once the role is deleted; a new or changed role must
+  # be kept (validate_role_kept).
   belongs_to :role, -> { with_discarded }
 
   default_scope -> { kept }
 
   validate :validate_role_belongs_to_organization
+  validate :validate_role_kept, if: -> { new_record? || will_save_change_to_role_id? }
 
   private
 
@@ -21,6 +24,10 @@ class ScimGroupRole < ApplicationRecord
     if role.organization_id.present? && role.organization_id != organization_id
       errors.add(:role, "invalid_value")
     end
+  end
+
+  def validate_role_kept
+    errors.add(:role, "invalid_value") if role&.discarded?
   end
 end
 

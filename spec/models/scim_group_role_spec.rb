@@ -49,6 +49,30 @@ RSpec.describe ScimGroupRole do
       expect(scim_group_role.errors[:role]).to include("invalid_value")
     end
 
+    it "rejects a discarded role" do
+      scim_group_role.role = create(:role, organization: scim_group_role.organization, deleted_at: Time.current)
+
+      expect(scim_group_role).not_to be_valid
+      expect(scim_group_role.errors[:role]).to include("invalid_value")
+    end
+
+    it "rejects a change to a discarded role" do
+      scim_group_role.save!
+
+      scim_group_role.role = create(:role, organization: scim_group_role.organization, deleted_at: Time.current)
+
+      expect(scim_group_role).not_to be_valid
+      expect(scim_group_role.errors[:role]).to include("invalid_value")
+    end
+
+    it "keeps a saved row valid once its role is discarded" do
+      scim_group_role.save!
+      scim_group_role.role.discard!
+
+      expect(scim_group_role.reload).to be_valid
+      expect(scim_group_role.role).to be_discarded
+    end
+
     it "accepts a predefined role without organization" do
       scim_group_role.role = create(:role, :admin)
 
@@ -61,44 +85,44 @@ RSpec.describe ScimGroupRole do
       expect(scim_group_role).not_to be_valid
       expect(scim_group_role.errors.where(:role, :invalid_value)).to be_empty
     end
-  end
 
-  describe "database constraints" do
-    let(:organization) { create(:organization) }
-    let(:scim_group) { create(:scim_group, organization:) }
-    let(:role) { create(:role, organization:) }
+    describe "database constraints" do
+      let(:organization) { create(:organization) }
+      let(:scim_group) { create(:scim_group, organization:) }
+      let(:role) { create(:role, organization:) }
 
-    def row(**attributes)
-      {
-        organization_id: organization.id,
-        scim_group_id: scim_group.id,
-        role_id: role.id,
-        created_at: Time.current,
-        updated_at: Time.current
-      }.merge(attributes)
-    end
+      def row(**attributes)
+        {
+          organization_id: organization.id,
+          scim_group_id: scim_group.id,
+          role_id: role.id,
+          created_at: Time.current,
+          updated_at: Time.current
+        }.merge(attributes)
+      end
 
-    def insert_row(scope = described_class, **attributes)
-      scope.insert_all!([row(**attributes)]) # rubocop:disable Rails/SkipsModelValidations
-    end
+      def insert_row(scope = described_class, **attributes)
+        scope.insert_all!([row(**attributes)]) # rubocop:disable Rails/SkipsModelValidations
+      end
 
-    it "rejects a group of another organization" do
-      other_group = create(:scim_group)
+      it "rejects a group of another organization" do
+        other_group = create(:scim_group)
 
-      expect { insert_row(scim_group_id: other_group.id) }
-        .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_roles_scim_group_fk/)
-    end
+        expect { insert_row(scim_group_id: other_group.id) }
+          .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_roles_scim_group_fk/)
+      end
 
-    it "rejects a second kept row for the same group and role" do
-      insert_row
+      it "rejects a second kept row for the same group and role" do
+        insert_row
 
-      expect { insert_row }.to raise_error(ActiveRecord::RecordNotUnique)
-    end
+        expect { insert_row }.to raise_error(ActiveRecord::RecordNotUnique)
+      end
 
-    it "allows a duplicate of a discarded row" do
-      insert_row(described_class.with_discarded, deleted_at: Time.current)
+      it "allows a duplicate of a discarded row" do
+        insert_row(described_class.with_discarded, deleted_at: Time.current)
 
-      expect { insert_row }.to change(described_class.with_discarded, :count).by(1)
+        expect { insert_row }.to change(described_class.with_discarded, :count).by(1)
+      end
     end
   end
 end

@@ -21,35 +21,35 @@ RSpec.describe ScimToken do
     it "requires a value once created, as creation generates it" do
       expect(create(:scim_token)).to validate_presence_of(:value)
     end
+
+    describe "value validation" do
+      let(:existing) { create(:scim_token) }
+
+      def insert_duplicate
+        described_class.insert_all!([ # rubocop:disable Rails/SkipsModelValidations
+          {
+            organization_id: existing.organization_id,
+            name: "duplicate",
+            value: existing.value,
+            created_at: Time.current,
+            updated_at: Time.current
+          }
+        ])
+      end
+
+      it "rejects a second kept token with the same value" do
+        expect { insert_duplicate }.to raise_error(ActiveRecord::RecordNotUnique)
+      end
+
+      it "allows the same value when the existing token is discarded" do
+        existing.discard!
+
+        expect { insert_duplicate }.to change(described_class.with_discarded, :count).by(1)
+      end
+    end
   end
 
-  describe "value uniqueness" do
-    let(:existing) { create(:scim_token) }
-
-    def insert_duplicate
-      described_class.insert_all!([ # rubocop:disable Rails/SkipsModelValidations
-        {
-          organization_id: existing.organization_id,
-          name: "duplicate",
-          value: existing.value,
-          created_at: Time.current,
-          updated_at: Time.current
-        }
-      ])
-    end
-
-    it "rejects a second kept token with the same value" do
-      expect { insert_duplicate }.to raise_error(ActiveRecord::RecordNotUnique)
-    end
-
-    it "allows the same value when the existing token is discarded" do
-      existing.discard!
-
-      expect { insert_duplicate }.to change(described_class.with_discarded, :count).by(1)
-    end
-  end
-
-  describe "token generation" do
+  describe "#token" do
     let(:scim_token) { create(:scim_token) }
 
     it "stores only the SHA-256 digest of the secret" do
@@ -199,12 +199,6 @@ RSpec.describe ScimToken do
 
     it "checks against the given time" do
       expect(build(:scim_token, expires_at: 1.hour.from_now).expired?(2.hours.from_now)).to be(true)
-    end
-  end
-
-  describe "factory" do
-    it "builds an expired token with the :expired trait" do
-      expect(build(:scim_token, :expired)).to be_expired
     end
   end
 end

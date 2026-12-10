@@ -22,53 +22,55 @@ RSpec.describe ScimGroupMember do
     end
   end
 
-  describe "database constraints" do
-    let(:organization) { create(:organization) }
-    let(:scim_group) { create(:scim_group, organization:) }
-    let(:membership) { create(:membership, organization:) }
+  describe "validations" do
+    describe "database constraints" do
+      let(:organization) { create(:organization) }
+      let(:scim_group) { create(:scim_group, organization:) }
+      let(:membership) { create(:membership, organization:) }
 
-    def row(**attributes)
-      {
-        organization_id: organization.id,
-        scim_group_id: scim_group.id,
-        membership_id: membership.id,
-        created_at: Time.current,
-        updated_at: Time.current
-      }.merge(attributes)
-    end
+      def row(**attributes)
+        {
+          organization_id: organization.id,
+          scim_group_id: scim_group.id,
+          membership_id: membership.id,
+          created_at: Time.current,
+          updated_at: Time.current
+        }.merge(attributes)
+      end
 
-    def insert_row(scope = described_class, **attributes)
-      scope.insert_all!([row(**attributes)]) # rubocop:disable Rails/SkipsModelValidations
-    end
+      def insert_row(scope = described_class, **attributes)
+        scope.insert_all!([row(**attributes)]) # rubocop:disable Rails/SkipsModelValidations
+      end
 
-    it "accepts a group and a membership of the same organization" do
-      expect { insert_row }.to change(described_class, :count).by(1)
-    end
+      it "accepts a group and a membership of the same organization" do
+        expect { insert_row }.to change(described_class, :count).by(1)
+      end
 
-    it "rejects a membership of another organization" do
-      other_membership = create(:membership)
+      it "rejects a membership of another organization" do
+        other_membership = create(:membership)
 
-      expect { insert_row(membership_id: other_membership.id) }
-        .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_members_membership_fk/)
-    end
+        expect { insert_row(membership_id: other_membership.id) }
+          .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_members_membership_fk/)
+      end
 
-    it "rejects a group of another organization" do
-      other_group = create(:scim_group)
+      it "rejects a group of another organization" do
+        other_group = create(:scim_group)
 
-      expect { insert_row(scim_group_id: other_group.id) }
-        .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_members_scim_group_fk/)
-    end
+        expect { insert_row(scim_group_id: other_group.id) }
+          .to raise_error(ActiveRecord::InvalidForeignKey, /scim_group_members_scim_group_fk/)
+      end
 
-    it "rejects a second kept row for the same group and membership" do
-      insert_row
+      it "rejects a second kept row for the same group and membership" do
+        insert_row
 
-      expect { insert_row }.to raise_error(ActiveRecord::RecordNotUnique)
-    end
+        expect { insert_row }.to raise_error(ActiveRecord::RecordNotUnique)
+      end
 
-    it "allows a duplicate of a discarded row" do
-      insert_row(described_class.with_discarded, deleted_at: Time.current)
+      it "allows a duplicate of a discarded row" do
+        insert_row(described_class.with_discarded, deleted_at: Time.current)
 
-      expect { insert_row }.to change(described_class.with_discarded, :count).by(1)
+        expect { insert_row }.to change(described_class.with_discarded, :count).by(1)
+      end
     end
   end
 end

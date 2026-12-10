@@ -15,18 +15,20 @@ RSpec.describe ScimGroup do
     end
   end
 
-  describe "validations" do
-    it do
-      expect(scim_group).to validate_presence_of(:display_name)
+  describe "Scopes" do
+    describe "default scope" do
+      it "hides discarded groups" do
+        kept = create(:scim_group)
+        create(:scim_group, organization: kept.organization).discard!
+
+        expect(described_class.where(organization: kept.organization)).to eq([kept])
+      end
     end
   end
 
-  describe "default scope" do
-    it "hides discarded groups" do
-      kept = create(:scim_group)
-      create(:scim_group, organization: kept.organization).discard!
-
-      expect(described_class.where(organization: kept.organization)).to eq([kept])
+  describe "validations" do
+    it do
+      expect(scim_group).to validate_presence_of(:display_name)
     end
   end
 end
