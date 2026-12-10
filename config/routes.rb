@@ -234,6 +234,11 @@ Rails.application.routes.draw do
     post "claims/verify", to: "claims#verify"
   end
 
+  scope "scim/v2", module: :scim, as: :scim do
+    # SCIM resource routes go above this catch-all.
+    match "(*path)", to: "base#not_found", via: :all, format: false
+  end
+
   if Rails.env.local?
     namespace :admin do
       resources :memberships, only: %i[create]
