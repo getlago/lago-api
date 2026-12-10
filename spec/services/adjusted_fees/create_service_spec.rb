@@ -62,6 +62,47 @@ RSpec.describe AdjustedFees::CreateService do
         )
       end
 
+      [["0.07", BigDecimal("7")], ["90.32", BigDecimal("9032")]].each do |unit_precise_amount, expected_cents|
+        context "when the unit amount is #{unit_precise_amount}" do
+          let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount:} }
+
+          it "stores the exact unit amount in cents" do
+            result = create_service.call
+
+            expect(result.adjusted_fee.reload).to have_attributes(
+              unit_amount_cents: expected_cents.to_i,
+              unit_precise_amount_cents: expected_cents # unit_precise_amount * 100 cents
+            )
+          end
+        end
+      end
+
+      %w[abc NaN Infinity -Infinity].each do |unit_precise_amount|
+        context "when the unit amount is #{unit_precise_amount}" do
+          let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount:} }
+
+          it "stores a zero unit amount" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.adjusted_fee.reload).to have_attributes(unit_amount_cents: 0, unit_precise_amount_cents: 0)
+          end
+        end
+      end
+
+      context "when the unit amount has a huge exponent" do
+        let(:params) { {fee_id: fee.id, units: 5, unit_precise_amount: "1e200000000"} }
+
+        it "returns a validation failure without creating an adjusted fee" do
+          result = nil
+          expect { result = create_service.call }.not_to change(AdjustedFee, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+        end
+      end
+
       context "when invoice is NOT in draft status" do
         before { invoice.finalized! }
 
@@ -165,6 +206,20 @@ RSpec.describe AdjustedFees::CreateService do
           expect { create_service.call }
             .to change(AdjustedFee, :count).by(1)
             .and change(Fee, :count).by(1)
+        end
+
+        context "when the unit amount has a huge exponent" do
+          let(:params) { super().merge(unit_precise_amount: "1e200000000") }
+
+          it "returns a validation failure without creating a fee" do
+            result = nil
+            expect { result = create_service.call }
+              .to not_change(Fee, :count)
+              .and not_change(AdjustedFee, :count)
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+          end
         end
 
         it "returns adjusted fee in the result" do
