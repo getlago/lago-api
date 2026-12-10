@@ -132,7 +132,7 @@ Rails.application.routes.draw do
             resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
             resources :alerts, only: %i[index create]
             # Drawn before the wallet routes, so a path that ends with `transactions` is not read as a wallet code.
-            resources :transactions, only: %i[index show]
+            resources :transactions, only: %i[index show create]
           end
         end
       end

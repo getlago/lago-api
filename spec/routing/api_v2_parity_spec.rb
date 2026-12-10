@@ -334,6 +334,13 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "api/v2/contracts/entitlements", action: "destroy", external_id: "ct.eu", code: "seats.v2")
   end
 
+  it "routes a contract wallet transaction create to its v2 controller, whatever the wallet code" do
+    %w[ai.credits alerts transactions].each do |wallet_code|
+      expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/wallets/#{wallet_code}/transactions", method: :post))
+        .to eq(controller: "api/v2/contract_wallets/transactions", action: "create", contract_external_id: "ct.eu", wallet_code:)
+    end
+  end
+
   it "routes the customer invoice list to the v2 controller" do
     recognized = Rails.application.routes.recognize_path("/api/v2/customers/cus_1/invoices", method: :get)
 
