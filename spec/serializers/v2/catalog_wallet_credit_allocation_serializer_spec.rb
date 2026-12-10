@@ -160,6 +160,96 @@ describe V2::CatalogWalletCreditAllocationSerializer do
     end
   end
 
+  context "with a plan credit allocation" do
+    let(:catalog_plan) { create(:catalog_plan, organization:, code: "pro", currency: "USD") }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits") }
+    let(:allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_gpu",
+        credit_amount_cents: 10_000, priority: 10, billing_cycles: 3)
+    end
+    let(:loaded_allocation) { PlanWalletCreditAllocation.preload(described_class::PLAN_PRELOADS).find(allocation.id) }
+    let(:plan_payload) do
+      {
+        lago_id: allocation.id,
+        lago_wallet_id: plan_wallet.id,
+        wallet_code: "ai_credits",
+        currency: "USD",
+        plan_code: "pro",
+        code: "monthly_gpu",
+        trigger: "billing_cycle",
+        product_code: "gpu",
+        product_filter_code: nil,
+        credit_amount: "100.00",
+        threshold_credits: nil,
+        purchase_amount_cents: nil,
+        invoice_requires_successful_payment: nil,
+        billing_cycles: 3,
+        priority: 10,
+        created_at: allocation.created_at.iso8601,
+        updated_at: allocation.updated_at.iso8601,
+        deleted_at: nil
+      }
+    end
+
+    it "names its plan, without grant counts or contract keys" do
+      expect(payload).to eq(plan_payload)
+    end
+
+    context "with an ongoing balance credit allocation" do
+      let(:allocation) do
+        create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "refill",
+          credit_amount_cents: 10_000, priority: 10, threshold_amount_cents: 0, purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false)
+      end
+
+      it "renders its threshold and purchase price" do
+        expect(payload).to eq(
+          plan_payload.merge(
+            code: "refill",
+            trigger: "ongoing_balance",
+            product_code: nil,
+            threshold_credits: "0.00",
+            purchase_amount_cents: 0,
+            invoice_requires_successful_payment: false,
+            billing_cycles: nil
+          )
+        )
+      end
+    end
+
+    describe ".listed" do
+      subject(:listed) { described_class.listed(plan_wallet.credit_allocations) }
+
+      before do
+        create_list(:plan_wallet_credit_allocation, allocations_count - 1, organization:, plan_wallet:, product:, created_at: 1.day.ago)
+        allocation
+      end
+
+      shared_examples "a plan credit allocation list" do
+        it "lists the credit allocations newest first, without a grant count, reading each table once" do
+          statements = capture_sql { listed.map { described_class.new(it).serialize } }
+
+          expect(listed.size).to eq(allocations_count)
+          expect(listed.first.code).to eq("monthly_gpu")
+          expect(listed.map { it.has_attribute?(:granted_billing_cycles) }.uniq).to eq([false])
+          expect(statements.map { it[/FROM "(\w+)"/, 1] }).to eq(%w[plan_wallet_credit_allocations products plan_wallets catalog_plans])
+        end
+      end
+
+      context "with one credit allocation" do
+        let(:allocations_count) { 1 }
+
+        it_behaves_like "a plan credit allocation list"
+      end
+
+      context "with three credit allocations" do
+        let(:allocations_count) { 3 }
+
+        it_behaves_like "a plan credit allocation list"
+      end
+    end
+  end
+
   context "with a JPY wallet" do
     let(:currency) { "JPY" }
     let(:allocation) do
