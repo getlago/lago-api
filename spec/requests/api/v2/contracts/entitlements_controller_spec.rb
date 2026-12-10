@@ -57,6 +57,56 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
+    context "with a removed catalog plan value" do
+      let(:admins) { create(:privilege, organization:, feature:, code: "admins", name: "Admins", value_type: "integer", created_at: 1.day.ago) }
+      let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
+      let(:sso) { create(:feature, organization:, code: "sso", name: "SSO", description: nil) }
+
+      before do
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: admins, value: 3)
+        create(:subscription_feature_removal, :contract, organization:, contract:, privilege: admins)
+        create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80)
+        # A feature removed from the contract stays absent.
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso)
+        create(:subscription_feature_removal, :contract, organization:, contract:, feature: sso)
+      end
+
+      it "lists it in its place with a null value, the feature source unchanged" do
+        request
+
+        # admins (1 day old) is newer than max (3 days old), so it comes first.
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          entitlements: [
+            contract_entitlement_render(feature_code: "seats", source: "plan", values: [
+              {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
+              {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}
+            ])
+          ]
+        )
+      end
+
+      context "when a PATCH sets the value again" do
+        before do
+          patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlements: {seats: {admins: 5}}})
+        end
+
+        it "lists the contract value" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(
+            entitlements: [
+              contract_entitlement_render(feature_code: "seats", source: "plan", values: [
+                {privilege_code: "admins", value: 5, plan_value: 3, source: "contract"},
+                {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}
+              ])
+            ]
+          )
+        end
+      end
+    end
+
     context "with a feature that only the contract grants and several privileges" do
       before do
         newer_privilege = create(:privilege, organization:, feature:, code: "admins", name: "Admins", value_type: "integer", created_at: 1.day.ago)
@@ -254,6 +304,32 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
             feature_code: "seats",
             source: "plan",
             values: [{privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
+          }
+        )
+      end
+    end
+
+    context "with a removed catalog plan value" do
+      before do
+        admins = create(:privilege, organization:, feature:, code: "admins", name: "Admins", value_type: "integer", created_at: 1.day.ago)
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: admins, value: 3)
+        create(:subscription_feature_removal, :contract, organization:, contract:, privilege: admins)
+      end
+
+      it "returns it in its place with a null value", :bullet do
+        request
+
+        # admins (1 day old) is newer than max (3 days old), so it comes first.
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          entitlement: {
+            lago_contract_id: contract.id,
+            feature_code: "seats",
+            source: "plan",
+            values: [
+              {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
+              {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+            ]
           }
         )
       end
@@ -492,6 +568,14 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
     let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80) }
     let(:privilege_removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: sso) }
+    # sso (2 days old, newer than max) is removed from the contract: it shows its plan value with a null value, and max
+    # applies with the contract value.
+    let(:seats_before_removal) do
+      contract_entitlement_render(feature_code: "seats", source: "plan", values: [
+        {privilege_code: "sso", value: nil, plan_value: true, source: "contract"},
+        {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}
+      ])
+    end
     let(:not_found_feature) do
       {code: "resource_not_found", details: [{code: "resource_not_found", field: "base", meta: {resource: "feature"}}]}
     end
@@ -519,9 +603,8 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     it "removes the feature and returns it as it applied before the removal" do
       request
 
-      # sso is removed from the contract, so only max applies, with the contract value.
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlement: seats(value: 80, source: "contract"))
+      expect(json).to eq(entitlement: seats_before_removal)
       expect(contract_entitlement.reload).to be_discarded
       expect(contract_value.reload).to be_discarded
       expect(privilege_removal.reload).to be_discarded
@@ -542,7 +625,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
       it "sends one contract_entitlement.deleted webhook and activity log with the entitlement before the removal" do
-        render = seats(value: 80, source: "contract")
+        render = seats_before_removal
 
         expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
           .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
@@ -908,13 +991,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
         it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
           expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([])})
+            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}])})
 
           expect(SendWebhookJob).to have_been_enqueued.once
           expect(Utils::ActivityLog).to have_received(:produce).with(
             contract, "contract_entitlement.updated", after_commit: true,
-            activity_object: seats([]),
-            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], []]}
+            activity_object: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]),
+            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], [{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]]}
           ).once
           expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
         end
@@ -939,7 +1022,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: seats([]))
+        expect(json).to eq(entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]))
         expect(contract.entitlement_removals.reload.map { [it.entitlement_privilege_id, it.entitlement_feature_id] })
           .to eq([[privilege.id, nil]])
         expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])

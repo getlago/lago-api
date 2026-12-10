@@ -306,8 +306,10 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
     let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
     let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: 80) }
     let(:sso_plan_value) { {privilege_code: "sso", value: true, plan_value: true, source: "plan"} }
-    # seats once max is removed: only the plan value of sso is left.
-    let(:seats_without_max) { contract_entitlement_render(feature_code: "seats", source: "plan", values: [sso_plan_value]) }
+    let(:max_removed) { {privilege_code: "max", value: nil, plan_value: 50, source: "contract"} }
+    # seats once max is removed: the plan value of sso applies, and max (older than sso) shows its plan value with a
+    # null value.
+    let(:seats_without_max) { contract_entitlement_render(feature_code: "seats", source: "plan", values: [sso_plan_value, max_removed]) }
 
     before do
       create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: true)
@@ -375,7 +377,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         expect(Utils::ActivityLog).to have_received(:produce).with(
           contract, "contract_entitlement.updated", after_commit: true,
           activity_object: seats_without_max,
-          changes: {"values" => [before_values, [sso_plan_value]]}
+          changes: {"values" => [before_values, [sso_plan_value, max_removed]]}
         ).once
         expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
         expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
@@ -575,7 +577,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "seats", source: "plan", owner: pending_contract, values: [sso_plan_value]))
+          expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "seats", source: "plan", owner: pending_contract, values: [sso_plan_value, max_removed]))
           expect(pending_contract.entitlement_removals.map(&:entitlement_privilege_id)).to eq([privilege.id])
           expect(contract.entitlement_removals.reload).to be_empty
           expect(contract_value.reload).not_to be_discarded
