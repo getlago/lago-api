@@ -139,6 +139,39 @@ describe Api::V2::ContractWallets::ConsumptionsController do
       end
     end
 
+    context "when the wallet belongs to another contract" do
+      let(:wallet_code) { create(:catalog_wallet, organization:, code: "other").code }
+
+      it "returns a not found error" do
+        subject
+
+        expect(response).to be_v2_not_found_error("contract_wallet")
+      end
+    end
+
+    context "when the wallet is deleted" do
+      let(:contract_wallet) do
+        create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", currency: "USD", deleted_at: Time.current)
+      end
+
+      it "returns a not found error" do
+        subject
+
+        expect(response).to be_v2_not_found_error("contract_wallet")
+      end
+    end
+
+    context "when an ended contract reuses the external id" do
+      before { create(:contract, :terminated, organization:, customer:, external_id: "acme-pro", started_at: 2.months.ago) }
+
+      it "asks for the contract code" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_mandatory", field: "contract_code", meta: {}}])
+      end
+    end
+
     context "when the contract belongs to another organization" do
       let(:external_id) { create(:contract, organization: create(:organization), external_id: "other-pro").external_id }
 
