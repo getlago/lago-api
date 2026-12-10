@@ -128,6 +128,7 @@ Rails.application.routes.draw do
         post :publish, on: :member
         resources :alerts, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "contracts/alerts"
         get :entitlements, on: :member, to: "contracts/entitlements#index"
+        post :entitlements, on: :member, to: "contracts/entitlements#create"
         # The constraint keeps a dotted feature code whole instead of reading its suffix as a format.
         get "entitlements/:code", on: :member, to: "contracts/entitlements#show", constraints: {code: /.*/}
         patch :entitlements, on: :member, to: "contracts/legacy_entitlements#update"

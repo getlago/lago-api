@@ -160,6 +160,39 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
       end
     end
 
+    context "with require_unapplied_features: true and a plan grant holding the plan lock" do
+      let(:new_feature) { create(:feature, organization:) }
+
+      before { new_feature }
+
+      # The check reads the contract entitlements under the catalog plan lock: a plan grant committed while the
+      # write waits makes the feature apply.
+      it "refuses a grant of a feature that a plan grant committed while it waited" do
+        holder = hold_plan_lock(catalog_plan.id)
+        locked.pop
+
+        writer = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call(
+              contract: Contract.find(contract.id),
+              entitlements_params: {new_feature.code => {}},
+              pinned: true,
+              require_unapplied_features: true
+            )
+          end
+        end
+        expect(writer.join(0.5)).to be_nil
+
+        release << -> { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: new_feature) }
+        holder.join
+        result = writer.value
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(feature: ["value_already_exist"])
+        expect(Entitlement::Entitlement.where(contract_id: contract.id)).to be_empty
+      end
+    end
+
     context "with a feature delete" do
       let(:contract_entitlements) { Entitlement::Entitlement.where(contract_id: contract.id, entitlement_feature_id: feature.id) }
 

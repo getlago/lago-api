@@ -346,6 +346,8 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "api/v2/contracts/entitlements", action: "show", external_id: "ct.eu", code: "seats.v2")
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements", method: :get))
       .to eq(controller: "api/v2/contracts/entitlements", action: "index", external_id: "ct.eu")
+    expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements", method: :post))
+      .to eq(controller: "api/v2/contracts/entitlements", action: "create", external_id: "ct.eu")
   end
 
   it "routes a contract wallet transaction create to its v2 controller, whatever the wallet code" do
