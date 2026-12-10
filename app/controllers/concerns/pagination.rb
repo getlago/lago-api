@@ -20,7 +20,7 @@ module Pagination
 
   def pagination_metadata(records, **count_params)
     current_page = prev_page = next_page = total_pages = nil
-    total_count = _count_total(**count_params) do
+    total_count = _count_total(records:, **count_params) do
       if clickhouse_relation?(records)
         # Handle Clickhouse intermittent errors
         Events::Stores::Utils::ClickhouseConnection.with_retry { records.total_count }
@@ -100,7 +100,7 @@ module Pagination
     (total_count.to_f / records.limit_value).ceil
   end
 
-  def _count_total(key: nil, organization_id: nil, params: nil, ttl: DEFAULT_TTL)
+  def _count_total(records: nil, key: nil, organization_id: nil, params: nil, ttl: DEFAULT_TTL)
     # backward-compatibility: skip caching if it is not requested explicitly
     return yield unless key && organization_id && params
 
@@ -111,10 +111,16 @@ module Pagination
 
     # Re-calculate on the last page because the number of records could have changed.
     # If the count is small (less than the page size), caching is useless but re-querying is acceptable.
+    # A short page also re-calculates: records were removed, and the cached count would announce empty pages.
     cached = Rails.cache.read(cache_key)
-    return cached if cached.to_i > page_size * page_number
+    return cached if cached.to_i > page_size * page_number && !_short_page?(records)
 
     yield.tap { |count| Rails.cache.write(cache_key, count, expires_in: ttl) }
+  end
+
+  # Loads the page, which the response serializes anyway: pass it the relation it renders.
+  def _short_page?(records)
+    !records.nil? && records.length < page_size
   end
 
   # Recursively converts hashes into sorted arrays of pairs
