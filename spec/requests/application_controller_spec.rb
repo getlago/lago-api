@@ -19,5 +19,16 @@ RSpec.describe ApplicationController do
       get "/not_found"
       expect(response).to be_not_found_error("resource")
     end
+
+    it "answers the SCIM 401 under /scim/v2 and keeps the Lago 404 elsewhere" do
+      get "/scim/v2/anything"
+
+      expect(response.status).to eq(401)
+      expect(response.media_type).to eq("application/scim+json")
+      expect(json).to eq(schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], status: "401", detail: "Unauthorized")
+
+      get "/api/unknown"
+      expect(response).to be_not_found_error("resource")
+    end
   end
 end
