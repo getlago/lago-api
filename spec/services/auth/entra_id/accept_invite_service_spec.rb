@@ -104,6 +104,57 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
     end
 
+    context "when the state JSON object has no usable email" do
+      [
+        ["no email", {integration_id: "x"}],
+        ["a blank email", {email: ""}],
+        ["a non-String email", {email: 1}]
+      ].each do |description, payload|
+        context "with #{description}" do
+          let(:cached_state) { payload.to_json }
+
+          it "returns state_not_found, consumes the state and keeps the invite pending" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["state_not_found"]})
+            expect(Rails.cache.exist?(state)).to be(false)
+            expect(invite.reload).to be_pending
+          end
+        end
+      end
+    end
+
+    context "when the cached state is not a String" do
+      let(:cached_state) { {"email" => "foo@bar.com"} }
+
+      it "returns state_not_found, consumes the state and keeps the invite pending" do
+        result = service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+        expect(Rails.cache.exist?(state)).to be(false)
+        expect(invite.reload).to be_pending
+      end
+    end
+
+    context "when the state is JSON but not an object" do
+      ["[1]", "123", "\"foo@bar.com\""].each do |raw|
+        context "with #{raw}" do
+          let(:cached_state) { raw }
+
+          it "reads it as a bare email, fails on the domain check and keeps the invite pending" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["domain_not_configured"]})
+            expect(Rails.cache.exist?(state)).to be(false)
+            expect(invite.reload).to be_pending
+          end
+        end
+      end
+    end
+
     context "when the email domain belongs to another organization's integration" do
       let(:other_organization) { create(:organization, premium_integrations: ["entra_id"]) }
       let(:entra_id_integration) { create(:entra_id_integration, domain: "bar.com", organization: other_organization) }

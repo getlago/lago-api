@@ -238,6 +238,22 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
       end
     end
 
+    context "when the state looks like JSON but does not parse" do
+      ["{not json", "{\"email\":\"foo@bar.com\""].each do |raw|
+        context "with #{raw}" do
+          let(:cached_state) { raw }
+
+          it "reads it as a bare email and fails on the domain check" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["domain_not_configured"]})
+            expect(Rails.cache.exist?(state)).to be(false)
+          end
+        end
+      end
+    end
+
     context "when the login method is not allowed" do
       let(:user) { create(:user, email: "foo@bar.com") }
       let(:membership) { create(:membership, user:, organization: entra_id_integration.organization) }
