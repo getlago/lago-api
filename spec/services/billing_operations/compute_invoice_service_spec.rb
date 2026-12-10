@@ -88,6 +88,21 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       expect(result.invoice.fees.map(&:id)).to match_array(computed_fees.map(&:id) + [other_fee.id])
       expect(result.invoice.fees_amount_cents).to eq(1_500) # $10 computed fee + $5 other fee
     end
+
+    context "when a concurrent refresh deletes it after its id is read" do
+      before do
+        allow(invoice.association(:fees)).to receive(:scope).and_wrap_original do |original|
+          original.call.tap do |scope|
+            allow(scope).to receive(:pluck).and_wrap_original { |pluck, *args| pluck.call(*args).tap { other_fee.delete } }
+          end
+        end
+      end
+
+      it "keeps the fees that remain" do
+        expect(result.invoice.fees).to match_array(result.outputs.values.flatten)
+        expect(result.invoice.fees_amount_cents).to eq(1_000) # $10 computed fee
+      end
+    end
   end
 
   context "with different invoice and customer billing entities" do

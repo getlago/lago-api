@@ -56,7 +56,20 @@ RSpec.describe Fees::ChargeService do
     expect(result.fees.sole.association(:billing_entity).target).to equal(billing_context.applicable_billing_entity)
   end
 
-  [:current_usage, :invoice_preview].each do |options_context|
+  context "when the context's billing entity is not the fee's" do
+    let(:other_billing_entity) { create(:billing_entity, organization:) }
+
+    before { allow(billing_context).to receive(:applicable_billing_entity).and_return(other_billing_entity) }
+
+    it "lets the fee load its own" do
+      fee = result.fees.sole
+
+      expect(fee.association(:billing_entity).target).not_to equal(other_billing_entity)
+      expect(fee.reload.billing_entity_id).to eq(contract.applicable_billing_entity_id)
+    end
+  end
+
+  [:current_usage, :invoice_preview, :snapshot_backfill].each do |options_context|
     context "with #{options_context}, which saves no fee" do
       let(:options) { described_class::Options.new(context: options_context) }
       let(:billing_context) { Billing::Context.from(contract: Contract.find(contract.id)) }

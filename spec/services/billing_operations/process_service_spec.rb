@@ -799,6 +799,24 @@ RSpec.describe BillingOperations::ProcessService do
       expect(result.invoices.map(&:total_amount_cents)).to eq([3100, 3100])
     end
 
+    context "when the second batch is computed" do
+      let(:computed_invoices) { [] }
+      let(:previous_fees_loaded) { [] }
+
+      before do
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+          previous_fees_loaded << computed_invoices.last.association(:fees).loaded? if computed_invoices.any?
+          computed_invoices << args[:invoice]
+          original.call(**args)
+        end
+      end
+
+      it "no longer holds the fees of the first invoice" do
+        expect(result.invoices.size).to eq(2)
+        expect(previous_fees_loaded).to eq([false])
+      end
+    end
+
     context "with consolidation" do
       let(:consolidate_invoice) { true }
 

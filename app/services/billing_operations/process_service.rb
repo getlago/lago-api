@@ -114,6 +114,8 @@ module BillingOperations
         end
         complete_operations(operations)
       end
+      # The run keeps each invoice until it ends, while its fees are only needed by its own batch.
+      invoice&.association(:fees)&.reset
       invoice
     end
 

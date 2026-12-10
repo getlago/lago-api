@@ -66,7 +66,8 @@ module BillingOperations
       missing_ids = ids - computed.keys
       others = missing_ids.empty? ? {} : scope.where(id: missing_ids).index_by(&:id)
 
-      invoice.association(:fees).target = ids.map { computed[it] || others.fetch(it) }
+      # A draft refresh takes no lock, so another one can delete a fee between the two reads.
+      invoice.association(:fees).target = ids.filter_map { computed[it] || others[it] }
     end
 
     def preload_fee_taxes
