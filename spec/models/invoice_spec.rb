@@ -2544,6 +2544,33 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#receipt_awaits_finalization?" do
+    subject(:receipt_awaits_finalization?) { invoice.receipt_awaits_finalization? }
+
+    let(:invoice) { build(:invoice, :credit_purchase, status:) }
+    let(:status) { :open }
+
+    it { is_expected.to be(true) }
+
+    context "when the purchase is closed" do
+      let(:status) { :closed }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the purchase is finalized" do
+      let(:status) { :finalized }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription, status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
 

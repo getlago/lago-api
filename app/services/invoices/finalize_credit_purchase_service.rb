@@ -54,6 +54,44 @@ module Invoices
       if invoice.should_sync_hubspot_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:)
       end
+
+      if provider_taxed?
+        Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_after_commit(invoice:)
+      end
+
+      if succeeded_payment&.payment_type_provider?
+        PaymentProviders::UpdatePaymentReferenceJob.perform_after_commit(succeeded_payment)
+      end
+
+      if creates_receipt?
+        PaymentReceipts::CreateJob.perform_after_commit(succeeded_payment)
+      end
+    end
+
+    # Provider taxes reference no Lago tax, while Lago and VIES taxes (0% reverse charge included) always do.
+    def provider_taxed?
+      invoice.customer.tax_customer.present? && invoice.tax_succeeded? &&
+        !Fee::AppliedTax.where(fee_id: invoice.fees.select(:id)).where.not(tax_id: nil).exists?
+    end
+
+    def succeeded_payment
+      @succeeded_payment ||= invoice.payments
+        .where(payable_payment_status: :succeeded)
+        .order(created_at: :desc)
+        .first
+    end
+
+    # Only manual and Stripe payments get a receipt, as on other invoices. For Stripe, whichever of
+    # this step and the card details job runs second creates it.
+    def creates_receipt?
+      return false unless succeeded_payment && invoice.organization.issue_receipts_enabled?
+
+      succeeded_payment.payment_type_manual? || stripe_card_details_stored?
+    end
+
+    def stripe_card_details_stored?
+      succeeded_payment.payment_provider.is_a?(PaymentProviders::StripeProvider) &&
+        succeeded_payment.provider_payment_method_data.present?
     end
 
     def should_deliver_email?
