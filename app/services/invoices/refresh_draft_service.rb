@@ -98,7 +98,8 @@ module Invoices
       BillingOperations::ComputeInvoiceService.call!(
         invoice:,
         billing_segments: segments,
-        context: billing_segment_context
+        context: billing_segment_context,
+        coverage_by_segment: @coverage_by_segment
       )
     end
 
@@ -159,8 +160,10 @@ module Invoices
       result.not_allowed_failure!(code: "missing_billing_operations").raise_if_error! if operations.empty?
 
       pricing_units = pricing_units_by_code(operations.map(&:contract_rate_card))
+      @coverage_by_segment = {}.compare_by_identity
       operations.flat_map do |operation|
-        BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments
+        segments = BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments
+        segments.each { |segment| @coverage_by_segment[segment] = [operation.coverage_started_at, operation.coverage_ended_at] }
       end
     end
 

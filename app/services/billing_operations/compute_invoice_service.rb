@@ -4,10 +4,11 @@ module BillingOperations
   class ComputeInvoiceService < BaseService
     Result = BaseResult[:invoice, :outputs]
 
-    def initialize(invoice:, billing_segments:, context:)
+    def initialize(invoice:, billing_segments:, context:, coverage_by_segment: {}.compare_by_identity)
       @invoice = invoice
       @billing_segments = billing_segments
       @context = context
+      @coverage_by_segment = coverage_by_segment
       super
     end
 
@@ -25,7 +26,11 @@ module BillingOperations
       invoice.fees.reload
       totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
-        apply_credit_notes if context == :finalize && totals_result.success?
+        if context == :finalize && totals_result.success?
+          apply_credit_notes
+          pay_with_contract_wallets
+          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+        end
         invoice.save!
       end
 
@@ -36,7 +41,7 @@ module BillingOperations
 
     private
 
-    attr_reader :invoice, :billing_segments, :context, :outputs
+    attr_reader :invoice, :billing_segments, :context, :coverage_by_segment, :outputs
 
     def preload_segment_taxes
       return if billing_segments.empty?
@@ -140,7 +145,28 @@ module BillingOperations
     def apply_credit_notes
       credit_result = Credits::CreditNoteService.call!(invoice:)
       invoice.total_amount_cents -= Array(credit_result.credits).sum(&:amount_cents)
-      invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+    end
+
+    # Fees are read again after the credit notes, which write each fee's share on records of their own.
+    def pay_with_contract_wallets
+      windows = fee_windows
+      fee_inputs = invoice.fees.reload.filter_map do |fee|
+        started_at, ended_at = windows[fee.id]
+        next unless ended_at
+
+        CatalogWallets::SpendingRules::FeeInput.new(
+          fee:, window_started_at: started_at, window_ended_at: ended_at, ranking_amount: BigDecimal(0)
+        )
+      end
+
+      CatalogWallets::PayInvoiceAfterTaxService.call!(invoice:, fee_inputs:)
+    end
+
+    def fee_windows
+      outputs.each_with_object({}) do |(segment, fees), windows|
+        coverage = coverage_by_segment[segment]
+        fees.each { |fee| windows[fee.id] = coverage } if coverage
+      end
     end
 
     def customer_provider_taxation?

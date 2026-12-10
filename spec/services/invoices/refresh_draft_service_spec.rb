@@ -621,6 +621,26 @@ RSpec.describe Invoices::RefreshDraftService do
         end
       end
 
+      context "when finalizing with a contract wallet" do
+        let(:refresh_service) { described_class.new(invoice:, context: :finalize) }
+        let(:customer) do
+          create(:customer, currency: "USD", timezone: "UTC",
+            organization: create(:organization, feature_flags: %w[product_catalog catalog_wallets]))
+        end
+        let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 2_000) }
+
+        before do
+          create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 2_000,
+            settled_at: Time.utc(2026, 1, 15))
+        end
+
+        it "pays the invoice from the wallet within the operation's coverage" do
+          expect(refresh_service.call).to be_success
+          expect(invoice.reload).to have_attributes(prepaid_credit_after_tax_amount_cents: 2_000, total_amount_cents: 7_500 - 2_000)
+          expect(wallet.reload.balance_cents).to eq(0)
+        end
+      end
+
       context "when the invoice finalization job runs" do
         subject(:finalization_result) { Invoices::RefreshDraftAndFinalizeService.call(invoice:) }
 

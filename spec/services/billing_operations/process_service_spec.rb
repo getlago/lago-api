@@ -146,6 +146,33 @@ RSpec.describe BillingOperations::ProcessService do
     end
   end
 
+  context "with a contract wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD") }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 1_000) }
+    let(:settled_at) { Time.utc(2026, 1, 15) }
+
+    before do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 1_000, settled_at:)
+    end
+
+    it "pays the finalized invoice from credit settled within the operation's coverage" do
+      invoice = result.invoices.sole
+
+      expect(invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 3_100 - 1_000)
+      expect(wallet.reload.balance_cents).to eq(0)
+    end
+
+    context "when the credit settled after the coverage ended" do
+      let(:settled_at) { Time.utc(2026, 2, 1) }
+
+      it "leaves the invoice to pay" do
+        expect(result.invoices.sole).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 3_100)
+        expect(wallet.reload.balance_cents).to eq(1_000)
+      end
+    end
+  end
+
   context "when a rate change splits fixed advance coverage already invoiced" do
     let(:billing_timing) { "advance" }
     let(:billing_scope) { "segment" }

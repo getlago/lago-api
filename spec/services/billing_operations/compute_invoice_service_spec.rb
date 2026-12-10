@@ -209,4 +209,63 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       end
     end
   end
+
+  context "with a contract wallet" do
+    subject(:result) { described_class.call!(invoice:, billing_segments:, context:, coverage_by_segment:) }
+
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:context) { :finalize }
+    let(:coverage_by_segment) do
+      billing_segments.each_with_object({}.compare_by_identity) do |segment, coverage|
+        coverage[segment] = [operation.coverage_started_at, operation.coverage_ended_at]
+      end
+    end
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 600) }
+    let(:entry) do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 600, settled_at: started_at)
+    end
+
+    before { entry }
+
+    it "pays the finalized invoice after the credit notes" do
+      expect(result.invoice).to have_attributes(
+        prepaid_credit_after_tax_amount_cents: 600,
+        total_amount_cents: 1_000 - 600, # the fixed fee, no tax
+        payment_status: "pending"
+      )
+      expect(invoice.fees.reload.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(600)
+      expect(wallet.reload.balance_cents).to eq(600 - 600)
+    end
+
+    context "when the wallet covers the whole invoice" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 1_500) }
+      let(:entry) do
+        create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 1_500, settled_at: started_at)
+      end
+
+      it "marks the invoice paid" do
+        expect(result.invoice).to have_attributes(total_amount_cents: 0, payment_status: "succeeded")
+        expect(wallet.reload.balance_cents).to eq(1_500 - 1_000)
+      end
+    end
+
+    context "when computing a draft" do
+      let(:context) { :draft }
+
+      it "applies no wallet credit, as v1" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+
+    context "without the operations' coverage" do
+      let(:coverage_by_segment) { {}.compare_by_identity }
+
+      it "pays nothing" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+  end
 end

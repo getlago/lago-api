@@ -162,7 +162,7 @@ module BillingOperations
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
         outputs = BillingOperations::ComputeInvoiceService.call!(
-          invoice:, billing_segments: segments, context:
+          invoice:, billing_segments: segments, context:, coverage_by_segment: coverage_by_segment(segments_by_operation)
         ).outputs
         raise EmptyInvoice if context == :finalize && invoice.fees.reload.empty?
 
@@ -185,6 +185,13 @@ module BillingOperations
       invoice
     rescue EmptyInvoice
       nil
+    end
+
+    # A fee's billing window is its operation's coverage, not its segment's bounds.
+    def coverage_by_segment(segments_by_operation)
+      segments_by_operation.each_with_object({}.compare_by_identity) do |(operation, segments), coverage|
+        segments.each { |segment| coverage[segment] = [operation.coverage_started_at, operation.coverage_ended_at] }
+      end
     end
 
     def regroup_paid_fees(operations, segments, segments_by_operation)
