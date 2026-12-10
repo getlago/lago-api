@@ -1050,6 +1050,21 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
+    context "with a value of another catalog plan on the same feature and privilege" do
+      let(:other_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature:) }
+      let(:foreign_value) { create(:entitlement_value, organization:, entitlement: other_entitlement, privilege:, value: "10") }
+
+      before { foreign_value }
+
+      it "removes only the value of the requested plan" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(value.reload).to be_discarded
+        expect(foreign_value.reload).not_to be_discarded
+      end
+    end
+
     context "with codes containing a dot and a slash" do
       let(:catalog_plan) { create(:catalog_plan, organization:, code: "a.b") }
       let(:feature) { create(:feature, organization:, code: "seats/v2", name: "Seats", description: nil) }
