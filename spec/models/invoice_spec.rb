@@ -4094,9 +4094,6 @@ RSpec.describe Invoice do
 
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
-    let(:anrok_customer) { create(:anrok_customer, customer:) }
-    # Only one tax connection passes validation until several are allowed per customer.
-    let(:avalara_customer) { build(:avalara_customer, customer:, category: "tax").tap { it.save!(validate: false) } }
 
     context "without tax connection" do
       before { create(:netsuite_customer, customer:) }
@@ -4108,6 +4105,8 @@ RSpec.describe Invoice do
 
     context "without a snapshot" do
       context "when the customer has one tax connection" do
+        let(:anrok_customer) { create(:anrok_customer, customer:) }
+
         before { anrok_customer }
 
         it "returns it" do
@@ -4116,20 +4115,25 @@ RSpec.describe Invoice do
       end
 
       context "when the customer has several tax connections" do
+        let(:anrok_customer) { create(:anrok_customer, customer:) }
+
         before do
           anrok_customer
-          avalara_customer.update_column(:is_default, true) # rubocop:disable Rails/SkipsModelValidations
+          build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) }
         end
 
         it "returns the default one" do
-          expect(method_call).to eq(avalara_customer)
+          expect(method_call).to eq(anrok_customer)
         end
       end
     end
 
     context "with a snapshot" do
+      let(:anrok_customer) { create(:anrok_customer, customer:) }
+      let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
+
       before do
-        anrok_customer.update!(is_default: true)
+        anrok_customer
         create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer:)
       end
 

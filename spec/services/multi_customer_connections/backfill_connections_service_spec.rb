@@ -155,7 +155,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
 
       before do
         create(:stripe_customer, customer:, organization:, payment_provider: provider, code: "stripe_eu", is_default: true)
-        create(:anrok_customer, customer:, organization:, integration:, code: "anrok_eu", category: "tax", is_default: true)
+        create(:anrok_customer, customer:, organization:, integration:, code: "anrok_eu")
       end
 
       it "changes nothing" do

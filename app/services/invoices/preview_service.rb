@@ -40,10 +40,9 @@ module Invoices
         created_at: Time.current,
         updated_at: Time.current
       )
-      # Never saved: cached overrides include the ones built in memory for a previewed subscription.
       invoice.build_tax_connection(
         organization:,
-        integration_customer: first_subscription.effective_connection(ConnectionResolvable::CATEGORIES[:tax], cache: true)
+        integration_customer: first_subscription.effective_tax_connection
       )
       invoice.credits = []
       invoice.subscriptions = subscriptions
