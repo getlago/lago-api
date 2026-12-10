@@ -506,6 +506,47 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
   end
 
+  context "with tax integrations" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          invoice(id: $id) { taxProviderId }
+        }
+      GQL
+    end
+    let(:anrok_customer) { create(:anrok_customer, customer:) }
+    # Only one tax connection passes validation until several are allowed per customer.
+    let(:avalara_customer) { build(:avalara_customer, customer:, category: "tax").tap { it.save!(validate: false) } }
+
+    before do
+      anrok_customer.update!(is_default: true)
+      create(:integration_resource, integration: anrok_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "anrok-id")
+      create(:integration_resource, integration: avalara_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "avalara-id")
+    end
+
+    def execute_invoice_query
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {id: invoice.id}
+      )
+    end
+
+    it "returns the external id of the customer's default connection" do
+      expect(execute_invoice_query.dig("data", "invoice")).to eq("taxProviderId" => "anrok-id")
+    end
+
+    context "when the invoice snapshotted the avalara connection" do
+      before { create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: avalara_customer) }
+
+      it "returns the external id of the invoice in the snapshotted connection" do
+        expect(execute_invoice_query.dig("data", "invoice")).to eq("taxProviderId" => "avalara-id")
+      end
+    end
+  end
+
   context "with a credit invoice" do
     let(:invoice) { create(:invoice, :credit, customer:, organization:) }
     let(:fee) do

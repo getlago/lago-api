@@ -190,7 +190,7 @@ module Types
       end
 
       def tax_provider_id
-        integration_customer = object.customer&.tax_customer
+        integration_customer = object.tax_integration_customer
         return nil unless integration_customer
 
         IntegrationResource.find_by(

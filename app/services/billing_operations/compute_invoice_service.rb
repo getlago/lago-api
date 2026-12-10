@@ -160,7 +160,7 @@ module BillingOperations
     def customer_provider_taxation?
       return @customer_provider_taxation if defined?(@customer_provider_taxation)
 
-      @customer_provider_taxation = invoice.customer.tax_customer.present?
+      @customer_provider_taxation = invoice.tax_integration_customer.present?
     end
 
     def build_metered_item(segment)

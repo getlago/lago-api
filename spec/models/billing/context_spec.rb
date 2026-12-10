@@ -64,6 +64,41 @@ RSpec.describe Billing::Context do
     end
   end
 
+  describe "#tax_integration_customer" do
+    let(:customer) { create(:customer) }
+    let(:anrok_customer) { create(:anrok_customer, customer:) }
+
+    before { anrok_customer }
+
+    context "with a subscription" do
+      subject(:context) { described_class.from(subscription:) }
+
+      let(:subscription) { create(:subscription, customer:) }
+
+      it "returns the customer's tax connection" do
+        expect(context.tax_integration_customer).to eq(anrok_customer)
+      end
+
+      context "when the subscription skips the tax connection" do
+        before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
+
+        it "returns nil" do
+          expect(context.tax_integration_customer).to be_nil
+        end
+      end
+    end
+
+    context "with a contract" do
+      subject(:context) { described_class.from(contract:) }
+
+      let(:contract) { create(:contract, customer:, organization: customer.organization) }
+
+      it "returns the customer's tax connection" do
+        expect(context.tax_integration_customer).to eq(anrok_customer)
+      end
+    end
+  end
+
   describe "#last_billed_charges_to_datetime" do
     subject(:context) { described_class.from(subscription:) }
 

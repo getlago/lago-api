@@ -115,6 +115,19 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
       end
     end
 
+    context "when the invoice skipped the tax connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "returns an error rather than using the customer's live tax connection" do
+        result = pull_taxes_service.call
+
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("integration_customer_not_found")
+      end
+    end
+
     context "when invoice is not pending" do
       before do
         invoice.update(status: %i[finalized voided generating].sample)

@@ -34,7 +34,7 @@ module AdjustedFees
 
       reset_presentation_breakdowns(estimated_fee)
 
-      apply_taxes_and_assign_ids(estimated_fee) unless customer.tax_customer
+      apply_taxes_and_assign_ids(estimated_fee) unless invoice.tax_integration_customer
       result.fee = estimated_fee
       result
     end
