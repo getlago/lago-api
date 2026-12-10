@@ -56,6 +56,20 @@ RSpec.describe Fees::ChargeService do
     expect(result.fees.sole.association(:billing_entity).target).to equal(billing_context.applicable_billing_entity)
   end
 
+  [:current_usage, :invoice_preview].each do |options_context|
+    context "with #{options_context}, which saves no fee" do
+      let(:options) { described_class::Options.new(context: options_context) }
+      let(:billing_context) { Billing::Context.from(contract: Contract.find(contract.id)) }
+
+      it "does not load the billing entity" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.fees.sole).to be_new_record
+        expect(queries.grep(/FROM "billing_entities"/)).to eq([])
+      end
+    end
+  end
+
   context "with an advance rate card shown on the invoice" do
     let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "USD") }
 
