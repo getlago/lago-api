@@ -41,6 +41,19 @@ RSpec.describe Invoices::ProviderTaxes::VoidJob do
     end
   end
 
+  context "when the invoice skipped the tax connection" do
+    before do
+      create(:anrok_customer, customer:)
+      create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+    end
+
+    it "does not call void service" do
+      described_class.perform_now(invoice:)
+
+      expect(Invoices::ProviderTaxes::VoidService).not_to have_received(:call)
+    end
+  end
+
   context "when there is NOT tax customer" do
     it "does not call void service" do
       described_class.perform_now(invoice:)

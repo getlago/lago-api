@@ -1355,6 +1355,22 @@ RSpec.describe Fees::CreatePayInAdvanceService do
             ["Reverse charge", 0.0, 0]
           ])
         end
+
+        context "when the subscription skips the tax connection" do
+          before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
+
+          it "applies local taxes eagerly" do
+            result = fee_service.call
+
+            expect(result).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+            expect(result.fees.sole.reload).to have_attributes(
+              amount_cents: 10, # 1 event * 0.10 EUR
+              taxes_rate: 20.0,
+              taxes_amount_cents: 2 # 10 cents * 20%
+            )
+          end
+        end
       end
     end
   end

@@ -649,6 +649,16 @@ class Invoice < ApplicationRecord
     I18n.t("invoice.document_name")
   end
 
+  # The tax connection the invoice is issued under: its snapshot when it has one, even an empty one
+  # (tax skipped), otherwise the customer's only or default tax connection.
+  def tax_integration_customer
+    if tax_connection
+      tax_connection.integration_customer
+    else
+      customer&.tax_customer
+    end
+  end
+
   def should_apply_provider_tax?
     should_finalize_invoice = Invoices::TransitionToFinalStatusService.new(invoice: self).should_finalize_invoice?
 

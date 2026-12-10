@@ -5,6 +5,23 @@ require "rails_helper"
 RSpec.describe ConnectionResolvable do
   let(:organization) { create(:organization) }
 
+  describe "#effective_tax_connection" do
+    subject(:effective_tax_connection) { subscription.effective_tax_connection }
+
+    let(:customer) { build(:customer, organization:) }
+    let(:subscription) { build(:subscription, customer:, organization:) }
+
+    context "when the customer's connections are only built in memory" do
+      let(:anrok_customer) { customer.integration_customers.build(type: "IntegrationCustomers::AnrokCustomer") }
+
+      before { anrok_customer }
+
+      it "returns the customer's tax connection" do
+        expect(effective_tax_connection).to eq(anrok_customer)
+      end
+    end
+  end
+
   describe "#connection_routing" do
     def connection_routings
       RecurringTransactionRule

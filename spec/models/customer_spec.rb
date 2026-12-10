@@ -1648,6 +1648,42 @@ RSpec.describe Customer do
         expect(customer.tax_customer).to eq(nil)
       end
     end
+
+    context "with several tax integrations" do
+      let(:anrok_customer) { create(:anrok_customer, customer:) }
+      # Only one tax connection passes validation until several are allowed per customer.
+      let(:avalara_customer) { build(:avalara_customer, customer:, category: "tax", is_default:).tap { it.save!(validate: false) } }
+      let(:is_default) { true }
+
+      before do
+        create(:netsuite_customer, customer:, is_default: true)
+        anrok_customer
+        avalara_customer
+      end
+
+      it "returns the default one" do
+        expect(customer.tax_customer).to eq(avalara_customer)
+      end
+
+      context "without a default one" do
+        let(:is_default) { false }
+
+        it "returns nil" do
+          expect(customer.tax_customer).to be_nil
+        end
+      end
+    end
+
+    context "with a tax integration built in memory" do
+      let(:customer) { build(:customer) }
+      let(:anrok_customer) { customer.integration_customers.build(type: "IntegrationCustomers::AnrokCustomer") }
+
+      before { anrok_customer }
+
+      it "returns it" do
+        expect(customer.tax_customer).to eq(anrok_customer)
+      end
+    end
   end
 
   describe "#payment_connection" do

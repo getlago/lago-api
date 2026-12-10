@@ -249,6 +249,24 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             expect(result.usage.fees.first.charge.invoice_display_name).to eq(charge.invoice_display_name)
           end
         end
+
+        context "when the subscription skips the tax connection" do
+          before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
+
+          it "applies Lago taxes instead of the customer's tax connection" do
+            travel_to(current_date) do
+              result = usage_service.call
+
+              expect(result).to be_success
+              expect(WebMock).not_to have_requested(:post, endpoint)
+              expect(result.usage).to have_attributes(
+                amount_cents: 2532, # 1266 * 2
+                taxes_amount_cents: 506, # 2532 * 0.2
+                total_amount_cents: 3038
+              )
+            end
+          end
+        end
       end
 
       context "when a charge is split by grouped_by" do

@@ -417,8 +417,11 @@ class Customer < ApplicationRecord
     update!(awaiting_wallet_refresh: true)
   end
 
+  # The customer's only tax connection, or its default one when it has several. Read from the
+  # loaded connections, as a previewed customer only has them in memory.
   def tax_customer
-    anrok_customer || avalara_customer
+    connections = integration_customers.select(&:tax_kind?)
+    connections.one? ? connections.first : connections.detect(&:is_default?)
   end
 
   def payment_connection(code = nil)
