@@ -13,7 +13,13 @@ module ScimTokens
     def call
       return result.not_found_failure!(resource: "scim_token") unless scim_token
 
-      scim_token.discard!
+      # Locked and checked again, so two concurrent revokes discard the token and log it once.
+      revoked = scim_token.with_lock do
+        next false if scim_token.discarded?
+
+        scim_token.discard!
+      end
+      return result.not_found_failure!(resource: "scim_token") unless revoked
 
       register_security_log
 

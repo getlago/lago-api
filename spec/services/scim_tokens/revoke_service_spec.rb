@@ -33,6 +33,19 @@ RSpec.describe ScimTokens::RevokeService do
       )
     end
 
+    context "when another request revoked the token after it was loaded" do
+      before { ScimToken.find(scim_token.id).discard! }
+
+      it "returns a not found failure" do
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("scim_token_not_found")
+      end
+
+      it_behaves_like "does not produce a security log" do
+        before { result }
+      end
+    end
+
     context "when the token is nil" do
       let(:scim_token) { nil }
 

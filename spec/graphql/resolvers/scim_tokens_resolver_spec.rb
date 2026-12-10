@@ -65,6 +65,20 @@ RSpec.describe Resolvers::ScimTokensResolver do
     expect(scim_tokens_response["metadata"]).to eq("currentPage" => 1, "totalCount" => 2, "totalPages" => 1)
   end
 
+  context "with tokens created at the same time" do
+    let(:same_time_tokens) do
+      create_list(:scim_token, 2, organization:, created_at: older_token.created_at)
+    end
+
+    before { same_time_tokens }
+
+    it "orders them by id" do
+      ids = result["data"]["scimTokens"]["collection"].map { |token| token["id"] }
+
+      expect(ids).to eq([older_token.id, *same_time_tokens.map(&:id)].sort + [newer_token.id])
+    end
+  end
+
   it "works without the scim premium integration" do
     expect(organization.scim_enabled?).to be(false)
     expect(result["errors"]).to be_nil
