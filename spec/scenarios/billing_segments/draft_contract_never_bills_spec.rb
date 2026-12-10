@@ -111,7 +111,7 @@ describe "A draft contract never bills until it is published" do
       expect(contract.reload).to be_active
       expect(Fee.where(contract:, fee_type: :product).map(&:amount_cents)).to all(eq(10_000))
       expect(Fee.where(contract:, fee_type: :product).sum(:amount_cents)).to eq(2 * 10_000) # January and February, $100 each
-      expect(Fee.where(contract:).where(pay_in_advance: true, units: 40)).to be_empty
+      expect(Fee.where(contract:).where.not(pay_in_advance_event_transaction_id: nil)).to be_empty
     end
   end
 end

@@ -326,6 +326,44 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
             .with(invoice:, find_first: true)
         end
       end
+
+      [
+        [:quickbooks_integration, :quickbooks_customer],
+        [:xero_integration, :xero_customer]
+      ].each do |integration_factory, customer_factory|
+        context "with a #{customer_factory}" do
+          let(:integration) { create(integration_factory, organization:) }
+          let(:integration_customer) { create(customer_factory, integration:, customer:) }
+
+          it "enqueues the job without find_first" do
+            expect { service_call_async }
+              .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+              .with(invoice:)
+          end
+
+          context "when find_first: true is passed" do
+            subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+            it "enqueues the job without find_first" do
+              expect { service_call_async }
+                .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+                .with(invoice:)
+            end
+          end
+        end
+      end
+
+      context "when the customer has no accounting integration" do
+        subject(:service_call_async) { described_class.new(invoice:, find_first: true).call_async }
+
+        let(:integration_customer) { nil }
+
+        it "enqueues the job without find_first" do
+          expect { service_call_async }
+            .to enqueue_job(Integrations::Aggregator::Invoices::CreateJob)
+            .with(invoice:)
+        end
+      end
     end
 
     context "when invoice does not exist" do
@@ -647,10 +685,14 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       let(:query_request) { {action_name: "query-entities", input: {query:}} }
       let(:create_request) { {action_name: "quickbooks-create-invoice", input: payload.body} }
       let(:records) { [] }
+      let(:auto_apply_credit) { false }
 
       before do
         allow(Throttling).to receive(:for).and_call_original
         allow(Throttling).to receive(:for).with(:quickbooks).and_return(limiter)
+        allow(Integrations::Aggregator::FetchQuickbooksPreferencesService).to receive(:call).and_return(
+          Integrations::Aggregator::FetchQuickbooksPreferencesService::Result.new.tap { |r| r.auto_apply_credit = auto_apply_credit }
+        )
         allow(limiter).to receive(:check).and_return(true)
 
         allow(lago_client).to receive(:post_with_response)
@@ -709,6 +751,76 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           )
         end
 
+        it "enqueues no void" do
+          expect { service_call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
+        context "when the invoice is voided while QuickBooks creates it" do
+          before do
+            allow(lago_client).to receive(:post_with_response).with(create_request, headers) do
+              Invoice.where(id: invoice.id).update_all(status: Invoice.statuses[:voided]) # rubocop:disable Rails/SkipsModelValidations
+              nango_response(fixture("quickbooks_create_invoice_response.json"))
+            end
+          end
+
+          it "records the link, then voids it in QuickBooks" do
+            expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+          end
+        end
+
+        context "with a payment that succeeded before the invoice was synced" do
+          let(:payment) { manual_payment(:succeeded) }
+          let(:synced_payment) { manual_payment(:succeeded) }
+          let(:failed_payment) { manual_payment(:failed) }
+
+          before do
+            integration.update!(sync_payments: true)
+            create(:integration_resource, integration:, syncable: synced_payment, resource_type: :payment)
+            failed_payment
+          end
+
+          def manual_payment(status)
+            create(:payment, payable: invoice, payment_type: :manual, payment_provider: nil, payment_provider_customer: nil, reference: "Wire", payable_payment_status: status)
+          end
+
+          it "sends the payment once the invoice is linked" do
+            expect(Integrations::Aggregator::Payments::CreateService.call(payment:)).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+
+            expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob).with(payment:).exactly(:once)
+            expect(Integrations::Aggregator::Payments::CreateJob).not_to have_been_enqueued.with(payment: synced_payment)
+            expect(Integrations::Aggregator::Payments::CreateJob).not_to have_been_enqueued.with(payment: failed_payment)
+          end
+
+          context "with a payment request paying this invoice and another one" do
+            let(:payment_request) { create(:payment_request, customer:, organization:) }
+            let(:other_invoice) { create(:invoice, customer:, organization:) }
+            let(:request_payment) do
+              create(:payment, payable: payment_request, payment_provider: nil, payment_provider_customer: nil, payable_payment_status: :succeeded)
+            end
+
+            before do
+              [invoice, other_invoice].each { |paid_invoice| create(:payment_request_applied_invoice, payment_request:, invoice: paid_invoice) }
+              request_payment
+            end
+
+            it "queues the payment, which waits for the sync of the other invoice" do
+              expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob).with(payment: request_payment)
+              expect(Integrations::Aggregator::Payments::CreateService.call(payment: request_payment)).to be_success
+              expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+            end
+          end
+
+          context "when payments are not synced" do
+            before { integration.update!(sync_payments: false) }
+
+            it "queues nothing" do
+              expect { service_call }.not_to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
+            end
+          end
+        end
+
         context "with the body sent to Nango" do
           let(:sent_inputs) { [] }
 
@@ -731,6 +843,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "docNumber" => "LAGO-202611-0001",
               "currencyRef" => {"value" => "USD"},
               "privateNote" => "Lago Invoice: #{invoice.id}",
+              "requestId" => invoice.id,
               "line" => [
                 {
                   "detailType" => "SalesItemLineDetail",
@@ -747,6 +860,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => "TAX-0"}, "totalTax" => 0}
             )
           end
+        end
+
+        it "sends the Lago invoice id as requestId in the create input only" do
+          service_call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-invoice", input: hash_including("requestId" => invoice.id)), headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response)
+            .with({action_name: "query-entities", input: hash_excluding("requestId")}, headers)
+            .once
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
         end
 
         it "throttles each of the two QuickBooks calls" do
@@ -797,6 +922,55 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
+      context "when QuickBooks applies open credits by itself" do
+        let(:auto_apply_credit) { true }
+
+        it "fails with quickbooks_auto_apply_credit_on and calls nothing" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "quickbooks_auto_apply_credit_on", "Quickbooks auto apply credit on")
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "when the QuickBooks preferences cannot be read" do
+        let(:auto_apply_credit) { nil }
+
+        it "fails with quickbooks_preferences_lookup_failed and calls nothing" do
+          result = service_call
+
+          expect_non_retryable_failure(result, "quickbooks_preferences_lookup_failed", "Quickbooks preferences lookup failed")
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+
+      context "when the Lago invoice was voided before a create retry" do
+        before { invoice.update!(status: :voided) }
+
+        context "when an earlier attempt created the QuickBooks invoice" do
+          let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
+
+          it "records the link and voids it, without creating one" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+              .and have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+          end
+        end
+
+        context "when no QuickBooks invoice holds the number" do
+          it "creates nothing" do
+            expect { service_call }.not_to change(IntegrationResource, :count)
+
+            expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+            expect(lago_client).to have_received(:post_with_response).once
+            expect(Integrations::Aggregator::Invoices::VoidJob).not_to have_been_enqueued
+          end
+        end
+      end
+
       context "when the QuickBooks invoice of this Lago invoice exists" do
         let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
 
@@ -819,6 +993,212 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           it "links the marked one" do
             expect(service_call.external_id).to eq("145")
             expect(lago_client).to have_received(:post_with_response).once
+          end
+        end
+      end
+
+      context "when the invoice uses a credit note credit" do
+        let(:invoice) do
+          create(
+            :invoice,
+            customer:,
+            organization:,
+            currency:,
+            number:,
+            fees_amount_cents: 10_000,
+            taxes_amount_cents: 0,
+            credit_notes_amount_cents: 1_500,
+            total_amount_cents: 8_500
+          )
+        end
+        let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+        let(:credit) do
+          create(:credit_note_credit, invoice:, credit_note:, amount_cents: 1_500, amount_currency: currency, organization:)
+        end
+        let(:credit_memo_resource) do
+          create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+        end
+        let(:payment_query) do
+          "SELECT Id, PrivateNote FROM Payment WHERE CustomerRef = '#{integration_customer.external_customer_id}' " \
+            "AND TxnDate = '#{invoice.issuing_date.iso8601}'"
+        end
+        let(:payment_records) { [] }
+        let(:application_response) do
+          File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/quickbooks_offset_payment_response.json"))
+        end
+
+        before do
+          integration.update!(sync_credit_notes: true)
+          credit
+          credit_memo_resource
+          allow(lago_client).to receive(:post_with_response)
+            .with({action_name: "query-entities", input: {query: payment_query}}, headers)
+            .and_return(nango_response({records: payment_records}.to_json))
+          allow(lago_client).to receive(:post_with_response)
+            .with(hash_including(action_name: "create-payment"), headers)
+            .and_return(nango_response(application_response))
+        end
+
+        it "creates the invoice before the credit, then applies the credit memo to it" do
+          expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => [hash_including("amount" => 100)])), headers)
+            .ordered
+          expect(lago_client).to have_received(:post_with_response).with(
+            {
+              action_name: "create-payment",
+              input: {
+                "CustomerRef" => {"value" => integration_customer.external_customer_id},
+                "TotalAmt" => 0,
+                "TxnDate" => invoice.issuing_date.iso8601,
+                "PrivateNote" => "Lago Credit Applied: #{credit.id}",
+                "Line" => [
+                  {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "145", "TxnType" => "Invoice"}]},
+                  {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "2376", "TxnType" => "CreditMemo"}]}
+                ]
+              }
+            },
+            headers
+          ).ordered
+        end
+
+        context "when the credit is already applied" do
+          let(:payment_records) { [{"Id" => "2390", "PrivateNote" => "Lago Credit Applied: #{credit.id}"}] }
+
+          it "records the link without applying it again" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when create-payment returns no id" do
+          let(:application_response) { {}.to_json }
+
+          it "fails without a link, so a retry applies the credit" do
+            result = service_call
+
+            expect_non_retryable_failure(result, "credit_application_id_missing", "QuickBooks returned no credit application id")
+          end
+        end
+
+        context "when the credit note is not in QuickBooks yet" do
+          let(:credit_memo_resource) { nil }
+
+          it "raises credit_note_missing so the job waits for the memo, and sends nothing" do
+            expect { service_call }.to raise_error(Integrations::Aggregator::BasePayload::Failure) { |error| expect(error.code).to eq("credit_note_missing") }
+            expect(lago_client).not_to have_received(:post_with_response)
+          end
+        end
+
+        context "when the integration does not sync credit notes" do
+          let(:credit_memo_resource) { nil }
+
+          before do
+            integration.update!(sync_credit_notes: false)
+            create(:quickbooks_collection_mapping, integration:, mapping_type: :credit_note, settings: {external_id: "QB-CN"})
+          end
+
+          it "still sends the invoice, with the credit on a credit notes line" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => include(hash_including("amount" => -15, "description" => "Credit notes")))),
+              headers
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when the credit note was created before the customer was linked to QuickBooks" do
+          let(:credit_memo_resource) { nil }
+          let(:credit_note) do
+            create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:, created_at: integration_customer.created_at - 1.day)
+          end
+
+          before { create(:quickbooks_collection_mapping, integration:, mapping_type: :credit_note, settings: {external_id: "QB-CN"}) }
+
+          it "sends the invoice without waiting, with the credit on a credit notes line" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => include(hash_including("amount" => -15, "description" => "Credit notes")))),
+              headers
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when the credit note sync stopped retrying without a memo" do
+          let(:credit_memo_resource) { nil }
+
+          before { create(:quickbooks_collection_mapping, integration:, mapping_type: :credit_note, settings: {external_id: "QB-CN"}) }
+
+          it "sends the invoice once the wait is over, with the credit on a credit notes line" do
+            travel_to(credit_note.created_at + Integrations::Aggregator::Invoices::Payloads::Quickbooks::CREDIT_MEMO_WAIT + 1.minute) do
+              expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+            end
+
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "quickbooks-create-invoice", input: hash_including("line" => include(hash_including("amount" => -15, "description" => "Credit notes")))),
+              headers
+            )
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when the credit application lookup returns no records" do
+          before do
+            allow(lago_client).to receive(:post_with_response)
+              .with({action_name: "query-entities", input: {query: payment_query}}, headers)
+              .and_return(nango_response({}.to_json))
+          end
+
+          it "fails without applying or linking" do
+            result = service_call
+
+            expect_non_retryable_failure(result, "credit_application_lookup_failed", "Credit application lookup failed")
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), anything)
+          end
+        end
+
+        context "when a retry finds the invoice with one of two credits already applied" do
+          let(:invoice) do
+            create(
+              :invoice,
+              customer:,
+              organization:,
+              currency:,
+              number:,
+              fees_amount_cents: 10_000,
+              taxes_amount_cents: 0,
+              credit_notes_amount_cents: 2_000,
+              total_amount_cents: 8_000
+            )
+          end
+          let(:records) { [{"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
+          let(:later_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+          let(:later_credit) do
+            create(:credit_note_credit, invoice:, credit_note: later_credit_note, amount_cents: 500, amount_currency: currency, organization:, created_at: 1.minute.from_now)
+          end
+          let(:payment_records) { [{"Id" => "2390", "PrivateNote" => "Lago Credit Applied: #{credit.id}"}] }
+
+          before do
+            later_credit
+            create(:integration_resource, integration:, syncable: later_credit_note, resource_type: :credit_note, external_id: "2377")
+          end
+
+          it "applies only the missing credit to the existing invoice, then links it" do
+            expect { service_call }.to change(IntegrationResource.where(syncable_type: "Invoice"), :count).by(1)
+
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-invoice"), anything)
+            expect(lago_client).to have_received(:post_with_response).with(hash_including(action_name: "create-payment"), headers).once
+            expect(lago_client).to have_received(:post_with_response).with(
+              hash_including(action_name: "create-payment", input: hash_including("PrivateNote" => "Lago Credit Applied: #{later_credit.id}")),
+              headers
+            )
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
           end
         end
       end

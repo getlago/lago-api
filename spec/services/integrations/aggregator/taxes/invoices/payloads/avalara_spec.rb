@@ -191,6 +191,72 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Avalara do
       end
     end
 
+    context "with a credit purchase fee" do
+      subject(:item_code) do
+        described_class.new(integration:, customer:, invoice:, integration_customer:, fees: [fee]).body.sole["fees"].sole["item_code"]
+      end
+
+      let(:organization) { create(:organization) }
+      let(:billing_entity) { create(:billing_entity, organization:) }
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:customer) { create(:customer, organization:, billing_entity:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, billing_entity:, customer:) }
+      let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 8000) }
+      let(:billing_entity_mapping_types) { %i[prepaid_credit fallback_item] }
+      let(:organization_mapping_types) { %i[prepaid_credit fallback_item] }
+
+      before do
+        billing_entity_mapping_types.each do |mapping_type|
+          create(
+            :avalara_collection_mapping,
+            integration:,
+            organization:,
+            billing_entity:,
+            mapping_type:,
+            settings: {external_id: "billing-entity-#{mapping_type}"}
+          )
+        end
+        organization_mapping_types.each do |mapping_type|
+          create(
+            :avalara_collection_mapping,
+            integration:,
+            organization:,
+            mapping_type:,
+            settings: {external_id: "organization-#{mapping_type}"}
+          )
+        end
+      end
+
+      it "uses the billing entity prepaid credit mapping" do
+        expect(item_code).to eq("billing-entity-prepaid_credit")
+      end
+
+      context "without a billing entity prepaid credit mapping" do
+        let(:billing_entity_mapping_types) { %i[fallback_item] }
+
+        it "uses the billing entity fallback item" do
+          expect(item_code).to eq("billing-entity-fallback_item")
+        end
+      end
+
+      context "without billing entity mappings" do
+        let(:billing_entity_mapping_types) { [] }
+
+        it "uses the organization prepaid credit mapping" do
+          expect(item_code).to eq("organization-prepaid_credit")
+        end
+
+        context "without an organization prepaid credit mapping" do
+          let(:organization_mapping_types) { %i[fallback_item] }
+
+          it "uses the organization fallback item" do
+            expect(item_code).to eq("organization-fallback_item")
+          end
+        end
+      end
+    end
+
     describe "shipping address fallback" do
       let(:integration) { create(:avalara_integration) }
       let(:customer) do

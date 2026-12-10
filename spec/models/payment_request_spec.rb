@@ -27,6 +27,42 @@ RSpec.describe PaymentRequest do
   it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:dunning_campaign).optional }
 
+  it do
+    expect(subject)
+      .to define_enum_for(:payment_status)
+      .with_values(pending: 0, succeeded: 1, failed: 2)
+      .with_prefix(:payment)
+  end
+
+  describe "constants" do
+    it "defines the payment statuses" do
+      expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed])
+    end
+  end
+
+  describe "monetization" do
+    before do
+      payment_request.amount_cents = 1_000
+      payment_request.amount_currency = "EUR"
+    end
+
+    it "returns amount_cents as money" do
+      expect(payment_request.amount).to eq(Money.new(1_000, "EUR"))
+    end
+
+    it "returns total_due_amount_cents as money in the payment request currency" do
+      expect(payment_request.total_due_amount).to eq(Money.new(1_000, "EUR"))
+    end
+
+    context "when the payment succeeded" do
+      before { payment_request.payment_status = :succeeded }
+
+      it "returns a zero total due amount" do
+        expect(payment_request.total_due_amount).to eq(Money.new(0, "EUR"))
+      end
+    end
+  end
+
   describe "normalizations" do
     it "sanitizes email on assignment" do
       payment_request.email = " hello@some\u200Bthing\u2013other.com "

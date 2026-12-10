@@ -36,7 +36,7 @@ module Plans
         invoice_display_name: args[:invoice_display_name],
         code: args[:code],
         description: args[:description],
-        interval: args[:interval]&.to_sym,
+        interval: interval_param(args),
         pay_in_advance: args[:pay_in_advance],
         amount_cents: args[:amount_cents],
         amount_currency: args[:amount_currency],
@@ -145,9 +145,13 @@ module Plans
     end
 
     def charges_billable_monthly?(args)
-      interval = args[:interval]&.to_sym
+      %w[yearly semiannual].include?(interval_param(args))
+    end
 
-      %i[yearly semiannual].include?(interval)
+    # A String never maps to an enum label, unlike an Integer (1 would become monthly).
+    # nil becomes "", which the enum also reads as nil.
+    def interval_param(args)
+      args[:interval].to_s
     end
 
     def charge_params_with_code(plan, charge_params)

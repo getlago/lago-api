@@ -7,15 +7,39 @@ module Contracts
     Filters = BaseFilters[:rate_card_code, :product_code, :product_filter_code, :product_type,
       :product_ids, :product_category_ids, :without_product_category, :product_filter_ids, :without_product_filter]
 
-    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable]
+    Result = BaseResult[:contract, :rate_card_usages, :amount_cents, :taxes_amount_cents, :total_amount_cents, :taxes_unavailable,
+      :usage_path, :bucket_served_segment_keys]
 
-    def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil)
+    # The item a metered segment is priced with: its usage stops at the timestamp, or at the
+    # segment's end when it closed before.
+    def self.metered_item(billing_segment, timestamp:, product_filter: nil, obligation: nil)
+      Fees::ChargeService::MeteredItem.from_billing_segment(
+        billing_segment:, product_filter:, max_timestamp: [timestamp, billing_segment.ended_at].min,
+        cycle_coverage_window: obligation&.cycle_coverage_window, cycle_duration_in_days: obligation&.cycle_duration_in_days
+      )
+    end
+
+    def self.metered_and_started?(billing_segment, timestamp:)
+      billing_segment.contract_rate_card.rate_card.product.metered? && billing_segment.started_at <= timestamp
+    end
+
+    # `use_usage_buckets` serves the metered segments from the product usage buckets when the
+    # organization has them, as Invoices::CustomerUsageService does for a subscription.
+    # `latency_caller` times the usage computation under that caller's name, taxes excluded: a tax
+    # provider round trip would hide the difference between the events and the buckets.
+    # `report_bucket_served_segments` lists the segments it served, which only the parity
+    # comparison reads: finding them may cost a bucket read no fee needed.
+    def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
+      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
       @untaxed_on_provider_failure = untaxed_on_provider_failure
       @filters = Filters.new(**(filters || {}))
       @search_term = search_term
+      @use_usage_buckets = use_usage_buckets
+      @latency_caller = latency_caller
+      @report_bucket_served_segments = report_bucket_served_segments
       super
     end
 
@@ -32,17 +56,15 @@ module Contracts
 
       # Only a contract that took effect has usage: a draft, a pending or a canceled one never billed,
       # even once its planned start date has passed.
-      result.rate_card_usages = if (contract.active? || contract.terminated?) && !past_contract_end?
-        cards = selected_cards
-        preload_schedule_inputs(cards)
-        obligations_by_card = cards.index_with { |card| obligation_for(card) }.compact
-        preload_pricing_inputs(obligations_by_card.keys)
-
-        obligations_by_card
-          .map { |card, obligation| rate_card_usage(card, obligation) }
-          .sort_by { |usage| usage_order(usage) }
+      result.bucket_served_segment_keys = Set.new
+      started_at = Time.current
+      result.rate_card_usages, result.usage_path = if (contract.active? || contract.terminated?) && !past_contract_end?
+        rate_card_usages
       else
-        []
+        [[], "none"]
+      end
+      if latency_caller
+        Yabeda.realtime_usage.contract_usage_duration.measure({caller: latency_caller, path: result.usage_path}, Time.current - started_at)
       end
 
       result.taxes_unavailable = false
@@ -57,7 +79,8 @@ module Contracts
 
     private
 
-    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term
+    attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
+      :latency_caller, :report_bucket_served_segments
 
     delegate :customer, to: :contract
 
@@ -152,15 +175,50 @@ module Contracts
       end
     end
 
-    def rate_card_usage(card, obligation)
-      billing_segments = obligation.segments.map do |segment|
+    def billing_segments(card, obligation)
+      obligation.segments.map do |segment|
         BillingSegments::BuildService.call!(
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
       end
+    end
+
+    def rate_card_usages
+      cards = selected_cards
+      preload_schedule_inputs(cards)
+      obligations = cards.index_with { |card| obligation_for(card) }.compact
+      preload_pricing_inputs(obligations.keys)
+
+      segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
+      provider = usage_provider(segmented.flat_map(&:last))
+      usages = segmented
+        .map { |card, obligation, segments| rate_card_usage(card, obligation, segments, provider) }
+        .sort_by { |usage| usage_order(usage) }
+
+      result.bucket_served_segment_keys = bucket_served_segment_keys(provider) if provider && report_bucket_served_segments
+      [usages, usage_path(segmented.flat_map(&:last), provider)]
+    end
+
+    # How the metered segments were read: `none` without any, `mixed` when only some came from the
+    # buckets. A segment counts as served once a store was built on its buckets.
+    def usage_path(billing_segments, provider)
+      metered_count = billing_segments.count { |segment| self.class.metered_and_started?(segment, timestamp:) }
+      return "none" if metered_count.zero?
+
+      served_count = provider&.served_product_segment_keys&.size.to_i
+      if served_count.zero?
+        "events"
+      elsif served_count == metered_count
+        "buckets"
+      else
+        "mixed"
+      end
+    end
+
+    def rate_card_usage(card, obligation, billing_segments, provider)
       cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments: billing_segments, obligation:, timestamp:).cycle_usage_tracker
       segments = billing_segments.map do |billing_segment|
-        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation))
+        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation, provider))
       end
 
       RateCardUsage.new(
@@ -172,24 +230,45 @@ module Contracts
       )
     end
 
+    # One provider for every segment, so that the metered ones share a single read of the buckets.
+    # Without the buckets, each charge computation builds its own, as before.
+    def usage_provider(billing_segments)
+      return unless use_usage_buckets
+
+      Events::Stores::Provider.new(
+        organization: contract.organization,
+        billing_context:,
+        serve_current_usage_from_buckets: true,
+        billing_segments: billing_segments.select { |segment| self.class.metered_and_started?(segment, timestamp:) }
+      )
+    end
+
+    # The segments this run priced from the buckets, from the provider that priced them: its read is
+    # memoized, so the answer cannot drift from what the fees were computed with.
+    def bucket_served_segment_keys(provider)
+      provider.billing_segments.filter_map do |segment|
+        item = self.class.metered_item(segment, timestamp:, product_filter: segment.contract_rate_card.rate_card.product_filter)
+        next unless provider.serves_billing_segment_from_buckets?(metered_item: item, boundaries: item.aggregation_boundaries)
+
+        RealtimeUsage::FetchProductBucketsService.segment_key(segment)
+      end.to_set
+    end
+
     # Oldest window first; on the same start, the one closing first.
     def usage_order(usage)
       [usage.started_at, usage.ended_at, usage.contract_rate_card.rate_card.code]
     end
 
-    def compute_fees(billing_segment, cycle_usage_tracker, obligation)
+    def compute_fees(billing_segment, cycle_usage_tracker, obligation, provider)
       if billing_segment.contract_rate_card.rate_card.product.metered?
         return [] if billing_segment.started_at > timestamp
 
         Fees::ChargeService.call!(
           invoice: nil,
           cycle_usage_tracker:,
-          metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(
-            billing_segment:, cycle_coverage_window: obligation.cycle_coverage_window,
-            cycle_duration_in_days: obligation.cycle_duration_in_days,
-            max_timestamp: [timestamp, billing_segment.ended_at].min
-          ),
+          metered_item: self.class.metered_item(billing_segment, timestamp:, obligation:),
           billing_context:,
+          provider:,
           options: Fees::ChargeService::Options.new(context: :current_usage)
         ).fees
       else
@@ -208,13 +287,8 @@ module Contracts
       else
         fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:) }
       end
-    rescue BaseService::ThrottlingError => error
-      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: error.provider_name, error:) }
-    rescue Integrations::Aggregator::RequestLimitError => error
-      tax_provider_failure { result.too_many_provider_requests_failure!(provider_name: tax_provider, error:) }
-    # The tax jobs retry on these transient errors, which a request cannot wait for.
-    rescue *Integrations::Aggregator::BaseService.retryable_errors => error
-      tax_provider_failure { result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: error.message) }
+    rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+      tax_provider_failure { Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider) }
     end
 
     # The provider fails before any fee is taxed, so the fees are left untaxed as they are.
@@ -235,16 +309,12 @@ module Contracts
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
     def apply_provider_taxes(taxable_fees)
       taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees)
-      return taxes_result if !taxes_result.success? || taxable_fees.empty?
+      return taxes_result if taxes_result.failure? || taxable_fees.empty?
 
-      taxes_by_item_key = taxes_result.fees.each_with_object({}) do |item, index|
-        key = item.item_key
-        # Preserve numeric equality when the provider echoes an integer key as a JSON float.
-        key = key.to_i if key.is_a?(Float) && key.finite? && key == key.to_i
-        index[key] ||= item
-      end
+      taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(taxes_result.fees, key: :item_key)
+
       taxable_fees.each do |fee|
-        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_item_key[fee.item_key])
+        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_key[fee.item_key])
       end
 
       taxes_result

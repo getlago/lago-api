@@ -33,6 +33,7 @@ RSpec.describe Invoice do
       expect(invoice).to have_one_attached(:xml_file)
       expect(invoice).to have_many(:billing_operations)
       expect(invoice).to have_many(:contract_fees).class_name("Fee")
+      expect(invoice).to have_many(:catalog_fees).class_name("Fee")
       expect(invoice).to have_many(:contracts).through(:contract_fees)
       expect(invoice).to belong_to(:x402_connection).class_name("X402::Connection").optional
       expect(invoice).to have_many(:x402_settlements).class_name("X402::Settlement").inverse_of(:invoice)
@@ -2207,6 +2208,38 @@ RSpec.describe Invoice do
         end
       end
     end
+
+    context "when it is a credit purchase invoice" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:) }
+
+      it "returns the advance invoice name" do
+        expect(invoice.document_invoice_name).to eq("Advance invoice")
+      end
+
+      context "when the purchase carries taxes" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, taxes_amount_cents: 1_600) }
+
+        it "returns the advance invoice name" do
+          expect(invoice.document_invoice_name).to eq("Advance invoice")
+        end
+      end
+
+      context "when the billing entity country is in TAX_INVOICE_LABEL_COUNTRIES" do
+        let(:billing_entity) { create(:billing_entity, organization:, country: "AU") }
+
+        it "keeps the advance invoice name" do
+          expect(invoice.document_invoice_name).to eq("Advance invoice")
+        end
+
+        context "when the purchase carries taxes" do
+          let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, taxes_amount_cents: 1_600) }
+
+          it "returns the tax invoice name" do
+            expect(invoice.document_invoice_name).to eq("Tax invoice")
+          end
+        end
+      end
+    end
   end
 
   describe "#charge_pay_in_advance_proration_range" do
@@ -2308,6 +2341,116 @@ RSpec.describe Invoice do
 
         it { is_expected.to be(false) }
       end
+    end
+  end
+
+  describe "#gated?" do
+    subject(:gated?) { invoice.gated? }
+
+    let(:status) { :open }
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { build(:invoice, :credit_purchase, status:) }
+
+      it { is_expected.to be(true) }
+
+      context "when the invoice is closed" do
+        let(:status) { :closed }
+
+        it { is_expected.to be(false) }
+      end
+
+      context "when the invoice is finalized" do
+        let(:status) { :finalized }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context "when the invoice has a gated subscription" do
+      let(:subscription) { create(:subscription, :incomplete) }
+      let(:invoice) do
+        create(
+          :invoice,
+          :with_subscriptions,
+          status:,
+          subscriptions: [subscription],
+          organization: subscription.organization,
+          customer: subscription.customer
+        )
+      end
+
+      before { create(:subscription_activation_rule, subscription:, status: "pending") }
+
+      it { is_expected.to be(true) }
+
+      context "when the invoice is finalized" do
+        let(:status) { :finalized }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context "when the invoice has no gated subscription" do
+      let(:invoice) { create(:invoice, :subscription, status:) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#applies_customer_credits?" do
+    subject(:applies_customer_credits?) { invoice.applies_customer_credits? }
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the invoice is a one-off" do
+      let(:invoice) { build(:invoice, invoice_type: :one_off) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { build(:invoice, :credit_purchase) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#credit_purchase_awaiting_taxes?" do
+    subject(:credit_purchase_awaiting_taxes?) { invoice.credit_purchase_awaiting_taxes? }
+
+    let(:invoice) { build(:invoice, :credit_purchase, status:, tax_status:) }
+    let(:status) { :open }
+    let(:tax_status) { :pending }
+
+    it { is_expected.to be(true) }
+
+    context "when the invoice is a draft" do
+      let(:status) { :draft }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is closed" do
+      let(:status) { :closed }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the taxes succeeded" do
+      let(:tax_status) { :succeeded }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the invoice is a subscription invoice" do
+      let(:invoice) { build(:invoice, :subscription, status:, tax_status:) }
+
+      it { is_expected.to be(false) }
     end
   end
 
@@ -3113,6 +3256,19 @@ RSpec.describe Invoice do
         expect(invoice.available_to_credit_amount_cents).to eq(80 + 16)
       end
     end
+
+    context "when invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(invoice.available_to_credit_amount_cents).to eq(0)
+      end
+    end
   end
 
   describe ".file_url" do
@@ -3219,6 +3375,16 @@ RSpec.describe Invoice do
       let(:invoice) { create(:invoice, :credit, version_number: 2, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000, taxes_amount_cents: 200, coupons_amount_cents: 100, progressive_billing_credit_amount_cents: 50) }
 
       it "returns the correct creditable amount" do
+        expect(invoice.creditable_amount_cents).to eq(0)
+      end
+    end
+
+    context "when invoice is a credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, version_number: 2, status: :finalized, payment_status: :succeeded, total_amount_cents: 160, total_paid_amount_cents: 80) }
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 160, precise_amount_cents: 160) }
+
+      it "returns 0" do
         expect(invoice.creditable_amount_cents).to eq(0)
       end
     end
@@ -3395,6 +3561,22 @@ RSpec.describe Invoice do
         end
       end
     end
+
+    context "when invoice is a credit purchase" do
+      # A fresh instance escapes the outer available_to_credit_amount_cents stub.
+      subject(:refundable_amount_cents) { described_class.find(invoice.id).refundable_amount_cents }
+
+      let(:invoice) do
+        create(:invoice, :credit_purchase, version_number: 2, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(refundable_amount_cents).to eq(0)
+      end
+    end
   end
 
   describe "#refunded_amount_cents" do
@@ -3551,6 +3733,19 @@ RSpec.describe Invoice do
         allow(invoice).to receive(:creditable_amount_cents).and_return(700)
         # total_due = 1000 - 200 - 300 = 500, creditable = 700, min(500, 700) = 500
         expect(invoice.offsettable_amount_cents).to eq(500)
+      end
+    end
+
+    context "with credit purchase invoices" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+          sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+      end
+
+      before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+      it "returns 0" do
+        expect(invoice.offsettable_amount_cents).to eq(0)
       end
     end
   end

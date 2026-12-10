@@ -6,11 +6,21 @@ class ContractRateCard < ApplicationRecord
 
   BILLING_SCOPES = {cycle: "cycle", segment: "segment"}.freeze
 
+  BILLING_CLOCK_BATCH_SIZE = 50
+  BILLING_CLOCK_PRELOADS = [
+    {rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override},
+    :earliest_pending_periodic_operation,
+    :latest_completed_periodic_operation
+  ].freeze
+
   TERMINATION_BILLING_ACTIONS = BillingOperation::ACTION_TYPES.values_at(
     :close_fixed_arrears, :close_metered_arrears, :regroup_paid_fees
   ).freeze
 
   self.discard_column = :deleted_at
+  # The billing clock moves on every scheduling and billing pass: versioned, it would push the
+  # card's edits out of PaperTrail's version limit. Edits still snapshot it.
+  self.paper_trail_options = paper_trail_options.merge(ignore: %w[next_billing_at])
   # The contract end date is the only end of a card; drop once released.
   self.ignored_columns += %w[ended_date]
   self.ignored_columns += %w[units]
@@ -63,7 +73,8 @@ class ContractRateCard < ApplicationRecord
   # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
   validates :next_billing_at, presence: true, on: :create
   validates :effective_date, presence: true
-  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }}
+  validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
+    if: :validate_rate_card_uniqueness?
 
   def effective_date_in_customer_timezone
     effective_date.in_time_zone(contract.customer.applicable_timezone)
@@ -122,6 +133,13 @@ class ContractRateCard < ApplicationRecord
 
   def edit_error_code
     "contract_locked" unless contract.editable?
+  end
+
+  private
+
+  # The partial unique index already protects an unchanged kept identity.
+  def validate_rate_card_uniqueness?
+    new_record? || discarded? || will_save_change_to_rate_card_id? || will_save_change_to_contract_id? || will_save_change_to_deleted_at?
   end
 end
 

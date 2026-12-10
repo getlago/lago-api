@@ -192,6 +192,11 @@ module BillableMetrics
         @initial_period
       end
 
+      def initial_period_stale?
+        load_initial_snapshots
+        @initial_period_stale == true
+      end
+
       def from_datetime
         boundaries[:from_datetime]
       end
@@ -320,6 +325,7 @@ module BillableMetrics
         @initial_snapshots = nil
         @initial_value = fetched&.snapshots
         @initial_period = fetched&.period
+        @initial_period_stale = fetched&.stale
       rescue ActiveRecord::StatementInvalid => e
         @snapshot_read_error = e
         raise

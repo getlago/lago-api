@@ -234,6 +234,34 @@ class ProductCatalogInvoiceHelper
     end
   end
 
+  def self.credit_purchase_fees(invoice)
+    invoice.fees.credit_purchase.includes(invoiceable: :catalog_wallet).order(:created_at, :id).to_a
+  end
+
+  def self.credit_purchase_rows(invoice)
+    credit_purchase_fees(invoice).map do |fee|
+      Row.new(
+        kind: :segment,
+        indent: 0,
+        label: credit_purchase_label(fee),
+        units: RoundingHelper.round_decimal_part(fee.units),
+        unit_price: unbreakable(FeeDisplayHelper.format_precise_unit_amount(fee)),
+        amount: unbreakable(FeeDisplayHelper.format_amount(fee))
+      )
+    end
+  end
+
+  def self.credit_purchase_label(fee)
+    wallet = fee.invoiceable.catalog_wallet
+    wallet_name = wallet.invoice_display_name.presence || wallet.name.presence
+
+    if wallet_name
+      I18n.t("invoice.prepaid_credits_with_value", wallet_name:)
+    else
+      I18n.t("invoice.prepaid_credits")
+    end
+  end
+
   def self.conversion_row(fee, indent)
     usage = fee.pricing_unit_usage
 

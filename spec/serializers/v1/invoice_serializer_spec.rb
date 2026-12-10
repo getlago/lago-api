@@ -222,7 +222,9 @@ RSpec.describe ::V1::InvoiceSerializer do
         "presentation_group_keys" => [{"value" => "department", "options" => {"display_in_invoice" => true}}]
       })
     end
-    let(:fee1) { create(:charge_fee, charge:, invoice:, presentation_breakdowns: [build(:presentation_breakdown)]) }
+    let(:fee1) do
+      create(:charge_fee, charge:, invoice:, presentation_breakdowns: [build(:presentation_breakdown)], precise_coupons_amount_cents: 2000, progressive_billing_credit_amount_cents: 1500)
+    end
     let(:fee2) { create(:fee, invoice:) }
 
     let(:includes) { %i[fees] }
@@ -238,6 +240,36 @@ RSpec.describe ::V1::InvoiceSerializer do
       expect(result["invoice"]["fees"].count).to eq(2)
       expect(result["invoice"]["fees"].first["presentation_breakdowns"]).to eq([{"presentation_by" => {"department" => "engineering"}, "units" => "60.0"}])
       expect(result["invoice"]["fees"].second["presentation_breakdowns"]).to eq([])
+      expect(result["invoice"]["fees"].to_h { [it["lago_id"], it["progressive_billing_credit_amount_cents"]] })
+        .to eq(fee1.id => 1500, fee2.id => 0)
+    end
+  end
+
+  context "when includes fees of a credit purchase invoice" do
+    subject(:serializer) { described_class.new(purchase_invoice, root_name: "invoice", includes: %i[fees]) }
+
+    let(:purchase_invoice) { create(:invoice, :credit_purchase) }
+    let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+    let(:fee) { create(:credit_purchase_fee, invoice: purchase_invoice, wallet_transaction:, invoice_display_name: nil) }
+
+    before { fee }
+
+    it "returns the credit purchase fee" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["invoice"]["fees"]).to eq([JSON.parse(::V1::FeeSerializer.new(fee).serialize.to_json)])
+      expect(result["invoice"]["fees"].sole["item"]).to eq(
+        "type" => "credit_purchase",
+        "code" => "credit_purchase",
+        "name" => "credit_purchase",
+        "description" => "credit_purchase",
+        "invoice_display_name" => "credit_purchase",
+        "filters" => nil,
+        "filter_invoice_display_name" => nil,
+        "lago_item_id" => wallet_transaction.id,
+        "item_type" => "CatalogWalletTransaction",
+        "grouped_by" => {}
+      )
     end
   end
 

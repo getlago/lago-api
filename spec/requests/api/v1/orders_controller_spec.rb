@@ -52,6 +52,48 @@ RSpec.describe Api::V1::OrdersController do
       end
     end
 
+    context "when filtering by a valid executed_at range" do
+      subject do
+        get_with_token(
+          organization,
+          "/api/v1/orders",
+          {executed_at_from: 2.days.ago.iso8601, executed_at_to: Time.current.iso8601}
+        )
+      end
+
+      # The other order of the list is not executed, so the range leaves it out.
+      let!(:order_two) { create(:order, organization:, customer:, order_form: order_form_two, executed_at: 1.day.ago) }
+
+      it "returns only the orders executed in the range" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:orders].map { it[:lago_id] }).to eq([order_two.id])
+      end
+    end
+
+    context "with a non-ISO executed_at_from" do
+      subject { get_with_token(organization, "/api/v1/orders", {executed_at_from: "Dec 1 2024"}) }
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(executed_at_from: ["invalid_date"])
+      end
+    end
+
+    context "with a non-ISO executed_at_to" do
+      subject { get_with_token(organization, "/api/v1/orders", {executed_at_to: "Dec 1 2024"}) }
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(executed_at_to: ["invalid_date"])
+      end
+    end
+
     context "when the order_forms feature flag is disabled" do
       let(:organization) { create(:organization) }
 

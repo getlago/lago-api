@@ -8,7 +8,6 @@ module Billing
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
         ends_at: nil, termination_billing_at: nil, billable_metric: nil
       )
-        @rates = rates
         @billable_metric = billable_metric
         @terms = terms
         @ends_at = ends_at
@@ -25,11 +24,21 @@ module Billing
         cycle = walker.resume(timestamp)
         return unless cycle && (cycle.started_at...cycle.ended_at).cover?(timestamp)
 
-        obligations_for(cycle).find { |obligation| obligation.segment_at(timestamp) }
+        if terms.cycle_scope?
+          obligations_for(cycle).find { |obligation| obligation.segment_at(timestamp) }
+        elsif (segment = segment_at(cycle, timestamp))
+          build_obligation(cycle:, window: segment, segments: [segment])
+        end
       end
 
       def next_obligation(from:)
-        obligations(from:).find { it.starts_on_or_after?(from) }
+        raise ArgumentError, "from must be present" if from.nil?
+
+        if terms.cycle_scope?
+          obligations(from:).find { it.starts_on_or_after?(from) }
+        else
+          next_segment_obligation(from)
+        end
       end
 
       def obligations_for_cycle(cycle_started_at)
@@ -56,12 +65,37 @@ module Billing
 
       private
 
-      attr_reader :rates, :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
+      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
+
+      def first_priced_instant(from)
+        [from, walker.ordered_rates.first.effective_from].compact.max
+      end
+
+      def segment_at(cycle, timestamp)
+        Segments.at(cycle, timestamp:, rates: walker.ordered_rates, ordered: true)
+      end
+
+      def next_segment_obligation(from)
+        timestamp = first_priced_instant(from)
+        cycle = walker.resume(timestamp)
+        return unless cycle
+
+        segment = segment_at(cycle, [timestamp, cycle.started_at].max)
+        # A caller inside a priced slice needs its successor, not a clipped slice.
+        if segment.started_at < from
+          timestamp = segment.ended_at
+          cycle = walker.cycle_after(cycle) if timestamp == cycle.ended_at
+          return unless cycle
+
+          segment = segment_at(cycle, timestamp)
+        end
+        build_obligation(cycle:, window: segment, segments: [segment])
+      end
 
       # Open-ended cards have no last cycle; unpriced cycles yield nothing.
       def obligations(from:)
         Enumerator.new do |yielder|
-          cycle = walker.resume(from)
+          cycle = walker.resume(first_priced_instant(from))
 
           while cycle
             obligations_for(cycle).each { yielder << it }
@@ -71,22 +105,22 @@ module Billing
       end
 
       def obligations_for(cycle)
-        priced = Segments.within(cycle, rates:).select(&:rate)
+        priced = Segments.within(cycle, rates: walker.ordered_rates, ordered: true).select(&:rate)
         return [] if priced.empty?
 
-        groups = if terms.cycle_scope?
-          [[cycle, priced]]
+        if terms.cycle_scope?
+          [build_obligation(cycle:, window: cycle, segments: priced)]
         else
-          priced.map { |segment| [segment, [segment]] }
+          priced.map { |segment| build_obligation(cycle:, window: segment, segments: [segment]) }
         end
+      end
 
-        groups.map do |window, segments|
-          billing_at = terms.obligation_billing_at_for(window:, segments:)
-          Obligation.new(
-            cycle:, segments:, billing_at:, terms:, billable_metric:,
-            termination_billing_at: termination_date_for(billing_at)
-          )
-        end
+      def build_obligation(cycle:, window:, segments:)
+        billing_at = terms.obligation_billing_at_for(window:, segments:)
+        Obligation.new(
+          cycle:, segments:, billing_at:, terms:, billable_metric:,
+          termination_billing_at: termination_date_for(billing_at)
+        )
       end
 
       # Only the final natural billing date carries termination metadata; earlier closes stay unchanged.

@@ -6,25 +6,68 @@ module Billing
     Slice = Data.define(:started_at, :ended_at, :rate)
 
     # Split the half-open window at each rate change, keeping unpriced periods with rate: nil.
-    def self.within(window, rates:)
-      boundaries = [window.started_at] + rate_changes_inside(window, rates) + [window.ended_at]
+    def self.within(window, rates:, ordered: false)
+      rates = order_rates(rates) unless ordered
+      started_at = window.started_at
+      ended_at = window.ended_at
+      index = next_rate_index(rates, started_at)
+      current_rate = rate_before_index(rates, index)
+      slices = []
 
-      boundaries.each_cons(2).map do |started_at, ended_at|
-        Slice.new(started_at:, ended_at:, rate: rate_at(rates, started_at))
+      while index < rates.length
+        rate = rates[index]
+        effective_from = rate.effective_from
+        break if effective_from >= ended_at
+
+        # A tie is a single boundary priced by the first input rate at that instant.
+        if effective_from > started_at
+          slices << Slice.new(started_at:, ended_at: effective_from, rate: current_rate)
+          started_at = effective_from
+          current_rate = rate
+        end
+        index += 1
+      end
+      slices << Slice.new(started_at:, ended_at:, rate: current_rate)
+    end
+
+    # Find the whole priced slice covering the instant without constructing its neighbors.
+    def self.at(window, timestamp:, rates:, ordered: false)
+      return if timestamp < window.started_at || timestamp >= window.ended_at
+
+      rates = order_rates(rates) unless ordered
+      index = next_rate_index(rates, timestamp)
+      rate = rate_before_index(rates, index)
+
+      if rate
+        Slice.new(
+          started_at: [window.started_at, rate.effective_from].max,
+          ended_at: [window.ended_at, rates[index]&.effective_from].compact.min,
+          rate:
+        )
       end
     end
 
-    def self.rate_changes_inside(window, rates)
-      rates.map(&:effective_from)
-        .select { |at| at > window.started_at && at < window.ended_at }
-        .uniq
-        .sort
+    def self.order_rates(rates)
+      rates.sort_by.with_index { |rate, index| [rate.effective_from, index] }
     end
 
-    def self.rate_at(rates, timestamp)
-      rates.select { |rate| rate.effective_from <= timestamp }.max_by(&:effective_from)
+    def self.next_rate_index(rates, timestamp)
+      rates.bsearch_index { |rate| rate.effective_from > timestamp } || rates.length
     end
 
-    private_class_method :rate_changes_inside, :rate_at
+    def self.rate_before_index(rates, index)
+      return if index.zero?
+
+      rate = rates[index - 1]
+      effective_from = rate.effective_from
+
+      if index == 1 || rates[index - 2].effective_from != effective_from
+        rate
+      else
+        rates.bsearch { |candidate| candidate.effective_from >= effective_from }
+      end
+    end
+
+    private_class_method :order_rates, :next_rate_index, :rate_before_index
   end
 end

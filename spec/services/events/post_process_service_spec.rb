@@ -229,7 +229,7 @@ RSpec.describe Events::PostProcessService do
 
     context "when the event targets a contract with an alert", :premium do
       let(:organization) { create(:organization, feature_flags:) }
-      let(:feature_flags) { %w[product_catalog contract_alerts] }
+      let(:feature_flags) { %w[product_catalog] }
       let(:external_subscription_id) { contract.external_id }
       let(:charge) { nil }
       let(:contract) { create(:contract, organization:, customer:) }
@@ -244,16 +244,8 @@ RSpec.describe Events::PostProcessService do
         )
       end
 
-      context "when the contract_alerts flag is off" do
-        let(:feature_flags) { %w[product_catalog] }
-
-        it "does not track the contract activity" do
-          expect { process_service.call }.not_to change(UsageMonitoring::ContractActivity, :count)
-        end
-      end
-
       context "when the product_catalog flag is off" do
-        let(:feature_flags) { %w[contract_alerts] }
+        let(:feature_flags) { [] }
 
         it "does not track the contract activity" do
           expect { process_service.call }.not_to change(UsageMonitoring::ContractActivity, :count)

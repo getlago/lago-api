@@ -322,6 +322,42 @@ RSpec.describe Api::V1::InvoicesController do
         expect(metadata.first[:key]).to eq("Hello")
         expect(metadata.first[:value]).to eq("Hi")
       end
+
+      context "when the database refuses a key that a concurrent update has just added" do
+        let(:invoice) { create(:invoice, customer:, organization:, payment_status: :pending) }
+        let(:invoice_metadata) { create(:invoice_metadata, invoice:, key: "test", value: "1") }
+        let(:update_params) do
+          {
+            payment_status: "succeeded",
+            metadata: [
+              {id: invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        end
+
+        before do
+          # The concurrent request committed between the uniqueness check and the insert:
+          # only the unique index can refuse the key.
+          uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+            .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+          allow(uniqueness_validator).to receive(:validate_each)
+        end
+
+        it "returns a validation error on key without updating the invoice" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            status: 422,
+            error: "Unprocessable Entity",
+            code: "validation_errors",
+            error_details: {key: ["value_already_exist"]}
+          )
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice.metadata.pluck(:key, :value)).to eq([["test", "1"]])
+        end
+      end
     end
   end
 
@@ -354,6 +390,26 @@ RSpec.describe Api::V1::InvoicesController do
         applied_invoice_custom_sections: []
       )
       expect(json[:invoice][:fees].first).to include(lago_charge_filter_id: charge_filter.id)
+    end
+
+    context "when a progressive billing credit was applied to a charge fee" do
+      let(:charge_fee) do
+        create(:charge_fee, invoice:, precise_coupons_amount_cents: 2000, progressive_billing_credit_amount_cents: 1500)
+      end
+      let(:subscription_fee) { create(:fee, invoice:) }
+
+      before do
+        charge_fee
+        subscription_fee
+      end
+
+      it "returns the progressive billing credit amount of each fee" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:fees].to_h { [it[:lago_id], it[:progressive_billing_credit_amount_cents]] })
+          .to eq(charge_fee.id => 1500, subscription_fee.id => 0)
+      end
     end
 
     context "when the invoice has a product fee" do

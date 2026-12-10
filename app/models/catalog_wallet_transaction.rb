@@ -40,6 +40,7 @@ class CatalogWalletTransaction < ApplicationRecord
     class_name: "CatalogWalletConsumption",
     foreign_key: :outbound_transaction_id,
     inverse_of: :outbound_transaction
+  has_one :metadata, class_name: "Metadata::ItemMetadata", as: :owner, dependent: :destroy
 
   scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
   scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
@@ -62,7 +63,6 @@ end
 #  credit_amount_cents                 :bigint           not null
 #  direction                           :enum             not null
 #  failed_at                           :datetime
-#  idempotency_key                     :string
 #  invoice_requires_successful_payment :boolean
 #  priority                            :integer          default(50), not null
 #  purchase_amount_cents               :bigint
@@ -76,19 +76,20 @@ end
 #  updated_at                          :datetime         not null
 #  catalog_wallet_id                   :uuid             not null
 #  credit_allocation_id                :uuid
+#  external_id                         :string
 #  invoice_id                          :uuid
 #  organization_id                     :uuid             not null
 #
 # Indexes
 #
-#  index_catalog_wallet_transactions_by_cursor                      (catalog_wallet_id,created_at DESC,id DESC)
-#  index_catalog_wallet_transactions_in_spending_order              (catalog_wallet_id, priority, ((purchase_amount_cents > 0)), created_at, id) WHERE ((direction = 'inbound'::catalog_wallet_transaction_direction) AND (status = 'settled'::catalog_wallet_transaction_status) AND (remaining_credit_amount_cents > 0))
-#  index_catalog_wallet_transactions_on_credit_allocation_id        (credit_allocation_id)
-#  index_catalog_wallet_transactions_on_grant_occurrence            (credit_allocation_id,source_cycle_started_at) UNIQUE WHERE (source_cycle_started_at IS NOT NULL)
-#  index_catalog_wallet_transactions_on_invoice_id                  (invoice_id)
-#  index_catalog_wallet_transactions_on_organization_id             (organization_id)
-#  index_catalog_wallet_transactions_on_wallet_and_idempotency_key  (catalog_wallet_id,idempotency_key) UNIQUE WHERE (idempotency_key IS NOT NULL)
-#  index_catalog_wallet_transactions_one_pending_ongoing_balance    (catalog_wallet_id) UNIQUE WHERE ((allocation_type = 'ongoing_balance'::catalog_wallet_transaction_allocation_type) AND (status = 'pending'::catalog_wallet_transaction_status))
+#  index_catalog_wallet_transactions_by_cursor                    (catalog_wallet_id,created_at DESC,id DESC)
+#  index_catalog_wallet_transactions_in_spending_order            (catalog_wallet_id, priority, ((purchase_amount_cents > 0)), created_at, id) WHERE ((direction = 'inbound'::catalog_wallet_transaction_direction) AND (status = 'settled'::catalog_wallet_transaction_status) AND (remaining_credit_amount_cents > 0))
+#  index_catalog_wallet_transactions_on_credit_allocation_id      (credit_allocation_id)
+#  index_catalog_wallet_transactions_on_grant_occurrence          (credit_allocation_id,source_cycle_started_at) UNIQUE WHERE (source_cycle_started_at IS NOT NULL)
+#  index_catalog_wallet_transactions_on_invoice_id                (invoice_id)
+#  index_catalog_wallet_transactions_on_organization_id           (organization_id)
+#  index_catalog_wallet_transactions_on_wallet_and_external_id    (catalog_wallet_id,external_id) UNIQUE WHERE (external_id IS NOT NULL)
+#  index_catalog_wallet_transactions_one_pending_ongoing_balance  (catalog_wallet_id) UNIQUE WHERE ((allocation_type = 'ongoing_balance'::catalog_wallet_transaction_allocation_type) AND (status = 'pending'::catalog_wallet_transaction_status))
 #
 # Foreign Keys
 #

@@ -17,7 +17,10 @@ module Resolvers
       def resolve(subscription_id:)
         subscription = current_organization.subscriptions.find(subscription_id)
 
-        ::Entitlement::SubscriptionEntitlement.for_subscription(subscription)
+        entitlements = ::Entitlement::SubscriptionEntitlement.for_subscription(subscription)
+
+        # One page holding the whole list, so the collection metadata answers.
+        Kaminari.paginate_array(entitlements).page(1).per([entitlements.size, 1].max)
       rescue ActiveRecord::RecordNotFound
         not_found_error(resource: "subscription")
       end

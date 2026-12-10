@@ -917,9 +917,45 @@ RSpec.describe QuoteVersions::Validators::SubscriptionCreation::StructuralValida
       end
     end
 
+    context "when the wallet credit appliesTo carries the add_on fee type" do
+      let(:wallet_credit_payload) do
+        super().merge("appliesTo" => {"feeTypes" => ["add_on"], "billableMetricCodes" => []})
+      end
+
+      it "returns an invalid_value error" do
+        expect(validator).not_to be_valid
+        expect(result.error.messages).to eq(
+          {"billing_items.walletCredits.0.payload.appliesTo.feeTypes.0": ["invalid_value"]}
+        )
+      end
+    end
+
+    context "when the wallet credit appliesTo carries the charge and add_on fee types" do
+      let(:wallet_credit_payload) do
+        super().merge("appliesTo" => {"feeTypes" => ["charge", "add_on"], "billableMetricCodes" => []})
+      end
+
+      it "returns an invalid_value error on the add_on fee type only" do
+        expect(validator).not_to be_valid
+        expect(result.error.messages).to eq(
+          {"billing_items.walletCredits.0.payload.appliesTo.feeTypes.1": ["invalid_value"]}
+        )
+      end
+    end
+
     context "when the wallet credit appliesTo carries the charge fee type" do
       let(:wallet_credit_payload) do
         super().merge("appliesTo" => {"feeTypes" => ["charge"], "billableMetricCodes" => []})
+      end
+
+      it "is valid" do
+        expect(validator).to be_valid
+      end
+    end
+
+    context "when the wallet credit appliesTo carries the charge and subscription fee types" do
+      let(:wallet_credit_payload) do
+        super().merge("appliesTo" => {"feeTypes" => ["charge", "subscription"], "billableMetricCodes" => []})
       end
 
       it "is valid" do
