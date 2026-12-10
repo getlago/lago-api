@@ -130,7 +130,7 @@ RSpec.describe Resolvers::WalletTransactionsResolver do
     let(:wallet_transaction_second) { create(:wallet_transaction, wallet:) }
 
     let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
-    let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+    let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us") }
 
     before do
       organization.enable_feature_flag!(:multi_connection)

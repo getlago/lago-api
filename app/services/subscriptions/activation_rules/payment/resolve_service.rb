@@ -43,7 +43,7 @@ module Subscriptions
             Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
             Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
             Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
-            Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_later(invoice:) if invoice.customer.tax_customer
+            Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_later(invoice:) if invoice.tax_integration_customer
 
             # The PSP-side payment record carries a placeholder reference set
             # at activation time (the invoice had no number yet). Now that the

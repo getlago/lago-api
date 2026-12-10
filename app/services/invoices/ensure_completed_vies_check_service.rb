@@ -33,7 +33,7 @@ module Invoices
     attr_reader :invoice, :customer, :finalizing
 
     def customer_provider_taxation?
-      customer.tax_customer.present?
+      invoice.tax_integration_customer.present?
     end
   end
 end
