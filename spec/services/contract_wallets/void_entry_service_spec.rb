@@ -87,7 +87,7 @@ describe ContractWallets::VoidEntryService do
 
       it "answers that nothing remains" do
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
-        expect(result.error.code).to eq("no_remaining_amount")
+        expect(result.error.code).to eq("wallet_transaction_empty")
       end
     end
   end
@@ -151,7 +151,7 @@ describe ContractWallets::VoidEntryService do
 
     it "answers that the wallet is terminated, as v1" do
       expect(result.error).to be_a(BaseService::ForbiddenFailure)
-      expect(result.error.code).to eq("wallet_is_terminated")
+      expect(result.error.code).to eq("wallet_terminated")
     end
   end
 

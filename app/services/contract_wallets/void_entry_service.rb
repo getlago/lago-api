@@ -46,11 +46,11 @@ module ContractWallets
             next replay(earlier)
           end
 
-          next result.forbidden_failure!(code: "wallet_is_terminated") if contract_wallet.terminated_at?
+          next result.forbidden_failure!(code: "wallet_terminated") if contract_wallet.terminated_at?
 
           entry.reload
           next result.forbidden_failure!(code: "wallet_transaction_not_spendable") unless entry.inbound? && entry.settled?
-          next result.forbidden_failure!(code: "no_remaining_amount") unless entry.remaining_credit_amount_cents.positive?
+          next result.forbidden_failure!(code: "wallet_transaction_empty") unless entry.remaining_credit_amount_cents.positive?
 
           # An amount above what is left is refused by the ledger, under the same lock.
           amount_cents = credit_amount_cents || entry.remaining_credit_amount_cents

@@ -1054,7 +1054,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         subject
 
         expect(response).to have_http_status(:forbidden)
-        expect(json).to eq(code: "wallet_is_terminated", details: [])
+        expect(json).to eq(code: "wallet_terminated", details: [])
         expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500)
       end
     end
