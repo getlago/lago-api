@@ -6,7 +6,7 @@ RSpec.describe Api::V2::PlanRateCardsController do
   let(:organization) { create(:organization) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:rate_card) { create(:rate_card, organization:) }
-  let(:flat_keys) { %i[lago_id plan_code rate_card_code product_code product_filter_code units created_at updated_at deleted_at] }
+  let(:flat_keys) { %i[lago_id plan_code rate_card_code product_code product_filter_code units billing_scope created_at updated_at deleted_at] }
 
   describe "POST /api/v2/plans/:plan_code/applied_rate_cards" do
     subject { post_with_token(organization, "/api/v2/plans/#{plan_code}/applied_rate_cards", {applied_rate_card: create_params}) }
@@ -36,8 +36,48 @@ RSpec.describe Api::V2::PlanRateCardsController do
       expect(json[:applied_rate_card][:lago_id]).to be_present
       expect(json[:applied_rate_card][:plan_code]).to eq(catalog_plan.code)
       expect(json[:applied_rate_card][:rate_card_code]).to eq(rate_card.code)
+      expect(json[:applied_rate_card][:billing_scope]).to eq("cycle")
       expect(json[:applied_rate_card].keys).to eq(flat_keys)
       expect(PlanRateCard.find(json[:applied_rate_card][:lago_id]).rate_phases.count).to eq(1)
+    end
+
+    context "with segment billing scope" do
+      let(:create_params) { super().merge(billing_scope: "segment") }
+
+      it "creates the entry with segment billing scope" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card][:billing_scope]).to eq("segment")
+        expect(catalog_plan.applied_rate_cards.sole.billing_scope).to eq("segment")
+      end
+    end
+
+    context "with a null billing scope" do
+      let(:create_params) { super().merge(billing_scope: nil) }
+
+      it "uses cycle billing and keeps the supplied units" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to include(billing_scope: "cycle", units: "10.0")
+        expect(catalog_plan.applied_rate_cards.sole).to have_attributes(billing_scope: "cycle", units: 10)
+      end
+    end
+
+    context "with an invalid billing scope" do
+      let(:create_params) { super().merge(billing_scope: "unknown") }
+
+      it "rejects the scope without creating a card, phase, or webhook" do
+        expect { subject }
+          .to not_change(PlanRateCard, :count)
+          .and not_change(RatePhase, :count)
+          .and not_change(Webhook, :count)
+          .and not_have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "billing_scope", meta: {}}])
+      end
     end
 
     context "when the plan does not exist" do
@@ -240,26 +280,63 @@ RSpec.describe Api::V2::PlanRateCardsController do
   end
 
   describe "PUT /api/v2/plans/:plan_code/applied_rate_cards/:code" do
-    subject { put_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/applied_rate_cards/#{plan_rate_card.rate_card.code}", {applied_rate_card: {units: "12"}}) }
+    subject do
+      put_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/applied_rate_cards/#{plan_rate_card.rate_card.code}", {
+        applied_rate_card: update_params
+      })
+    end
 
     let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, units: 5) }
+    let(:update_params) { {units: "12", billing_scope: "segment"} }
 
     include_examples "requires API permission", "plan_rate_card", "write"
 
-    it "updates the entry" do
+    it "updates the units and billing scope" do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:applied_rate_card][:units]).to eq("12.0")
+      expect(json[:applied_rate_card]).to include(units: "12.0", billing_scope: "segment")
+      expect(plan_rate_card.reload.billing_scope).to eq("segment")
+    end
+
+    context "with a null billing scope" do
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, units: 5, billing_scope: "segment") }
+      let(:update_params) { super().merge(billing_scope: nil) }
+
+      it "keeps segment billing and updates the supplied units" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to include(billing_scope: "segment", units: "12.0")
+        expect(plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 12)
+      end
+    end
+
+    context "with an invalid billing scope" do
+      let(:update_params) { super().merge(billing_scope: "unknown") }
+
+      before { create(:rate_phase, organization:, plan_rate_card:) }
+
+      it "rejects the scope without changing the card or its phases or enqueuing a webhook" do
+        expect { subject }
+          .to not_change { plan_rate_card.reload.attributes }
+          .and not_change { plan_rate_card.rate_phases.order(:id).map(&:attributes) }
+          .and not_have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "billing_scope", meta: {}}])
+      end
     end
 
     context "when the plan has contracts" do
       before { create(:contract, catalog_plan:, organization:) }
 
-      it "returns a validation error" do
+      it "rejects the change as locked and preserves the billing scope" do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
+        expect(json[:details]).to eq([{code: "plan_locked", field: "plan", meta: {}}])
+        expect(plan_rate_card.reload.billing_scope).to eq("cycle")
       end
     end
 

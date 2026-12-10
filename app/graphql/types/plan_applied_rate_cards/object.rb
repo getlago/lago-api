@@ -8,6 +8,7 @@ module Types
 
       dataload_association :catalog_plan, :product, :rate_card
 
+      field :billing_scope, Types::ContractAppliedRateCards::BillingScopeEnum, null: false
       field :id, ID, null: false
       field :units, GraphQL::Types::Float, null: true
 

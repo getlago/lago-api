@@ -4512,6 +4512,8 @@ input CreatePaymentProviderCustomerInput {
 Apply rate card to plan input arguments
 """
 input CreatePlanAppliedRateCardInput {
+  billingScope: ContractAppliedRateCardBillingScopeEnum
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -13005,6 +13007,7 @@ type Plan {
 Rate card applied to a plan
 """
 type PlanAppliedRateCard {
+  billingScope: ContractAppliedRateCardBillingScopeEnum!
   catalogPlan: CatalogPlan!
   createdAt: ISO8601DateTime!
   id: ID!
@@ -18183,6 +18186,8 @@ input UpdatePaymentProviderCustomerInput {
 Update plan applied rate card input arguments
 """
 input UpdatePlanAppliedRateCardInput {
+  billingScope: ContractAppliedRateCardBillingScopeEnum
+
   """
   A unique identifier for the client performing the mutation.
   """
