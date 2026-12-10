@@ -3,46 +3,16 @@
 module Api
   module V2
     module Plans
-      # Lists, shows, replaces, merges and removes the entitlements of a catalog plan, and removes one of their privilege
-      # values, with the v1 body, and the v2 response and errors.
+      # Replaces and merges the entitlements of a catalog plan, and removes one of their privilege values, with the v1
+      # body, and the v2 response and errors.
       class LegacyEntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
 
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
-        before_action :reject_pagination!, only: %i[index show create update destroy destroy_privilege]
+        before_action :reject_pagination!
         before_action :find_catalog_plan
-
-        # Bounded by the entitlement limit of a catalog plan: returned whole, without pagination.
-        # The join drops the entitlements of a discarded feature, as v1 does.
-        def index
-          render_plan_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
-        end
-
-        def show
-          entitlement = find_entitlement
-
-          if entitlement
-            render_plan_entitlement(entitlement)
-          else
-            not_found_error(resource: "feature")
-          end
-        end
-
-        # Renders the removed entitlement with the values it had, which stay loaded after the discard, and its deleted_at.
-        def destroy
-          entitlement = find_entitlement
-          return not_found_error(resource: "feature") unless entitlement
-
-          result = ::Entitlement::PlanEntitlementDestroyService.call(entitlement:)
-
-          if result.success?
-            render_plan_entitlement(result.entitlement)
-          else
-            render_error_response(result)
-          end
-        end
 
         # Removes one privilege value and renders the entitlement with the values it keeps.
         def destroy_privilege

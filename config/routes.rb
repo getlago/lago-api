@@ -90,9 +90,11 @@ Rails.application.routes.draw do
         end
         # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
         # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
-        resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "plans/legacy_entitlements" do
-          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
+        # The phase 1 writes (replace, merge, privilege destroy) are served by the legacy controller.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
+          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/, controller: "plans/legacy_entitlements"
         end
+        post :entitlements, controller: "plans/legacy_entitlements", action: :create
         patch :entitlements, controller: "plans/legacy_entitlements", action: :update
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.

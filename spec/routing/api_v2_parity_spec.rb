@@ -86,20 +86,21 @@ RSpec.describe "API v2 routing parity" do
     end
   end
 
-  it "routes the plan entitlement routes to the v2 controller under /api/v2" do
+  it "routes the plan entitlement routes to the v2 controllers under /api/v2" do
     {
-      [:get, "/plans/foo/entitlements"] => {action: "index", plan_code: "foo"},
-      [:post, "/plans/foo/entitlements"] => {action: "create", plan_code: "foo"},
-      [:patch, "/plans/foo/entitlements"] => {action: "update", plan_code: "foo"},
-      [:get, "/plans/foo/entitlements/seats.v2"] => {action: "show", plan_code: "foo", code: "seats.v2"},
-      [:delete, "/plans/foo/entitlements/seats.v2"] => {action: "destroy", plan_code: "foo", code: "seats.v2"},
+      [:get, "/plans/foo/entitlements"] => {controller: "api/v2/plans/entitlements", action: "index", plan_code: "foo"},
+      [:post, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "create", plan_code: "foo"},
+      [:patch, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "update", plan_code: "foo"},
+      [:get, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "show", plan_code: "foo", code: "seats.v2"},
+      [:delete, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "destroy", plan_code: "foo", code: "seats.v2"},
       [:delete, "/plans/foo/entitlements/seats.v2/privileges/max.v1"] => {
-        action: "destroy_privilege", plan_code: "foo", code: "seats.v2", privilege_code: "max.v1"
+        controller: "api/v2/plans/legacy_entitlements", action: "destroy_privilege", plan_code: "foo", code: "seats.v2", privilege_code: "max.v1"
       }
     }.each do |(method, path), expected|
-      expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(controller: "api/v2/plans/legacy_entitlements", **expected)
+      expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(expected)
     end
   end
+
 
   it "does not route the plan entitlements collection DELETE to the v1 plan destroy under /api/v2" do
     expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/entitlements", method: :delete).slice(:controller, :action))
@@ -141,7 +142,7 @@ RSpec.describe "API v2 routing parity" do
     {
       [:patch, "charges"] => "api/v1/plans/charges",
       [:patch, "fixed_charges"] => "api/v1/plans/fixed_charges",
-      [:delete, "entitlements"] => "api/v2/plans/legacy_entitlements"
+      [:delete, "entitlements"] => "api/v2/plans/entitlements"
     }.each do |(method, resource), controller|
       expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/#{resource}/metadata", method:))
         .to include(controller:, plan_code: "foo", code: "metadata")
