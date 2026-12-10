@@ -126,6 +126,34 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
           expect(json[:activity_logs].first[:activity_id]).to eq(activity_log.activity_id)
           expect(json[:activity_logs].first[:activity_type]).to eq(activity_log.activity_type)
         end
+
+        context "with several activity types" do
+          let(:params) { {activity_types: [activity_log.activity_type, invoice_activity_log.activity_type]} }
+
+          it "returns the activity logs of each activity type" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:activity_logs].map { |l| l[:activity_id] }).to match_array([activity_log.activity_id, invoice_activity_log.activity_id])
+          end
+        end
+      end
+
+      context "when a list filter is not a list" do
+        %i[activity_types activity_sources user_emails resource_ids resource_types].each do |filter|
+          {"a single value" => "unknown", "a hash" => {a: "unknown"}, "a list of hashes" => [{a: "unknown"}]}.each do |shape, value|
+            context "with #{shape} for #{filter}" do
+              let(:params) { {filter => value} }
+
+              it "ignores the filter" do
+                subject
+
+                expect(response).to have_http_status(:success)
+                expect(json[:activity_logs].map { |l| l[:activity_id] }).to match_array([activity_log.activity_id, invoice_activity_log.activity_id])
+              end
+            end
+          end
+        end
       end
 
       context "when filtering by activity_source" do

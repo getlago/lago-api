@@ -62,14 +62,14 @@ module Api
       end
 
       def index_filters
-        {
-          from_date: params[:from_date],
-          to_date: params[:to_date],
-          user_ids: params[:user_ids],
-          api_key_ids: params[:api_key_ids],
-          log_types: params[:log_types],
-          log_events: params[:log_events]
-        }
+        params.permit(
+          :from_date,
+          :to_date,
+          user_ids: [],
+          api_key_ids: [],
+          log_types: [],
+          log_events: []
+        )
       end
     end
   end
