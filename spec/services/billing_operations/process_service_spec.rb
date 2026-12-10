@@ -799,6 +799,24 @@ RSpec.describe BillingOperations::ProcessService do
       expect(result.invoices.map(&:total_amount_cents)).to eq([3100, 3100])
     end
 
+    context "when the second batch is computed" do
+      let(:computed_invoices) { [] }
+      let(:previous_fees_loaded) { [] }
+
+      before do
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+          previous_fees_loaded << computed_invoices.last.association(:fees).loaded? if computed_invoices.any?
+          computed_invoices << args[:invoice]
+          original.call(**args)
+        end
+      end
+
+      it "no longer holds the fees of the first invoice" do
+        expect(result.invoices.size).to eq(2)
+        expect(previous_fees_loaded).to eq([false])
+      end
+    end
+
     context "with consolidation" do
       let(:consolidate_invoice) { true }
 
@@ -807,6 +825,14 @@ RSpec.describe BillingOperations::ProcessService do
         expect(invoice.total_amount_cents).to eq(6200) # Two $31 cards.
         expect(invoice.billing_operations.pluck(:contract_rate_card_id)).to match_array([contract_rate_card.id, other_card.id])
         expect(other_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
+      end
+
+      it "validates the completed operations against the customer it bills instead of loading it again" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.invoices.sole.billing_operations.count).to eq(2)
+        # Finalizing the invoice reads its customer once; completing each operation reads none.
+        expect(queries.grep(/FROM "customers" WHERE "customers"."id" = \$1 LIMIT/).size).to eq(1)
       end
 
       shared_examples "separate invoice groups" do

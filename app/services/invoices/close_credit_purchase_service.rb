@@ -2,6 +2,8 @@
 
 module Invoices
   class CloseCreditPurchaseService < BaseService
+    include Invoices::CreditPurchaseLock
+
     Result = BaseResult[:invoice]
 
     EXHAUSTED_ERROR_CODE = "tax_provider_unavailable"
@@ -19,16 +21,11 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.is_a?(Invoice) && invoice.credit_purchase?
 
-      wallet_transaction = CatalogWalletTransaction.find_by(invoice_id: invoice.id)
+      wallet_transaction = invoice.purchased_catalog_wallet_transaction
       return result.not_found_failure!(resource: "wallet_transaction") unless wallet_transaction
 
       ActiveRecord::Base.transaction do
-        # Contract wallet lock order, AGENTS.md: the wallet, the entry, then the invoice row.
-        Customers::LockService.call(customer_id: invoice.customer_id, scope: :catalog_wallet) do
-          wallet_transaction.catalog_wallet.lock!("FOR NO KEY UPDATE")
-          wallet_transaction.lock!("FOR NO KEY UPDATE")
-          # A failed tax attempt can leave unsaved changes on the invoice, which lock! refuses.
-          invoice.reload(lock: true)
+        with_credit_purchase_lock(invoice, wallet_transaction) do
           next unless invoice.credit_purchase_awaiting_taxes?
 
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(invoice:, code: error_code, message: error_message)
