@@ -14,7 +14,11 @@ module Integrations
 
           result = super
 
-          organization.disable_okta_authentication! if result.success? && organization.okta_authentication_enabled?
+          if result.success?
+            organization.disable_okta_authentication! if organization.okta_authentication_enabled?
+            # The sandbox drops the login method production no longer serves.
+            ::Organizations::SyncSandboxSettingsService.call!(organization:)
+          end
 
           result
         end

@@ -37,7 +37,11 @@ module Organizations
           BillingEntities::UpdateService.call(billing_entity: organization.default_billing_entity, params: params)
         update_billing_entity_result.raise_if_error!
 
-        notify_authentication_methods_change if @authentication_methods_diff
+        if @authentication_methods_diff
+          notify_authentication_methods_change
+          SyncSandboxSettingsService.call!(organization:,
+            enabled_sso_methods: @authentication_methods_diff[:additions])
+        end
       end
 
       ApiKeys::CacheService.expire_all_cache(organization)
@@ -110,9 +114,19 @@ module Organizations
     end
 
     # Locks the row before anything is assigned (the lock reloads it), so the new methods are compared with the last
-    # committed ones, which the SSO integration services also change under this lock.
+    # committed ones, which the SSO integration services also change under this lock. A sandbox has no SSO of its own:
+    # an SSO method it adds must be one its production serves, or no login could reach it.
     def lock_for_authentication_methods
       SandboxLockService.call!(organization:, allow_sandbox: true)
+      return unless organization.sandbox?
+
+      added = requested_authentication_methods - organization.authentication_methods
+      unserved = AuthenticationMethods::PREMIUM_AUTHENTICATION_METHODS -
+        organization.production_organization.served_sso_authentication_methods
+      return if (added & unserved).empty?
+
+      result.single_validation_failure!(field: :authentication_methods, error_code: "not_served_by_production")
+        .raise_if_error!
     end
 
     # A `null` is an empty list, which the model refuses with a validation error.

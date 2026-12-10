@@ -467,6 +467,21 @@ RSpec.describe Organizations::UpdateService do
         expect(update_service.call).to be_success
         expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
+
+      context "when production turns its Okta login method on and off", :premium do
+        let(:organization) { create(:organization, premium_integrations: %w[okta]) }
+        let(:sandbox) { create(:organization, :sandbox, production_organization: organization, authentication_methods: %w[google_oauth]) }
+
+        before { create(:okta_integration, organization:) }
+
+        it "adds it to the sandbox, then drops it" do
+          described_class.call!(organization:, params: {authentication_methods: %w[email_password okta]})
+          expect(sandbox.reload.authentication_methods).to eq(%w[google_oauth okta])
+
+          described_class.call!(organization: organization.reload, params: {authentication_methods: %w[email_password]})
+          expect(sandbox.reload.authentication_methods).to eq(%w[google_oauth])
+        end
+      end
     end
 
     context "when the organization is a sandbox" do
@@ -477,6 +492,57 @@ RSpec.describe Organizations::UpdateService do
         expect(update_service.call).to be_success
         expect(organization.reload).to have_attributes(authentication_methods: %w[email_password], legal_name: "Foobar")
         expect(organization.production_organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
+      end
+
+      context "when it adds an SSO method", :premium do
+        let(:params) { {authentication_methods: %w[email_password okta]} }
+        let(:production) { organization.production_organization }
+
+        before { organization.update!(premium_integrations: %w[okta]) }
+
+        context "when its production signs users in with it" do
+          before do
+            production.update!(premium_integrations: %w[okta], authentication_methods: %w[email_password okta])
+            create(:okta_integration, organization: production)
+          end
+
+          it "adds it" do
+            expect(update_service.call).to be_success
+            expect(organization.reload.authentication_methods).to eq(%w[email_password okta])
+          end
+        end
+
+        context "when its production has no Okta integration" do
+          before { production.update!(premium_integrations: %w[okta], authentication_methods: %w[email_password okta]) }
+
+          it "refuses it, as no login could reach the sandbox with it" do
+            result = update_service.call
+
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages).to eq(authentication_methods: ["not_served_by_production"])
+            expect(organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
+          end
+        end
+
+        context "when its production has turned the Okta login method off" do
+          before do
+            production.update!(premium_integrations: %w[okta], authentication_methods: %w[email_password])
+            create(:okta_integration, organization: production)
+          end
+
+          it "refuses it" do
+            expect(update_service.call.error.messages).to eq(authentication_methods: ["not_served_by_production"])
+          end
+        end
+      end
+
+      context "when it keeps an SSO method its production stopped serving" do
+        let(:organization) { create(:organization, :sandbox, authentication_methods: %w[email_password okta]) }
+        let(:params) { {authentication_methods: %w[okta]} }
+
+        it "lets it remove its other methods without adding any" do
+          expect(update_service.call).to be_success
+        end
       end
     end
 

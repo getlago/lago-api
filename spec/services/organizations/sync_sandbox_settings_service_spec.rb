@@ -30,6 +30,53 @@ RSpec.describe Organizations::SyncSandboxSettingsService do
     expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
   end
 
+  describe "SSO login methods of the sandbox" do
+    let(:production) do
+      create(:organization, premium_integrations: %w[okta], authentication_methods: %w[email_password okta])
+    end
+    let(:sandbox) do
+      create(:organization, :sandbox, production_organization: production, authentication_methods: %w[google_oauth okta])
+    end
+
+    context "when production signs users in with Okta", :premium do
+      before { create(:okta_integration, organization: production) }
+
+      it "keeps it" do
+        expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[google_oauth okta])
+      end
+
+      context "when production just turned it on" do
+        subject(:result) { described_class.call(organization: production, enabled_sso_methods: %w[okta entra_id]) }
+
+        let(:sandbox) do
+          create(:organization, :sandbox, production_organization: production, authentication_methods: %w[google_oauth])
+        end
+
+        it "adds the methods production serves, and only those" do
+          expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[google_oauth okta])
+          expect(result.changes[:authentication_methods]).to eq(added: %w[okta], removed: [])
+        end
+      end
+    end
+
+    context "when production has no Okta integration", :premium do
+      it "drops it" do
+        expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[google_oauth])
+        expect(result.changes[:authentication_methods]).to eq(added: [], removed: %w[okta])
+      end
+
+      context "when it was the sandbox's only login method" do
+        let(:sandbox) do
+          create(:organization, :sandbox, production_organization: production, authentication_methods: %w[okta])
+        end
+
+        it "gives the sandbox the login methods production serves" do
+          expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[email_password])
+        end
+      end
+    end
+  end
+
   it "expires the sandbox API key cache" do
     allow(ApiKeys::CacheService).to receive(:expire_all_cache)
 

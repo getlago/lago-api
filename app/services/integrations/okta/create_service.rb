@@ -25,6 +25,9 @@ module Integrations
 
           integration.save!
           organization.enable_okta_authentication!
+          # Production's SSO users keep reaching its sandbox.
+          ::Organizations::SyncSandboxSettingsService.call!(organization:,
+            enabled_sso_methods: [::Organizations::AuthenticationMethods::OKTA])
           result.integration = integration
         end
 

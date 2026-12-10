@@ -58,9 +58,9 @@ RSpec.describe Integrations::Okta::CreateService do
           sandbox
         end
 
-        it "leaves the sandbox's login methods and integrations alone" do
+        it "adds Okta to the sandbox's login methods, without an integration of its own" do
           expect(service_call).to be_success
-          expect(sandbox.reload.authentication_methods).not_to include("okta")
+          expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth okta])
           expect(sandbox.integrations).to be_empty
         end
       end

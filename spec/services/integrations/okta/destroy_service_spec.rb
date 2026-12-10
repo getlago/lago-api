@@ -81,10 +81,19 @@ RSpec.describe Integrations::Okta::DestroyService do
         sandbox
       end
 
-      it "keeps the sandbox's own login methods" do
+      it "drops the login method from the sandbox too" do
         expect(destroy_service.call).to be_success
         expect(organization.reload.authentication_methods).to eq(["email_password"])
-        expect(sandbox.reload.authentication_methods).to eq(%w[email_password okta])
+        expect(sandbox.reload.authentication_methods).to eq(%w[email_password])
+      end
+
+      context "when it is the sandbox's only login method" do
+        before { sandbox.update!(authentication_methods: %w[okta]) }
+
+        it "gives the sandbox production's remaining login methods" do
+          expect(destroy_service.call).to be_success
+          expect(sandbox.reload.authentication_methods).to eq(%w[email_password])
+        end
       end
     end
 

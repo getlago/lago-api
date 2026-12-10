@@ -14,7 +14,11 @@ module Integrations
 
           result = super
 
-          organization.disable_entra_id_authentication! if result.success? && organization.entra_id_authentication_enabled?
+          if result.success?
+            organization.disable_entra_id_authentication! if organization.entra_id_authentication_enabled?
+            # The sandbox drops the login method production no longer serves.
+            ::Organizations::SyncSandboxSettingsService.call!(organization:)
+          end
 
           result
         end
