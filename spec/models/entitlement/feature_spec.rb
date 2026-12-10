@@ -62,6 +62,8 @@ RSpec.describe Entitlement::Feature do
 
   describe "#subscriptions_count" do
     context "when subscriptions_count is not preloaded" do
+      let_it_be(:organization) { create_default(:organization) }
+
       it "calculates the number of subscriptions" do
         expect(subject.subscriptions_count).to eq(0)
         entitlement = create(:entitlement, feature: subject)
@@ -75,6 +77,31 @@ RSpec.describe Entitlement::Feature do
         create(:subscription, :terminated, plan: create(:plan, parent: entitlement.plan))
         create(:subscription, :canceled, plan: create(:plan, parent: entitlement.plan))
         expect(subject.subscriptions_count).to eq(4)
+      end
+    end
+
+    context "with subscription feature overrides" do
+      let_it_be(:organization) { create_default(:organization) }
+      let(:plan) { create(:plan, organization:) }
+      let(:subscription) { create(:subscription, organization:, plan: create(:plan, organization:, parent: plan)) }
+      let(:direct) { create(:feature, organization:) }
+      let(:removed) { create(:feature, organization:) }
+      let(:overridden) { create(:feature, organization:) }
+      let(:features) { [direct, removed, overridden] }
+
+      before do
+        create(:entitlement, :subscription, organization:, subscription:, feature: direct)
+        create(:entitlement, organization:, plan:, feature: removed)
+        create(:subscription_feature_removal, organization:, subscription:, feature: removed)
+        create(:entitlement, organization:, plan:, feature: overridden)
+        create(:entitlement, :subscription, organization:, subscription:, feature: overridden)
+        create(:subscription_feature_removal, organization:, subscription:, feature: overridden, deleted_at: 1.day.ago)
+      end
+
+      it "includes direct grants, excludes removed features and counts an overridden plan feature once" do
+        expect(features.map(&:subscriptions_count)).to eq([1, 0, 1])
+        described_class.preload_subscriptions_count(organization, features)
+        expect(features.map(&:subscriptions_count)).to eq([1, 0, 1])
       end
     end
 
