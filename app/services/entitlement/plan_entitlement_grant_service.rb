@@ -9,10 +9,10 @@ module Entitlement
 
     Result = BaseResult[:entitlement]
 
-    # values: a list of {privilege_code:, value:} with string or symbol keys, or nil for none.
+    # values: a list of {privilege_code:, value:} hashes, or nil for none.
     def initialize(plan:, feature_code:, values:)
       @plan = plan
-      @feature_code = code_string(feature_code)
+      @feature_code = feature_code&.to_s
       @values = values
       super
     end
@@ -45,18 +45,11 @@ module Entitlement
     attr_reader :plan, :feature_code, :values
 
     def items
+      # A JSON number is a code too: the merge indexes privileges by their string code.
       @items ||= Array(values).map do |item|
-        {privilege_code: code_string(read_key(item, :privilege_code)), value: read_key(item, :value)}
+        item = item.with_indifferent_access
+        item.merge(privilege_code: item[:privilege_code]&.to_s)
       end
-    end
-
-    def read_key(item, key)
-      item.key?(key) ? item[key] : item[key.to_s]
-    end
-
-    # A JSON number is a code too: the merge indexes features and privileges by their string code.
-    def code_string(code)
-      (code.nil? || code.is_a?(String)) ? code : code.to_s
     end
 
     # Checked before the merge, which keeps one value per privilege code, answers a nil privilege code with a not found

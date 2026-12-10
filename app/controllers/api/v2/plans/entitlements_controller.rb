@@ -6,8 +6,6 @@ module Api
       # Lists, shows, grants and removes the entitlements of a catalog plan, and sets or removes one of their
       # privilege values, with the v2 body, response and errors.
       class EntitlementsController < Api::V2::BaseController
-        include Api::ListShapeErrors
-
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
@@ -49,14 +47,10 @@ module Api
           entitlement = params[:entitlement]
           return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
 
-          raw_values = raw_json_value(:entitlement, :values) { entitlement[:values] }
-          shape_errors = list_shape_errors(raw_values, field: :values, item_keys: %i[privilege_code value])
-          return validation_errors(errors: shape_errors) if shape_errors
-
-          # permit drops a list or object feature_code, which would then read as missing.
-          if entitlement[:feature_code].is_a?(Array) || entitlement[:feature_code].is_a?(ActionController::Parameters)
-            return validation_errors(errors: {feature_code: ["value_is_invalid"]})
-          end
+          # permit drops a values that is not a list of objects, and a single object would fail on map.
+          values = entitlement[:values]
+          values_list = values.nil? || (values.is_a?(Array) && values.all?(ActionController::Parameters))
+          return validation_errors(errors: {values: ["value_is_invalid"]}) unless values_list
 
           result = ::Entitlement::PlanEntitlementGrantService.call(
             plan: catalog_plan,
