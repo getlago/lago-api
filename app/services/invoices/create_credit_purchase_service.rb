@@ -85,7 +85,8 @@ module Invoices
         currency: wallet.currency,
         datetime: Time.current,
         billing_entity: customer.billing_entity,
-        purchase_order_number: contract.purchase_order_number
+        purchase_order_number: contract.purchase_order_number,
+        connections: customer.connection_snapshot
       ).invoice
     end
 

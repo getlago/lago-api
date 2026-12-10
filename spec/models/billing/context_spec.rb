@@ -42,6 +42,7 @@ RSpec.describe Billing::Context do
       expect(context.anniversary?).to eq(subscription.anniversary?)
       expect(context.active?).to eq(subscription.active?)
       expect(context).not_to respond_to(:plan)
+      expect(context.connection_snapshot).to eq(subscription.connection_snapshot)
     end
 
     context "when the subscription has a billing entity" do
@@ -205,6 +206,26 @@ RSpec.describe Billing::Context do
 
       it "delegates termination checks" do
         expect(context.terminated_at?(terminated_at + 1.second)).to be(true)
+      end
+    end
+
+    context "with connections" do
+      let(:contract) { create(:contract) }
+      let(:gocardless) { create(:gocardless_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+      let(:xero) { create(:xero_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+
+      before do
+        gocardless
+        xero
+      end
+
+      it "returns the customer default connections" do
+        expect(context.connection_snapshot).to eq(
+          "payment" => gocardless,
+          "tax" => nil,
+          "accounting" => xero,
+          "crm" => nil
+        )
       end
     end
 

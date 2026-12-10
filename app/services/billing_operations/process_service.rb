@@ -160,7 +160,8 @@ module BillingOperations
           customer:, billing_entity: contract.billing_entity || customer.billing_entity,
           invoice_type: :contract, invoicing_reason: :subscription_periodic,
           currency: segments.first.currency, datetime: segments.first.billing_at,
-          purchase_order_number: contract.purchase_order_number
+          purchase_order_number: contract.purchase_order_number,
+          connections: customer.connection_snapshot
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
         outputs = BillingOperations::ComputeInvoiceService.call!(
@@ -197,7 +198,8 @@ module BillingOperations
           customer:, invoice_type: :advance_charges, currency: segments.first.currency,
           datetime: segments.first.billing_at, skip_charges: true,
           billing_entity: contract.applicable_billing_entity,
-          purchase_order_number: contract.purchase_order_number
+          purchase_order_number: contract.purchase_order_number,
+          connections: customer.connection_snapshot
         ).invoice
         items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
         contexts = segments.map { Billing::Context.from(contract: it.contract) }
