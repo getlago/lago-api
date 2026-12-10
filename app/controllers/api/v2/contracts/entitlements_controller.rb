@@ -19,41 +19,21 @@ module Api
           render_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
         end
 
-        def update
-          permitted = params.slice(:entitlements).permit(entitlements: {})
-          # An empty map is valid: it changes nothing. A missing or non-map value is a 400.
-          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlements)) unless permitted.key?(:entitlements)
+        # A feature that does not apply to the contract (unknown, never granted or removed) is not found.
+        def show
+          feature = current_organization.features.find_by(code: params[:code])
+          entitlement = feature && ::Entitlement::SubscriptionEntitlement.for_contract_feature(contract, feature)
 
-          result = ::Entitlement::ContractEntitlementUpdateService.call(
-            contract:,
-            entitlements_params: permitted[:entitlements].to_h
-          )
-
-          if result.success?
-            render_entitlements(result.entitlements)
+          if entitlement
+            render_entitlement(entitlement)
           else
-            render_entitlements_error(result)
+            not_found_error(resource: "feature")
           end
         end
 
         # Renders the entitlement as it applied before the removal.
         def destroy
           result = ::Entitlement::ContractFeatureRemoveService.call(contract:, feature_code: params[:code])
-
-          if result.success?
-            render_entitlement(result.entitlement)
-          else
-            render_error_response(result)
-          end
-        end
-
-        # Renders the entitlement after the removal of the value.
-        def destroy_privilege
-          result = ::Entitlement::ContractFeaturePrivilegeRemoveService.call(
-            contract:,
-            feature_code: params[:code],
-            privilege_code: params[:privilege_code]
-          )
 
           if result.success?
             render_entitlement(result.entitlement)
