@@ -15,7 +15,7 @@ module Resolvers
     type Types::ScimTokens::Object.collection_type, null: false
 
     def resolve(page: nil, limit: nil)
-      current_organization.scim_tokens.order(created_at: :asc).page(page).per(limit)
+      current_organization.scim_tokens.order(created_at: :asc, id: :asc).page(page).per(limit)
     end
   end
 end
