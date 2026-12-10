@@ -13,6 +13,7 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
   let(:product) { create(:product, :fixed, organization:) }
   let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears", currency: "USD", proration: true) }
   let(:effective_from) { started_at }
+  let(:initial_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from:, rate_properties: {"amount" => "31"}) }
   let(:contract_rate_card) do
     create(:contract_rate_card, organization:, contract:, rate_card:, units: 1,
       effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: Time.utc(2026, 2, 1))
@@ -38,7 +39,7 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
   around { |example| travel_to(timestamp) { example.run } }
 
   before do
-    create(:rate_card_rate, organization:, rate_card:, effective_from:, rate_properties: {"amount" => "31"})
+    initial_rate
     operations
   end
 
@@ -62,6 +63,80 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
 
     expect { described_class.perform_now(customer.id) }.not_to change { customer.invoices.count }
     expect(enqueued_jobs(only: [described_class])).to be_empty
+  end
+
+  context "with two workers processing the same due customer", transaction: false do
+    let(:timestamp) { Time.utc(2026, 2, 1) }
+    let(:contract) { create(:contract, organization:, customer:, started_at:, consolidate_invoice: true) }
+    let(:revised_rate) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: started_at + 1.day, rate_properties: {"amount" => "62"})
+    end
+    let(:other_rate) do
+      card = create(:rate_card, organization:, product:, billing_timing: "arrears", currency: "USD", proration: true)
+      create(:rate_card_rate, organization:, rate_card: card, effective_from: started_at, rate_properties: {"amount" => "31"})
+    end
+    let(:other_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card: other_rate.rate_card, units: 1,
+        effective_date: started_at.to_date, billing_anchor_date: started_at.to_date, next_billing_at: timestamp)
+    end
+    let(:operations) do
+      revised_rate
+      contract_rate_card
+      other_card
+      BillingOperations::ScheduleService.call!(customer:, timestamp:).billing_operations
+    end
+
+    it "completes both operations and writes each fee once even after a retry" do
+      expect(customer.billing_operations.pending.count).to eq(2)
+      process_in_two_workers
+
+      invoice = customer.invoices.sole
+      # First card: $31 * 1/31 + $62 * 30/31. Second card: $31 for all of January.
+      expect(invoice).to have_attributes(status: "finalized", total_amount_cents: 9_200)
+      expect(organization.fees.where(contract:).pluck(:contract_rate_card_id, :rate_card_rate_id, :invoice_id, :amount_cents)).to match_array([
+        [contract_rate_card.id, initial_rate.id, invoice.id, 100],
+        [contract_rate_card.id, revised_rate.id, invoice.id, 6_000],
+        [other_card.id, other_rate.id, invoice.id, 3_100]
+      ])
+      expect(customer.billing_operations.pluck(:id, :invoice_id, :processed_at)).to match_array(
+        operations.map { |operation| [operation.id, invoice.id, timestamp] }
+      )
+      expect([contract_rate_card, other_card].map { |card| card.reload.next_billing_at }).to eq([Time.utc(2026, 3, 1)] * 2)
+      expect(enqueued_jobs(only: [described_class])).to be_empty
+
+      expect { perform_job }.not_to change {
+        [
+          customer.invoices.order(:id).pluck(:id, :total_amount_cents),
+          invoice.fees.order(:id).pluck(:id, :amount_cents),
+          customer.billing_operations.order(:id).pluck(:id, :processed_at, :invoice_id)
+        ]
+      }
+      expect(enqueued_jobs(only: [described_class])).to be_empty
+    end
+
+    def process_in_two_workers
+      customer_id = customer.id
+      job_class = described_class
+      ready = Queue.new
+      start = Queue.new
+      threads = Array.new(2) do
+        Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do |connection|
+            ready << connection.object_id
+            start.pop
+            job_class.perform_now(customer_id)
+          end
+        end
+      end
+
+      Timeout.timeout(15) do
+        expect(Array.new(2) { ready.pop }.uniq.size).to eq(2)
+        2.times { start << true }
+        threads.each(&:value)
+      end
+    ensure
+      threads&.each { |thread| thread.kill.join(1) if thread.alive? }
+    end
   end
 
   context "when the first operation completes without an invoice" do

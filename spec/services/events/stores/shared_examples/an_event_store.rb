@@ -6,7 +6,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
   subject(:event_store) do
     described_class.new(
       code:,
-      billing_context: Billing::Context.from(subscription:),
+      billing_context:,
       boundaries:,
       filters: {
         grouped_by:,
@@ -33,6 +33,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
 
   let_it_be(:customer) { create_default(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:, started_at:) }
+  let(:billing_context) { Billing::Context.from(subscription:) }
 
   let(:started_at) { DateTime.parse("2023-03-15") }
   let(:code) { billable_metric.code }
@@ -1060,8 +1061,10 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         end
       end
 
-      context "with historical recurring identifiers" do
+      context "with historical recurring identifiers on a contract" do
         let(:started_at) { Time.zone.parse("2027-01-01") }
+        let(:contract) { create(:contract, customer:, started_at:, external_id: subscription.external_id) }
+        let(:billing_context) { Billing::Context.from(contract:) }
         let(:boundaries) do
           {from_datetime: started_at + 15.days, to_datetime: started_at.end_of_month.end_of_day, charges_duration: 31}
         end
@@ -1268,6 +1271,73 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           # - europe, france, cambridge -> -2
           # - europe, united kingdom, manchester -> -1
           expect(event_store.events_values).to eq([1, 3, -1, -2])
+        end
+      end
+    end
+  end
+
+  if include_feature?(:weighted_events_values)
+    describe "#weighted_events_values" do
+      let(:boundaries) do
+        {
+          from_datetime: subscription_started_at,
+          to_datetime: subscription_started_at + 7.999.seconds,
+          max_timestamp: subscription_started_at + 4.seconds,
+          charges_duration: 1
+        }
+      end
+
+      let(:events) do
+        [
+          create_event(timestamp: subscription_started_at - 1.second, value: 86_400),
+          create_event(timestamp: format_timestamp("2023-03-15 00:00:01.250"), value: 43_200,
+            properties: {"region" => "europe", "country" => "france", "city" => "paris"}),
+          create_event(timestamp: subscription_started_at + 2.seconds, value: -86_400,
+            properties: {"region" => "europe", "country" => "france", "city" => "caen"}),
+          create_event(timestamp: subscription_started_at + 3.seconds, value: 0,
+            properties: {"region" => "europe", "country" => "germany"}),
+          create_event(timestamp: subscription_started_at + 4.seconds, value: 43_200,
+            properties: {"region" => "america", "country" => "france"}),
+          create_event(timestamp: subscription_started_at + 5.seconds, value: 86_400)
+        ]
+      end
+
+      # ClickHouse weights whole seconds; PostgreSQL also accounts for fractional seconds.
+      let(:first_event_value) { (described_class == Events::Stores::ClickhouseStore) ? BigDecimal("3.5") : BigDecimal("3.375") }
+
+      before do
+        event_store.aggregation_property = billable_metric.field_name
+        event_store.numeric_property = true
+        event_store.use_from_boundary = false
+      end
+
+      it "weights each local delta from its timestamp to the segment end, reading only observed events" do
+        # 43,200 * 6.75 (PG) or 7 (CH) / 86,400, then -86,400 * 6 / 86,400, 0, and 43,200 * 4 / 86,400.
+        expect(event_store.weighted_events_values).to eq([first_event_value, -6, 0, 2])
+      end
+
+      context "with a pricing group and matching and ignored filters" do
+        let(:grouped_by_values) { {"region" => "europe"} }
+        let(:matching_filters) { {"country" => ["france"]} }
+        let(:ignored_filters) { [{"city" => ["caen"]}] }
+
+        it "only weights events that belong to the group and pass the filters" do
+          expect(event_store.weighted_events_values).to eq([first_event_value])
+        end
+      end
+
+      context "with a fractionally started window without local events" do
+        let(:events) { [] }
+        let(:boundaries) do
+          super().merge(from_datetime: subscription_started_at + Rational(123_987, 1_000_000))
+        end
+
+        it "weights the opening balance to the segment end at the store's native precision" do
+          # 86,400 units * (8 - 0.123) PG seconds or 8 CH seconds / 86,400; the 4s observation cap does not shorten it.
+          expected = with_event_duplication ? 8 : BigDecimal("7.877")
+          expect(event_store.weighted_opening_units(initial_value: 86_400)).to eq(expected)
+          expect(event_store.weighted_sum(initial_value: 86_400).value).to eq(expected)
+          expect(event_store.weighted_opening_units(initial_value: nil)).to eq(0)
         end
       end
     end

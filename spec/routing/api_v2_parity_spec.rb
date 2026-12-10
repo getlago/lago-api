@@ -23,6 +23,15 @@ RSpec.describe "API v2 routing parity" do
     expect(missing).to be_empty
   end
 
+  it "draws the v1 plan metadata routes under /api/v1 only" do
+    paths = Rails.application.routes.routes
+      .select { |route| route.defaults[:controller] == "api/v1/plans/metadata" }
+      .map { |route| route.path.spec.to_s }
+
+    expect(paths).not_to be_empty
+    expect(paths).to all(start_with("/api/v1/"))
+  end
+
   it "keeps event ingestion and lists on their version-specific controllers" do
     {get: %w[/events], post: %w[/events /events/batch]}.each do |method, paths|
       paths.each do |path|
@@ -97,13 +106,49 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "application", action: "not_found")
   end
 
-  it "keeps charge and metadata paths ending in entitlements on their v1 controllers under /api/v2" do
+  it "keeps charge paths ending in entitlements on v1 and metadata paths on v2 under /api/v2" do
     {
-      [:delete, "/plans/foo/metadata/entitlements"] => {controller: "api/v1/plans/metadata", action: "destroy_key", plan_code: "foo", key: "entitlements"},
+      [:delete, "/plans/foo/metadata/entitlements"] => {controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key: "entitlements"},
       [:delete, "/plans/p/charges/x/entitlements"] => {controller: "api/v1/plans/charges", action: "destroy", plan_code: "p", code: "x/entitlements"}
     }.each do |(method, path), expected|
       expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(expected)
     end
+  end
+
+  it "routes plan metadata to v2 and keeps the v1 route on its controller, even for a code with a dot" do
+    [:post, :patch, :put, :delete].each do |method|
+      expect(Rails.application.routes.recognize_path("/api/v2/plans/foo.bar/metadata", method:))
+        .to include(controller: "api/v2/plans/metadata", plan_code: "foo.bar")
+      expect(Rails.application.routes.recognize_path("/api/v1/plans/foo.bar/metadata", method:))
+        .to include(controller: "api/v1/plans/metadata", plan_code: "foo.bar")
+    end
+
+    expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/metadata/crm_id", method: :delete))
+      .to include(controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key: "crm_id")
+  end
+
+  it "reads a metadata key containing a dot whole" do
+    expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/metadata/app.version", method: :delete))
+      .to include(controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key: "app.version")
+  end
+
+  it "keeps the native metadata scope ahead of the entitlement and charge routes" do
+    %w[entitlements charges fixed_charges].each do |key|
+      expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/metadata/#{key}", method: :delete))
+        .to include(controller: "api/v2/plans/metadata", action: "destroy_key", plan_code: "foo", key:)
+    end
+
+    {
+      [:patch, "charges"] => "api/v1/plans/charges",
+      [:patch, "fixed_charges"] => "api/v1/plans/fixed_charges",
+      [:delete, "entitlements"] => "api/v2/plans/entitlements"
+    }.each do |(method, resource), controller|
+      expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/#{resource}/metadata", method:))
+        .to include(controller:, plan_code: "foo", code: "metadata")
+    end
+
+    expect(Rails.application.routes.recognize_path("/api/v1/plans/foo/entitlements/metadata", method: :delete))
+      .to include(controller: "api/v1/plans/entitlements", action: "destroy", plan_code: "foo", code: "metadata")
   end
 
   it "keeps customer-nested paths on their shared controllers" do
@@ -287,6 +332,13 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "api/v2/contracts/entitlements", action: "destroy_privilege", external_id: "ct.eu", code: "seats.v2", privilege_code: "max.admins")
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements/seats.v2", method: :delete))
       .to eq(controller: "api/v2/contracts/entitlements", action: "destroy", external_id: "ct.eu", code: "seats.v2")
+  end
+
+  it "routes a contract wallet transaction create to its v2 controller, whatever the wallet code" do
+    %w[ai.credits alerts transactions].each do |wallet_code|
+      expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/wallets/#{wallet_code}/transactions", method: :post))
+        .to eq(controller: "api/v2/contract_wallets/transactions", action: "create", contract_external_id: "ct.eu", wallet_code:)
+    end
   end
 
   it "routes the customer invoice list to the v2 controller" do

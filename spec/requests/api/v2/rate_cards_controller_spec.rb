@@ -90,6 +90,17 @@ RSpec.describe Api::V2::RateCardsController do
       end
     end
 
+    context "when the rate specifies pricing_group_keys" do
+      let(:create_params) { super().merge(rates: [{rate_properties: {amount: "1"}}, {rate_properties: {pricing_group_keys: ["region"]}}]) }
+
+      it "rejects the grouping field" do
+        expect { subject }.not_to change(RateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rates[1].rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     context "with nested rates" do
       let(:create_params) do
         {
@@ -169,6 +180,61 @@ RSpec.describe Api::V2::RateCardsController do
             details: [{code: "value_is_out_of_range", field: "rates[1].billing_interval_count", meta: {min: 1}}]
           )
           expect(RateCard.count).to eq(0)
+        end
+      end
+
+      context "when the first rate starts in the past" do
+        let(:rate_params) do
+          [{code: "launch", effective_from: "2026-01-01", rate_model: "standard", rate_properties: {amount: "10"}, billing_interval_unit: "month"}]
+        end
+        let(:create_params) { {product_code: product.code, name: "Standard", code: "standard", currency: "EUR", rates: rate_params} }
+
+        before { travel_to(Time.zone.parse("2026-11-01")) }
+
+        it "creates the card with the rate at that date" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(RateCard.find(json[:rate_card][:lago_id]).rates.pluck(:code, :effective_from))
+            .to eq([["launch", Time.zone.parse("2026-01-01")]])
+        end
+
+        context "when the first rate has no effective_from" do
+          before { rate_params.first.delete(:effective_from) }
+
+          it "starts it at the minimum date" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(RateCard.find(json[:rate_card][:lago_id]).rates.pluck(:effective_from)).to eq([Time.utc(1970, 1, 1)])
+          end
+        end
+
+        context "when a second rate also starts in the past" do
+          before do
+            rate_params << {code: "later", effective_from: "2026-10-01", rate_model: "standard", rate_properties: {amount: "12"}, billing_interval_unit: "month"}
+          end
+
+          it "rejects the second rate under its path and creates no card" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "must_not_be_before_today", field: "rates[1].effective_from", meta: {}}])
+            expect(RateCard.count).to eq(0)
+            expect(RateCardRate.count).to eq(0)
+          end
+        end
+
+        context "when the first rate starts before the minimum date" do
+          before { rate_params.first[:effective_from] = "1969-12-31" }
+
+          it "returns must_not_be_before_minimum_date under the path of the rate and creates no card" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "must_not_be_before_minimum_date", field: "rates[0].effective_from", meta: {}}])
+            expect(RateCard.count).to eq(0)
+          end
         end
       end
     end

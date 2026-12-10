@@ -178,6 +178,7 @@ module ChargeModels
           end
         end
       else
+        weighted_sum = aggregation_result.aggregator.is_a?(BillableMetrics::Aggregations::WeightedSumService)
         remaining_free_events = free_units_per_events
         remaining_free_amount = free_units_per_total_aggregation
 
@@ -198,7 +199,14 @@ module ChargeModels
             remaining_free_events = 0
           end
 
-          pricing[:amount] += apply_min_max(value * rate / 100 + fixed_amount)
+          amount = value * rate / 100 + fixed_amount
+          pricing[:amount] += (weighted_sum && value.negative?) ? amount : apply_min_max(amount)
+        end
+
+        if weighted_sum
+          # Opening usage is not a transaction and is independent of metric rounding.
+          opening_units = aggregation_result.options.fetch(:weighted_opening_units, 0)
+          pricing[:amount] += opening_units * rate / 100
         end
       end
 

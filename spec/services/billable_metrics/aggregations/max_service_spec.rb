@@ -258,7 +258,7 @@ RSpec.describe BillableMetrics::Aggregations::MaxService do
 
     before do
       allow(cycle_usage_tracker).to receive(:each_closing_value) do |groups:, **, &block|
-        block.call(groups.sole, BigDecimal("10.9"), nil)
+        block.call(groups.sole, BigDecimal("10.9"), nil, nil)
       end
     end
 

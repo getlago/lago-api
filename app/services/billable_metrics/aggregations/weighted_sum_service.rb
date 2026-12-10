@@ -13,13 +13,14 @@ module BillableMetrics
       def compute_aggregation(*)
         return empty_result if should_bypass_aggregation?
 
-        weighted_result = event_store.weighted_sum(initial_value: period_initial_value)
+        initial_value = period_initial_value
+        weighted_result = event_store.weighted_sum(initial_value:)
 
+        result.options = {weighted_opening_units: event_store.weighted_opening_units(initial_value:)}
         result.aggregation = weighted_result.value.ceil(20)
         result.count = weighted_result.events_count
         result.variation = weighted_result.variation
         result.total_aggregated_units = result.variation
-        result.options = {}
 
         compute_breakdowns(billable_metric.recurring? ? latest_breakdowns : []) if presentation_by.present?
 
@@ -42,7 +43,8 @@ module BillableMetrics
       def compute_grouped_by_aggregation(*)
         return empty_results if should_bypass_aggregation?
 
-        aggregations = event_store.grouped_weighted_sum(initial_values: grouped_latest_values)
+        initial_values = grouped_latest_values
+        aggregations = event_store.grouped_weighted_sum(initial_values:)
         if aggregations.blank?
           empty_results
           # No group carried over or in the period: the bucket closes at zero units
@@ -50,12 +52,8 @@ module BillableMetrics
           return result
         end
 
-        latest_values = []
-        last_events = []
-        if billable_metric.recurring?
-          latest_values = grouped_latest_values
-          last_events = event_store.grouped_last_event
-        end
+        latest_values = initial_values.index_by { it[:groups] }
+        last_events = event_store.grouped_last_event.index_by { it[:groups] } if billable_metric.recurring?
 
         if presentation_by.present?
           compute_breakdowns(billable_metric.recurring? ? grouped_latest_breakdowns : [])
@@ -67,7 +65,10 @@ module BillableMetrics
 
         result.aggregations = aggregations.map do |aggregation|
           group_result = BillableMetrics::Aggregations::BaseService::Result.new
-          group_result.grouped_by = aggregation.groups
+          groups = aggregation.groups
+          latest_value = latest_values[groups]&.[](:value) || 0
+          group_result.grouped_by = groups
+          group_result.options = {weighted_opening_units: event_store.weighted_opening_units(initial_value: latest_value)}
 
           group_result.aggregation = aggregation.value
           group_result.count = aggregation.events_count
@@ -75,12 +76,9 @@ module BillableMetrics
           group_result.total_aggregated_units = group_result.variation
 
           if billable_metric.recurring?
-            latest_value = latest_values.find { |c| c[:groups] == aggregation.groups }&.[](:value) || 0
-            last_event = last_events.find { |c| c[:groups] == aggregation.groups }
-
             group_result.total_aggregated_units = latest_value + group_result.variation
             group_result.recurring_units = group_result.total_aggregated_units
-            group_result.recurring_updated_at = last_event&.[](:timestamp) || from_datetime
+            group_result.recurring_updated_at = last_events[groups]&.[](:timestamp) || from_datetime
           end
 
           group_result
@@ -90,6 +88,10 @@ module BillableMetrics
       end
 
       private
+
+      def compute_per_event_aggregation(**)
+        event_store.weighted_events_values
+      end
 
       def compute_breakdowns(previous_breakdowns)
         initial_values = previous_breakdowns.map(&:with_indifferent_access)
@@ -112,6 +114,8 @@ module BillableMetrics
         latest_value
       end
 
+      # A stale snapshot comes from a filter or grouping change that the cached rows predate too: the history
+      # counts again until the next snapshot, events dated in billed periods but ingested late included.
       def latest_value
         return @latest_value if defined?(@latest_value)
 
@@ -119,7 +123,7 @@ module BillableMetrics
           return @latest_value = latest_snapshots.sum(BigDecimal(0), &:units) + unbilled_value
         end
 
-        return @latest_value = latest_value_from_events.first if boundary_cached_rows?
+        return @latest_value = latest_value_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_value = latest_cached_aggregation.current_aggregation + unbilled_value
@@ -143,7 +147,7 @@ module BillableMetrics
           return @latest_breakdowns = with_unbilled(latest_snapshots.flat_map(&:presentation_breakdowns), unbilled_breakdowns)
         end
 
-        return @latest_breakdowns = latest_value_from_events.second if boundary_cached_rows?
+        return @latest_breakdowns = latest_value_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if latest_cached_aggregation
           return @latest_breakdowns = with_unbilled(latest_cached_aggregation.presentation_breakdowns, unbilled_breakdowns)
@@ -214,7 +218,7 @@ module BillableMetrics
       end
 
       def last_billed_charges_to_datetime
-        billing_context.last_billed_charges_to_datetime(before: from_datetime)
+        billing_context.last_billed_charges_to_datetime(before: from_datetime, contract_rate_card: metered_item.contract_rate_card)
       end
 
       def unbilled_value
@@ -287,8 +291,7 @@ module BillableMetrics
       def latest_value_from_events
         return @latest_value_from_events if defined?(@latest_value_from_events)
 
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
@@ -305,7 +308,7 @@ module BillableMetrics
           )
         end
 
-        return @grouped_latest_values = grouped_latest_values_from_events.first if boundary_cached_rows?
+        return @grouped_latest_values = grouped_latest_values_from_events.first if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           return @grouped_latest_values = with_unbilled(
@@ -333,7 +336,7 @@ module BillableMetrics
           return @grouped_latest_breakdowns = with_unbilled(breakdowns, unbilled_breakdowns)
         end
 
-        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if boundary_cached_rows?
+        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if initial_period_stale? || boundary_cached_rows?
 
         if grouped_latest_cached_aggregations.any?
           breakdowns = grouped_latest_cached_aggregations.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }
@@ -381,13 +384,23 @@ module BillableMetrics
         period_start_boundary - precision
       end
 
+      # Without a previous subscription, events of the external id dated before this one started belong to an
+      # earlier subscription that reused it
+      def history_store
+        history_from = billing_context.started_at unless billing_context.previous_subscription_id?
+        store = event_store.for_window(from_datetime: history_from, to_datetime: previous_period_end)
+        store.use_from_boundary = history_from.present?
+        store
+      end
+
       def grouped_latest_values_from_events
-        store = event_store.for_window(to_datetime: previous_period_end)
-        store.use_from_boundary = false
+        return @grouped_latest_values_from_events if defined?(@grouped_latest_values_from_events)
+
+        store = history_store
 
         breakdowns = presentation_by.present? ? store.grouped_sum(uniq_grouped_by_and_presentation_by, with_count: false).map(&:to_grouped_hash) : []
 
-        [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
+        @grouped_latest_values_from_events = [store.grouped_sum(with_count: false).map(&:to_grouped_hash), breakdowns]
       end
     end
   end

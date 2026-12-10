@@ -24,6 +24,20 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
     include_examples "requires API permission", "contract_rate_card", "write"
 
+    context "when a nested phase override specifies pricing_group_keys" do
+      let(:create_params) do
+        override = {rate_model: "standard", rate_properties: {amount: "5", pricing_group_keys: ["region"]}}
+        super().merge(rate_phases: [{code: "default", position: 1, rate_override: override}])
+      end
+
+      it "rejects the override without attaching the rate card" do
+        expect { subject }.not_to change(ContractRateCard, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "not_allowed_on_rate", field: "rate_phases[0].rate_override.rate_properties.pricing_group_keys", meta: {}}])
+      end
+    end
+
     it "attaches the rate card to the contract with a default rate phase" do
       subject
 
@@ -228,6 +242,18 @@ RSpec.describe Api::V2::ContractRateCardsController do
       end
     end
 
+    context "with expands[]=rate_phases" do
+      subject { get_with_token(organization, "/api/v2/contracts/#{external_id}/applied_rate_cards", {expands: %w[rate_phases]}) }
+
+      it "refuses it, as only show expands" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:code]).to eq("expand_not_supported")
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[rate_phases]}}])
+      end
+    end
+
     context "with an invalid limit and an unknown contract" do
       subject { get_with_token(organization, "/api/v2/contracts/unknown/applied_rate_cards", {limit: 0}) }
 
@@ -279,6 +305,30 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:applied_rate_card][:next_billing_at]).to be_nil
+      end
+    end
+
+    context "with expands[]=rate_phases" do
+      subject do
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{code}", {expands: %w[rate_phases]})
+      end
+
+      # Created out of position order, next to a deleted phase.
+      before do
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 2, rate_override: create(:rate_override, organization:))
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 1)
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 3, deleted_at: Time.current)
+      end
+
+      it "embeds the phases as /rate_phases lists them" do
+        subject
+        expanded = json[:applied_rate_card]
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{code}/rate_phases")
+
+        expect(json[:rate_phases].pluck(:position)).to eq([1, 2])
+        expect(json[:rate_phases].second[:rate_override]).to be_present
+        expect(expanded[:rate_phases]).to eq(json[:rate_phases])
+        expect(expanded.keys).to eq([*flat_keys, :rate_phases])
       end
     end
 

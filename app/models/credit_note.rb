@@ -107,6 +107,15 @@ class CreditNote < ApplicationRecord
     offset_amount_cents.positive?
   end
 
+  # The QuickBooks documents a credit note becomes: a credit memo for its credit and offset, a refund receipt
+  # for its refund. Shared by the QuickBooks sync and the check of whether a sync is still needed.
+  def quickbooks_resource_types
+    types = []
+    types << "credit_note" if (credit_amount_cents + offset_amount_cents).positive?
+    types << "refund_receipt" if refund_amount_cents.positive?
+    types
+  end
+
   def should_sync_credit_note?
     finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes } &&
       !invoice.product_catalog?

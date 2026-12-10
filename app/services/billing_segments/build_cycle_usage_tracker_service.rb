@@ -4,9 +4,10 @@ module BillingSegments
   class BuildCycleUsageTrackerService < BaseService
     Result = BaseResult[:cycle_usage_tracker]
 
-    def initialize(segments:, obligation:)
+    def initialize(segments:, obligation:, timestamp: nil)
       @segments = segments
       @obligation = obligation
+      @timestamp = timestamp
       super
     end
 
@@ -28,10 +29,8 @@ module BillingSegments
 
       return result if segments.size < 2
 
-      if metric.max_agg? || metric.latest_agg?
-        return result unless card.billing_scope_cycle?
-
-        result.cycle_usage_tracker = Fees::ChargeService::Trackers::CycleClosingUnits.new(maximum: metric.max_agg?)
+      if card.cycle_closing_units?
+        result.cycle_usage_tracker = Fees::ChargeService::Trackers::CycleClosingUnits.new(maximum: metric.max_agg?, segments:, timestamp:)
       elsif metric.count_agg? || metric.sum_agg?
         return result if metric.recurring? || rate_card.proration?
 
@@ -42,6 +41,6 @@ module BillingSegments
 
     private
 
-    attr_reader :segments, :obligation
+    attr_reader :segments, :obligation, :timestamp
   end
 end

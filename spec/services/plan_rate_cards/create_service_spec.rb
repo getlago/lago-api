@@ -149,8 +149,7 @@ RSpec.describe PlanRateCards::CreateService do
       expect(PlanRateCard.count).to eq(existing_count)
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phases]).to eq(["positions_must_be_contiguous"])
-      activity_call = activity_log_calls.find { |call| call[:args].last == "plan_rate_card.created" }
-      expect(activity_call.fetch(:block).call).not_to be_success
+      expect(activity_log_calls).to be_empty
     end
   end
 

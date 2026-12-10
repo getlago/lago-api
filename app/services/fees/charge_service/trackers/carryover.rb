@@ -37,7 +37,7 @@ module Fees
         end
 
         def self.action_for(previous:, segment:)
-          if Array(previous.rate_properties["pricing_group_keys"]) != Array(segment.rate_properties["pricing_group_keys"])
+          if BillingSegments::CompatibleRuns.group_keys(previous) != BillingSegments::CompatibleRuns.group_keys(segment)
             return ACTIONS.fetch(:reset)
           end
 
@@ -54,6 +54,8 @@ module Fees
         def carryover_variation? = false
 
         def apply_carry_over? = false
+
+        def aggregate_only?(_segment) = false
 
         def each_opening_balance(metered_item:, groups:, &block)
           segment = metered_item.billing_segment

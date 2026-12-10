@@ -58,6 +58,32 @@ RSpec.describe Fees::ChargeService::Trackers::CycleCarryoverVariation do
     end
   end
 
+  context "when pricing group keys are reordered" do
+    let(:first_group_keys) { %w[region country] }
+    let(:first) { super().tap { it.rate_properties = {"pricing_group_keys" => first_group_keys} } }
+    let(:second) { super().tap { it.rate_properties = {"pricing_group_keys" => %w[country region]} } }
+    let(:group) { {"region" => "EU", "country" => "FR"} }
+    let(:local_usage) { super().dup.tap { it.grouped_by = group }.freeze }
+
+    shared_examples "retaining the group's variation" do
+      it "keeps the previous segment's raw variation for the same group" do
+        usage.each_opening_balance(metered_item: first_item, groups: [local_usage])
+
+        expect(usage.opening_variations(metered_item: second_item)).to eq(group => BigDecimal("31.5"))
+        expect { |block| usage.each_opening_balance(metered_item: second_item, groups: [local_usage], &block) }
+          .to yield_with_args(local_usage, BigDecimal("31.5"))
+      end
+    end
+
+    include_examples "retaining the group's variation"
+
+    context "when the opening rate also repeats a group key" do
+      let(:first_group_keys) { %w[region country region] }
+
+      include_examples "retaining the group's variation"
+    end
+  end
+
   context "when a segment has no observations" do
     let(:third) do
       build(:billing_segment, organization:, contract_rate_card: first.contract_rate_card,

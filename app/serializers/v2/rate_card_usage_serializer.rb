@@ -5,6 +5,8 @@ module V2
     timestamps :from_datetime, :to_datetime
 
     def serialize
+      totals = model.quantity_totals
+
       {
         rate_card_code: rate_card.code,
         rate_card_name: rate_card.name,
@@ -21,8 +23,8 @@ module V2
         rate_phase_code: model.rate_phase&.code,
         rate_phase_name: model.rate_phase&.name,
         rate_source: model.rate_source,
-        units: model.units.to_s,
-        events_count: model.events_count,
+        units: totals.fetch(:units).to_s,
+        events_count: totals.fetch(:events_count),
         amount_cents: model.amount_cents,
         segments: model.segments.map { |segment| ::V2::RateCardUsageSegmentSerializer.new(segment, nested_options).serialize }
       }

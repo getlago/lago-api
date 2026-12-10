@@ -25,10 +25,7 @@ module BillableMetrics
       end
 
       def persisted_breakdown
-        store = event_store.for_window(to_datetime: from_datetime)
-        store.use_from_boundary = false
-
-        persisted_sum = store.sum(with_count: false).value
+        persisted_sum = persisted_event_store_instance.sum(with_count: false).value
         return [] if persisted_sum.zero?
 
         [

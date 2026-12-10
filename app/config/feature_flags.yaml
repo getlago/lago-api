@@ -46,6 +46,10 @@ persisted_recurring_values:
   description: "Start recurring sum and weighted sum aggregations from the snapshot of the latest closed billing period instead of scanning the full event history"
   owners: ["@vincent-pochet"]
 
+skip_recurring_aggregation_snapshots:
+  description: "Opt an organization out of recurring aggregation snapshots: invoices neither write nor read them and recurring aggregations scan the full event history (a manual backfill still writes)"
+  owners: ["@vincent-pochet"]
+
 skip_credit_invoice_auto_payment_delay:
   description: "Trigger the auto-payment of credit invoices (wallet top-ups) and one-off invoices immediately instead of delaying it behind a possible hosted checkout payment"
   owners: ["@brunomiguelpinto"]
@@ -99,12 +103,8 @@ invoice_usage_on_wallet_expiration:
   owners: ["@annvelents"]
 
 contract_alerts:
-  description: "Enable usage alerts on contracts (alerts v2) on the v2 API and GraphQL, on top of product_catalog"
+  description: "Show usage alerts on contracts (alerts v2) in the app. The API no longer reads it: every product_catalog organization has them"
   owners: ["@lovrocolic"]
-
-agent_storefront:
-  description: "Enable the Agent Storefront: storefront connections, agent signup, enrollment, gate checks, funding and claims"
-  owners: ["@anassg-lago"]
 
 entitlement_events:
   description: "Send per-entitlement activity logs and webhooks (plan_entitlement.*, contract_entitlement.*) for catalog plans and contracts"

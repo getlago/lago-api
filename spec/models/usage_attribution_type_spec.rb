@@ -21,6 +21,14 @@ RSpec.describe UsageAttributionType do
       expect(usage_attribution_type).to have_many(:children).class_name("UsageAttributionType").with_foreign_key(:parent_id).inverse_of(:parent)
       expect(usage_attribution_type).to have_many(:usage_attribution_values)
     end
+
+    it "orders the children by code" do
+      parent = create(:usage_attribution_type)
+      team = create(:usage_attribution_type, organization: parent.organization, parent:, code: "team")
+      department = create(:usage_attribution_type, organization: parent.organization, parent:, code: "department")
+
+      expect(parent.children).to eq([department, team])
+    end
   end
 
   describe "soft deleted associations" do

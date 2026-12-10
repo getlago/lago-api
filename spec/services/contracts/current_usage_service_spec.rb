@@ -50,8 +50,8 @@ RSpec.describe Contracts::CurrentUsageService do
     expect(result).to have_attributes(contract:, amount_cents: 200, taxes_amount_cents: 0, total_amount_cents: 200)
   end
 
-  it "persists nothing" do
-    expect { result }.not_to change { [Fee.count, LegacyBillingSegment.count] }
+  it "does not persist fees" do
+    expect { result }.not_to change(Fee, :count)
   end
 
   context "with an earlier timestamp" do
@@ -282,7 +282,6 @@ RSpec.describe Contracts::CurrentUsageService do
 
         [
           [:sum_billable_metric, [3, 4], [3, 4]],
-          [:max_billable_metric, [7, 9], [7, 9]],
           [:unique_count_billable_metric, %w[Alice Alice], [1, 1]]
         ].each do |metric_factory, values, segment_units|
           context "with a nonrecurring #{metric_factory.to_s.delete_suffix("_billable_metric")} metric" do
@@ -305,6 +304,24 @@ RSpec.describe Contracts::CurrentUsageService do
                 amount_cents: old_amount + new_amount, taxes_amount_cents: 0, total_amount_cents: old_amount + new_amount
               )
             end
+          end
+        end
+
+        context "with a nonrecurring max metric" do
+          let(:billable_metric) { create(:max_billable_metric, organization:, recurring: false) }
+          let(:early_event_properties) { {item_id: 7} }
+          let(:late_event_properties) { {item_id: 9} }
+
+          it "reports the closing fee's maximum and event count on the closing segment" do
+            usage = result.rate_card_usages.sole
+            closing_amount = 9 * 500
+
+            expect(usage.segments.map { [it.rate_properties, it.units, it.events_count, it.amount_cents] }).to eq(
+              [[rate.properties, 0, 0, 0], [new_rate.properties, 9, 2, closing_amount]]
+            )
+            expect(usage.segments.map { it.fees.size }).to eq([0, 1])
+            expect(usage).to have_attributes(units: 9, events_count: 2, amount_cents: closing_amount)
+            expect(result).to have_attributes(amount_cents: closing_amount, taxes_amount_cents: 0, total_amount_cents: closing_amount)
           end
         end
 
@@ -771,6 +788,7 @@ RSpec.describe Contracts::CurrentUsageService do
     let(:apply_taxes) { true }
     let(:integration) { create(:anrok_integration, organization:) }
     let(:endpoint) { "https://api.nango.dev/action/trigger" }
+    let(:provider_fee_rows) { ->(rows) { rows } }
 
     before do
       create(:anrok_customer, integration:, customer:)
@@ -781,7 +799,7 @@ RSpec.describe Contracts::CurrentUsageService do
       stub_request(:post, endpoint).to_return do |request|
         response = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")))
         provider_fee = response["succeededInvoices"].first["fees"].last
-        response["succeededInvoices"].first["fees"] = JSON.parse(request.body)["input"].first["fees"].map do |fee|
+        rows = JSON.parse(request.body)["input"].first["fees"].map do |fee|
           provider_fee.deep_dup.tap do |item|
             item["item_key"] = fee["item_key"]
             item["amount_cents"] = fee["amount_cents"]
@@ -789,6 +807,7 @@ RSpec.describe Contracts::CurrentUsageService do
             item["tax_breakdown"].first["tax_amount"] = 17
           end
         end
+        response["succeededInvoices"].first["fees"] = provider_fee_rows.call(rows)
 
         {body: response.to_json}
       end
@@ -797,6 +816,56 @@ RSpec.describe Contracts::CurrentUsageService do
     it "takes the taxes from the provider instead of the local ones" do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(taxes_amount_cents: 17)
       expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217, taxes_unavailable: false)
+    end
+
+    context "when the response repeats a fee's item key" do
+      let(:first_response_key) { ->(key) { key } }
+      let(:provider_fee_rows) do
+        lambda do |fees|
+          first = fees.sole
+          later = first.deep_dup
+          later["tax_amount_cents"] = 99
+          later["tax_breakdown"].first["tax_amount"] = 99
+          [first.merge("item_key" => first_response_key.call(first.fetch("item_key"))), later]
+        end
+      end
+
+      shared_examples "the first tax match" do
+        it "uses the first matching taxes" do
+          expect(result.rate_card_usages.sole.fees.sole.taxes_amount_cents).to eq(17)
+          expect(result).to have_attributes(taxes_amount_cents: 17, total_amount_cents: 217)
+        end
+      end
+
+      include_examples "the first tax match"
+
+      context "when the first numeric key is an integral float" do
+        let(:first_response_key) { ->(key) { Float(key) } }
+
+        include_examples "the first tax match"
+      end
+    end
+
+    shared_examples "an incomplete tax response" do
+      it "fails rather than treating an unreported taxable fee as untaxed" do
+        expect { result }.to raise_error(BaseService::ServiceFailure, /fee_missing_from_tax_response/)
+      end
+    end
+
+    context "when the response omits a taxable fee" do
+      let(:provider_fee_rows) { ->(_fees) { [] } }
+
+      include_examples "an incomplete tax response"
+    end
+
+    {"fractional float" => ->(key) { key + 0.5 }, "string" => ->(key) { key.to_s }}.each do |type, convert_key|
+      context "when the response replaces the integer key with a #{type}" do
+        let(:provider_fee_rows) do
+          ->(fees) { fees.map { |fee| fee.merge("item_key" => convert_key.call(fee.fetch("item_key"))) } }
+        end
+
+        include_examples "an incomplete tax response"
+      end
     end
 
     context "with multiple pricing slices" do
@@ -813,6 +882,40 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages.sole.fees.map(&:taxes_amount_cents)).to eq([17, 17])
         expect(result).to have_attributes(amount_cents: 700, taxes_amount_cents: 34, total_amount_cents: 734)
         expect(WebMock).to have_requested(:post, endpoint).once
+      end
+
+      context "when the provider reorders the fees and returns a duplicate key" do
+        let(:provider_fee_rows) do
+          lambda do |(first, second)|
+            second_tax = second.deep_dup
+            second_tax["item_key"] = second.fetch("item_key").to_f
+            second_tax["tax_amount_cents"] = 23
+            second_tax["tax_breakdown"].first["tax_amount"] = 23
+            unrelated = Array.new(30) { |index| first.merge("item_key" => "unrelated-#{index}") }
+            [*unrelated, second.merge("item_key" => second.fetch("item_key").to_s), second_tax, second, first]
+          end
+        end
+
+        it "matches the first equal key without rereading the fee key for every response row" do
+          key_reads = 0
+          trace = TracePoint.new(:call) { |event| key_reads += 1 if event.defined_class == Fee && event.method_id == :item_key }
+          usage = trace.enable { result }
+
+          expect(usage.rate_card_usages.sole.fees.map(&:taxes_amount_cents)).to eq([17, 23])
+          expect(usage).to have_attributes(amount_cents: 700, taxes_amount_cents: 40, total_amount_cents: 740)
+          expect(key_reads).to be <= 4 # Once for the request and once for the lookup, per fee.
+          expect(WebMock).to have_requested(:post, endpoint).once
+        end
+      end
+
+      context "when a taxable fee is missing from the successful response" do
+        let(:provider_fee_rows) { ->(rows) { rows.drop(1) } }
+
+        it "raises rather than presenting the unreported fee as untaxed" do
+          expect { result }.to raise_error(BaseService::FailedResult) do |error|
+            expect(error.result.error.code).to eq("fee_missing_from_tax_response")
+          end
+        end
       end
 
       context "with another card billed by segment" do
@@ -878,7 +981,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns a too many provider requests failure instead of usage" do
         expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
-        expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(Integrations::Aggregator::RequestLimitError))
+        expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(BaseService::ThrottlingError))
       end
     end
 
@@ -889,7 +992,8 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns a failure of the provider instead of usage" do
         expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil)
+        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+        expect(result.error.error_message).not_to include("HTTP 502")
       end
     end
 
@@ -900,7 +1004,7 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns a failure of the provider instead of usage" do
         expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: start_with("Net::ReadTimeout"))
+        expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
       end
     end
 
@@ -1245,6 +1349,218 @@ RSpec.describe Contracts::CurrentUsageService do
 
       it "returns no window" do
         expect(result.rate_card_usages).to eq([])
+      end
+    end
+  end
+
+  context "with the usage buckets", clickhouse: {clean_before: true} do
+    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, use_usage_buckets:, latency_caller:, report_bucket_served_segments:) }
+
+    include_context "with realtime usage availability"
+
+    let(:use_usage_buckets) { true }
+    let(:latency_caller) { nil }
+    let(:contract_usage_duration) { Yabeda.realtime_usage.contract_usage_duration }
+    let(:report_bucket_served_segments) { true }
+    let(:organization) do
+      create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+    end
+
+    def create_bucket(bucket:, units:)
+      create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
+        bucket:, last_event_at: bucket, units:, events_count: units.to_i)
+    end
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+      create_bucket(bucket: Time.zone.parse("2027-02-05"), units: "5.0")
+      allow(contract_usage_duration).to receive(:measure)
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "prices the metered segment from the buckets" do
+      expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 5, amount_cents: 1000) # 5 units at 2 EUR
+      expect(result.usage_path).to eq("buckets")
+    end
+
+    context "with a latency caller" do
+      let(:latency_caller) { "rest" }
+
+      it "times the usage under the caller and the path" do
+        result
+
+        expect(contract_usage_duration).to have_received(:measure).once.with({caller: "rest", path: "buckets"}, a_value >= 0)
+      end
+
+      context "when the contract has no usage" do
+        let(:contract) do
+          create(:contract, :canceled, organization:, customer:, started_at: Time.zone.parse("2027-01-01"),
+            canceled_at: Time.zone.parse("2027-02-01"))
+        end
+
+        it "times it on the none path" do
+          result
+
+          expect(contract_usage_duration).to have_received(:measure).once.with({caller: "rest", path: "none"}, a_value >= 0)
+        end
+      end
+    end
+
+    it "times nothing without a latency caller" do
+      result
+
+      expect(contract_usage_duration).not_to have_received(:measure)
+    end
+
+    it "reports the segments it priced from the buckets" do
+      segment = result.rate_card_usages.sole.segments.sole.billing_segment
+
+      expect(result.bucket_served_segment_keys).to contain_exactly(RealtimeUsage::FetchProductBucketsService.segment_key(segment))
+    end
+
+    context "when the served segments are not asked for" do
+      let(:report_bucket_served_segments) { false }
+
+      it "prices from the buckets without listing them" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 5, amount_cents: 1000)
+        expect(result.bucket_served_segment_keys).to be_empty
+      end
+    end
+
+    context "when the caller does not ask for them" do
+      let(:use_usage_buckets) { false }
+
+      it "reads the product events, which hold none here" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
+      end
+    end
+
+    context "when the organization is not on the product events pipeline" do
+      before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it "does not read the product buckets, which only that pipeline writes" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
+      end
+    end
+
+    context "with two cards on two products" do
+      let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
+      let(:other_rate_card) { create(:rate_card, organization:, product: other_product, billing_timing:, currency: "EUR") }
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "3"})
+        create(:clickhouse_product_usage_bucket, contract:, product: other_product, aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-06"), last_event_at: Time.zone.parse("2027-02-06"), units: "2.0", events_count: 2)
+        allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).and_call_original
+      end
+
+      it "prices both from one read of the buckets" do
+        fees = result.rate_card_usages.to_h { [it.contract_rate_card.rate_card, it.fees.sole] }
+        segments = result.rate_card_usages.map { it.segments.sole.billing_segment }
+
+        expect(fees[rate_card]).to have_attributes(units: 5, amount_cents: 1000) # 5 units at 2 EUR
+        expect(fees[other_rate_card]).to have_attributes(units: 2, amount_cents: 600) # 2 units at 3 EUR
+        expect(RealtimeUsage::FetchProductBucketsService).to have_received(:call).once
+          .with(contract:, billing_segments: match_array(segments))
+        expect(result.usage_path).to eq("buckets")
+      end
+
+      context "when only one of them can be served" do
+        before do
+          contract.applied_rate_cards.find_by(rate_card: other_rate_card)
+            .update_column(:created_at, Time.zone.parse("2027-02-03")) # rubocop:disable Rails/SkipsModelValidations
+        end
+
+        it "reports a mixed path" do
+          expect(result.usage_path).to eq("mixed")
+        end
+      end
+    end
+
+    context "with a card on a product filter" do
+      let(:product_filter) { create(:product_filter, :with_values, organization:, product:) }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "EUR") }
+
+      before do
+        create(:clickhouse_product_usage_bucket, contract:, product:, product_filters: [product_filter], aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-06"), last_event_at: Time.zone.parse("2027-02-06"), units: "3.0", events_count: 3)
+      end
+
+      it "prices only the rows its filter wins" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 3, amount_cents: 600) # 3 units at 2 EUR
+      end
+    end
+
+    context "when the product was added to the contract after the segment opened" do
+      before { contract_rate_card.update_column(:created_at, Time.zone.parse("2027-02-03")) } # rubocop:disable Rails/SkipsModelValidations
+
+      it "reads the events, as the pipeline dropped the earlier ones" do
+        expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
+        expect(result.usage_path).to eq("events")
+        expect(result.bucket_served_segment_keys).to be_empty
+      end
+    end
+
+    context "with cycle-scoped Max across a rate change" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :max_agg, field_name: "value") }
+      let(:timestamp) { Time.zone.parse("2027-02-15 12:00:00") }
+
+      def create_bucket(bucket:, units:)
+        create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "max",
+          bucket:, last_event_at: bucket, units:, events_count: 1)
+      end
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-15"),
+          rate_properties: {"amount" => "5"})
+        create_bucket(bucket: Time.zone.parse("2027-02-15 01:00"), units: "4.0")
+      end
+
+      it "prices the carried maximum once at the closing rate from the buckets" do
+        usage = result.rate_card_usages.sole
+
+        expect(usage.segments.map { it.fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] } })
+          .to eq([[], [[5, 2, 5 * 500]]]) # max(5, 4) at 5 EUR, with both observations.
+        expect(usage.units).to eq(5)
+        expect(result.usage_path).to eq("buckets")
+      end
+
+      context "when the new rate has not started" do
+        let(:timestamp) { Time.zone.parse("2027-02-14 12:00:00") }
+
+        it "closes the reached run at the query cutoff rather than using the future rate" do
+          expect(result.rate_card_usages.sole.segments.map { it.fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] } })
+            .to eq([[[5, 1, 5 * 200]], []]) # The one reached observation at 2 EUR.
+          expect(result.usage_path).to eq("buckets")
+        end
+      end
+    end
+
+    ContractRateCard::BILLING_SCOPES.each_value do |scope|
+      context "with #{scope} billing and a mid-cycle rate change" do
+        let(:timestamp) { Time.zone.parse("2027-02-15 12:00:00") }
+        # A cycle obligation holds both segments; a segment-scoped one only the segment open at the timestamp.
+        let(:expected_fees) { (scope == "cycle") ? [[5, 1000], [4, 2000]] : [[4, 2000]] } # 5 at 2 EUR, then 4 at 5 EUR
+        let(:contract_rate_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, units:, billing_scope: scope,
+            effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+        end
+
+        before do
+          create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-15"),
+            rate_properties: {"amount" => "5"})
+          create_bucket(bucket: Time.zone.parse("2027-02-15 01:00"), units: "4.0")
+        end
+
+        it "prices each segment from its own window of buckets" do
+          fees = result.rate_card_usages.flat_map(&:segments).sort_by { it.billing_segment.started_at }.map { it.fees.sole }
+
+          expect(fees.map { [it.units, it.amount_cents] }).to eq(expected_fees)
+        end
       end
     end
   end

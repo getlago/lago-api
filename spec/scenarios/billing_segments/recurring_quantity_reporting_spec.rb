@@ -104,8 +104,6 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
 
     context "with proration" do
       let(:proration) { true }
-      let(:expected_current_quantities) { {units: "3.0"} }
-      let(:expected_daily_quantities) { super().except("events_count") }
       let(:expected_invoice_fees) do
         # Two identifiers for 15 days at $1 and three for 16 days at $2, each over the 31-day cycle.
         [[2, (2 * 15 * 100).quo(31).round], [3, (3 * 16 * 200).quo(31).round]]
@@ -124,10 +122,10 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
 
         it "reports the two active units while retaining the amounts priced in both segments" do
           usage = current_usage
-          expect(usage.fetch(:units)).to eq("2.0")
+          expect(usage.slice(:units, :events_count)).to eq(units: "2.0", events_count: 2)
           expect(usage.fetch(:amount_cents)).to eq(usage.fetch(:segments).sum { |segment| segment.fetch(:amount_cents) })
-          expect(daily_usage.slice("units", "total_aggregated_units"))
-            .to eq("units" => "2.0", "total_aggregated_units" => "2.0")
+          expect(daily_usage.slice("units", "events_count", "total_aggregated_units"))
+            .to eq("units" => "2.0", "events_count" => 2, "total_aggregated_units" => "2.0")
         end
       end
     end
@@ -225,9 +223,13 @@ RSpec.describe "Recurring metered quantities across a cycle rate change" do
       api_call do
         post_with_token(organization, "/api/v2/rate_cards/#{card.code}/rates", {rate: {
           code: "new", effective_from: switch.iso8601, billing_interval_unit: "month", rate_model: "standard",
-          rate_properties: {amount: "2", pricing_group_keys:}
+          rate_properties: {amount: "2"}
         }})
       end
+
+      # REST no longer writes pricing group keys, but billing still uses stored keys.
+      rate = card.rates.find_by!(code: "new")
+      rate.update!(rate_properties: rate.rate_properties.merge("pricing_group_keys" => pricing_group_keys))
     end
   end
 

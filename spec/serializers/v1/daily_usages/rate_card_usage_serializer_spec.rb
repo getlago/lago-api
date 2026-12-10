@@ -142,11 +142,16 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
       end
     end
     let(:grouped_by_reads) { [] }
+    let(:units_reads) { [] }
 
     before do
       fees.each do |fee|
         allow(fee).to receive(:grouped_by).and_wrap_original do |original|
           grouped_by_reads << fee
+          original.call
+        end
+        allow(fee).to receive(:units).and_wrap_original do |original|
+          units_reads << fee
           original.call
         end
       end
@@ -155,6 +160,12 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     it "reads group keys in a bounded number of passes over the fees" do
       expect(payload[:charges_usage].sole[:grouped_usage].size).to eq(fees.size)
       expect(grouped_by_reads.size).to be <= 6 * fees.size
+    end
+
+    it "reads fee units once for card totals and once for grouped usage" do
+      expect(payload[:charges_usage].sole.slice(:units, :total_aggregated_units, :events_count))
+        .to eq(units: "24.0", total_aggregated_units: "24.0", events_count: 24)
+      expect(units_reads).to eq(fees * 2)
     end
   end
 

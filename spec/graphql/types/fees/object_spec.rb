@@ -40,6 +40,7 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:precise_coupons_amount_cents).of_type("Float!")
     expect(subject).to have_field(:precise_total_amount_cents).of_type("Float!")
     expect(subject).to have_field(:precise_unit_amount).of_type("Float!")
+    expect(subject).to have_field(:progressive_billing_credit_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:sub_total_excluding_taxes_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:sub_total_excluding_taxes_precise_amount_cents).of_type("Float!")
     expect(subject).to have_field(:succeeded_at).of_type("ISO8601DateTime")
@@ -166,6 +167,33 @@ RSpec.describe Types::Fees::Object do
 
       it "returns nil" do
         expect(subject).to be_nil
+      end
+    end
+
+    context "when fee is a credit purchase" do
+      let(:fee) { create(:credit_purchase_fee) }
+
+      it "returns nil" do
+        expect(subject).to be_nil
+      end
+    end
+  end
+
+  describe "invoice item fields" do
+    subject do
+      %w[itemCode itemName itemType invoiceName].index_with { run_graphql_field("Fee.#{it}", fee) }
+    end
+
+    context "when fee is a credit purchase" do
+      let(:fee) { build(:credit_purchase_fee, invoice_display_name: nil) }
+
+      it "names the fee after its type" do
+        expect(subject).to eq(
+          "itemCode" => "credit_purchase",
+          "itemName" => "credit_purchase",
+          "itemType" => "credit_purchase",
+          "invoiceName" => "credit_purchase"
+        )
       end
     end
   end

@@ -48,6 +48,7 @@ module Fees
       init_metered_items_fees
       return result if options.current_usage?
       return result unless result.success?
+      return result if aggregate_only?(metered_item)
 
       if options.snapshot_backfill?
         persist_recurring_snapshots
@@ -108,7 +109,7 @@ module Fees
         return if fees.nil?
       end
 
-      if fees.empty? && skip_caching_of_non_persistable_fee?
+      if fees.empty? && skip_caching_of_non_persistable_fee? && !aggregate_only?(selected_metered_item)
         fees = hydrate_non_persistable_fees(selected_metered_item:)
       end
 
@@ -171,6 +172,7 @@ module Fees
         result.fail_with_error!(aggregation_result.error)
         return
       end
+      return [] if aggregate_only?(selected_metered_item)
 
       charge_model_result = apply_charge_model(aggregation_result:, selected_metered_item:)
       unless charge_model_result.success?
@@ -203,8 +205,15 @@ module Fees
         breakdowns_by_group:
       )
 
-      filter_non_persistable_fees_for_caching(charge_fees)
+      # Rebuilding a zero fee would lose its opening debt and charge the zero-unit flat fee.
+      if selected_metered_item.billing_segment && (aggregation_result.aggregations || [aggregation_result]).any? { |group| group.carryover_units&.negative? }
+        charge_fees
+      else
+        filter_non_persistable_fees_for_caching(charge_fees)
+      end
     end
+
+    def aggregate_only?(item) = @cycle_usage_tracker.aggregate_only?(item.billing_segment)
 
     def skip_caching_of_non_persistable_fee?
       options.current_usage?
@@ -638,7 +647,7 @@ module Fees
       # Units stopped at max_timestamp do not close the period written under its end
       return false if options.advance_renewal? || selected_metered_item.boundaries.max_timestamp
       # A backfill is run by hand on the organizations its caller picked
-      return false unless options.snapshot_backfill? || billing_context.organization.feature_flag_enabled?(:recurring_aggregation_snapshots)
+      return false unless options.snapshot_backfill? || RecurringAggregationSnapshots.write_enabled?(billing_context.organization)
 
       # A progressive billing invoice stops mid-period, its units do not close the period
       # Only the subscription and the one following it read its snapshots: the invoice deletes them instead

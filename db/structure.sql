@@ -1110,7 +1110,7 @@ DROP INDEX IF EXISTS public.index_catalog_wallets_on_customer_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id_and_code;
 DROP INDEX IF EXISTS public.index_catalog_wallets_by_cursor;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_one_pending_ongoing_balance;
-DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_idempotency_key;
+DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_external_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_organization_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_invoice_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_grant_occurrence;
@@ -3350,7 +3350,8 @@ CREATE TABLE public.cached_aggregations (
     product_id uuid,
     product_filter_id uuid,
     CONSTRAINT cached_aggregations_identity_present CHECK (((charge_id IS NOT NULL) OR ((contract_id IS NOT NULL) AND (product_id IS NOT NULL))))
-);
+)
+WITH (autovacuum_analyze_scale_factor='0', autovacuum_analyze_threshold='5000');
 
 
 --
@@ -3485,7 +3486,7 @@ CREATE TABLE public.catalog_wallet_transactions (
     remaining_credit_amount_cents bigint,
     invoice_requires_successful_payment boolean,
     source_cycle_started_at timestamp(6) without time zone,
-    idempotency_key character varying,
+    external_id character varying,
     request_digest character varying,
     settled_at timestamp(6) without time zone,
     failed_at timestamp(6) without time zone,
@@ -4975,6 +4976,7 @@ CREATE TABLE public.fees (
     contract_rate_card_id uuid,
     precise_wallet_coverage_before_tax_amount_cents numeric(30,5) DEFAULT 0.0 NOT NULL,
     precise_wallet_coverage_after_tax_amount_cents numeric(30,5) DEFAULT 0.0 NOT NULL,
+    progressive_billing_credit_amount_cents bigint DEFAULT 0,
     CONSTRAINT fees_contract_provenance_present_together CHECK (((contract_id IS NULL) = (contract_rate_card_id IS NULL)))
 );
 
@@ -11118,10 +11120,10 @@ CREATE INDEX index_catalog_wallet_transactions_on_organization_id ON public.cata
 
 
 --
--- Name: index_catalog_wallet_transactions_on_wallet_and_idempotency_key; Type: INDEX; Schema: public; Owner: -
+-- Name: index_catalog_wallet_transactions_on_wallet_and_external_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_catalog_wallet_transactions_on_wallet_and_idempotency_key ON public.catalog_wallet_transactions USING btree (catalog_wallet_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+CREATE UNIQUE INDEX index_catalog_wallet_transactions_on_wallet_and_external_id ON public.catalog_wallet_transactions USING btree (catalog_wallet_id, external_id) WHERE (external_id IS NOT NULL);
 
 
 --
@@ -19284,7 +19286,11 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261208141150'),
+('20261207113004'),
+('20261207113001'),
 ('20261201165244'),
+('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
 ('20261127095418'),
@@ -19339,6 +19345,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261114014956'),
 ('20261114014953'),
 ('20261113204932'),
+('20261113163757'),
 ('20261113162250'),
 ('20261112145548'),
 ('20261112092027'),

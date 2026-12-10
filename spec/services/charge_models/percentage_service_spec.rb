@@ -11,30 +11,26 @@ RSpec.describe ChargeModels::PercentageService do
     )
   end
 
-  before do
-    aggregation_result.aggregation = aggregation
-    aggregation_result.count = 4
-    aggregation_result.options = {running_total:}
-  end
-
   let(:running_total) { [50, 150, 400] }
   let(:pricing_structure) { ChargeModels::PricingStructure.from_charge(charge) }
-  let(:charge) do
-    create(
-      :percentage_charge,
-      organization:,
-      plan:,
-      properties: {
-        rate:,
-        fixed_amount:,
-        free_units_per_events:,
-        free_units_per_total_aggregation:,
-        per_transaction_max_amount:,
-        per_transaction_min_amount:
-      }
-    )
+  let(:charge) { create(:percentage_charge, organization:, plan:, properties: charge_properties) }
+  let(:charge_properties) do
+    {
+      rate:,
+      fixed_amount:,
+      free_units_per_events:,
+      free_units_per_total_aggregation:,
+      per_transaction_max_amount:,
+      per_transaction_min_amount:
+    }
   end
-  let(:aggregation_result) { BillableMetrics::Aggregations::BaseService::Result.new }
+  let(:aggregation_result) do
+    BillableMetrics::Aggregations::BaseService::Result.new.tap do |result|
+      result.aggregation = aggregation
+      result.count = 4
+      result.options = {running_total:}
+    end
+  end
   let(:fixed_amount) { "2.0" }
   let(:aggregation) { 800 }
   let(:free_units_per_events) { 3 }
@@ -528,6 +524,250 @@ RSpec.describe ChargeModels::PercentageService do
         it "does not create a minimum fee for zero usage and no events" do
           expect(apply_percentage_service.amount).to eq(0)
         end
+      end
+    end
+  end
+
+  context "with a recurring weighted sum and transaction limits", :premium do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:, recurring: true, rounding_function:, rounding_precision:) }
+    let(:rounding_function) { nil }
+    let(:rounding_precision) { nil }
+    let(:charge) { create(:percentage_charge, organization:, plan:, billable_metric:, properties: charge_properties) }
+    let(:subscription) { create(:subscription, organization:, plan:) }
+    let(:billing_context) { Billing::Context.from(subscription:) }
+    let(:from_datetime) { Time.zone.parse("2023-08-01") }
+    let(:to_datetime) { from_datetime.end_of_day }
+    let(:billing_boundaries) do
+      BillingPeriodBoundaries.new(from_datetime:, to_datetime:, charges_from_datetime: from_datetime,
+        charges_to_datetime: to_datetime, charges_duration: 1, timestamp: to_datetime)
+    end
+    let(:boundaries) { billing_boundaries.aggregation_boundaries }
+    let(:metered_item) { Fees::ChargeService::MeteredItem.from_charge(charge:, boundaries: billing_boundaries) }
+    let(:event_store_class) { Events::Stores::PostgresStore }
+    let(:filters) { {} }
+    let(:event_store) { event_store_class.new(billing_context:, boundaries:, code: billable_metric.code, filters:) }
+    let(:closed_at) { from_datetime - 1.second }
+    let(:initial_period) { RecurringAggregationSnapshots::FetchService::Period.new(to_datetime: closed_at, watermark: closed_at) }
+    let(:initial_value) do
+      [RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {}, units: BigDecimal(14),
+        to_datetime: closed_at, watermark: closed_at)]
+    end
+    let(:aggregation_result) do
+      BillableMetrics::Aggregations::WeightedSumService.new(
+        event_store:, metered_item:, billing_context:, boundaries:, filters:, initial_value:, initial_period:
+      ).aggregate
+    end
+    let(:free_units_per_events) { nil }
+    let(:free_units_per_total_aggregation) { nil }
+    let(:rate) { "10" }
+    let(:fixed_amount) { "1" }
+    let(:per_transaction_min_amount) { "2" }
+    let(:per_transaction_max_amount) { "5" }
+
+    it "charges the eventless opening balance without a fixed fee or transaction bound" do
+      expect(apply_percentage_service).to have_attributes(count: 0, amount: BigDecimal("1.4")) # 14 * 10%.
+    end
+
+    context "with a local event" do
+      before do
+        create(:event, subscription:, organization:, code: billable_metric.code, timestamp: from_datetime + 12.hours,
+          properties: {billable_metric.field_name => 4})
+      end
+
+      it "bounds the local event's price without treating the opening balance as a transaction" do
+        # 14 * 10% + max(2, 4 * 12/24 * 10% + 1).
+        expect(apply_percentage_service).to have_attributes(count: 1, amount: BigDecimal("3.4"))
+      end
+    end
+
+    context "with two weighted contributions of 0.6 units" do
+      let(:initial_value) { [] }
+      let(:rate) { "100" }
+      let(:fixed_amount) { "0" }
+      let(:per_transaction_min_amount) { "1" }
+
+      def create_weighted_event(index)
+        properties = {billable_metric.field_name => "0.6", :region => "eu"}
+        create(:event, subscription:, organization:, code: billable_metric.code, timestamp: from_datetime,
+          transaction_id: "weighted-delta-#{index}", properties:)
+      end
+
+      before { 2.times { create_weighted_event(it) } }
+
+      shared_examples "transaction pricing independent of metric rounding" do
+        it "applies the minimum to both events without rounding" do
+          expect(aggregation_result).to have_attributes(aggregation: BigDecimal("1.2"), count: 2)
+          expect(apply_percentage_service.amount).to eq(2)
+        end
+
+        context "with floor rounding" do
+          let(:rounding_function) { "floor" }
+          let(:rounding_precision) { 0 }
+
+          it "still applies the minimum to both events" do
+            expect(aggregation_result).to have_attributes(aggregation: 1, count: 2)
+            expect(apply_percentage_service.amount).to eq(2)
+          end
+
+          context "with a grouped opening balance" do
+            subject(:apply_percentage_service) do
+              ChargeModels::GroupedService.apply(charge_model: described_class, pricing_structure:, aggregation_result:, period_ratio: 1.0)
+            end
+
+            let(:filters) { {grouped_by: ["region"]} }
+            let(:initial_value) do
+              [
+                RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {"region" => "eu"},
+                  units: BigDecimal("1.4"), to_datetime: closed_at, watermark: closed_at),
+                RecurringAggregationSnapshots::FetchService::Snapshot.new(grouped_by: {"region" => "us"},
+                  units: BigDecimal("2.5"), to_datetime: closed_at, watermark: closed_at)
+              ]
+            end
+
+            it "only bounds the local events and charges the real opening balances of both groups" do
+              expect(apply_percentage_service.grouped_results).to match_array([
+                have_attributes(grouped_by: {"region" => "eu"}, units: 2, count: 2, amount: BigDecimal("3.4")), # 1.4 + 2 * $1 minimum.
+                have_attributes(grouped_by: {"region" => "us"}, units: 2, count: 0, amount: BigDecimal("2.5")) # 2.5 at 100%, no minimum.
+              ])
+            end
+          end
+        end
+
+        context "with ceiling rounding and a maximum" do
+          let(:rounding_function) { "ceil" }
+          let(:rounding_precision) { 0 }
+          let(:per_transaction_min_amount) { nil }
+          let(:per_transaction_max_amount) { "0.5" }
+
+          it "does not let ceiling rounding exceed the maximum on either event" do
+            expect(aggregation_result).to have_attributes(aggregation: 2, count: 2)
+            expect(apply_percentage_service.amount).to eq(1) # 2 * $0.50 maximum.
+          end
+        end
+      end
+
+      include_examples "transaction pricing independent of metric rounding"
+
+      context "with ClickHouse events", clickhouse: true do
+        let(:event_store_class) { Events::Stores::ClickhouseStore }
+
+        def create_weighted_event(index)
+          create(:clickhouse_events_enriched, subscription:, customer: subscription.customer, organization:, billable_metric:,
+            timestamp: from_datetime, transaction_id: "weighted-delta-#{index}", value: "0.6", decimal_value: BigDecimal("0.6"),
+            properties: {billable_metric.field_name => "0.6", "region" => "eu"})
+        end
+
+        include_examples "transaction pricing independent of metric rounding"
+      end
+    end
+
+    context "with a weighted decrease" do
+      let(:initial_value) { [] }
+      let(:rate) { "2" }
+      let(:fixed_amount) { "0" }
+      let(:per_transaction_min_amount) { "0" }
+      let(:per_transaction_max_amount) { "100" }
+      let(:second_delta) { "-100" }
+      let(:weighted_events) { [[from_datetime, "100", "eu"], [from_datetime + 12.hours, second_delta, "eu"]] }
+
+      def create_weighted_event(timestamp, value, region)
+        create(:event, subscription:, organization:, code: billable_metric.code, timestamp:,
+          properties: {billable_metric.field_name => value, "region" => region})
+      end
+
+      before { weighted_events.each { |event| create_weighted_event(*event) } }
+
+      shared_examples "pricing signed weighted deltas" do
+        it "preserves the reduction with a zero minimum and a non-binding maximum" do
+          # 100 - 100 * 12/24 = 50 weighted units at 2%.
+          expect(apply_percentage_service).to have_attributes(units: 50, count: 2, amount: 1)
+        end
+
+        context "with a positive minimum and a non-binding maximum" do
+          let(:per_transaction_min_amount) { "2" }
+
+          it "does not turn a decrease into a minimum charge" do
+            expect(apply_percentage_service.amount).to eq(1) # $2 for the increase - $1 for the decrease.
+          end
+        end
+
+        context "with only a minimum" do
+          let(:per_transaction_min_amount) { "3" }
+          let(:per_transaction_max_amount) { nil }
+
+          it "only lifts the positive delta to the minimum" do
+            expect(apply_percentage_service.amount).to eq(2) # $3 minimum for the increase - $1 for the decrease.
+          end
+        end
+
+        context "with only a maximum and a fixed fee" do
+          let(:per_transaction_min_amount) { nil }
+          let(:per_transaction_max_amount) { "1.5" }
+          let(:fixed_amount) { "3" }
+
+          it "caps the increase but not the decrease, even when its fee is positive" do
+            # $1.50 cap on ($2 + $3) for the increase, plus ($3 - $1) for the decrease.
+            expect(apply_percentage_service.amount).to eq(BigDecimal("3.5"))
+          end
+        end
+
+        context "with a fixed fee and non-binding bounds" do
+          let(:fixed_amount) { "1" }
+
+          it "keeps the fixed fee on both events" do
+            expect(apply_percentage_service.amount).to eq(3) # $1 net percentage + 2 * $1 fixed fees.
+            expect(apply_percentage_service.amount_details).to eq(
+              units: "50.0",
+              free_units: "0.0",
+              paid_units: "50.0",
+              free_events: 0,
+              rate: 2,
+              per_unit_total_amount: 1,
+              paid_events: 2,
+              fixed_fee_unit_amount: 1,
+              fixed_fee_total_amount: "2.0",
+              min_max_adjustment_total_amount: "0.0"
+            )
+          end
+        end
+
+        context "with a zero delta" do
+          let(:per_transaction_min_amount) { "2" }
+          let(:second_delta) { "0" }
+
+          it "still applies the minimum to the zero delta" do
+            expect(apply_percentage_service).to have_attributes(count: 2, amount: 4) # $2 for the increase + $2 minimum for zero.
+          end
+        end
+
+        context "with grouped events" do
+          subject(:apply_percentage_service) do
+            ChargeModels::GroupedService.apply(charge_model: described_class, pricing_structure:, aggregation_result:, period_ratio: 1.0)
+          end
+
+          let(:filters) { {grouped_by: ["region"]} }
+          let(:weighted_events) { super() + [[from_datetime, "25", "us"]] }
+
+          it "prices the decrease only in its group" do
+            expect(apply_percentage_service.grouped_results).to match_array([
+              have_attributes(grouped_by: {"region" => "eu"}, units: 50, count: 2, amount: 1), # (100 - 50) * 2%.
+              have_attributes(grouped_by: {"region" => "us"}, units: 25, count: 1, amount: BigDecimal("0.5")) # 25 * 2%.
+            ])
+          end
+        end
+      end
+
+      include_examples "pricing signed weighted deltas"
+
+      context "with ClickHouse events", clickhouse: true do
+        let(:event_store_class) { Events::Stores::ClickhouseStore }
+
+        def create_weighted_event(timestamp, value, region)
+          create(:clickhouse_events_enriched, subscription:, customer: subscription.customer, organization:, billable_metric:,
+            timestamp:, value:, decimal_value: BigDecimal(value), properties: {billable_metric.field_name => value, "region" => region})
+        end
+
+        include_examples "pricing signed weighted deltas"
       end
     end
   end

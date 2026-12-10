@@ -184,7 +184,7 @@ module Invoices
           if adjusted_fee.adjusted_units?
             unit_cents = fee.unit_amount_cents
             amount_cents = (units * unit_cents).round
-            precise_unit_amount = unit_cents.to_f / subunit
+            precise_unit_amount = unit_cents.to_d / subunit
           else
             unit_cents = adjusted_fee.unit_precise_amount_cents
             amount_cents = (units * unit_cents).round
@@ -262,6 +262,7 @@ module Invoices
       dup_fee.taxes_amount_cents = 0
       dup_fee.taxes_precise_amount_cents = 0
       dup_fee.precise_coupons_amount_cents = 0
+      dup_fee.progressive_billing_credit_amount_cents = 0
       dup_fee.taxes_base_rate = 0
       dup_fee.taxes_rate = 0
       dup_fee.original_fee = voided_fee.original_fee || voided_fee

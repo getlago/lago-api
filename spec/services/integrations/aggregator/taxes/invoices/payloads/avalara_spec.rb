@@ -148,6 +148,113 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Avalara do
           ]
         )
       end
+
+      context "with deferred cycle-scoped Max Percentage pricing" do
+        let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+        let(:metric) { create(:max_billable_metric, organization:, field_name: "value") }
+        let(:usage_product) { create(:product, organization:, billable_metric: metric) }
+        let(:started_at) { Time.utc(2027, 1, 1) }
+        let(:switch_at) { Time.utc(2027, 1, 16) }
+        let(:timestamp) { Time.utc(2027, 1, 20) }
+        let(:contract) { create(:contract, organization:, customer:, started_at:) }
+        let(:usage) { Contracts::CurrentUsageService.call!(contract:, timestamp:, apply_taxes: false).rate_card_usages.sole }
+        let(:fees) { usage.fees }
+
+        before do
+          create(:rate_card_rate, organization:, rate_card: usage_rate_card, effective_from: started_at,
+            rate_properties: {amount: "1"})
+          create(:rate_card_rate, organization:, rate_card: usage_rate_card, effective_from: switch_at,
+            rate_model: :percentage, rate_properties: {rate: "10", fixed_amount: "2"})
+          create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card, billing_scope: :cycle,
+            effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+          [[started_at + 1.day, 10], [switch_at + 1.day, 6]].each do |at, value|
+            create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+              code: metric.code, timestamp: at, properties: {value:})
+          end
+        end
+
+        it "reports the closing quantity without changing either tax line's priced units" do
+          # Deferred pricing remains €10 at the old rate plus 10 × 10% + €2 at the new rate.
+          expect(usage).to have_attributes(units: 10, events_count: 2, amount_cents: 1000 + 300)
+          expect(fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] }).to eq([[10, 1, 1000], [10, 1, 300]])
+          expect(fees_payload).to eq([
+            {
+              "item_key" => fees.first.item_key, "item_id" => fees.first.item_id, "item_code" => "usage-product",
+              "unit" => 10, "amount" => "10.0"
+            },
+            {
+              "item_key" => fees.last.item_key, "item_id" => fees.last.item_id, "item_code" => "usage-product",
+              "unit" => 10, "amount" => "3.0"
+            }
+          ])
+        end
+      end
+    end
+
+    context "with a credit purchase fee" do
+      subject(:item_code) do
+        described_class.new(integration:, customer:, invoice:, integration_customer:, fees: [fee]).body.sole["fees"].sole["item_code"]
+      end
+
+      let(:organization) { create(:organization) }
+      let(:billing_entity) { create(:billing_entity, organization:) }
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:customer) { create(:customer, organization:, billing_entity:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, billing_entity:, customer:) }
+      let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 8000) }
+      let(:billing_entity_mapping_types) { %i[prepaid_credit fallback_item] }
+      let(:organization_mapping_types) { %i[prepaid_credit fallback_item] }
+
+      before do
+        billing_entity_mapping_types.each do |mapping_type|
+          create(
+            :avalara_collection_mapping,
+            integration:,
+            organization:,
+            billing_entity:,
+            mapping_type:,
+            settings: {external_id: "billing-entity-#{mapping_type}"}
+          )
+        end
+        organization_mapping_types.each do |mapping_type|
+          create(
+            :avalara_collection_mapping,
+            integration:,
+            organization:,
+            mapping_type:,
+            settings: {external_id: "organization-#{mapping_type}"}
+          )
+        end
+      end
+
+      it "uses the billing entity prepaid credit mapping" do
+        expect(item_code).to eq("billing-entity-prepaid_credit")
+      end
+
+      context "without a billing entity prepaid credit mapping" do
+        let(:billing_entity_mapping_types) { %i[fallback_item] }
+
+        it "uses the billing entity fallback item" do
+          expect(item_code).to eq("billing-entity-fallback_item")
+        end
+      end
+
+      context "without billing entity mappings" do
+        let(:billing_entity_mapping_types) { [] }
+
+        it "uses the organization prepaid credit mapping" do
+          expect(item_code).to eq("organization-prepaid_credit")
+        end
+
+        context "without an organization prepaid credit mapping" do
+          let(:organization_mapping_types) { %i[fallback_item] }
+
+          it "uses the organization fallback item" do
+            expect(item_code).to eq("organization-fallback_item")
+          end
+        end
+      end
     end
 
     describe "shipping address fallback" do

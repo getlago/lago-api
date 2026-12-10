@@ -9,6 +9,8 @@ RSpec.describe Product do
 
   it_behaves_like "a catalog code", :product
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "enums" do
     it do
       expect(product).to define_enum_for(:product_type)
@@ -129,6 +131,17 @@ RSpec.describe Product do
         item = build(:product, :standalone, code: "shared")
         item.valid?
         expect(item.errors.where(:code, :taken)).not_to be_present
+      end
+
+      context "when the product with the same code is discarded" do
+        let(:discarded) { create(:product, :standalone, code: "shared", deleted_at: Time.current) }
+        let(:item) { build(:product, :standalone, organization: discarded.organization, code: "shared") }
+
+        before { item.valid? }
+
+        it "does not add an error" do
+          expect(item.errors.where(:code, :taken)).not_to be_present
+        end
       end
     end
   end

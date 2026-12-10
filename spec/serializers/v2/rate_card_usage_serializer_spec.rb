@@ -29,7 +29,7 @@ RSpec.describe V2::RateCardUsageSerializer do
   let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly", name: "API monthly") }
   let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:) }
   let(:rate_override) { nil }
-  let(:rate) { build_stubbed(:rate_card_rate, rate_card:, rate_properties: {"amount" => "2"}) }
+  let(:rate) { build_stubbed(:rate_card_rate, rate_card:, rate_properties: {"amount" => "2", "pricing_group_keys" => ["region"]}) }
   let(:segments) do
     [Billing::Segments::Slice.new(started_at: Time.zone.parse("2027-02-01T00:00:00Z"),
       ended_at: Time.zone.parse("2027-03-01T00:00:00Z"), rate:)]
@@ -80,6 +80,24 @@ RSpec.describe V2::RateCardUsageSerializer do
 
   it "serializes the card on its window, with its fees summed" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when reading card totals and segment usage" do
+    let(:units_reads) { [] }
+
+    before do
+      segment_fees.flatten.each do |fee|
+        allow(fee).to receive(:units).and_wrap_original do |original|
+          units_reads << fee
+          original.call
+        end
+      end
+    end
+
+    it "reads fee units once for the card and once for its segment" do
+      expect(payload).to eq(flat_payload)
+      expect(units_reads).to eq(segment_fees.flatten * 2)
+    end
   end
 
   context "with multiple priced segments" do

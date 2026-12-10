@@ -9,7 +9,7 @@ module Mutations
         graphql_name "UpdateAdyenPaymentProvider"
         description "Update Adyen payment provider"
 
-        input_object_class Types::PaymentProviders::UpdateInput
+        input_object_class Types::PaymentProviders::AdyenUpdateInput
 
         type Types::PaymentProviders::Adyen
       end

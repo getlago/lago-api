@@ -48,4 +48,10 @@ RSpec.describe PaymentReceipt do
       expect(xml_url).to include(ENV["LAGO_API_URL"])
     end
   end
+
+  describe "#customer" do
+    it "is the customer of the payment" do
+      expect(payment_receipt.customer).to eq(payment_receipt.payment.customer)
+    end
+  end
 end

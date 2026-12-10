@@ -6,6 +6,17 @@ class Payment < ApplicationRecord
 
   PAYABLE_PAYMENT_STATUS = %w[pending processing succeeded failed].freeze
 
+  PAYMENT_TYPES = {provider: "provider", manual: "manual", x402: "x402"}.freeze
+
+  attribute :payment_type, :string
+
+  enum :payment_type, PAYMENT_TYPES, default: :provider, prefix: :payment_type
+  enum :payable_payment_status, PAYABLE_PAYMENT_STATUS.map { |s| [s, s] }.to_h, validate: {allow_nil: true}
+
+  alias_attribute :currency, :amount_currency
+
+  monetize :amount_cents
+
   belongs_to :organization
   belongs_to :customer, -> { with_discarded }
   belongs_to :payable, polymorphic: true
@@ -18,22 +29,6 @@ class Payment < ApplicationRecord
   has_one :invoice_settlement, foreign_key: :source_payment_id
   has_one :payment_receipt, dependent: :destroy
   has_one :x402_settlement, class_name: "X402::Settlement", inverse_of: :payment
-
-  alias_attribute :currency, :amount_currency
-
-  monetize :amount_cents
-
-  PAYMENT_TYPES = {provider: "provider", manual: "manual", x402: "x402"}.freeze
-  attribute :payment_type, :string
-  enum :payment_type, PAYMENT_TYPES, default: :provider, prefix: :payment_type
-  validates :payment_type, presence: true
-  validates :reference, presence: true, length: {maximum: 40}, if: -> { payment_type_manual? }
-  validates :reference, absence: true, if: -> { payment_type_provider? || payment_type_x402? }
-  validate :validate_manual_payment_credit_invoice_amount_cents
-  validate :validate_max_invoice_paid_amount_cents, on: :create
-  validate :validate_payment_request_succeeded, on: :create
-
-  enum :payable_payment_status, PAYABLE_PAYMENT_STATUS.map { |s| [s, s] }.to_h, validate: {allow_nil: true}
 
   delegate :billing_entity, to: :customer
 
@@ -56,16 +51,23 @@ class Payment < ApplicationRecord
       .where("invoices.id IS NOT NULL OR payment_requests.id IS NOT NULL")
   }
 
+  ransacker :invoice_number do
+    Arel.sql("(SELECT invoices.number FROM invoices WHERE invoices.id = payments.payable_id AND payments.payable_type = 'Invoice' LIMIT 1)")
+  end
+
+  validates :payment_type, presence: true
+  validates :reference, presence: true, length: {maximum: 40}, if: -> { payment_type_manual? }
+  validates :reference, absence: true, if: -> { payment_type_provider? || payment_type_x402? }
+  validate :validate_manual_payment_credit_invoice_amount_cents
+  validate :validate_max_invoice_paid_amount_cents, on: :create
+  validate :validate_payment_request_succeeded, on: :create
+
   def self.ransackable_attributes(_ = nil)
     %w[id provider_payment_id reference] + _ransackers.keys
   end
 
   def self.ransackable_associations(_ = nil)
     %w[payable customer]
-  end
-
-  ransacker :invoice_number do
-    Arel.sql("(SELECT invoices.number FROM invoices WHERE invoices.id = payments.payable_id AND payments.payable_type = 'Invoice' LIMIT 1)")
   end
 
   def invoices
@@ -79,6 +81,7 @@ class Payment < ApplicationRecord
   end
 
   def should_sync_payment?
+    return quickbooks_payment_request_syncable? if payable.is_a?(PaymentRequest)
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
@@ -128,6 +131,15 @@ class Payment < ApplicationRecord
     return if amount_cents <= payable.total_due_amount_cents
 
     errors.add(:amount_cents, :greater_than)
+  end
+
+  # A payment request pays several invoices with one payment. Only QuickBooks books it, as one payment
+  # with a line per invoice.
+  def quickbooks_payment_request_syncable?
+    integration = customer.integration_customers.accounting_kind.first&.integration
+
+    succeeded? && integration.is_a?(Integrations::QuickbooksIntegration) && integration.sync_payments &&
+      payable.invoices.all? { |invoice| invoice.finalized? && !invoice.product_catalog? }
   end
 
   def validate_payment_request_succeeded

@@ -17,7 +17,7 @@ module ChargeModels
     def priced_ranges(segment_units)
       tiers = ranges
       half_open = half_open_ranges?(tiers)
-      carried = carryover_units
+      carried = tier_offset
       closing_units = carried + BigDecimal(segment_units.to_s)
       tiers.each_with_object([]) do |range, details|
         upper = range[:to_value] && BigDecimal(range[:to_value].to_s)

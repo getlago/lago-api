@@ -10,8 +10,9 @@ module Contracts
   class MaterializeRateCardsService < BaseService
     Result = BaseResult[:contract_rate_cards]
 
-    def initialize(contract:)
+    def initialize(contract:, reset_billing_clock: true)
       @contract = contract
+      @reset_billing_clock = reset_billing_clock
       super
     end
 
@@ -20,9 +21,12 @@ module Contracts
 
       materialized = []
       ActiveRecord::Base.transaction do
-        # Locked so a concurrent phase edit waits for this contract to commit
-        # and then hits plan_locked, instead of landing a phase the copy missed.
-        contract.catalog_plan.applied_rate_cards.lock.includes(rate_phases: :rate_override).find_each do |plan_rate_card|
+        # Locked so a concurrent phase edit (FOR UPDATE on the card) waits for
+        # this contract to commit and then hits plan_locked, instead of landing a
+        # phase the copy missed. FOR SHARE lets contracts on one plan run in parallel.
+        plan_rate_cards = contract.catalog_plan.applied_rate_cards.lock("FOR SHARE")
+          .preload(rate_card: {product: :billable_metric}, rate_phases: {rate_override: :organization})
+        plan_rate_cards.find_each do |plan_rate_card|
           card = contract.applied_rate_cards.create!(
             organization: contract.organization,
             rate_card: plan_rate_card.rate_card,
@@ -32,9 +36,10 @@ module Contracts
             card.terms.create!(organization: contract.organization, units: plan_rate_card.units, effective_date: card.effective_date)
           end
           copy_rate_phases(plan_rate_card, card)
-          ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card)
           materialized << card
         end
+
+        initialize_billing_clocks(materialized) if reset_billing_clock && materialized.any?
       end
 
       result.contract_rate_cards = materialized
@@ -43,7 +48,21 @@ module Contracts
 
     private
 
-    attr_reader :contract
+    attr_reader :contract, :reset_billing_clock
+
+    def initialize_billing_clocks(cards)
+      cards.each_slice(ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |batch|
+        ActiveRecord::Associations::Preloader.new(
+          records: batch,
+          associations: ContractRateCard::BILLING_CLOCK_PRELOADS
+        ).call
+        batch.each do |card|
+          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card)
+          # The service returns these cards; do not retain every rate history on them.
+          card.rate_card.rates.reset
+        end
+      end
+    end
 
     def copy_rate_phases(plan_rate_card, card)
       plan_rate_card.rate_phases.each do |phase|
@@ -63,6 +82,7 @@ module Contracts
       return if rate_override.nil?
 
       copy = rate_override.dup
+      copy.organization = rate_override.organization
       copy.billable_metric = card.rate_card.product.billable_metric
       copy.save!
       copy

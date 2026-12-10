@@ -34,7 +34,7 @@ module ChargeModels
     end
 
     def apply
-      result.units = aggregation_result.billable_units
+      result.units = billable_units
       result.current_usage_units = aggregation_result.current_usage_units
       result.full_units_number = aggregation_result.full_units_number
       result.count = aggregation_result.count
@@ -71,6 +71,14 @@ module ChargeModels
 
       aggregation_result.carryover_units || 0
     end
+
+    def billable_units
+      local_units = aggregation_result.billable_units
+      opening_units = carryover_units
+      opening_units.negative? ? local_units + opening_units : local_units
+    end
+
+    def tier_offset = [carryover_units, 0].max
 
     def projected_units
       return BigDecimal(0) if units.nil? || units.zero?

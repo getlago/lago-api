@@ -367,6 +367,24 @@ RSpec.describe Invoices::Payments::CashfreeService do
       expect(result.payment_url).to be_present
     end
 
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "calls Cashfree's live host" do
+        expect(result).to be_success
+        expect(LagoHttpClient::Client).to have_received(:new).with(PaymentProviders::CashfreeProvider::LIVE_BASE_URL)
+      end
+
+      context "with a sandbox organization" do
+        let(:customer) { create(:customer, organization: create(:organization, :sandbox), payment_provider_code: code) }
+
+        it "calls Cashfree's sandbox host" do
+          expect(result).to be_success
+          expect(LagoHttpClient::Client).to have_received(:new).with(PaymentProviders::CashfreeProvider::SANDBOX_BASE_URL)
+        end
+      end
+    end
+
     context "when payment url failed to generate" do
       let(:payment_links_response) { Net::HTTPResponse.new("1.0", "400", "Bad Request") }
       let(:payment_links_body) do

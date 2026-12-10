@@ -148,6 +148,9 @@ RSpec.describe UsageMonitoring::Thresholds::ValidateService do
     {code: {text: "warn"}, value: 10} => :code,
     {value: 10, recurring: [true]} => :recurring,
     {value: 10, recurring: {every: true}} => :recurring,
+    {value: 10, recurring: "yes"} => :recurring,
+    {value: 10, recurring: "true"} => :recurring,
+    {value: 10, recurring: 1} => :recurring,
     {code: "warn", value: 10, recurring: [false], notify_on: %w[triggered resolved]} => :recurring
   }.each do |threshold, field|
     context "with #{threshold.inspect}" do
@@ -155,6 +158,16 @@ RSpec.describe UsageMonitoring::Thresholds::ValidateService do
 
       it "returns value_is_invalid on its #{field}" do
         expect(result.error.messages).to eq({"thresholds[1].#{field}": ["value_is_invalid"]})
+      end
+    end
+  end
+
+  [false, nil].each do |recurring|
+    context "with recurring #{recurring.inspect}" do
+      let(:thresholds) { [{value: 10, recurring:}] }
+
+      it "accepts it" do
+        expect(result).to be_success
       end
     end
   end
