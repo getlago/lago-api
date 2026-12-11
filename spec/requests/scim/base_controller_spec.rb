@@ -131,11 +131,11 @@ RSpec.describe Scim::BaseController do
     context "with a sandbox organization", :premium do
       let(:organization) { create(:organization, :sandbox, premium_integrations: ["scim"]) }
 
-      it "lets the token through like any other" do
+      it "answers 403, as the sandbox mirrors the members of its production" do
         get("/scim/v2/Users", headers:)
 
-        expect_scim_error(404, "Resource not found")
-        expect(scim_token.reload.last_used_at).to be_present
+        expect_scim_error(403, "Forbidden")
+        expect(scim_token.reload.last_used_at).to be_nil
       end
     end
   end
@@ -190,6 +190,16 @@ RSpec.describe Scim::BaseController do
         get("/scim/v2/Users", headers:)
 
         expect_scim_error(404, "Resource not found")
+      end
+    end
+
+    context "when an unexpected error is raised" do
+      before { allow(ScimTokens::TrackUsageService).to receive(:call).and_raise(ActiveRecord::StatementInvalid) }
+
+      it "answers the SCIM 500" do
+        get("/scim/v2/Users", headers:)
+
+        expect_scim_error(500, "Internal server error")
       end
     end
 
@@ -375,10 +385,18 @@ RSpec.describe Scim::BaseController do
         30.times { get("/scim/v2/Users", headers: revoked_headers) }
       end
 
-      it "counts it as an unknown id, per IP" do
-        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
+      it "counts it on its own id, so the next revoked attempt is refused" do
+        get("/scim/v2/Users", headers: revoked_headers)
 
         expect_scim_error(429, "Too many requests")
+      end
+
+      it "does not use up the budget of the IP for other failures" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"})
+        expect_unauthorized
+
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer lago_scim_#{SecureRandom.uuid}_#{"a" * 43}"})
+        expect_unauthorized
       end
 
       it "still answers a valid token from that IP" do
