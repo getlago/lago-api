@@ -5,6 +5,7 @@ module Mutations
     class Create < BaseMutation
       include AuthenticableApiUser
       include RequiredOrganization
+      include RequiresAdminMembership
 
       REQUIRED_PERMISSION = "scim:update"
 

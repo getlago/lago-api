@@ -25,7 +25,7 @@ RSpec.describe Resolvers::ScimTokensResolver do
   let(:required_permission) { "scim:view" }
 
   let_it_be(:organization) { create(:organization) }
-  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:membership) { create(:membership, organization:, roles: %i[admin]) }
   let_it_be(:newer_token) do
     create(:scim_token, organization:, name: "Newer", created_at: 1.hour.ago, last_used_at: 5.minutes.ago,
       expires_at: 1.month.from_now)
@@ -40,6 +40,23 @@ RSpec.describe Resolvers::ScimTokensResolver do
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "scim:view"
+
+  context "with a member who is not an admin" do
+    let(:non_admin_membership) { create(:membership, organization:, roles: %i[manager]) }
+
+    it "returns admin_required even with the scim:view permission" do
+      response = execute_graphql(
+        current_user: non_admin_membership.user,
+        current_organization: organization,
+        current_membership: non_admin_membership,
+        permissions: required_permission,
+        query:
+      )
+
+      expect_forbidden_error(response)
+      expect(response["errors"].first.dig("extensions", "code")).to eq("admin_required")
+    end
+  end
 
   it "returns the kept tokens of the current organization in creation order" do
     scim_tokens_response = result["data"]["scimTokens"]

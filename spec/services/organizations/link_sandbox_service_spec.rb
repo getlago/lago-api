@@ -147,6 +147,18 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_has_sso_integration")
     end
 
+    it "refuses a target with a SCIM token" do
+      create(:scim_token, organization: target)
+
+      expect(refusal).to eq("sandbox_has_scim_tokens")
+    end
+
+    it "links a target whose SCIM tokens are revoked" do
+      create(:scim_token, organization: target, deleted_at: Time.current)
+
+      expect(result).to be_success
+    end
+
     it "refuses a target with premium integrations production lacks" do
       target.update!(premium_integrations: %w[api_permissions])
 
