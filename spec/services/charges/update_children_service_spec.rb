@@ -88,6 +88,21 @@ RSpec.describe Charges::UpdateChildrenService do
         expect(child_charge.applied_pricing_unit.conversion_rate).to eq 2.5
       end
 
+      # The API updates the parent charge with notify_plan_update: true, then the job cascades it to the children.
+      it "notifies the parent plan once and never the child plan" do
+        old_parent_attrs
+        old_parent_applied_pricing_unit_attrs
+        # The metric of the parent charge does not allow proration; the cascade does not check it.
+        Charges::UpdateService.call!(charge:, params: params.except(:prorated), notify_plan_update: true)
+        update_service.call
+
+        expect(child_charge.reload.properties).to eq({"amount" => "400"})
+        expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan).exactly(:once)
+        expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", child_plan)
+        expect(Utils::ActivityLog).to have_received(:produce).with(plan, "plan.updated", any_args).once
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(child_plan, "plan.updated", any_args)
+      end
+
       it "does not touch plan" do
         freeze_time do
           expect { update_service.call }.not_to change { child_plan.reload.updated_at }

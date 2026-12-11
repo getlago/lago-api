@@ -296,6 +296,27 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         end
       end
 
+      # The charge-level endpoints log plan.updated around a fixed charge write: the diff must show it.
+      context "when a fixed charge of a plan is updated" do
+        let(:plan) { create(:plan, organization:) }
+        let(:fixed_charge) { create(:fixed_charge, plan:, units: 1) }
+        let(:produced_payload) { JSON.parse(kafka_messages.sole[:payload]) }
+
+        before { fixed_charge }
+
+        it "logs the fixed charges of the plan before and after the write" do
+          activity_log.produce(plan, "plan.updated") do
+            fixed_charge.update!(units: 5)
+            BaseService::Result.new
+          end
+
+          expect(produced_payload.fetch("activity_object").fetch("fixed_charges").map { it.slice("lago_id", "units") })
+            .to eq([{"lago_id" => fixed_charge.id, "units" => "5.0"}])
+          expect(produced_payload.fetch("activity_object_changes").transform_values { |change| change.map { |list| list.map { it.slice("lago_id", "units") } } })
+            .to eq("fixed_charges" => [[{"lago_id" => fixed_charge.id, "units" => "1.0"}], [{"lago_id" => fixed_charge.id, "units" => "5.0"}]])
+        end
+      end
+
       # The v2 REST endpoints render catalog records and contracts through the same serializers, so
       # a key that a REST change adds, drops or renames fails here.
       context "when the object is a v2 record" do
@@ -1197,7 +1218,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       let(:object) { create(:subscription, organization:, plan:) }
       let(:serialized_object) do
         V1::SubscriptionSerializer.new(
-          object, root_name: :invoice, includes: [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}]
+          object, root_name: :invoice, includes: [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}]
         ).serialize
       end
 
@@ -1207,10 +1228,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGES", 2)
           create_list(:standard_charge, 3, plan:)
+          create(:fixed_charge, plan:, organization:)
         end
 
-        it "returns the serialized subscription with plan excluding charges" do
+        it "returns the serialized subscription with plan excluding charges and fixed charges" do
           expect(subject).to eq(serialized_object)
+          expect(subject[:plan]).not_to have_key(:fixed_charges)
         end
       end
 
@@ -1376,7 +1399,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       let_it_be(:plan, refind: true) { create(:plan, organization:) }
 
       context "when subscription's plan has more charges than the limit" do
-        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}] }
+        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}] }
 
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGES", 2)
@@ -1399,7 +1422,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       end
 
       context "when subscription's plan has more charge filters than the limit" do
-        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}] }
+        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}] }
 
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGE_FILTERS", 2)

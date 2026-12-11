@@ -22,7 +22,8 @@ module Mutations
 
         result = ::ChargeFilters::DestroyService.call(
           charge_filter:,
-          cascade_updates:
+          cascade_updates:,
+          notify_plan_update: true
         )
 
         result.success? ? result.charge_filter : result_error(result)

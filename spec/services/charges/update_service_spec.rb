@@ -453,6 +453,92 @@ RSpec.describe Charges::UpdateService do
       end
     end
 
+    context "with notify_plan_update" do
+      subject(:result) { described_class.call(charge:, params:, notify_plan_update:) }
+
+      let(:notify_plan_update) { true }
+      let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+      let(:charge) { create(:standard_charge, plan:, organization:, billable_metric: sum_billable_metric, code: "notified") }
+      let(:params) { {charge_model: "standard", properties: {amount: "25"}} }
+
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+        allow(Utils::KafkaProducer).to receive(:produce_async)
+      end
+
+      it "sends the plan.updated webhook, produces the activity log and flags the plan's draft invoices" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(result.charge.properties).to eq({"amount" => "25"})
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Utils::KafkaProducer).to have_received(:produce_async).once
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "with filters" do
+        let(:params) { {charge_model: "standard", properties: {amount: "25"}, filters: [filter_params]} }
+        let(:filter_params) { {invoice_display_name: "US", properties: {amount: "5"}, values: {region: ["us"]}} }
+
+        before { create(:billable_metric_filter, billable_metric: sum_billable_metric, key: "region", values: %w[us eu]) }
+
+        it "sends a single plan.updated when the charge is updated with filters" do
+          expect { result }.to have_enqueued_job(SendWebhookJob).with("plan.updated", plan).exactly(:once)
+
+          expect(result.charge.filters.count).to eq(1)
+          expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+          expect(Utils::KafkaProducer).to have_received(:produce_async).once
+        end
+      end
+
+      context "when notify_plan_update is not given" do
+        subject(:result) { described_class.call(charge:, params:) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is a child plan" do
+        let(:plan) { create(:plan, parent: create(:plan)) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the charge is not found" do
+        subject(:result) { described_class.call(charge: nil, params:, notify_plan_update:) }
+
+        it "notifies nothing and does not raise" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("charge_not_found")
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the update fails" do
+        let(:params) { {charge_model: "standard", properties: {amount: "25"}, tax_codes: ["unknown_tax"]} }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("tax_not_found")
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
+
     context "when an agent storefront sells the plan", :premium do
       let(:plan) { create(:plan, amount_cents: 0) }
       let(:sum_billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }

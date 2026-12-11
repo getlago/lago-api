@@ -2,14 +2,19 @@
 
 module Charges
   class DestroyService < BaseService
+    include Plans::NotifiesPlanUpdate
+
     Result = BaseResult[:charge]
 
-    def initialize(charge:, cascade_updates: false)
+    def initialize(charge:, cascade_updates: false, notify_plan_update: false)
       @charge = charge
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { charge&.plan })
 
     def call
       return result.not_found_failure!(resource: "charge") unless charge
@@ -22,6 +27,8 @@ module Charges
         charge.filter_values.update_all(deleted_at:, updated_at: deleted_at)
         charge.filters.update_all(deleted_at:, updated_at: deleted_at)
         # rubocop:enable Rails/SkipsModelValidations
+
+        notify_plan_update!(charge.plan)
 
         result.charge = charge
       end
@@ -39,6 +46,6 @@ module Charges
 
     private
 
-    attr_reader :charge, :cascade_updates
+    attr_reader :charge, :cascade_updates, :notify_plan_update
   end
 end
