@@ -29,11 +29,15 @@ module Customers
       private
 
       def required_payment_provider(customer)
-        lookup = PaymentProviders::FindService.call(
+        required_payment_provider_for(
           organization_id: customer.organization_id,
-          code: customer.payment_provider_code,
-          payment_provider_type: customer.payment_provider
+          type: customer.payment_provider,
+          code: customer.payment_provider_code
         )
+      end
+
+      def required_payment_provider_for(organization_id:, type:, code:)
+        lookup = PaymentProviders::FindService.call(organization_id:, code:, payment_provider_type: type)
 
         error = lookup.error
         if error.is_a?(BaseService::ServiceFailure) && PROVIDER_CONFIGURATION_ERRORS.include?(error.code)
