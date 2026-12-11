@@ -316,6 +316,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         before do
           credit_allocation
           allow(CatalogWallets::SettleDueGrantsService).to receive(:call).and_call_original
+          allow(Contracts::AdvanceStateLockService).to receive(:call).and_call_original
           allow(Invoices::CreateGeneratingService).to receive(:call).and_call_original
           allow(Sentry).to receive(:capture_exception)
         end
@@ -335,6 +336,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
           )
           expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
             .with(catalog_wallet:, timestamp: Time.current).ordered
+          expect(Contracts::AdvanceStateLockService).to have_received(:call).ordered
           expect(Invoices::CreateGeneratingService).to have_received(:call).ordered
           expect(Sentry).not_to have_received(:capture_exception)
         end
