@@ -65,9 +65,9 @@ module Events
           code = target_filter.billable_metric.code
           next if combinations_by_code[code].blank?
 
+          filter_index = target_filter.filter_index
           combinations_by_code[code].each do |(_code, properties, last_seen_at)|
-            event = ::Event.new(code:, properties:)
-            matching = Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:).matching_filters
+            matching = filter_index.matching_filters(properties)
 
             if matching.empty?
               record(result, target_filter.target_key, nil, last_seen_at)

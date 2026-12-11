@@ -94,6 +94,20 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
           expect(count_queries(filter_tables) { service_result }.size).to eq(3)
         end
 
+        it "shares the load and the index with an earlier event lookup on the same owner" do
+          allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
+          event = Event.new(properties: {"size" => "512", "steps" => "25", "model" => "llama-2"})
+
+          queries = count_queries(filter_tables) do
+            Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:)
+            service_result
+          end
+
+          # The event lookup also reads the metric's filter keys.
+          expect(queries.grep_v(/SELECT "billable_metric_filters"."key"/).size).to eq(3)
+          expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+        end
+
         context "when fully preloaded" do
           let(:preload) { true }
 
@@ -506,6 +520,31 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
     end
 
     include_examples "matching and ignored filters"
+
+    context "when segments share a preloaded product" do
+      include_context "with multi-key hierarchy filters"
+
+      let(:preloaded_card) do
+        ContractRateCard.includes(product: {filters: {values: :billable_metric_filter}}).find(contract_rate_card.id)
+      end
+      let(:targets) do
+        [f3, f4].map do |filter|
+          segment = billing_segment.dup
+          segment.contract_rate_card = preloaded_card
+          Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment: segment, filter:)
+        end
+      end
+
+      before { allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original }
+
+      it "indexes the product's filters once" do
+        expect(targets.map { described_class.call(target_filter: it).ignored_filters }).to eq([
+          [{"size" => ["512"], "steps" => ["25"]}],
+          [{"size" => %w[512 1024], "steps" => %w[25 50 75 100]}, {"size" => ["512"]}]
+        ])
+        expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+      end
+    end
 
     context "when filters have no values" do
       let(:empty_a) { create_filter(created_at: 2.days.ago) }

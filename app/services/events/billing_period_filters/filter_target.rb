@@ -14,6 +14,7 @@ module Events
       delegate :billable_metric,
         :filter_match_values,
         :filter_precedence,
+        :filter_index,
         :filter_values,
         :filters,
         :selected_filter,

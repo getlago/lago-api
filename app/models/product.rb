@@ -6,6 +6,7 @@ class Product < ApplicationRecord
   include CatalogAttachable
   include CatalogCodeFormat
   include IntegrationMappable
+  include IndexedFilters
 
   PRODUCT_TYPES = {
     metered: "metered",
