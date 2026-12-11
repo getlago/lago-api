@@ -222,10 +222,22 @@ RSpec.describe ContractRateCards::CreateService do
     end
 
     context "with a start_date before the contract start" do
-      let(:params) { super().merge(start_date: "2026-08-01") }
+      # 20:00 UTC on Aug 31 is already Sep 1 in Tokyo: the contract starts on Sep 1.
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 8, 31, 20)) }
+      let(:params) { super().merge(start_date: "2026-08-31") }
 
-      it "starts the card with the contract" do
-        expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 9, 1))
+      it "fails with a start_date_before_contract_start error and saves nothing" do
+        expect { result }.not_to change(ContractRateCard, :count)
+        expect(result.error.messages[:start_date]).to eq(["start_date_before_contract_start"])
+      end
+
+      context "when the card starts on the contract's start day" do
+        let(:params) { super().merge(start_date: "2026-09-01") }
+
+        it "attaches the card" do
+          expect(result).to be_success
+          expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 9, 1))
+        end
       end
     end
 
