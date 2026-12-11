@@ -171,7 +171,40 @@ RSpec.describe Contracts::UpdateService do
 
     describe "end date" do
       let(:ended_at) { Time.zone.parse("2027-01-01T00:00:00Z") }
-      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, ended_at:) }
+      let(:started_at) { Time.zone.parse("2026-09-01T00:00:00Z") }
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at:, ended_at:) }
+      let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:), billing_timing: "advance") }
+      # Its schedule ran out at the end: the last monthly renewal was billed and the clock stopped.
+      let(:card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, next_billing_at: started_at,
+          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date).tap { it.update!(next_billing_at: nil) }
+      end
+      let(:coverage_started_at) { Time.zone.parse("2026-12-01T00:00:00Z") }
+      let(:coverage_ended_at) { ended_at }
+      let(:rate_effective_from) { started_at }
+      let(:operations) { BillingOperation.where(contract_rate_card: card).order(:billing_at) }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: rate_effective_from)
+        create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "renew_fixed_advance",
+          billing_at: coverage_started_at, target_cycle_started_at: coverage_started_at,
+          coverage_started_at:, coverage_ended_at:, processed_at: coverage_started_at)
+      end
+
+      # The card's clock is stale: a reset would move it to the end of the
+      # completed coverage, Dec 1. An edit that resets nothing leaves it nil.
+      shared_context "with a stale card clock" do
+        let(:coverage_started_at) { Time.zone.parse("2026-11-01T00:00:00Z") }
+        let(:coverage_ended_at) { Time.zone.parse("2026-12-01T00:00:00Z") }
+      end
+
+      shared_examples "a clock left alone" do
+        it "leaves the card clock and its operations unchanged" do
+          expect { result }.not_to change { [card.reload.next_billing_at, operations.map(&:attributes)] }
+          expect(result).to be_success
+          expect(card.next_billing_at).to be_nil
+        end
+      end
 
       context "when bringing it forward" do
         let(:params) { {ended_at: "2026-12-01T00:00:00Z"} }
@@ -179,6 +212,13 @@ RSpec.describe Contracts::UpdateService do
         it "updates it" do
           expect(result).to be_success
           expect(contract.reload.ended_at).to eq(Time.zone.parse("2026-12-01T00:00:00Z"))
+        end
+
+        context "with a stale card clock" do
+          include_context "with a stale card clock"
+          let(:params) { {ended_at: "2026-12-15T00:00:00Z"} }
+
+          it_behaves_like "a clock left alone"
         end
       end
 
@@ -189,11 +229,32 @@ RSpec.describe Contracts::UpdateService do
           expect(result).to be_success
           expect(contract.reload.name).to eq("Renamed")
         end
+
+        context "with a stale card clock" do
+          include_context "with a stale card clock"
+
+          it_behaves_like "a clock left alone"
+        end
+      end
+
+      context "when editing only the name" do
+        include_context "with a stale card clock"
+        let(:params) { {name: "Renamed"} }
+
+        it_behaves_like "a clock left alone"
+      end
+
+      context "when setting one on an open-ended contract" do
+        include_context "with a stale card clock"
+        let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at:, ended_at: nil) }
+        let(:params) { {ended_at: "2027-02-01T00:00:00Z"} }
+
+        it_behaves_like "a clock left alone"
       end
 
       context "when resending one that has already passed" do
         let(:ended_at) { Time.zone.parse("2026-09-30T00:00:00Z") }
-        let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-09-01T00:00:00Z"), ended_at:) }
+        let(:coverage_started_at) { started_at }
         let(:params) { {name: "Renamed", ended_at: "2026-09-30T00:00:00Z"} }
 
         it "accepts the edit" do
@@ -219,6 +280,119 @@ RSpec.describe Contracts::UpdateService do
           expect(result).to be_success
           expect(contract.reload.ended_at).to eq(Time.zone.parse("2027-02-01T00:00:00Z"))
         end
+
+        it "restarts the card clock at the old end without new operations" do
+          expect { result }.not_to change { operations.map(&:attributes) }
+          expect(card.reload.next_billing_at).to eq(ended_at)
+        end
+
+        context "when a periodic operation is due" do
+          let(:pending_billing_at) { Time.zone.parse("2026-10-01T00:00:00Z") }
+          let(:coverage_started_at) { started_at }
+          let(:coverage_ended_at) { pending_billing_at }
+
+          before do
+            create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "renew_fixed_advance",
+              billing_at: pending_billing_at, target_cycle_started_at: pending_billing_at,
+              coverage_started_at: pending_billing_at, coverage_ended_at: Time.zone.parse("2026-11-01T00:00:00Z"))
+          end
+
+          it "keeps the due operation as the clock and leaves the operations untouched" do
+            expect { result }.not_to change { operations.map(&:attributes) }
+            expect(card.reload.next_billing_at).to eq(pending_billing_at)
+          end
+        end
+
+        context "when the last billed cycle was partial" do
+          # A Dec 1-15 stub billed for a contract that ended mid-cycle.
+          let(:ended_at) { Time.zone.parse("2026-12-15T00:00:00Z") }
+
+          it "leaves the card clock stopped, as the next cycle would skip the stub's remainder" do
+            expect { result }.not_to change { operations.map(&:attributes) }
+            expect(result).to be_success
+            expect(card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "when one card was billed in full and another partially" do
+          # The contract ended Dec 15: card is the Dec 1-15 stub, full_card stopped at Dec 1.
+          let(:ended_at) { Time.zone.parse("2026-12-15T00:00:00Z") }
+          let(:full_rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:), billing_timing: "advance") }
+          let(:full_card) do
+            create(:contract_rate_card, organization:, contract:, rate_card: full_rate_card, next_billing_at: started_at,
+              effective_date: started_at.to_date, billing_anchor_date: started_at.to_date).tap { it.update!(next_billing_at: nil) }
+          end
+          let(:full_coverage_started_at) { Time.zone.parse("2026-11-01T00:00:00Z") }
+          let(:full_coverage_ended_at) { Time.zone.parse("2026-12-01T00:00:00Z") }
+
+          before do
+            create(:rate_card_rate, organization:, rate_card: full_rate_card, effective_from: started_at)
+            create(:billing_operation, organization:, customer:, contract_rate_card: full_card, action_type: "renew_fixed_advance",
+              billing_at: full_coverage_started_at, target_cycle_started_at: full_coverage_started_at,
+              coverage_started_at: full_coverage_started_at, coverage_ended_at: full_coverage_ended_at,
+              processed_at: full_coverage_started_at)
+          end
+
+          it "restarts the fully billed card and leaves the partially billed one stopped" do
+            expect(result).to be_success
+            # The next cycle after its Nov 1 - Dec 1 coverage starts Dec 1.
+            expect(full_card.reload.next_billing_at).to eq(full_coverage_ended_at)
+            expect(card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "when the start and the end are moved in the same request" do
+          let(:params) { {started_at: "2026-09-15T00:00:00Z", ended_at: "2027-02-01T00:00:00Z"} }
+
+          # The start is locked once active, so no reseed and no restart run together.
+          it "refuses the edit without touching the end, the clock or the operations" do
+            expect { result }.not_to change { [contract.reload.ended_at, card.reload.next_billing_at, operations.map(&:attributes)] }
+            expect(result.error.messages).to eq(contract: ["contract_locked"])
+            expect(card.next_billing_at).to be_nil
+          end
+        end
+
+        context "when the card was never billed" do
+          before { BillingOperation.where(contract_rate_card: card).delete_all }
+
+          it "plans its first renewal from its start" do
+            expect(result).to be_success
+            expect(card.reload.next_billing_at).to eq(started_at)
+          end
+        end
+
+        context "when no rate prices the old end" do
+          let(:rate_effective_from) { Time.zone.parse("2027-01-15T00:00:00Z") }
+
+          it "plans from the first priced instant after it" do
+            expect(result).to be_success
+            expect(card.reload.next_billing_at).to eq(rate_effective_from)
+          end
+        end
+
+        context "when the card has no rates" do
+          before { RateCardRate.where(rate_card:).delete_all }
+
+          it "keeps the card clock cleared" do
+            expect(result).to be_success
+            expect(card.reload.next_billing_at).to be_nil
+          end
+        end
+      end
+
+      context "when the contract is pending" do
+        let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at:, ended_at:) }
+        let(:started_at) { Time.zone.parse("2026-11-01T00:00:00Z") }
+        let(:params) { {ended_at: "2027-02-01T00:00:00Z"} }
+
+        # Activation sets its first billing date: a reset would set it to Nov 1 now.
+        before { BillingOperation.where(contract_rate_card: card).delete_all }
+
+        it "leaves the card clock to activation" do
+          expect(result).to be_success
+          expect(contract.reload.ended_at).to eq(Time.zone.parse("2027-02-01T00:00:00Z"))
+          expect(card.reload.next_billing_at).to be_nil
+        end
       end
 
       context "when clearing it" do
@@ -227,6 +401,11 @@ RSpec.describe Contracts::UpdateService do
         it "clears it" do
           expect(result).to be_success
           expect(contract.reload.ended_at).to be_nil
+        end
+
+        it "restarts the card clock at the old end" do
+          expect(result).to be_success
+          expect(card.reload.next_billing_at).to eq(ended_at)
         end
       end
     end
