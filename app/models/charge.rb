@@ -21,6 +21,8 @@ class Charge < ApplicationRecord
 
   REGROUPING_PAID_FEES_OPTIONS = %i[invoice].freeze
 
+  CASCADED_ATTRIBUTES = %w[code charge_model properties accepts_target_wallet].freeze
+
   self.discard_column = :deleted_at
 
   attribute :regroup_paid_fees, :integer
@@ -96,6 +98,11 @@ class Charge < ApplicationRecord
     return false unless applied_pricing_unit && another_charge.applied_pricing_unit
 
     applied_pricing_unit.conversion_rate == another_charge.applied_pricing_unit.conversion_rate
+  end
+
+  def cascaded_attributes_changed?(old_attrs, old_applied_pricing_unit_attrs)
+    attributes.slice(*CASCADED_ATTRIBUTES) != old_attrs.slice(*CASCADED_ATTRIBUTES) ||
+      applied_pricing_unit&.conversion_rate != old_applied_pricing_unit_attrs&.dig("conversion_rate")
   end
 
   def target_key

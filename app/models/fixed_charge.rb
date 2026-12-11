@@ -11,6 +11,8 @@ class FixedCharge < ApplicationRecord
     volume: "volume"
   }.freeze
 
+  CASCADED_ATTRIBUTES = %w[code charge_model properties units].freeze
+
   self.discard_column = :deleted_at
 
   enum :charge_model, CHARGE_MODELS
@@ -50,6 +52,10 @@ class FixedCharge < ApplicationRecord
     charge_model == fixed_charge.charge_model &&
       properties == fixed_charge.properties &&
       units == fixed_charge.units
+  end
+
+  def cascaded_attributes_changed?(old_attrs)
+    attributes.slice(*CASCADED_ATTRIBUTES) != old_attrs.slice(*CASCADED_ATTRIBUTES)
   end
 
   def effective_units_for(subscription)
