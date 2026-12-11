@@ -35,8 +35,13 @@ module Events
         other_filters.filter_map do |filter|
           child = target_filter.filter_values(filter)
           next unless overlapping?(child)
+          next child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
 
-          child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
+          # A filter priced from inside the window can only take precedence over the events from then on.
+          from = target_filter.priced_from_within(filter)
+          next unless from && (target_filter.filter_precedence(filter, at: from) <=> selected_precedence).negative?
+
+          IgnoredFilter.from(child, from)
         end
       end
 

@@ -84,12 +84,24 @@ class BillingSegment
     ProductFilter.new(organization:, product: contract_rate_card.rate_card.product)
   end
 
+  # The product filters a card of the contract prices during the segment, each with the instant it
+  # starts to. The segment's own card prices its filter over the whole segment.
+  def priced_product_filters
+    @priced_product_filters ||= begin
+      priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
+      own_filter_id = contract_rate_card.rate_card.product_filter_id
+
+      (own_filter_id.nil? || priced[own_filter_id] == started_at) ? priced : priced.merge(own_filter_id => started_at).freeze
+    end
+  end
+
+  # The filters priced by the segment's end, as recurring aggregations rank them.
   def priced_product_filter_ids
-    timezone = customer.applicable_timezone
-    contract.priced_product_filter_ids(
-      product_id: contract_rate_card.rate_card.product_id,
-      date_range: started_at.in_time_zone(timezone).to_date..ended_at.in_time_zone(timezone).to_date
-    )
+    priced_product_filters.keys
+  end
+
+  def product_filter_pricing_changes?
+    contract.product_filter_pricing_changes?(product_id:, started_at:, ended_at:)
   end
 
   def duration_in_days
@@ -105,6 +117,10 @@ class BillingSegment
       current_date: at.in_time_zone(timezone).to_date,
       duration_in_days:
     )
+  end
+
+  def product_id
+    contract_rate_card.rate_card.product_id
   end
 
   def pricing_unit_conversion_rate

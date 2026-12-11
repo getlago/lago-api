@@ -192,14 +192,14 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
         create(:product_filter_value, organization:, product_filter: priced_filter, billable_metric_filter: region_filter, value: "eu")
         create(:product_filter_value, organization:, product_filter: priced_filter, billable_metric_filter: region_filter, value: "us")
         create(:product_filter_value, organization:, product_filter: specific_filter, billable_metric_filter: region_filter, value: "us")
-        contract_rate_card.update!(rate_card: priced_rate_card, effective_date: effective_date)
+        create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card, effective_date:)
       end
 
       context "when the applied card is effective before the segment" do
         let(:effective_date) { Date.new(2026, 8, 31) }
 
-        it "does not give the out-of-window card pricing precedence" do
-          expect(matching.filter).to eq(specific_filter)
+        it "gives the card pricing precedence, as it still prices the segment" do
+          expect(matching.filter).to eq(priced_filter)
         end
       end
 

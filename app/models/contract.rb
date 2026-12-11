@@ -162,20 +162,43 @@ class Contract < ApplicationRecord
     }
   end
 
-  # A product priced per filter has one billing segment per filter, all asking for the same set.
-  def priced_product_filter_ids(product_id:, date_range:)
-    @priced_product_filter_ids ||= {}
-    @priced_product_filter_ids[[product_id, date_range]] ||= applied_rate_cards
-      .joins(:rate_card)
-      .where(effective_date: date_range)
-      .where(rate_cards: {product_id:})
-      .where.not(rate_cards: {product_filter_id: nil})
-      .pluck("rate_cards.product_filter_id")
-      .to_set
+  # The product filters a card prices during the window, each with the instant it starts to: the
+  # window start for a card that started before it. A product priced per filter has one billing
+  # segment per filter, all asking for the same window.
+  def priced_product_filters(product_id:, started_at:, ended_at:)
+    @priced_product_filters ||= {}
+    @priced_product_filters[[product_id, started_at, ended_at]] ||= product_filters_priced_from(product_id:)
+      .each_with_object({}) { |(filter_id, from), priced| priced[filter_id] = [from, started_at].max if from <= ended_at }
       .freeze
   end
 
+  def product_filter_pricing_changes?(product_id:, started_at:, ended_at:)
+    @product_filter_pricing_changes ||= {}
+    @product_filter_pricing_changes.fetch([product_id, started_at, ended_at]) do |key|
+      @product_filter_pricing_changes[key] = priced_product_filters(product_id:, started_at:, ended_at:)
+        .each_value.any? { it > started_at }
+    end
+  end
+
   private
+
+  # A card covers its product filter from the start of its first customer-local day
+  # (Billing::RateCards::BuildScheduleService), the earliest card of a filter first.
+  def product_filters_priced_from(product_id:)
+    @product_filters_priced_from ||= {}
+    @product_filters_priced_from[product_id] ||= begin
+      timezone = customer.applicable_timezone
+
+      applied_rate_cards
+        .joins(:rate_card)
+        .where(rate_cards: {product_id:})
+        .where.not(rate_cards: {product_filter_id: nil})
+        .reorder(nil)
+        .group("rate_cards.product_filter_id")
+        .minimum("contract_rate_cards.effective_date")
+        .transform_values { it.in_time_zone(timezone) }
+    end
+  end
 
   def validate_code_unchanged
     if will_save_change_to_code?
