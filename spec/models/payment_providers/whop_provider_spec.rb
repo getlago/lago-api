@@ -25,6 +25,39 @@ RSpec.describe PaymentProviders::WhopProvider do
     end
   end
 
+  describe ".payment_status" do
+    it "reads a paid payment as paid" do
+      expect(described_class.payment_status({"status" => "paid", "substatus" => "succeeded"})).to eq("paid")
+    end
+
+    it "reads a declined payment from its substatus" do
+      expect(described_class.payment_status({"status" => "open", "substatus" => "failed"})).to eq("failed")
+      expect(described_class.payment_status({"status" => "open", "substatus" => "blocked"})).to eq("blocked")
+    end
+
+    it "keeps a payment still collecting as it is" do
+      expect(described_class.payment_status({"status" => "open", "substatus" => "pending"})).to eq("open")
+      expect(described_class.payment_status({"status" => "pending", "substatus" => "pending"})).to eq("pending")
+    end
+
+    it "fails an off-session charge waiting for 3D Secure" do
+      status = described_class.payment_status({"status" => "open", "substatus" => "pending"}, event_type: "payment.requires_action")
+
+      expect(status).to eq("requires_action")
+    end
+  end
+
+  describe "#determine_payment_status" do
+    it "maps Whop statuses to Lago payment statuses" do
+      expect(whop_provider.determine_payment_status("paid")).to eq(:succeeded)
+      expect(whop_provider.determine_payment_status("open")).to eq(:processing)
+      expect(whop_provider.determine_payment_status("pending")).to eq(:processing)
+      expect(whop_provider.determine_payment_status("failed")).to eq(:failed)
+      expect(whop_provider.determine_payment_status("requires_action")).to eq(:failed)
+      expect(whop_provider.determine_payment_status("void")).to eq(:failed)
+    end
+  end
+
   describe "#api_url" do
     it "targets the production API" do
       expect(whop_provider.api_url).to eq("https://api.whop.com/api/v1")

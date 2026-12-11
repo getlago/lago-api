@@ -7,6 +7,13 @@ module PaymentProviders
         @payment_provider = payment_provider
       end
 
+      # Whop states money as a decimal string with its currency: `{"amount": "12.50", "currency": "eur"}`.
+      def self.amount_cents(money)
+        return unless money.is_a?(Hash) && money["amount"].present? && money["currency"].present?
+
+        Money.from_amount(BigDecimal(money["amount"]), money["currency"].upcase).cents
+      end
+
       def create_webhook(body, idempotency_key:)
         post("webhooks", body, idempotency_key:)
       end
@@ -19,6 +26,26 @@ module PaymentProviders
         delete("webhooks/#{id}")
       end
 
+      def latest_payment_method(member_id:)
+        get("payment_methods", params: {member_id:, first: 1, direction: "desc", expired: false, broken: false})["data"]&.first
+      end
+
+      def create_payment(body, idempotency_key:)
+        post("payments", body, idempotency_key:)
+      end
+
+      def retrieve_payment(id)
+        get("payments/#{id}")
+      end
+
+      def retrieve_payment_status(id)
+        get("payments/#{id}/status")
+      end
+
+      def void_payment(id)
+        post("payments/#{id}/void", {})
+      end
+
       private
 
       attr_reader :payment_provider
@@ -28,6 +55,10 @@ module PaymentProviders
         request_headers["Idempotency-Key"] = idempotency_key if idempotency_key
         response = LagoHttpClient::Client.new(url(path)).post_with_response(body, request_headers)
         JSON.parse(response.body.presence || "{}")
+      end
+
+      def get(path, params: nil)
+        LagoHttpClient::Client.new(url(path)).get(headers:, params:)
       end
 
       def put(path, body)
