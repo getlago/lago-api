@@ -172,6 +172,40 @@ RSpec.describe PaymentProviders::Whop::Payments::SyncService do
     end
   end
 
+  context "when the buyer paid a checkout link" do
+    let(:invoice) do
+      create(:invoice, organization:, customer:, total_amount_cents: 10_000, currency: "EUR", status: :finalized, payment_status: :pending,
+        ready_for_payment_processing: false)
+    end
+    let(:metadata) { {"lago_payable_id" => invoice.id, "lago_payable_type" => "Invoice", "lago_payment_provider_id" => whop_provider.id} }
+
+    before { whop_customer }
+
+    context "when the account settles in another currency" do
+      let(:whop_payment) do
+        super().merge("currency" => "usd", "total" => {"amount" => "108.00", "currency" => "usd"},
+          "presentment_total" => {"amount" => "100.00", "currency" => "eur"})
+      end
+
+      it "records what the buyer paid, in the currency they paid in" do
+        expect(result.payment).to have_attributes(amount_cents: 10_000, amount_currency: "EUR", payable_payment_status: "succeeded")
+        expect(invoice.reload.payment_status).to eq("succeeded")
+      end
+    end
+
+    context "when Whop added tax on top of the price" do
+      let(:whop_payment) do
+        super().merge("tax_behavior" => "exclusive", "presentment_total" => {"amount" => "120.00", "currency" => "eur"},
+          "presentment_tax_amount" => {"amount" => "20.00", "currency" => "eur"})
+      end
+
+      it "counts only the price towards the invoice" do
+        expect(result.payment).to have_attributes(amount_cents: 10_000, amount_currency: "EUR")
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.payment_failure", any_args)
+      end
+    end
+  end
+
   context "when another Lago connection to the same Whop account started it" do
     let(:metadata) { super().merge("lago_payment_provider_id" => SecureRandom.uuid) }
 

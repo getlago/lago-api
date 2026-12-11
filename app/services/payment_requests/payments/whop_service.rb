@@ -3,8 +3,11 @@
 module PaymentRequests
   module Payments
     class WhopService < BaseService
+      include Customers::PaymentProviderFinder
       include Updatable
       include TypedResults
+
+      PROVIDER_NAME = "Whop"
 
       RESULTS = {
         generate_payment_url: BaseResult[:payment_url],
@@ -17,13 +20,24 @@ module PaymentRequests
 
       delegate :organization, :customer, to: :payable
 
-      # Whop checkout links come with their own change; until then the provider has none to offer.
       def generate_payment_url(payable)
         @payable = payable
-        result.forbidden_failure!(code: "feature_not_supported")
+
+        result.payment_url = ::PaymentProviders::Whop::Payments::CreateCheckoutLinkService.call!(
+          payment_provider: payment_provider(customer),
+          payable:,
+          amount_cents: payable.total_amount_cents,
+          title: "#{organization.name} - Payment request for #{payable.invoices.pluck(:number).join(", ")}"
+        ).payment_url
+        result
+      rescue LagoHttpClient::HttpError => e
+        result.third_party_failure!(third_party: PROVIDER_NAME, error_code: e.error_code, error_message: e.error_body)
       end
 
+      # A checkout link payment has no Lago payment until Whop collects it.
       def update_payment_status(payment_provider:, payment:, whop_payment_id:, status:, amount_cents:, currency:, metadata:, voidable: false)
+        return record_checkout_payment(payment_provider, whop_payment_id, status:, amount_cents:, currency:, metadata:) unless payment
+
         @payable = payment.payable
         result.payment = payment
         result.payable = payable
@@ -78,6 +92,54 @@ module PaymentRequests
         end
 
         PaymentRequestMailer.with(payment_request: payable).requested.deliver_later if payable.reload.payment_failed?
+      end
+
+      def record_checkout_payment(payment_provider, whop_payment_id, status:, amount_cents:, currency:, metadata:)
+        return result unless payment_provider.determine_payment_status(status) == :succeeded
+
+        @payable = PaymentRequest.find_by(id: metadata["lago_payable_id"], organization_id: payment_provider.organization_id)
+        return result unless payable
+        return deliver_mismatch("currency_mismatch", whop_payment_id, amount_cents, currency) unless currency.casecmp?(payable.currency)
+
+        settled = payable.payment_succeeded?
+        amount_owed = settled ? 0 : payable.total_amount_cents
+        return deliver_mismatch("amount_mismatch", whop_payment_id, amount_cents, currency) if amount_cents.to_i < amount_owed
+
+        # Money Whop collected is always recorded, even on a request settled another way meanwhile, so it can be
+        # refunded: the request is left as it is and the merchant is told.
+        payment = ApplicationRecord.transaction do
+          payable.increment_payment_attempts! unless settled
+
+          Payment.new(
+            organization_id: payable.organization_id,
+            payable:,
+            customer:,
+            payment_provider_id: payment_provider.id,
+            payment_provider_customer_id: customer.whop_customer&.id,
+            amount_cents: settled ? amount_cents : amount_owed,
+            amount_currency: payable.currency,
+            status: "pending"
+          ).tap do |new_payment|
+            ::PaymentProviders::Whop::Payments::ApplyStatusService.call!(
+              payment: new_payment, whop_payment_id:, status:, payable_payment_status: "succeeded"
+            )
+          end
+        end
+
+        result.payment = payment
+        result.payable = payable
+        return deliver_mismatch("duplicate_payment", whop_payment_id, amount_cents, currency) if settled
+
+        deliver_mismatch("overpayment", whop_payment_id, amount_cents, currency) if amount_cents > amount_owed
+        PaymentReceipts::CreateJob.perform_later(payment) if organization.issue_receipts_enabled?
+        update_payable("succeeded")
+
+        result
+      rescue ActiveRecord::RecordNotUnique => e
+        raise unless violated_unique_index(e) == "index_payments_on_provider_payment_id_and_payment_provider_id"
+
+        result.payment = Payment.find_by(provider_payment_id: whop_payment_id, payment_provider_id: payment_provider.id)
+        result
       end
 
       def deliver_mismatch(error_code, whop_payment_id, amount_cents, currency)
