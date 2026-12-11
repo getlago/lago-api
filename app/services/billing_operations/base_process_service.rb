@@ -2,20 +2,17 @@
 
 module BillingOperations
   class BaseProcessService < BaseService
-    Result = BaseResult[:invoices, :has_more_operations, :processed_operation_ids, :periodic_card_ids]
+    Result = BaseResult[:invoices, :has_more_operations]
     EmptyInvoice = Class.new(StandardError)
-    def initialize(customer:, timestamp:, excluded_periodic_card_ids: [])
+    def initialize(customer:, timestamp:)
       @customer = customer
       @timestamp = timestamp
-      @excluded_periodic_card_ids = excluded_periodic_card_ids
       super
     end
 
     def call
       result.invoices = []
       result.has_more_operations = false
-      result.processed_operation_ids = []
-      result.periodic_card_ids = []
       @attempted_operations = []
       @made_progress = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
@@ -29,12 +26,12 @@ module BillingOperations
 
       result
     rescue BaseService::FailedResult => error
-      result.fail_with_error!(error)
+      result.fail_with_error!(error.result.error)
     end
 
     private
 
-    attr_reader :customer, :timestamp, :excluded_periodic_card_ids, :attempted_operations
+    attr_reader :customer, :timestamp, :attempted_operations
 
     def process_due_operations
       process_invoice_groups(due_operations.to_a)
@@ -43,12 +40,20 @@ module BillingOperations
     def process_invoice_groups(operations)
       attempted_operations.concat(operations)
       operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
-        invoice = process_invoice_batch(batch)
-        @made_progress ||= batch.any?
-        result.invoices << invoice if invoice
-      rescue BaseService::FailedResult => error
-        @processing_error ||= error
+        process_group(batch)
       end
+    end
+
+    def process_group(batch)
+      invoice = process_invoice_batch(batch)
+      @made_progress ||= batch.any?
+      result.invoices << invoice if invoice
+    rescue BaseService::FailedResult => error
+      handle_batch_failure(batch, error)
+    end
+
+    def handle_batch_failure(_batch, error)
+      @processing_error ||= error
     end
 
     def due_operations
@@ -63,8 +68,7 @@ module BillingOperations
       customer_contracts = customer.contracts.where(organization_id: customer.organization_id).eligible_for_billing(timestamp)
       customer.billing_operations.due_for_processing(timestamp)
         .where(organization_id: customer.organization_id)
-        .where("billing_operations.action_type IN (?) OR (billing_operations.action_type = ? AND billing_operations.reason = ?)",
-          BillingOperation::PERIODIC_ACTIONS.keys, "reconcile_advance_coverage", "contract_units_change")
+        .processable
         .joins(:customer, :contract_rate_card).where(customers: {deleted_at: nil, organization_id: customer.organization_id})
         .merge(ContractRateCard.kept.where(organization_id: customer.organization_id, contract_id: customer_contracts.select(:id)))
     end
@@ -249,7 +253,6 @@ module BillingOperations
         operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
         reset_billing_clock(operation) if BillingOperation::PERIODIC_ACTIONS.key?(operation.action_type)
-        result.processed_operation_ids << operation.id
       end
     end
 

@@ -66,6 +66,31 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.true_up_fee).to be_nil
       end
 
+      context "with an adjustment above a prepaid minimum" do
+        let(:rate_properties) { {"amount" => "10"} }
+        let(:min_amount_cents) { 10_000 }
+        let(:prepaid_units) { 10 }
+
+        before do
+          billing_segment.units = 12
+          billing_segment.prepaid_units = prepaid_units
+        end
+
+        it "charges only the two extra units" do
+          expect(result.fee).to have_attributes(units: 2, amount_cents: 2_000)
+          expect(result.true_up_fee).to be_nil
+        end
+
+        context "when the renewal needed a minimum top-up" do
+          let(:prepaid_units) { 8 }
+
+          it "deducts the full minimum already billed" do
+            expect(result.fee).to have_attributes(units: 4, amount_cents: 2_000) # $120 less the $100 minimum.
+            expect(result.true_up_fee).to be_nil
+          end
+        end
+      end
+
       context "with four configured term units" do
         let(:units) { 4 }
 
@@ -422,6 +447,12 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.fee.amount_details["per_unit_total_amount"]).to eq("75.0")
       end
 
+      it "never credits a volume adjustment that crosses into a cheaper tier" do
+        billing_segment.prepaid_units = 10
+        billing_segment.units = 11
+        expect(result.fee).to have_attributes(units: 1, amount_cents: 0, amount_details: {}) # $58 after the increase, $102 prepaid.
+      end
+
       context "with a fixed product" do
         let(:rate_card) { create(:rate_card, organization:, product: fixed_product, currency: "USD") }
         let(:units) { 5 }
@@ -453,6 +484,12 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.fee.unit_amount_cents).to eq(266)
         expect(result.fee.precise_unit_amount).to be_within(0.000000000000001).of(BigDecimal(40) / 15)
         expect(result.fee.amount_details["per_package_size"]).to eq(10)
+      end
+
+      it "omits full-quantity package details from an adjustment" do
+        billing_segment.prepaid_units = 8
+        billing_segment.units = 12
+        expect(result.fee).to have_attributes(units: 4, amount_cents: 2_000, amount_details: {}) # One additional package at $20.
       end
 
       context "when decimal proration is just above a package boundary" do

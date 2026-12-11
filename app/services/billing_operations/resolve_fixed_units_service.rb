@@ -41,17 +41,17 @@ module BillingOperations
     attr_reader :contract_rate_card, :obligation, :operation
 
     def history
-      @history ||= ContractRateCardUnitsHistoryQuery.call!(organization: contract_rate_card.organization,
-        contract_rate_cards: [contract_rate_card]).histories.fetch(contract_rate_card.id)
+      @history ||= ContractRateCards::UnitsHistory.for(contract_rate_card)
     end
 
     def arrears_inputs(segment)
       intervals = units_intervals(segment)
+      inputs = {units: intervals.last.units, units_intervals: intervals.map(&:as_json)}
+      return inputs unless obligation.terms.prorated && intervals.many?
+
       duration = elapsed_seconds(segment.started_at, segment.ended_at)
       units = intervals.sum { |interval| interval.units * elapsed_seconds(interval.started_at, interval.ended_at) / duration }
-      inputs = {units:, units_intervals: intervals.map(&:as_json)}
-      inputs[:proration_ratio] = elapsed_ratio(segment) if intervals.many? && obligation.terms.prorated
-      inputs
+      inputs.merge(units:)
     end
 
     def units_intervals(segment)
@@ -68,12 +68,23 @@ module BillingOperations
         previous.segments.filter_map { |row| row.units if (row.started_at...row.ended_at).cover?(segment.started_at) }
       end
       {units: history.units_at(segment.started_at), prepaid_units: quantities.max || 0.to_d,
-       proration_ratio: obligation.terms.prorated ? elapsed_ratio(segment) : 1.to_d}
+       proration_ratio: obligation.terms.prorated ? adjustment_ratio(segment) : 1.to_d}
     end
 
-    def elapsed_ratio(segment)
-      window = obligation.cycle.calendar.interval_containing(segment.started_at)
-      elapsed_seconds(segment.started_at, segment.ended_at) / elapsed_seconds(window.begin, window.end)
+    def adjustment_ratio(segment)
+      # Retain the renewal's calendar proration and buy only the fraction
+      # of its saved coverage remaining at the exact change time.
+      coverage = renewal_segments.find { |row| row.started_at <= segment.started_at && row.ended_at >= segment.ended_at }
+      if coverage
+        coverage.proration_ratio * elapsed_seconds(segment.started_at, segment.ended_at) / elapsed_seconds(coverage.started_at, coverage.ended_at)
+      else
+        window = obligation.cycle.calendar.interval_containing(segment.started_at)
+        elapsed_seconds(segment.started_at, segment.ended_at) / elapsed_seconds(window.begin, window.end)
+      end
+    end
+
+    def renewal_segments
+      @renewal_segments ||= previous_operations.select { it.action_type == "renew_fixed_advance" }.flat_map(&:segments)
     end
 
     def elapsed_seconds(from, to)

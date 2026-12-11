@@ -980,6 +980,40 @@ RSpec.describe Contracts::CurrentUsageService do
       expect(usage.fees.sole).to have_attributes(fee_type: "product", units: 3, amount_cents: 3000)
     end
 
+    context "with mid-cycle seat changes" do
+      let(:units) { 8 }
+      let(:timestamp) { Time.utc(2027, 2, 20) }
+      let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "EUR", proration: true) }
+
+      def record_change(quantity, day)
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, units: quantity,
+          action_type: "reconcile_advance_coverage", billing_at: Time.utc(2027, 2, day), target_cycle_started_at: Time.utc(2027, 2, 1))
+      end
+
+      it "prices the arrears window using time-weighted units" do
+        record_change(4, 15)
+        expect(result.rate_card_usages.sole).to have_attributes(units: 6, amount_cents: 6_000) # Half of February at 8, half at 4.
+      end
+
+      context "when the seats are paid in advance" do
+        let(:billing_timing) { :advance }
+
+        before do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "renew_fixed_advance",
+            billing_at: Time.utc(2027, 2, 1), target_cycle_started_at: Time.utc(2027, 2, 1))
+        end
+
+        it "shows the active seats and prices only the additional coverage" do
+          record_change(10, 15)
+          record_change(5, 17)
+          record_change(10, 22)
+          usage = result.rate_card_usages.sole
+          expect(usage).to have_attributes(units: 5, amount_cents: 9_000) # 8 × €10 plus 2 × €10 for half the month.
+          expect(usage.segments.sole.units).to eq(5)
+        end
+      end
+    end
+
     context "with a mid-cycle price change and proration" do
       let(:timestamp) { Time.zone.parse("2027-02-20") }
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", proration: true) }

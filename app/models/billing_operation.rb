@@ -66,6 +66,7 @@ class BillingOperation < ApplicationRecord
   }
   scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
   scope :units_changes, -> { where(action_type: "reconcile_advance_coverage", reason: "contract_units_change") }
+  scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_changes) }
   scope :earliest_per_contract_rate_card, -> {
     select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
       .reorder(:contract_rate_card_id, :billing_at,

@@ -41,7 +41,7 @@ module BillingOperations
           units:,
           taxes_amount_cents: 0,
           precise_amount_cents: amount.precise_amount_cents,
-          amount_details: amount_details,
+          amount_details: charge_model_result.amount_details,
           pricing_unit_usage: amount.pricing_unit_usage,
           pay_in_advance: rate_card.advance?,
           properties: boundaries.to_contract_fee_properties
@@ -77,8 +77,16 @@ module BillingOperations
           currency:,
           charge_model_result:,
           applied_pricing_unit:,
-          true_up: ::Fees::AmountsService::TrueUp.new(minimum_amount_cents: billing_segment.prorated_min_amount_cents)
+          true_up:
         )
+      end
+
+      def true_up
+        if billing_segment.prepaid_units
+          ::Fees::AmountsService::TrueUp.none
+        else
+          ::Fees::AmountsService::TrueUp.new(minimum_amount_cents: billing_segment.prorated_min_amount_cents)
+        end
       end
 
       def currency
@@ -98,31 +106,28 @@ module BillingOperations
 
       def full_units
         @full_units ||= billing_segment.units&.to_d ||
-          ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: billing_segment.started_at).units || 0.to_d
-      end
-
-      def amount_details
-        details = charge_model_result.amount_details
-        if billing_segment.units_intervals&.size.to_i > 1
-          details = details.merge(units_intervals: billing_segment.units_intervals)
-        end
-        details
+          ContractRateCards::UnitsHistory.for(contract_rate_card).units_at(billing_segment.started_at) || 0.to_d
       end
 
       def charge_model_result
         @charge_model_result ||= begin
           priced = price(full_units)
-          if billing_segment.prepaid_units
-            prepaid = price(billing_segment.prepaid_units.to_d)
-            priced.amount = [priced.amount - prepaid.amount, 0.to_d].max
-            priced.unit_amount = units.zero? ? 0.to_d : priced.amount / units
-            if priced.amount_details.key?(:graduated_ranges)
-              priced.amount_details[:graduated_ranges] = additional_tiers(
-                priced.amount_details.fetch(:graduated_ranges), prepaid.amount_details.fetch(:graduated_ranges)
-              )
-            end
-          end
+          apply_prepaid_coverage(priced) if billing_segment.prepaid_units
           priced
+        end
+      end
+
+      def apply_prepaid_coverage(priced)
+        prepaid = price(billing_segment.prepaid_units.to_d)
+        subunit = billing_segment.pricing_unit&.subunit_to_unit || currency.subunit_to_unit
+        minimum = billing_segment.prorated_min_amount_cents / subunit
+        covered_amount = [prepaid.amount, minimum].max
+        priced.amount = [priced.amount - covered_amount, 0.to_d].max
+        priced.unit_amount = units.zero? ? 0.to_d : priced.amount / units
+        priced.amount_details = if priced.amount_details.key?(:graduated_ranges) && prepaid.amount >= minimum
+          {graduated_ranges: additional_tiers(priced.amount_details.fetch(:graduated_ranges), prepaid.amount_details.fetch(:graduated_ranges))}
+        else
+          {}
         end
       end
 
