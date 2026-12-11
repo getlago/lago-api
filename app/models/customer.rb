@@ -418,7 +418,7 @@ class Customer < ApplicationRecord
   end
 
   def tax_customer
-    default_connection(:tax)
+    integration_connection(:tax)
   end
 
   def payment_connection(code = nil)
@@ -444,14 +444,6 @@ class Customer < ApplicationRecord
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:manual]
     else
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:connected]
-    end
-  end
-
-  def default_connection(category)
-    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
-      payment_connection
-    else
-      integration_connection(category)
     end
   end
 

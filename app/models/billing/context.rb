@@ -148,7 +148,7 @@ module Billing
       if subscription?
         record.effective_tax_connection
       else
-        customer.default_connection(:tax)
+        customer.integration_connection(:tax)
       end
     end
 
