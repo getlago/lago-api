@@ -538,8 +538,8 @@ RSpec.describe CreditNote do
         create(:netsuite_customer, integration:, customer:)
       end
 
-      it "returns false" do
-        expect(method_call).to eq(false)
+      it "returns true" do
+        expect(method_call).to eq(true)
       end
     end
   end

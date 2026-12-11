@@ -267,14 +267,17 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
 
   describe "#call" do
     context "when the credit note is on a product catalog invoice" do
+      let(:response) { instance_double(Net::HTTPOK) }
+
       before do
         invoice.update!(invoice_type: :contract)
-        allow(lago_client).to receive(:post_with_response)
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/success_hash_response.json")))
       end
 
-      it "does not send it to the integration" do
+      it "sends it to the integration" do
         expect(service_call).to be_success
-        expect(lago_client).not_to have_received(:post_with_response)
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
       end
     end
 

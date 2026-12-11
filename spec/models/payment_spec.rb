@@ -753,8 +753,8 @@ RSpec.describe Payment do
       create(:netsuite_customer, integration:, customer:)
     end
 
-    it "returns false" do
-      expect(method_call).to eq(false)
+    it "returns true" do
+      expect(method_call).to eq(true)
     end
   end
 
@@ -789,8 +789,8 @@ RSpec.describe Payment do
       context "when an invoice of the request is a catalog invoice" do
         let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, invoice_type: :contract) }
 
-        it "returns false" do
-          expect(method_call).to eq(false)
+        it "returns true" do
+          expect(method_call).to eq(true)
         end
       end
 

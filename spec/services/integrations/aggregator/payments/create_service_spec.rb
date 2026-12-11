@@ -85,14 +85,17 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
   describe "#call" do
     context "when the payment is for a product catalog invoice" do
+      let(:response) { instance_double(Net::HTTPOK) }
+
       before do
         invoice.update!(invoice_type: :contract, status: :finalized)
-        allow(lago_client).to receive(:post_with_response)
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/success_string_response.json")))
       end
 
-      it "does not send it to the integration" do
+      it "sends it to the integration" do
         expect(service_call).to be_success
-        expect(lago_client).not_to have_received(:post_with_response)
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
       end
     end
 

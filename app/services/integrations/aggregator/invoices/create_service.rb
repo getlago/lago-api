@@ -31,7 +31,6 @@ module Integrations
           return result unless integration
           return result unless integration.sync_invoices
           return result if !invoice.finalized? && !(invoice.voided? && provider == "quickbooks")
-          return result if invoice.product_catalog?
           return result if payload.integration_invoice
           return sync_to_quickbooks if provider == "quickbooks"
 

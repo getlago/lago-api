@@ -33,7 +33,6 @@ module Integrations
           return result unless integration
           return result unless integration.sync_payments
           return result unless paid_invoices.all?(&:finalized?)
-          return result if paid_invoices.any?(&:product_catalog?)
           return result if invoice.is_a?(PaymentRequest) && provider != "quickbooks"
           # The QuickBooks invoice sync queues the payment once it links the last invoice the payment pays.
           return result if provider == "quickbooks" && !invoices_synced?

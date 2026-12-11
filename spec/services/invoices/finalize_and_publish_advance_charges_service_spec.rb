@@ -87,9 +87,9 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
           )
         end
 
-        it "enqueues the Hubspot sync only" do
+        it "enqueues the invoice integrations" do
           expect(result).to be_success
-          expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
+          expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice:)
           expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
         end
       end

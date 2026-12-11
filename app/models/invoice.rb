@@ -615,8 +615,7 @@ class Invoice < ApplicationRecord
 
   def should_sync_invoice?
     !self_billed && finalized? &&
-      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_invoices } &&
-      !product_catalog?
+      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_invoices }
   end
 
   def should_sync_hubspot_invoice?
