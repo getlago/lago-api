@@ -15,6 +15,14 @@ module Customers
 
     retry_on ActiveRecord::StaleObjectError, wait: :polynomially_longer, attempts: 6
 
+    retry_on ActiveRecord::LockWaitTimeout, wait: :polynomially_longer, attempts: 6 do |job, error|
+      # Release the uniqueness lock before flagging: the flag writes the customer row, which can time out as well.
+      # The flag lets the clock job refresh a top-up that was not flagged, and the raise keeps the failure visible.
+      job.lock_strategy.unlock(resource: job.lock_key)
+      job.arguments.first.flag_wallets_for_refresh
+      raise error
+    end
+
     retry_on(
       BaseService::TooManyProviderRequestsFailure,
       wait: linear_delay(5, max_seconds: 30),
