@@ -63,10 +63,6 @@ module ContractRateCards
           return result.single_validation_failure!(field: :start_date, error_code: "contract_not_active")
         end
 
-        if start_date && start_date < contract.default_rate_card_lifecycle[:effective_date]
-          return result.single_validation_failure!(field: :start_date, error_code: "start_date_before_contract_start")
-        end
-
         # One card per pricing slice: a contract may hold several cards of the
         # same item only when they cover different filter slices (default + EU).
         if slice_already_priced?(rate_card)
@@ -154,10 +150,11 @@ module ContractRateCards
       return lifecycle unless adding_to_active_contract
 
       # Saved once: the card joins the cycle in progress at this instant, and a start date
-      # switches at midnight in the customer's timezone.
+      # switches at midnight in the customer's timezone. A date before the contract's start
+      # starts the card with the contract, as plan cards copied onto it do.
       added_at = Time.current
       configured_date = start_date || added_at.in_time_zone(contract.customer.applicable_timezone).to_date
-      lifecycle.merge(effective_date: configured_date, added_to_active_contract_at: added_at)
+      lifecycle.merge(effective_date: [configured_date, lifecycle[:effective_date]].max, added_to_active_contract_at: added_at)
     end
 
     # Date only (YYYY-MM-DD): a datetime would hide which midnight starts the card.

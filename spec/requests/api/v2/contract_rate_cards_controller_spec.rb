@@ -144,10 +144,11 @@ RSpec.describe Api::V2::ContractRateCardsController do
       context "with a start_date before the contract start" do
         let(:create_params) { super().merge(start_date: "2026-08-31") }
 
-        it "rejects the card" do
-          expect { subject }.not_to change(ContractRateCard, :count)
-          expect(response).to have_http_status(:unprocessable_content)
-          expect(json[:details]).to eq([{field: "start_date", code: "start_date_before_contract_start", meta: {}}])
+        it "starts the card on the contract's start day" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:applied_rate_card]).to include(effective_date: "2026-09-01")
         end
       end
 
