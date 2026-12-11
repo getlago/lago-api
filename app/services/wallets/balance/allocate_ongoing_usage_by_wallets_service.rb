@@ -43,10 +43,15 @@ module Wallets
         metas = wallets.map { |wallet| wallet_meta(wallet, balances) }
         allocations = wallets.index_with(0)
 
-        allocatable_pool(net_amounts).each do |fee_key, key_amount|
+        pool = allocatable_pool(net_amounts)
+        allocate_to_targets(pool, metas, budgets, allocations) if target_first?
+
+        pool.each do |fee_key, key_amount|
+          next unless key_amount.positive?
+
           currency = fee_key.last
           remaining = [key_amount, budgets[currency]].min
-          applicable = metas.select { |meta| applicable_fee?(fee_key:, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) }
+          applicable = applicable_metas(metas, fee_key)
 
           applicable.each_with_index do |meta, index|
             break if remaining <= 0
@@ -74,6 +79,25 @@ module Wallets
         allocations
       end
 
+      # With top_prio_wallet_stamping every targeted fee first takes what its target wallet can give, as
+      # the invoice allocator does, so a target is not drained by fees that rank before it; what is
+      # left goes through the main loop. A threshold target absorbs the whole fee.
+      def allocate_to_targets(pool, metas, budgets, allocations)
+        pool.each do |fee_key, key_amount|
+          target = target_meta(metas, fee_key)
+          next unless target
+
+          remaining = [key_amount, budgets[fee_key.last]].min
+          room = target[:threshold] ? remaining : target[:balance] - allocations[target[:wallet]]
+          take = [remaining, room].min
+          next if take <= 0
+
+          allocations[target[:wallet]] += take
+          pool[fee_key] -= take
+          budgets[fee_key.last] -= take
+        end
+      end
+
       # What billing will take from each wallet, period by period: last period's draft invoice is
       # finalized before this period's usage is billed, so every fee of an older period is covered
       # before any of a newer one, larger amounts first within a period. Wallets give up to their real
@@ -83,9 +107,20 @@ module Wallets
       def cover_by_period(metas, balances)
         covered = wallets.index_with(0)
 
-        coverage_buckets.each do |bucket, amount|
-          applicable = metas.select { |meta| applicable_fee?(fee_key: bucket.last, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) }
-          cover(bucket, amount, applicable, balances, covered)
+        coverage_buckets.group_by { |(period, _fee_key), _amount| period }.each_value do |period_buckets|
+          uncovered = period_buckets.to_h
+          cover_targets(uncovered, metas, balances, covered) if target_first?
+
+          uncovered.each do |bucket, amount|
+            cover(bucket, amount, applicable_metas(metas, bucket.last), balances, covered)
+          end
+        end
+      end
+
+      def cover_targets(uncovered, metas, balances, covered)
+        uncovered.each do |bucket, amount|
+          target = target_meta(metas, bucket.last)
+          uncovered[bucket] = cover(bucket, amount, [target], balances, covered) if target
         end
       end
 
@@ -113,6 +148,8 @@ module Wallets
           uncovered -= take
           record_coverage(wallet, fee_key, period, take) if fee_key.first == "charge"
         end
+
+        uncovered
       end
 
       # Per subscription, then the start of its billing period, then billable metric. The period is
@@ -279,6 +316,41 @@ module Wallets
         unrestricted_wallet = targets.empty? && types.empty?
 
         target_match || type_match || unrestricted_wallet
+      end
+
+      # With top_prio_wallet_stamping the target wallet comes first and pays its targeted fee whatever
+      # its limits, the others follow in order as for an untargeted fee; a code no wallet has makes the
+      # fee untargeted.
+      def applicable_metas(metas, fee_key)
+        target_code = fee_key[2]
+        return metas.select { |meta| applicable_fee?(fee_key:, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types]) } unless target_first? && target_code.present?
+
+        untargeted_key = fee_key.dup.tap { it[2] = nil }
+        by_wallet = metas_by_wallet(metas)
+        ordered = Wallets::TargetFirstOrder.call(by_wallet.keys, target_code).map { by_wallet.fetch(it) }
+
+        ordered.select do |meta|
+          target_wallet?(meta[:wallet], fee_key) ||
+            applicable_fee?(fee_key: untargeted_key, wallet: meta[:wallet], targets: meta[:targets], types: meta[:types])
+        end
+      end
+
+      def metas_by_wallet(metas)
+        @metas_by_wallet ||= metas.index_by { it[:wallet] }
+      end
+
+      def target_meta(metas, fee_key)
+        metas.find { |meta| target_wallet?(meta[:wallet], fee_key) } if fee_key[2].present?
+      end
+
+      def target_wallet?(wallet, fee_key)
+        wallet.code == fee_key[2] && wallet.balance_currency == fee_key.last
+      end
+
+      def target_first?
+        return @target_first if defined?(@target_first)
+
+        @target_first = customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
       end
 
       def threshold_wallet?(wallet)

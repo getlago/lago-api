@@ -97,7 +97,7 @@ class WalletTransaction < ApplicationRecord
   end
 
   # Key of billable_metric_amounts, and of the wallets' ongoing split. Usage whose events targeted a
-  # wallet is kept apart from the rest of its billable metric, so it can be attributed to that wallet.
+  # wallet is kept apart from the rest of its billable metric, so it can be told apart.
   def self.billable_metric_amount_key(billable_metric_id, target_wallet_code)
     if target_wallet_code.present?
       "#{billable_metric_id}/#{target_wallet_code}"

@@ -7849,6 +7849,7 @@ enum FeatureFlagEnum {
   sso_cross_organization_sessions
   standard_webhooks_signature
   stripe_shared_payment_token
+  top_prio_wallet_stamping
   usage_prefilter_incremental
   usage_prefilter_short_cache
   wallet_traceability
