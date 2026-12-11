@@ -84,11 +84,28 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
   end
 
   describe "#call" do
-    context "when the payment is for a product catalog invoice" do
+    context "when the payment is for a synced contract invoice" do
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
       let(:response) { instance_double(Net::HTTPOK) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+      let(:product) { contract_rate_card.rate_card.product }
+      let(:product_fee) do
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
+      end
 
       before do
-        invoice.update!(invoice_type: :contract, status: :finalized)
+        product_fee
         allow(lago_client).to receive(:post_with_response).and_return(response)
         allow(response).to receive(:body).and_return(File.read(Rails.root.join("spec/fixtures/integration_aggregator/payments/success_string_response.json")))
       end

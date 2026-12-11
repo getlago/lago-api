@@ -1098,6 +1098,8 @@ RSpec.describe Invoice do
       context "when the invoice is a contract invoice" do
         let(:invoice_type) { :contract }
 
+        before { contract_fee }
+
         it "returns true" do
           expect(method_call).to eq(true)
         end

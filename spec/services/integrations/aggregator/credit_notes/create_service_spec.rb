@@ -266,18 +266,50 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
   end
 
   describe "#call" do
-    context "when the credit note is on a product catalog invoice" do
-      let(:response) { instance_double(Net::HTTPOK) }
-
-      before do
-        invoice.update!(invoice_type: :contract)
-        allow(lago_client).to receive(:post_with_response).and_return(response)
-        allow(response).to receive(:body).and_return(File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/success_hash_response.json")))
+    context "when the credit note is on a contract invoice" do
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
+      let(:fee_sub) { nil }
+      let(:minimum_commitment_fee) { nil }
+      let(:charge_fee) { nil }
+      let(:credit_note_item3) { create(:credit_note_item, credit_note:, fee: product_fee, amount_cents: 212) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+      let(:product) { contract_rate_card.rate_card.product }
+      let(:product_fee) do
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
       end
 
-      it "sends it to the integration" do
+      before do
+        create(
+          :netsuite_mapping,
+          integration:,
+          mappable_type: "Product",
+          mappable_id: product.id,
+          settings: {external_id: "p1", external_account_code: "p11", external_name: ""}
+        )
+        allow(lago_client).to receive(:post_with_response)
+      end
+
+      it "builds the payload and stops on the product fee, which has no accounting item yet" do
         expect(service_call).to be_success
-        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "customer.accounting_provider_error",
+          customer,
+          provider: "netsuite",
+          provider_code: integration.code,
+          provider_error: {message: "Invalid mapping", error_code: "invalid_mapping"}
+        ).exactly(:once)
+        expect(lago_client).not_to have_received(:post_with_response)
       end
     end
 

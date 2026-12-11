@@ -530,12 +530,28 @@ RSpec.describe CreditNote do
 
     context "when the credit note is on a product catalog invoice" do
       let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract) }
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
       let(:credit_note) { create(:credit_note, customer:, organization:, invoice:, status: :finalized) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+      let(:product_fee) do
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: contract_rate_card.rate_card.product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
+      end
 
       before do
         integration = create(:netsuite_integration, organization:, sync_credit_notes: true)
         create(:netsuite_customer, integration:, customer:)
+        create(:credit_note_item, credit_note:, fee: product_fee, organization:)
       end
 
       it "returns true" do

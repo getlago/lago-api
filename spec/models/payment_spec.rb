@@ -747,10 +747,26 @@ RSpec.describe Payment do
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, invoice_type: :contract) }
     let(:payment) { create(:payment, payable: invoice, payable_payment_status: :succeeded) }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+    let(:product_fee) do
+      create(
+        :fee,
+        invoice:,
+        organization:,
+        subscription: nil,
+        fee_type: :product,
+        invoiceable: contract_rate_card.rate_card.product,
+        contract:,
+        contract_rate_card:,
+        rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+      )
+    end
 
     before do
       integration = create(:netsuite_integration, organization:, sync_payments: true)
       create(:netsuite_customer, integration:, customer:)
+      product_fee
     end
 
     it "returns true" do
@@ -788,6 +804,23 @@ RSpec.describe Payment do
 
       context "when an invoice of the request is a catalog invoice" do
         let(:invoice) { create(:invoice, customer:, organization:, status: :finalized, invoice_type: :contract) }
+        let(:contract) { create(:contract, organization:, customer:) }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+        let(:product_fee) do
+          create(
+            :fee,
+            invoice:,
+            organization:,
+            subscription: nil,
+            fee_type: :product,
+            invoiceable: contract_rate_card.rate_card.product,
+            contract:,
+            contract_rate_card:,
+            rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+          )
+        end
+
+        before { product_fee }
 
         it "returns true" do
           expect(method_call).to eq(true)
