@@ -701,7 +701,7 @@ class Invoice < ApplicationRecord
     if crm_connection
       crm_connection.integration_customer
     else
-      customer.default_connection(:crm)
+      customer.integration_connection(:crm)
     end
   end
 
