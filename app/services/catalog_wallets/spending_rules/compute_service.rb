@@ -36,7 +36,7 @@ module CatalogWallets
           associations: [:invoice, :true_up_parent_fee, {contract_rate_card: {rate_card: :product}}]
         ).call
 
-        dues = StageAmount.call(fee_inputs, tax_application:)
+        dues = StageAmount.call(contract_inputs, tax_application:)
         Walk.call(entries_by_wallet:, dues:, invoice_caps: stage_caps(dues))
       end
 
@@ -71,7 +71,12 @@ module CatalogWallets
       end
 
       def fees
-        @fees ||= fee_inputs.map(&:fee)
+        @fees ||= contract_inputs.map(&:fee)
+      end
+
+      # Only a contract's product fees are paid from its wallets: a credit purchase fee on the invoice is left out.
+      def contract_inputs
+        @contract_inputs ||= fee_inputs.select { it.fee.product? && it.fee.contract_id.present? }
       end
 
       def organization_ids

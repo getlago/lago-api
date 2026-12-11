@@ -253,6 +253,18 @@ describe CatalogWallets::SpendingRules::ComputeService do
     end
   end
 
+  context "with a credit purchase fee on the invoice" do
+    let(:credit_purchase_fee) { create(:credit_purchase_fee, organization:, invoice:, amount_cents: 500, precise_amount_cents: 500) }
+    let(:fee_inputs) do
+      super() + [CatalogWallets::SpendingRules::FeeInput.new(fee: credit_purchase_fee, window_started_at:, ranking_amount: BigDecimal("0"))]
+    end
+
+    it "pays only the product fees and leaves it out of the unpaid amounts" do
+      expect(labelled_rows).to eq([["K", "Support", 60]])
+      expect(unpaid).to eq("Support" => 90 + 18 - 60, "Data exports" => 100)
+    end
+  end
+
   context "with an invoice total below its fees" do
     let(:invoice_total) { 150 }
     let(:fee_rows) do
