@@ -636,6 +636,19 @@ RSpec.describe Contracts::UpdateService do
         end
       end
 
+      context "when the card's own anchor is its start date" do
+        let(:dated_card) do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 25))
+        end
+        let(:params) { {started_at: "2026-10-01T00:00:00"} }
+
+        it "keeps it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 25))
+        end
+      end
+
       context "when the card has an anchor of its own" do
         let(:dated_card) do
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 5))
