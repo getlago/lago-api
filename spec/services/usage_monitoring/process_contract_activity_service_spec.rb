@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
   subject(:result) { described_class.call(contract_activity:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
   let_it_be(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
   let_it_be(:product) { create(:product, :metered, organization:, billable_metric:) }
@@ -87,7 +87,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
       expect(result).to be_success
 
       expect(Contracts::CurrentUsageService).to have_received(:call!).once
-      expect(Contracts::CurrentUsageService).to have_received(:call!).with(contract:, timestamp: now, apply_taxes: false)
+      expect(Contracts::CurrentUsageService).to have_received(:call!).with(contract:, timestamp: now, apply_taxes: false, use_usage_buckets: true, latency_caller: "alerts")
       expect(alert.reload).to have_attributes(previous_value: 2, last_processed_at: now)
       expect(amount_alert.reload).to have_attributes(previous_value: 400, last_processed_at: now) # 2 February events at 2 EUR
       expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", alert.all_triggered_alerts.sole)
@@ -108,7 +108,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
     it "prices the window open when the read started, and stamps the alert with that instant" do
       expect(result).to be_success
 
-      expect(Contracts::CurrentUsageService).to have_received(:call!).with(contract:, timestamp: now, apply_taxes: false)
+      expect(Contracts::CurrentUsageService).to have_received(:call!).with(contract:, timestamp: now, apply_taxes: false, use_usage_buckets: true, latency_caller: "alerts")
       expect(alert.all_triggered_alerts.sole).to have_attributes(
         current_value: 1, # the Jan 10 event, in the January window
         triggered_at: now + 2.seconds
@@ -118,6 +118,62 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
         previous_windows: {product.id => window("2027-01-01", 1)},
         last_processed_at: now
       )
+    end
+  end
+
+  context "with the product usage buckets", clickhouse: {clean_before: true} do
+    include_context "with realtime usage availability"
+
+    let(:feature_flags) { %w[product_catalog realtime_usage] }
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+      organization.update!(clickhouse_events_store: true, feature_flags:)
+      # Set up before the segment opened on Feb 1, so nothing sends it back to the events.
+      contract.applied_rate_cards.update_all(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
+      # The bucket disagrees with the 2 February events: the value tells which one the alert read.
+      %w[2027-02-03 2027-02-05].each do |day|
+        create(:clickhouse_product_events_enriched, organization:, external_contract_id: contract.external_id,
+          code: billable_metric.code, timestamp: Time.zone.parse(day), properties: {}, value: "1")
+      end
+      create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
+        bucket: Time.zone.parse("2027-02-05"), last_event_at: Time.zone.parse("2027-02-05"), units: "5.0", events_count: 5)
+      allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "evaluates the alert on the usage served from the buckets" do
+      expect(result).to be_success
+
+      expect(alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 5)
+      expect(alert.reload).to have_attributes(previous_value: 5, previous_windows: {product.id => window("2027-02-01", 5)})
+      expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "alerts", path: "buckets"}, anything)
+    end
+
+    context "without the realtime usage flag" do
+      let(:feature_flags) { %w[product_catalog] }
+
+      it "evaluates the alert on the events" do
+        expect(result).to be_success
+
+        expect(alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 2)
+        expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "alerts", path: "events"}, anything)
+      end
+    end
+
+    context "when the buckets cannot be read" do
+      before do
+        allow(Clickhouse::ProductUsageBucket).to receive(:where).and_raise(ActiveRecord::ConnectionNotEstablished)
+        allow(Sentry).to receive(:capture_exception)
+      end
+
+      it "evaluates the alert on the events" do
+        expect(result).to be_success
+
+        expect(alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 2)
+        expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "alerts", path: "events"}, anything)
+      end
     end
   end
 

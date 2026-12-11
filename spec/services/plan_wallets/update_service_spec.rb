@@ -76,7 +76,7 @@ describe PlanWallets::UpdateService do
 
   context "with taxes, a scope and metadata" do
     let(:params) do
-      {tax_codes: ["vat_20"], applies_to: {include: [{type: "product", code: "api_calls"}]}, metadata: {team: "growth"}}
+      {tax_codes: ["vat_20"], scope: [{type: "contract", product_code: "api_calls"}], metadata: {team: "growth"}}
     end
 
     before do
@@ -96,7 +96,7 @@ describe PlanWallets::UpdateService do
     end
 
     context "when they are emptied" do
-      let(:params) { {tax_codes: [], applies_to: {include: []}, metadata: nil} }
+      let(:params) { {tax_codes: [], scope: [], metadata: nil} }
 
       it "removes them" do
         expect(result).to be_success
@@ -117,12 +117,33 @@ describe PlanWallets::UpdateService do
       end
     end
 
+    context "when only the scope is sent" do
+      let(:params) { {scope: [{type: "contract", product_code: "api_calls"}]} }
+
+      it "replaces the selectors and dates the edit" do
+        freeze_time do
+          expect(result).to be_success
+          expect(plan_wallet.reload.selectors.map { [it.selector_type, it.product_id] }).to eq([["product", product.id]])
+          expect(plan_wallet.updated_at).to eq(Time.current)
+        end
+      end
+    end
+
+    context "when the scope is null" do
+      let(:params) { {scope: nil} }
+
+      it "leaves the selectors as they were" do
+        expect(result).to be_success
+        expect(plan_wallet.reload.selectors.map(&:selector_type)).to eq(["fee_type"])
+      end
+    end
+
     context "when a selector is refused" do
-      let(:params) { {priority: 20, tax_codes: [], applies_to: {include: [{type: "product", code: "unknown"}]}} }
+      let(:params) { {priority: 20, tax_codes: [], scope: [{type: "contract", product_code: "unknown"}]} }
 
       it "fails on that entry and changes nothing" do
         expect(result).not_to be_success
-        expect(result.error.messages).to eq({"applies_to.include[0].code": ["product_not_found"]})
+        expect(result.error.messages).to eq({"scope[0].product_code": ["product_not_found"]})
         expect(plan_wallet.reload).to have_attributes(priority: 10, updated_at: be < 1.hour.ago)
         expect(plan_wallet.taxes.count).to eq(1)
       end
@@ -170,7 +191,7 @@ describe PlanWallets::UpdateService do
       ["an unknown tax application", {tax_application: "tax_free"}, {tax_application: ["value_is_invalid"]}, {tax_application: {allowed_values: %w[tax_on_consumption tax_on_purchase]}}],
       ["a null tax application", {tax_application: nil}, {tax_application: ["value_is_invalid"]}, {tax_application: {allowed_values: %w[tax_on_consumption tax_on_purchase]}}],
       ["a top-up maximum below the minimum", {top_up_min_amount_cents: 1000, top_up_max_amount_cents: 999}, {top_up_max_amount_cents: ["value_is_out_of_range"]}, {top_up_max_amount_cents: {min: 1000}}],
-      ["an excluded scope", {applies_to: {exclude: []}}, {"applies_to.exclude": ["not_supported"]}]
+      ["a scope that is not a list", {scope: {}}, {scope: ["value_is_invalid"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
         let(:params) { {name: "Credits"}.merge(overrides) }

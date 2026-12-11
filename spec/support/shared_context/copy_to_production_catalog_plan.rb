@@ -43,9 +43,9 @@ RSpec.shared_context "with a copy to production catalog plan" do
 
     create(:catalog_wallet_applied_tax, :plan_level, organization: sandbox, plan_wallet: wallet, tax: gst)
     create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet, selector_type: "fee_type",
-      fee_type: "fixed")
-    create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet,
-      selector_type: "product_category", fee_type: nil, product_category: category)
+      fee_type: "fixed", created_at: 3.minutes.ago)
+    create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet, selector_type: "product",
+      fee_type: nil, product: seat, with_product_filters: false, created_at: 2.minutes.ago)
     create(:plan_wallet_credit_allocation, organization: sandbox, plan_wallet: wallet, product: support, code: "monthly",
       billing_cycles: 3, credit_amount_cents: 5_000, priority: 5)
     create(:item_metadata, organization: sandbox, owner: wallet, value: {"tier" => "gold"})

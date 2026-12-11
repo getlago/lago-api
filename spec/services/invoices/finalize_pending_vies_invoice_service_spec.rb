@@ -785,6 +785,43 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
             .to not_have_enqueued_job(SendWebhookJob)
             .and not_have_enqueued_job(Invoices::GenerateDocumentsJob)
         end
+
+        it "leaves the finalization to the payment" do
+          expect { finalize_service.call }.not_to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
+        end
+      end
+
+      context "when the entry settles at finalization" do
+        let(:wallet_transaction) do
+          create(
+            :catalog_wallet_transaction,
+            :pending,
+            organization:,
+            catalog_wallet:,
+            purchase_amount_cents: 8_000,
+            invoice:,
+            invoice_requires_successful_payment: false
+          )
+        end
+
+        it "applies the customer's new taxes and keeps the invoice open with a pending entry" do
+          expect(finalize_service.call).to be_success
+
+          expect(invoice.reload).to have_attributes(status: "open", tax_status: "succeeded", total_amount_cents: 8_000)
+          expect(wallet_transaction.reload).to be_pending
+        end
+
+        it "finalizes the purchase in a job once the taxes commit" do
+          expect { finalize_service.call }
+            .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
+        end
+
+        it "requests no payment and sends no webhook" do
+          expect { finalize_service.call }
+            .to not_have_enqueued_job(Invoices::Payments::CreateJob)
+            .and not_have_enqueued_job(SendWebhookJob)
+            .and not_have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
+        end
       end
 
       context "when the wallet has no tax" do
