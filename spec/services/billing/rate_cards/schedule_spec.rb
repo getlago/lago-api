@@ -853,6 +853,38 @@ RSpec.describe Billing::RateCards::Schedule do
       expect(schedule.next_obligation(from: starts_at).cycle.index).to eq(2)
     end
 
+    context "when the card is added exactly at a cycle boundary" do
+      let(:added_to_active_contract_at) { Time.utc(2026, 12, 1) }
+
+      it "starts with the cycle that begins then, as the previous one has ended" do
+        expect(schedule.next_obligation(from: starts_at).coverage_started_at).to eq(Time.utc(2026, 12, 1))
+        expect(schedule.obligation_at(Time.utc(2026, 11, 15))).to be_nil
+        expect(schedule.obligations_for_cycle(Time.utc(2026, 11, 1))).to eq([])
+      end
+    end
+
+    context "when the card is added just before a cycle boundary" do
+      let(:added_to_active_contract_at) { Time.utc(2026, 12, 1) - 1.second }
+
+      it "still bills the cycle that is about to end" do
+        expect(schedule.next_obligation(from: starts_at).coverage_started_at).to eq(Time.utc(2026, 11, 1))
+        expect(schedule.obligation_at(Time.utc(2026, 11, 15)).coverage_started_at).to eq(Time.utc(2026, 11, 1))
+      end
+    end
+
+    context "when the customer is behind UTC" do
+      let(:timezone) { "America/New_York" }
+      let(:starts_at) { Time.utc(2026, 9, 1, 4) }
+      let(:added_to_active_contract_at) { Time.utc(2026, 12, 1, 2) }
+
+      it "reads the cycle boundaries in the customer timezone" do
+        # Nov 30, 9pm in New York: still November there. Nov 1 starts on daylight time (UTC-4), Dec 1 on standard time (UTC-5).
+        expect(schedule.next_obligation(from: starts_at)).to have_attributes(
+          coverage_started_at: Time.utc(2026, 11, 1, 4), coverage_ended_at: Time.utc(2026, 12, 1, 5)
+        )
+      end
+    end
+
     context "when the card bills in advance" do
       let(:timing) { :advance }
 

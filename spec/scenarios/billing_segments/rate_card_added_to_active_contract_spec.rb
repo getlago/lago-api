@@ -119,6 +119,17 @@ describe "A rate card added to an active contract" do
     expect(base_card.fees.where(created_at: Time.utc(2026, 12, 1)..).count).to eq(1)
   end
 
+  it "bills the cycle in progress up to a termination, still skipping the elapsed cycles" do
+    add_card
+    travel_to(Time.utc(2026, 11, 20)) do
+      api_call { delete_with_token(organization, "/api/v2/contracts/join-contract") }
+    end
+    tick(Time.utc(2026, 11, 20, 1))
+
+    expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 20), true]])
+    expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, (1_000 * 19.fdiv(30)).round]]) # Nov 1 to the Nov 20 termination: 19 of 30 days.
+  end
+
   context "when the card bills in advance" do
     let(:billing_timing) { "advance" }
 
