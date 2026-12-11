@@ -3,7 +3,8 @@
 require "rails_helper"
 
 RSpec.describe UsageMonitoring::CatalogWalletAlerts::DeleteAllService do
-  let_it_be(:organization) { create(:organization) }
+  # A let, not let_it_be: the race below runs threads, which a before_all would make share one connection
+  let(:organization) { create(:organization) }
 
   context "with contract wallets" do
     subject(:result) { described_class.call(catalog_wallets: CatalogWallet.where(id: [wallet.id, second_wallet.id])) }
@@ -46,6 +47,46 @@ RSpec.describe UsageMonitoring::CatalogWalletAlerts::DeleteAllService do
         expect { result }.not_to change(UsageMonitoring::CatalogWalletAlert, :count)
         expect(result).to be_success
       end
+    end
+  end
+
+  context "when a baseline locks the same alerts in id order", transaction: false do
+    let(:wallet) { create(:catalog_wallet, organization:) }
+    # Inserted first and of the lower type, the alert with the higher id comes first when the deletion scans
+    let(:later_alert) { create(:catalog_wallet_alert, id: "ffffffff-0000-4000-8000-000000000002", organization:, catalog_wallet: wallet, alert_type: "balance") }
+    let(:first_alert) { create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet: wallet, alert_type: "ongoing_balance") }
+
+    before do
+      later_alert
+      first_alert
+    end
+
+    it "waits for the baseline instead of deadlocking with it, then deletes them" do
+      first_locked = Queue.new
+      resume_baseline = Queue.new
+      baseline = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction do
+            UsageMonitoring::CatalogWalletAlert.lock.find(first_alert.id)
+            first_locked << true
+            resume_baseline.pop(timeout: 10)
+            UsageMonitoring::CatalogWalletAlert.lock.find(later_alert.id)
+          end
+        end
+      end
+      Timeout.timeout(10) { first_locked.pop }
+
+      deletion = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          ApplicationRecord.transaction { described_class.call!(catalog_wallets: CatalogWallet.where(id: wallet.id)) }
+        end
+      end
+      Timeout.timeout(10) { sleep(0.01) until lock_waits >= 1 }
+      resume_baseline << true
+
+      # A deadlock aborts one of them, and join raises its error
+      [baseline, deletion].each { |thread| Timeout.timeout(10) { thread.join } }
+      expect(UsageMonitoring::CatalogWalletAlert.where(catalog_wallet_id: wallet.id)).to be_empty
     end
   end
 
