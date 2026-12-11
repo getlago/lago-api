@@ -776,6 +776,42 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  context "when moving the start of a plan-less pending contract to a passed date" do
+    let(:catalog_plan) { nil }
+    let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
+    let(:params) { {started_at: "2026-09-29T00:00:00"} }
+
+    around { |example| travel_to(Time.zone.parse("2026-09-30T12:00:00Z")) { example.run } }
+
+    it "refuses to activate it without any rate card, as an active contract takes none" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+      expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-15"))
+    end
+
+    context "with a rate card" do
+      before { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 15)) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+    end
+
+    context "when the plan is removed at the same time" do
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:params) { super().merge(plan_code: nil) }
+
+      before { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 15)) }
+
+      it "refuses it, as removing the plan removes its rate cards" do
+        expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+        expect(contract.reload).to have_attributes(catalog_plan:, status: "pending")
+        expect(contract.applied_rate_cards.count).to eq(1)
+      end
+    end
+  end
+
   context "when the contract is a draft" do
     let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
 
