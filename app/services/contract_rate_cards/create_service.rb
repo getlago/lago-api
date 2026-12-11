@@ -149,7 +149,7 @@ module ContractRateCards
       value = params[:start_date]
       @start_date = if value.instance_of?(Date)
         value
-      elsif value.is_a?(String) && value.match?(/\A\d{4}-\d{2}-\d{2}\z/)
+      elsif value.is_a?(String) && value.match?(Regex::ISO8601_DATE)
         Utils::Datetime.parse_iso8601_date(value)
       end
     end
