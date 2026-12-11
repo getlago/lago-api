@@ -10,6 +10,12 @@ module CatalogWallets
     end
 
     def call
+      eligibility = ThresholdTopUp::Eligibility.new(wallet:)
+
+      if eligibility.live? && eligibility.due?
+        CatalogWallets::ThresholdTopUp::CreateJob.perform_after_commit(wallet.id)
+      end
+
       result
     end
 
