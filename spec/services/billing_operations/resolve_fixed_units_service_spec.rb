@@ -230,9 +230,10 @@ RSpec.describe BillingOperations::ResolveFixedUnitsService do
     context "without an earlier operation" do
       let(:previous_operation) { nil }
 
-      it "has no prepaid units to subtract" do
+      it "uses zero prepaid units and the remaining fraction of the calendar period across DST" do
         expect(result).to be_success
         expect(inputs.fetch(:prepaid_units)).to eq(0)
+        expect(inputs.fetch(:proration_ratio)).to be_within(1e-25).of(395.5.to_d / 743)
       end
     end
   end

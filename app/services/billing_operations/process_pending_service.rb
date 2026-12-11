@@ -8,8 +8,8 @@ module BillingOperations
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         if due_units_changes?
           # Materialize any renewal that an adjustment depends on before selecting the batch.
-          ScheduleService.call!(customer:, timestamp:)
-          if processable_operations.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).exists?
+          schedule_due_operations
+          if @scheduling_failed || processable_operations.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).exists?
             super()
           else
             ReconcileAdvanceCoverageService.call(customer:, timestamp:)
@@ -39,6 +39,7 @@ module BillingOperations
         operations = due_operations.reject do |operation|
           attempted_ids.include?(operation.id) || (!operation.units_change? && seen_periodic_cards.include?(operation.contract_rate_card_id))
         end
+        operations.reject! { |operation| waiting_for_renewal?(operation) } if @scheduling_failed
         break if operations.empty?
 
         operations.concat(same_day_operations(operations, seen_periodic_cards))
@@ -50,8 +51,27 @@ module BillingOperations
         pending_changes = due_units_changes?
         break unless pending_changes || operations.any?(&:units_change?)
 
-        ScheduleService.call!(customer:, timestamp:) if pending_changes
+        schedule_due_operations if pending_changes && !@scheduling_failed
       end
+    end
+
+    def schedule_due_operations
+      scheduling = ScheduleService.call(customer:, timestamp:)
+      return if scheduling.success?
+
+      @scheduling_failed = true
+      @processing_error ||= scheduling.error
+    end
+
+    # A failed scheduling pass may have rolled back a renewal due before this change.
+    def waiting_for_renewal?(operation, first_in_batch: nil)
+      return false unless operation.units_change?
+      if first_in_batch&.action_type == "renew_fixed_advance"
+        return false if (first_in_batch.coverage_started_at...first_in_batch.coverage_ended_at).cover?(operation.billing_at)
+      end
+
+      card = operation.contract_rate_card
+      card.needs_reconciliation? && card.next_billing_at && card.next_billing_at <= operation.billing_at
     end
 
     # The next operation on the same card can share the invoice when it belongs
@@ -69,6 +89,7 @@ module BillingOperations
         day_end = first.billing_at.in_time_zone(customer.applicable_timezone).end_of_day
         has_periodic = !first.units_change? || seen_periodic_cards.include?(card_id)
         candidates.take_while do |operation|
+          next false if @scheduling_failed && waiting_for_renewal?(operation, first_in_batch: first)
           next false if !operation.units_change? && has_periodic
 
           has_periodic ||= !operation.units_change?
