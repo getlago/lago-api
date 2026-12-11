@@ -1496,6 +1496,8 @@ ALTER TABLE IF EXISTS ONLY public.cached_aggregations DROP CONSTRAINT IF EXISTS 
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_no_overlapping_periods;
 ALTER TABLE IF EXISTS ONLY public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_pkey;
+ALTER TABLE IF EXISTS public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_coverage_started_at_null;
+ALTER TABLE IF EXISTS public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_coverage_ended_at_null;
 ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS billing_operation_segments_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_object_connections DROP CONSTRAINT IF EXISTS billing_object_connections_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_entities_taxes DROP CONSTRAINT IF EXISTS billing_entities_taxes_pkey;
@@ -8227,6 +8229,22 @@ ALTER TABLE ONLY public.billing_object_connections
 
 ALTER TABLE ONLY public.billing_operation_segments
     ADD CONSTRAINT billing_operation_segments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: billing_operations billing_operations_coverage_ended_at_null; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.billing_operations
+    ADD CONSTRAINT billing_operations_coverage_ended_at_null CHECK ((coverage_ended_at IS NOT NULL)) NOT VALID;
+
+
+--
+-- Name: billing_operations billing_operations_coverage_started_at_null; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.billing_operations
+    ADD CONSTRAINT billing_operations_coverage_started_at_null CHECK ((coverage_started_at IS NOT NULL)) NOT VALID;
 
 
 --
@@ -19273,6 +19291,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211092822'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
