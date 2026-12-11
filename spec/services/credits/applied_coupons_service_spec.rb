@@ -360,5 +360,56 @@ RSpec.describe Credits::AppliedCouponsService do
         expect(result.invoice.credits.count).to eq(2)
       end
     end
+
+    context "when a fee type limited coupon is combined with an unlimited coupon" do
+      let(:invoice) do
+        create(
+          :invoice,
+          fees_amount_cents: 200,
+          sub_total_excluding_taxes_amount_cents: 200,
+          currency: "EUR",
+          customer: subscription.customer
+        )
+      end
+
+      let(:fee) { create(:fee, amount_cents: 100, invoice:, subscription:) }
+      let(:charge_fee) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+      let(:applied_coupon) do
+        create(
+          :applied_coupon,
+          customer: subscription.customer,
+          amount_cents: 150,
+          amount_currency: plan.amount_currency
+        )
+      end
+
+      let(:coupon_latest) do
+        create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"])
+      end
+      let(:applied_coupon_latest) do
+        create(
+          :applied_coupon,
+          coupon: coupon_latest,
+          customer: subscription.customer,
+          percentage_rate: 100.00,
+          created_at: applied_coupon.created_at + 1.day
+        )
+      end
+
+      before { charge_fee }
+
+      it "applies the fee type limited coupon first" do
+        result = credit_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.credits.count).to eq(2)
+        # limited coupon runs first: 100% of the 100 subscription fee; the unlimited 150 is then capped at the remaining 100
+        expect(result.invoice.credits.find_by(applied_coupon: applied_coupon_latest).amount_cents).to eq(100)
+        expect(result.invoice.credits.find_by(applied_coupon:).amount_cents).to eq(100)
+        expect(result.invoice.coupons_amount_cents).to eq(200)
+        expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(0)
+      end
+    end
   end
 end

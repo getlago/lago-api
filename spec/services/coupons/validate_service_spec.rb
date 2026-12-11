@@ -36,5 +36,22 @@ RSpec.describe Coupons::ValidateService do
         expect(result.error.messages[:expiration_at]).to eq(["invalid_date"])
       end
     end
+
+    context "when fee types are valid" do
+      let(:args) { super().merge(applies_to: {fee_types: %w[subscription charge fixed_charge commitment]}) }
+
+      it "returns true" do
+        expect(validate_service).to be_valid
+      end
+    end
+
+    context "when a fee type is not allowed" do
+      let(:args) { super().merge(applies_to: {fee_types: %w[subscription add_on]}) }
+
+      it "returns false and result has errors" do
+        expect(validate_service).not_to be_valid
+        expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+      end
+    end
   end
 end

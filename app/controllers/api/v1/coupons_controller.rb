@@ -92,7 +92,8 @@ module Api
           :reusable,
           applies_to: [
             plan_codes: [],
-            billable_metric_codes: []
+            billable_metric_codes: [],
+            fee_types: []
           ]
         )
       end

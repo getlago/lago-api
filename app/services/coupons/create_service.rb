@@ -37,6 +37,7 @@ module Coupons
         expiration_at: args[:expiration_at],
         limited_plans: plan_identifiers.present?,
         limited_billable_metrics: billable_metric_identifiers.present?,
+        allowed_fee_types: fee_types || [],
         reusable:
       )
 
@@ -50,6 +51,10 @@ module Coupons
 
       if billable_metrics.present? && plans.present?
         return result.not_allowed_failure!(code: "only_one_limitation_type_per_coupon_allowed")
+      end
+
+      if fee_types.present? && billable_metrics.present?
+        return result.single_validation_failure!(field: :allowed_fee_types, error_code: "invalid_limitations_combination")
       end
 
       ActiveRecord::Base.transaction do
@@ -94,6 +99,10 @@ module Coupons
     def billable_metric_identifiers
       key = api_context? ? :billable_metric_codes : :billable_metric_ids
       limitations[key]&.compact&.uniq
+    end
+
+    def fee_types
+      limitations[:fee_types]&.compact&.map(&:to_s)&.uniq
     end
 
     def billable_metrics

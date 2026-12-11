@@ -196,4 +196,17 @@ RSpec.describe Coupon do
       expect(coupon.terminated_at).to be_present
     end
   end
+
+  describe "LIMITATION_FEE_TYPES" do
+    it "lists the fee types a subscription invoice can carry" do
+      expect(described_class::LIMITATION_FEE_TYPES).to eq(%w[subscription charge fixed_charge commitment])
+    end
+  end
+
+  describe "#limited_fee_types?" do
+    it "returns whether allowed fee types are set" do
+      expect(build(:coupon).limited_fee_types?).to eq(false)
+      expect(build(:coupon, allowed_fee_types: ["subscription"]).limited_fee_types?).to eq(true)
+    end
+  end
 end

@@ -99,7 +99,7 @@ module Invoices
       applied_coupons = result.customer
         .applied_coupons.active
         .joins(:coupon)
-        .order("coupons.limited_billable_metrics DESC, coupons.limited_plans DESC, applied_coupons.created_at ASC")
+        .order(Arel.sql("coupons.limited_billable_metrics DESC, coupons.limited_plans DESC, cardinality(coupons.allowed_fee_types) > 0 DESC, applied_coupons.created_at ASC"))
         .presence
 
       applied_coupons || Array(params[:coupons]).map do |coupon_attr|

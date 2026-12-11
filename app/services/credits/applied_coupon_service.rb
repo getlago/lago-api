@@ -91,7 +91,7 @@ module Credits
 
     # TODO: ensure targeted amount is right with BM/plan limitation
     def base_amount_cents
-      if applied_coupon.coupon.limited_billable_metrics? || applied_coupon.coupon.limited_plans?
+      if coupon.limited_billable_metrics? || coupon.limited_plans? || coupon.limited_fee_types?
         amount = 0
         fees.each do |fee|
           amount += fee.amount_cents - fee.precise_coupons_amount_cents
@@ -104,12 +104,17 @@ module Credits
     end
 
     def fees
-      @fees ||= if applied_coupon.coupon.limited_billable_metrics?
-        billable_metric_related_fees
-      elsif applied_coupon.coupon.limited_plans?
-        plan_related_fees
-      else
-        invoice.fees
+      @fees ||= begin
+        scope = if coupon.limited_billable_metrics?
+          billable_metric_related_fees
+        elsif coupon.limited_plans?
+          plan_related_fees
+        else
+          invoice.fees
+        end
+
+        scope = scope.where(fee_type: coupon.allowed_fee_types) if coupon.limited_fee_types?
+        scope
       end
     end
 

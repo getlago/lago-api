@@ -66,7 +66,9 @@ module Coupons
     end
 
     def base_amount_cents(applied_coupon, fees)
-      if applied_coupon.coupon.limited_billable_metrics? || applied_coupon.coupon.limited_plans?
+      coupon = applied_coupon.coupon
+
+      if coupon.limited_billable_metrics? || coupon.limited_plans? || coupon.limited_fee_types?
         fees.sum(&:amount_cents)
       else
         invoice.sub_total_excluding_taxes_amount_cents
@@ -75,13 +77,21 @@ module Coupons
 
     # TODO: update later when charges will be added to the preview
     def fees(applied_coupon)
-      if applied_coupon.coupon.limited_billable_metrics?
+      coupon = applied_coupon.coupon
+
+      fees = if coupon.limited_billable_metrics?
         Fee.none
-      elsif applied_coupon.coupon.limited_plans?
+      elsif coupon.limited_plans?
         plan_related_fees(applied_coupon)
       else
         invoice.fees
       end
+
+      if coupon.limited_fee_types?
+        fees = fees.select { |fee| coupon.allowed_fee_types.include?(fee.fee_type.to_s) }
+      end
+
+      fees
     end
 
     def plan_related_fees(applied_coupon)
