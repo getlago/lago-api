@@ -69,7 +69,9 @@ describe "Billing timestamped contract units changes" do
     bill_at(Time.utc(2026, 10, 1))
 
     expect(customer.invoices.sole.total_amount_cents).to eq(19_650) # (8 × 15.5/30 + 5 × 14.5/30) × 3000.
-    expect(customer.invoices.sole.fees.sole.amount_details["units_intervals"].size).to eq(2)
+    expect(customer.invoices.sole.fees.sole.amount_details).to eq({})
+    close = contract_rate_card.billing_operations.find_by!(action_type: "close_fixed_arrears")
+    expect(close.segments.sole.units_intervals.pluck("units")).to eq(["8.0", "5.0"])
   end
 
   it "retains several changes on the same day" do
@@ -364,11 +366,12 @@ describe "Billing timestamped contract units changes" do
       # September: 8 × 3000 plus 2 × 3000 × 11/30; October: scheduled 5 × 3000.
     end
 
-    it "completes an unprocessed renewal before calculating the adjustment" do
+    it "consolidates a due renewal and its same-day adjustment" do
       change_units(10, at: Time.utc(2026, 10, 1, 12))
       bill_at(Time.utc(2026, 10, 1, 13))
 
-      expect(customer.invoices.order(:created_at, :id).pluck(:total_amount_cents)).to match_array([24_000, 24_000, 5_903])
+      expect(customer.invoices.order(:created_at, :id).pluck(:total_amount_cents)).to eq([24_000, 29_903])
+      expect(customer.invoices.order(:created_at, :id).last.fees.pluck(:amount_cents)).to contain_exactly(24_000, 5_903)
       # October renewal: 8 × 3000; extra 2 seats: 2 × 3000 × 30.5/31, rounded once.
     end
 

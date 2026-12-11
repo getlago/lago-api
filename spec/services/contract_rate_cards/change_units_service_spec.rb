@@ -50,7 +50,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     it "keeps the starting quantity and the scheduled quantity on the same date" do
       expect(result).to be_success
       expect(contract_rate_card.reload.terms.count).to eq(2)
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp:).units).to eq(8)
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(timestamp).units).to eq(8)
       expect(contract_rate_card.terms.find_by!(application_timing: :next_billing_cycle).effective_date).to eq(Date.new(2026, 9, 1))
     end
   end
@@ -63,7 +63,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     it "stores the customer's request date and resolves the next local boundary" do
       expect(result).to be_success
       expect(contract_rate_card.terms.find_by!(application_timing: :next_billing_cycle).effective_date).to eq(Date.new(2026, 9, 14))
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp:).scheduled_term.starts_at).to eq(Time.utc(2026, 10, 1, 4))
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(timestamp).scheduled_term.starts_at).to eq(Time.utc(2026, 10, 1, 4))
     end
   end
 
@@ -105,13 +105,13 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
 
     it "applies the scheduled quantity at the new price boundary" do
       expect(result).to be_success
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp:).scheduled_term.starts_at).to eq(Time.utc(2026, 10, 1))
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(timestamp).scheduled_term.starts_at).to eq(Time.utc(2026, 10, 1))
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 20))
       contract_rate_card.reload
 
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp:).scheduled_term.starts_at).to eq(Time.utc(2026, 9, 20))
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.utc(2026, 9, 19)).units).to eq(8)
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.utc(2026, 9, 20)).units).to eq(5)
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(timestamp).scheduled_term.starts_at).to eq(Time.utc(2026, 9, 20))
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(Time.utc(2026, 9, 19)).units).to eq(8)
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(Time.utc(2026, 9, 20)).units).to eq(5)
     end
   end
 
@@ -137,7 +137,7 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
       described_class.call!(contract_rate_card:, params: {units: "5", apply_units: "next_billing_cycle"})
       travel_to(timestamp + 2.hours, with_usec: true)
       described_class.call!(contract_rate_card:, params: {units: "7", apply_units: "next_billing_cycle"})
-      history = ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.current)
+      history = ContractRateCards::UnitsHistory.for(contract_rate_card).at(Time.current)
       expect(history.units).to eq(8)
       expect(history.scheduled_term).to have_attributes(units: 7, starts_at: Time.utc(2026, 10, 1))
       expect(contract_rate_card.reload.terms.where(application_timing: :next_billing_cycle).count).to eq(1)
@@ -157,10 +157,10 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
 
     it "skips the same local date and includes midnight on the following date" do
       expect(result).to be_success
-      history = ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp:)
+      history = ContractRateCards::UnitsHistory.for(contract_rate_card).at(timestamp)
       expect(history.scheduled_term.starts_at).to eq(Time.utc(2026, 9, 15, 4))
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.utc(2026, 9, 15, 3)).units).to eq(8)
-      expect(ContractRateCards::UnitsAtService.call!(contract_rate_card:, timestamp: Time.utc(2026, 9, 15, 4)).units).to eq(5)
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(Time.utc(2026, 9, 15, 3)).units).to eq(8)
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).at(Time.utc(2026, 9, 15, 4)).units).to eq(5)
     end
   end
 
