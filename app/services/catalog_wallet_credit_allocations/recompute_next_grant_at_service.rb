@@ -16,12 +16,14 @@ module CatalogWalletCreditAllocations
 
       next_grant_at = compute_next_grant_at
       if credit_allocation.next_grant_at != next_grant_at
-        credit_allocation.update_columns(next_grant_at:) # rubocop:disable Rails/SkipsModelValidations
+        credit_allocation.update!(next_grant_at:)
       end
 
       result
     rescue BaseService::FailedResult => e
       result.fail_with_error!(e)
+    rescue ActiveRecord::RecordInvalid => e
+      result.record_validation_failure!(record: e.record)
     end
 
     private

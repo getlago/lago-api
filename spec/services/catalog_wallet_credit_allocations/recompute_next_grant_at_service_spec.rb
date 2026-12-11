@@ -428,17 +428,17 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
       expect(result.credit_allocation).to be(credit_allocation)
     end
 
-    it "creates no version" do
+    it "creates no version", versioning: true do
       credit_allocation
 
       expect { result }.not_to change { credit_allocation.versions.count }
     end
 
-    it "changes only next_grant_at" do
+    it "changes only next_grant_at and updated_at" do
       result
 
       expect(credit_allocation.reload).to have_attributes(
-        next_grant_at: Time.utc(2026, 1, 1), updated_at: Time.utc(2026, 1, 2),
+        next_grant_at: Time.utc(2026, 1, 1), updated_at: Time.current,
         credit_amount_cents: 5_000, code: "monthly_grant"
       )
     end
@@ -446,11 +446,11 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
     context "when the date is unchanged" do
       let(:stored) { Time.utc(2026, 1, 1) }
 
-      before { allow(credit_allocation).to receive(:update_columns) }
+      before { allow(credit_allocation).to receive(:update!) }
 
       it "writes nothing" do
         expect(result).to be_success
-        expect(credit_allocation).not_to have_received(:update_columns)
+        expect(credit_allocation).not_to have_received(:update!)
       end
     end
   end
