@@ -1518,6 +1518,7 @@ type BillableMetric {
   hasActiveSubscriptions: Boolean!
   hasDraftInvoices: Boolean!
   hasPlans: Boolean!
+  hasProducts: Boolean!
   hasSubscriptions: Boolean!
   id: ID!
   integrationMappings(integrationId: ID): [Mapping!]
@@ -4163,6 +4164,7 @@ input CreateCustomerWalletTransactionInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  connections: ConnectionsInput
   grantedCredits: String
   ignorePaidTopUpLimits: Boolean
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput
@@ -4683,7 +4685,7 @@ input CreateRateCardRateInput {
   """
   clientMutationId: String
   code: String!
-  effectiveFrom: ISO8601DateTime!
+  effectiveFrom: ISO8601DateTime
   minAmountCents: BigInt
   rateCardId: ID!
   rateModel: RateCardRateModelEnum!
@@ -7862,6 +7864,11 @@ type FeatureObject {
   id: ID!
   name: String
   privileges: [PrivilegeObject!]!
+
+  """
+  Number of privileges attached to a feature
+  """
+  privilegesCount: Int!
   subscriptionsCount: Int!
 }
 
@@ -9286,6 +9293,7 @@ enum MappingTypeEnum {
   fallback_item
   minimum_commitment
   prepaid_credit
+  refund_account
   subscription_fee
   tax
 }
@@ -14998,7 +15006,7 @@ input RateCardRateInput {
   billingIntervalCount: Int
   billingIntervalUnit: RateCardRateBillingIntervalUnitEnum!
   code: String!
-  effectiveFrom: ISO8601DateTime!
+  effectiveFrom: ISO8601DateTime
   minAmountCents: BigInt
   rateModel: RateCardRateModelEnum!
   rateProperties: RatePropertiesInput!
@@ -17384,16 +17392,21 @@ input UpdateAddOnInput {
 }
 
 """
-Update input arguments
+Adyen update input arguments
 """
 input UpdateAdyenPaymentProviderInput {
+  apiKey: String
+
   """
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
   code: String
   flowId: String
+  hmacKey: String
   id: ID!
+  livePrefix: String
+  merchantAccount: String
   name: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
@@ -18435,7 +18448,7 @@ input UpdateSalesforceIntegrationInput {
 }
 
 """
-Update input arguments
+Stripe update input arguments
 """
 input UpdateStripePaymentProviderInput {
   """
@@ -18447,6 +18460,7 @@ input UpdateStripePaymentProviderInput {
   id: ID!
   name: String
   requireTermsOfServiceConsent: Boolean
+  secretKey: String
   sellerProfile: String
   successRedirectUrl: String
   supports3ds: Boolean
@@ -18894,6 +18908,7 @@ enum WalletStatusEnum {
 
 type WalletTransaction {
   amount: String!
+  connections: [ConnectionRouting!]!
   createdAt: ISO8601DateTime!
   creditAmount: String!
   failedAt: ISO8601DateTime

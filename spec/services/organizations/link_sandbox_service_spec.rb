@@ -3,24 +3,23 @@
 require "rails_helper"
 
 RSpec.describe Organizations::LinkSandboxService do
-  subject(:result) { described_class.call(production_organization: production, sandbox_organization: target, actor:) }
+  subject(:result) { described_class.call(production_organization: production, sandbox_organization: target) }
 
   include_context "with self-serve enabled"
   include_context "with mocked security logger"
 
-  let(:actor) { create(:user) }
   let(:production) { create(:organization, premium_integrations: %w[okta]) }
   let(:target) { create(:organization) }
   let(:member) { create(:user) }
 
   before { create(:membership, user: member, organization: production, roles: %i[admin]) }
 
-  it "links the target as the sandbox and mirrors settings and members" do
+  it "links the target as the sandbox and mirrors settings, not members" do
     expect(result).to be_success
     expect(target.reload).to have_attributes(environment: "sandbox", production_organization_id: production.id,
       premium_integrations: %w[okta])
     expect(production.reload.sandbox_organization).to eq(target)
-    expect(target.memberships.active.sole).to have_attributes(user: member, roles: [Role.find_by(code: "admin")])
+    expect(target.memberships).to be_empty
   end
 
   it "returns the sandbox with the settings it mirrored" do
@@ -38,11 +37,18 @@ RSpec.describe Organizations::LinkSandboxService do
     expect(production_entity.reload.einvoicing).to be(true)
   end
 
-  it "keeps the target's members that production also has, with the same roles" do
-    create(:membership, user: member, organization: target, roles: %i[admin])
+  it "keeps the target's own members, roles and invites" do
+    create(:role, organization: production, code: "ops", name: "Ops", permissions: %w[customers:view])
+    own_role = create(:role, organization: target, code: "ops", name: "Operations", permissions: %w[organization:view])
+    own_member = create(:membership, organization: target, roles: %i[finance])
+    create(:membership, user: member, organization: target, roles: %i[finance])
+    invite = create(:invite, organization: target)
 
     expect(result).to be_success
-    expect(target.memberships.active.sole.roles.map(&:code)).to eq(%w[admin])
+    expect(target.roles.sole).to have_attributes(id: own_role.id, name: "Operations", permissions: %w[organization:view])
+    expect(target.memberships.active.map { [it.user_id, it.roles.map(&:code)] })
+      .to match_array([[own_member.user_id, %w[finance]], [member.id, %w[finance]]])
+    expect(invite.reload).to be_pending
   end
 
   context "when self-serve is off" do
@@ -173,94 +179,17 @@ RSpec.describe Organizations::LinkSandboxService do
       end
     end
 
-    it "refuses a target whose free login methods are stricter" do
+    it "links a target with other login methods and keeps them" do
       target.update!(authentication_methods: %w[google_oauth])
 
-      expect(refusal).to eq("sandbox_has_stricter_authentication")
-    end
-
-    it "refuses a target with pending invites" do
-      create(:invite, organization: target)
-
-      expect(refusal).to eq("sandbox_has_pending_invites")
-    end
-
-    it "refuses a target with members production lacks" do
-      create(:membership, organization: target)
-
-      expect(refusal).to eq("sandbox_has_other_members")
-    end
-
-    it "refuses a target whose member holds other roles than on production" do
-      create(:membership, user: member, organization: target, roles: %i[finance])
-
-      expect(refusal).to eq("sandbox_has_other_member_roles")
-      expect(target.memberships.active.sole.roles.map(&:code)).to eq(%w[finance])
-    end
-
-    it "refuses a target whose member holds a role more than on production" do
-      create(:membership, user: member, organization: target, roles: %i[admin finance])
-
-      expect(refusal).to eq("sandbox_has_other_member_roles")
-    end
-
-    it "refuses a target with a custom role production lacks" do
-      create(:role, organization: target, code: "ops")
-
-      expect(refusal).to eq("sandbox_has_other_roles")
-    end
-
-    it "refuses a target with a custom role production defines differently" do
-      create(:role, organization: production, code: "ops", name: "Ops", permissions: %w[organization:view customers:view])
-      create(:role, organization: target, code: "ops", name: "Ops", permissions: %w[organization:view])
-
-      expect(refusal).to eq("sandbox_has_other_roles")
-      expect(target.roles.sole.permissions).to eq(%w[organization:view])
-    end
-
-    it "refuses a target with a custom role production names differently" do
-      create(:role, organization: production, code: "ops", name: "Ops", permissions: %w[organization:view])
-      create(:role, organization: target, code: "ops", name: "Operations", permissions: %w[organization:view])
-
-      expect(refusal).to eq("sandbox_has_other_roles")
-    end
-
-    it "refuses a target with a custom role production describes differently" do
-      create(:role, organization: production, code: "ops", name: "Ops", description: "Runs ops", permissions: %w[organization:view])
-      create(:role, organization: target, code: "ops", name: "Ops", description: "On call", permissions: %w[organization:view])
-
-      expect(refusal).to eq("sandbox_has_other_roles")
-      expect(target.roles.sole.description).to eq("On call")
+      expect(result).to be_success
+      expect(target.reload.authentication_methods).to eq(%w[google_oauth])
     end
 
     it "writes nothing when it refuses" do
-      create(:membership, organization: target)
+      create(:organization, :sandbox, production_organization: target)
 
       expect { result }.not_to change { target.reload.attributes }
-    end
-  end
-
-  context "when the target has the custom roles of production" do
-    before do
-      create(:role, organization: production, code: "ops", name: "Ops", permissions: %w[organization:view customers:view])
-      create(:role, organization: target, code: "ops", name: "Ops", permissions: %w[customers:view organization:view])
-      create(:role, organization: create(:organization), code: "other", name: "Other")
-      create(:role, organization: target, code: "old", name: "Old").discard!
-    end
-
-    it "links it" do
-      expect(result).to be_success
-      expect(target.reload).to be_sandbox
-    end
-
-    it "copies the custom roles of production that no member holds" do
-      create(:role, organization: production, code: "unused", name: "Unused", permissions: %w[customers:view])
-
-      expect(result).to be_success
-      expect(target.roles.map { [it.code, it.name, it.permissions.sort] }).to match_array([
-        ["ops", "Ops", %w[customers:view organization:view]],
-        ["unused", "Unused", %w[customers:view]]
-      ])
     end
   end
 
@@ -293,8 +222,8 @@ RSpec.describe Organizations::LinkSandboxService do
 
   context "when a mirror fails" do
     before do
-      allow(Memberships::SyncSandboxService).to receive(:call!)
-        .and_raise(BaseResult.new.forbidden_failure!(code: "sandbox_managed_by_production").error)
+      allow(Organizations::SyncSandboxSettingsService).to receive(:call!)
+        .and_raise(BaseResult.new.service_failure!(code: "error", message: "mirror failed").error)
     end
 
     it "rolls the link back" do
@@ -310,14 +239,15 @@ RSpec.describe Organizations::LinkSandboxService do
     it "lets production keep writing its own records" do
       syncing = Queue.new
       release = Queue.new
-      allow(Memberships::SyncSandboxService).to receive(:call!) do
+      allow(Organizations::SyncSandboxSettingsService).to receive(:call!).and_wrap_original do |original, **kwargs|
         syncing << true
         release.pop
+        original.call(**kwargs)
       end
 
       link = Thread.new do
         ApplicationRecord.connection_pool.with_connection do
-          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+          described_class.call(production_organization: production, sandbox_organization: target)
         end
       end
 
@@ -339,14 +269,15 @@ RSpec.describe Organizations::LinkSandboxService do
     it "makes a payment provider connected meanwhile wait for it, then refuses a live key" do
       syncing = Queue.new
       release = Queue.new
-      allow(Memberships::SyncSandboxService).to receive(:call!) do
+      allow(Organizations::SyncSandboxSettingsService).to receive(:call!).and_wrap_original do |original, **kwargs|
         syncing << true
         release.pop
+        original.call(**kwargs)
       end
 
       link = Thread.new do
         ApplicationRecord.connection_pool.with_connection do
-          described_class.call(production_organization: production, sandbox_organization: target, actor:)
+          described_class.call(production_organization: production, sandbox_organization: target)
         end
       end
 
@@ -384,14 +315,15 @@ RSpec.describe Organizations::LinkSandboxService do
       it "waits for the first link's transaction, then gives up without linking" do
         syncing = Queue.new
         release = Queue.new
-        allow(Memberships::SyncSandboxService).to receive(:call!) do
+        allow(Organizations::SyncSandboxSettingsService).to receive(:call!).and_wrap_original do |original, **kwargs|
           syncing << true
           release.pop
+          original.call(**kwargs)
         end
 
         link = Thread.new do
           ApplicationRecord.connection_pool.with_connection do
-            described_class.call(production_organization: production, sandbox_organization: target, actor:)
+            described_class.call(production_organization: production, sandbox_organization: target)
           end
         end
 

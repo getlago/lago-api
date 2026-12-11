@@ -9,6 +9,8 @@ module Integrations
         def mapped_item(fee)
           if fee.product?
             product_item(fee)
+          elsif fee.credit_purchase?
+            credit_item
           elsif fee.charge?
             billable_metric_item(fee)
           elsif fee.add_on_id.present?

@@ -65,7 +65,7 @@ module CopyToProduction
       @source_record ||= item.find_source(id)
     end
 
-    # Members are mirrored from production, so the admin check reads the production membership.
+    # The copy writes to production, and a sandbox has its own members, so the admin check reads production's.
     def production_membership
       production.memberships.active.find_by(user_id: user.id)
     end

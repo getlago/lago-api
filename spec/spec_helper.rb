@@ -91,7 +91,10 @@ RSpec.configure do |config|
   config.include ScenariosHelper
   config.include LicenseHelper
   config.include PdfHelper
+  config.include InvoiceEmailHelper, type: :mailer
+  config.include InvoiceEmailHelper, file_path: %r{/spec/scenarios/}
   config.include StripeHelper
+  config.include NangoHelper
   config.include GocardlessHelper
   config.include AdyenHelper
   config.include AnrokHelper

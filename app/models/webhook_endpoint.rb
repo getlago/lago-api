@@ -50,6 +50,9 @@ class WebhookEndpoint < ApplicationRecord
   has_many :webhooks, dependent: :delete_all
   has_many :signing_keys, class_name: "WebhookEndpointSigningKey", dependent: :delete_all
 
+  # SQL form of Webhooks::BaseService#subscribed?: nil event_types listen to every type, [] to none.
+  scope :listening_to, ->(webhook_type) { where("event_types IS NULL OR ? = ANY(event_types)", webhook_type) }
+
   validates :webhook_url, presence: true, url: {block_private_addresses: true}
   validates :webhook_url, uniqueness: {scope: :organization_id}
   validate :validate_max_webhook_endpoints, on: :create

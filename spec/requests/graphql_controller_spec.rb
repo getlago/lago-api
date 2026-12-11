@@ -326,7 +326,7 @@ RSpec.describe GraphqlController do
       # Create the member and its admin role outside the count expectations
       before { membership }
 
-      it "reports the permissions its production manages as not held" do
+      it "reports its own members, roles and login methods as held" do
         query = <<~GQL
           query {
             currentUser {
@@ -344,34 +344,45 @@ RSpec.describe GraphqlController do
         post "/graphql", headers:, params: {query:}
 
         expect(json[:data][:currentUser][:memberships].sole[:permissions]).to eq(
-          organizationMembersCreate: false,
-          organizationMembersUpdate: false,
-          organizationMembersDelete: false,
-          rolesCreate: false,
-          rolesUpdate: false,
-          rolesDelete: false,
-          authenticationMethodsUpdate: false,
+          organizationMembersCreate: true,
+          organizationMembersUpdate: true,
+          organizationMembersDelete: true,
+          rolesCreate: true,
+          rolesUpdate: true,
+          rolesDelete: true,
+          authenticationMethodsUpdate: true,
           customersView: true,
           organizationIntegrationsCreate: true
         )
       end
 
-      it "refuses to invite a member" do
+      it "invites a member to the sandbox" do
         query = <<~GQL
           mutation { createInvite(input: {email: "new.member@example.com", roles: ["admin"]}) { id } }
         GQL
 
-        expect { post "/graphql", headers:, params: {query:} }.not_to change(Invite, :count)
-        expect(json[:errors].sole[:extensions]).to include(code: "forbidden", required_permissions: ["organization:members:create"])
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:errors]).to be_nil
+        expect(Invite.sole).to have_attributes(organization_id: sandbox.id, email: "new.member@example.com")
       end
 
-      it "refuses to create a role" do
-        query = <<~GQL
-          mutation { createRole(input: {code: "custom", name: "Custom", permissions: [customers_view]}) { id } }
-        GQL
+      context "with custom roles", :premium do
+        let(:sandbox) do
+          create(:organization, :sandbox, production_organization: production, premium_integrations: %w[custom_roles])
+        end
 
-        expect { post "/graphql", headers:, params: {query:} }.not_to change(Role, :count)
-        expect(json[:errors].sole[:extensions]).to include(code: "forbidden", required_permissions: ["roles:create"])
+        it "creates a role in the sandbox" do
+          query = <<~GQL
+            mutation { createRole(input: {code: "custom", name: "Custom", permissions: [customers_view]}) { id } }
+          GQL
+
+          post "/graphql", headers:, params: {query:}
+
+          expect(json[:errors]).to be_nil
+          expect(sandbox.roles.pluck(:code)).to eq(%w[custom])
+          expect(production.roles).to be_empty
+        end
       end
 
       it "refuses to create an Okta integration" do
@@ -382,17 +393,19 @@ RSpec.describe GraphqlController do
         GQL
 
         expect { post "/graphql", headers:, params: {query:} }.not_to change(Integrations::OktaIntegration, :count)
-        expect(json[:errors].sole[:extensions]).to include(code: "forbidden", required_permissions: ["authentication_methods:update"])
+        expect(json[:errors].sole[:extensions]).to include(code: "sandbox_managed_by_production")
       end
 
-      it "ignores the login methods sent to updateOrganization" do
+      it "sets the sandbox's own login methods" do
         query = <<~GQL
           mutation { updateOrganization(input: {authenticationMethods: [email_password]}) { authenticationMethods } }
         GQL
 
-        expect { post "/graphql", headers:, params: {query:} }.not_to change { sandbox.reload.authentication_methods }
+        post "/graphql", headers:, params: {query:}
+
         expect(json[:errors]).to be_nil
-        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(sandbox.authentication_methods)
+        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(%w[email_password])
+        expect(production.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
     end
 

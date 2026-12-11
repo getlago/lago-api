@@ -21,7 +21,6 @@ RSpec.describe Contracts::PublishService do
     expect(result).to be_success
     expect(contract.reload).to be_pending
     expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything)
-    expect(Contracts::ReplayDraftUsageJob).not_to have_been_enqueued
     expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published")
 
     travel_to(started_at) { Contracts::ActivateAllPendingService.call }
@@ -82,33 +81,17 @@ RSpec.describe Contracts::PublishService do
         action_type: "renew_fixed_advance", reason: "contract_activation",
         billing_at: started_at, target_cycle_started_at: started_at
       )
-    end
-
-    it "replays nothing, as no card bills metered usage in advance" do
-      expect(result).to be_success
-      expect(Contracts::ReplayDraftUsageJob).not_to have_been_enqueued
-    end
-
-    context "when a card bills metered usage in advance" do
-      before do
-        create(:contract_rate_card, organization:, contract:,
-          rate_card: create(:rate_card, organization:, billing_timing: "advance"),
-          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
-      end
-
-      it "replays the usage received in advance while it was a draft, up to the publication" do
-        freeze_time do
-          expect { result }.to have_enqueued_job_after_commit(Contracts::ReplayDraftUsageJob).with(contract, Time.current)
-        end
-      end
+      # The schedule job saves the later elapsed cycles after the commit.
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id)
     end
 
     it "activates it once when the publication is retried" do
       described_class.call(contract:)
 
-      expect { described_class.call(contract: Contract.find(contract.id)) }.not_to have_enqueued_job
+      expect { described_class.call(contract: Contract.find(contract.id)) }.not_to have_enqueued_job(SendWebhookJob)
       expect(contract.reload).to be_active
       expect(BillingOperation.count).to eq(1)
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(customer.id).once
       expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.published").once
     end
 

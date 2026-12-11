@@ -184,7 +184,7 @@ module Invoices
           if adjusted_fee.adjusted_units?
             unit_cents = fee.unit_amount_cents
             amount_cents = (units * unit_cents).round
-            precise_unit_amount = unit_cents.to_f / subunit
+            precise_unit_amount = unit_cents.to_d / subunit
           else
             unit_cents = adjusted_fee.unit_precise_amount_cents
             amount_cents = (units * unit_cents).round

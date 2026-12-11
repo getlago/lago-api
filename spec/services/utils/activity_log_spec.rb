@@ -191,7 +191,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         let(:plan_rate_card) { create(:plan_rate_card, organization:) }
         let(:contract_rate_card) { create(:contract_rate_card, organization:) }
         let(:plan_wallet) { create(:plan_wallet, organization:) }
-        let(:contract_wallet) { create(:catalog_wallet, organization:) }
+        let(:contract_wallet) { create(:catalog_wallet, organization:, balance_cents: 43_000, ongoing_balance_cents: 41_500) }
 
         it "serializes a rate without assuming a customer association" do
           activity_log.produce(rate_card_rate, "rate_card_rate.created")
@@ -236,7 +236,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           expect(karafka_producer).to have_received(:produce_async) do |args|
             payload = JSON.parse(args[:payload])
             expect(payload).to include("resource_type" => "PlanWallet", "external_customer_id" => nil)
-            expect(payload.fetch("activity_object")).to include("lago_id" => plan_wallet.id, "taxes" => [], "metadata" => nil)
+            expect(payload.fetch("activity_object")).to include("lago_id" => plan_wallet.id, "scope" => [], "taxes" => [], "metadata" => nil)
           end
         end
 
@@ -282,7 +282,16 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           expect(karafka_producer).to have_received(:produce_async) do |args|
             payload = JSON.parse(args[:payload])
             expect(payload).to include("resource_type" => "CatalogWallet", "external_customer_id" => contract_wallet.customer.external_id)
-            expect(payload.fetch("activity_object")).to include("lago_id" => contract_wallet.id, "balance_cents" => 0, "taxes" => [], "metadata" => nil)
+            expect(payload.fetch("activity_object")).to include(
+              "lago_id" => contract_wallet.id,
+              "balance_cents" => 43_000,
+              "ongoing_balance_cents" => 41_500,
+              "credits_balance" => "430.00",
+              "credits_ongoing_balance" => "415.00",
+              "scope" => [],
+              "taxes" => [],
+              "metadata" => nil
+            )
           end
         end
       end

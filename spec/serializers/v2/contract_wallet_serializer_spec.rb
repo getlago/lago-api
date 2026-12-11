@@ -10,11 +10,16 @@ describe V2::ContractWalletSerializer do
   let_it_be(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro", code: "acme-pro-2026") }
 
   let(:contract_wallet) do
-    create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", name: "AI credits",
-      invoice_display_name: "Prepaid credits", currency: "USD", tax_application: "tax_on_purchase", priority: 10,
-      top_up_min_amount_cents: 1000, top_up_max_amount_cents: 50_000, balance_cents: 43_000, ongoing_balance_cents: 41_500,
+    create(:catalog_wallet, organization:, customer: wallet_customer, contract: wallet_contract, code: "ai_credits", name: "AI credits",
+      invoice_display_name: "Prepaid credits", currency:, tax_application: "tax_on_purchase", priority: 10,
+      top_up_min_amount_cents: 1000, top_up_max_amount_cents: 50_000, balance_cents:, ongoing_balance_cents:,
       last_ongoing_balance_sync_at:, terminated_at:, deleted_at:)
   end
+  let(:wallet_customer) { customer }
+  let(:wallet_contract) { contract }
+  let(:currency) { "USD" }
+  let(:balance_cents) { 43_000 }
+  let(:ongoing_balance_cents) { 41_500 }
   let(:last_ongoing_balance_sync_at) { Time.zone.parse("2026-09-30 08:30:00") }
   let(:terminated_at) { nil }
   let(:deleted_at) { nil }
@@ -32,11 +37,13 @@ describe V2::ContractWalletSerializer do
       currency: "USD",
       tax_application: "tax_on_purchase",
       priority: 10,
-      applies_to: {include: []},
+      scope: [],
       top_up_min_amount_cents: 1000,
       top_up_max_amount_cents: 50_000,
       balance_cents: 43_000,
       ongoing_balance_cents: 41_500,
+      credits_balance: "430.00",
+      credits_ongoing_balance: "415.00",
       last_ongoing_balance_sync_at: "2026-09-30T08:30:00Z",
       terminated_at: nil,
       created_at: contract_wallet.created_at.iso8601,
@@ -47,6 +54,71 @@ describe V2::ContractWalletSerializer do
 
   it "serializes the wallet, open to every fee, with its stored balances" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when the wallet is empty" do
+    let(:balance_cents) { 0 }
+    let(:ongoing_balance_cents) { 0 }
+
+    it "renders zero credits with the currency's decimals" do
+      expect(payload).to eq(flat_payload.merge(balance_cents: 0, ongoing_balance_cents: 0, credits_balance: "0.00", credits_ongoing_balance: "0.00"))
+    end
+  end
+
+  context "when the ongoing balance is negative" do
+    let(:ongoing_balance_cents) { -1250 }
+
+    it "renders the ongoing credits with a minus sign" do
+      expect(payload).to eq(flat_payload.merge(ongoing_balance_cents: -1250, credits_ongoing_balance: "-12.50"))
+    end
+  end
+
+  context "when the balance exceeds a thousand credits" do
+    let(:balance_cents) { 123_456_789 }
+
+    it "renders the credits without a thousands separator" do
+      expect(payload).to eq(flat_payload.merge(balance_cents: 123_456_789, credits_balance: "1234567.89"))
+    end
+  end
+
+  context "when the currency has no decimals" do
+    let(:wallet_customer) { create(:customer, organization:, external_id: "tanaka", currency: "JPY") }
+    let(:wallet_contract) { create(:contract, organization:, customer: wallet_customer, external_id: "tanaka-pro", code: "tanaka-pro-2026") }
+    let(:currency) { "JPY" }
+    let(:balance_cents) { 430 }
+    let(:ongoing_balance_cents) { 415 }
+
+    it "renders whole credits" do
+      expect(payload).to eq(flat_payload.merge(
+        lago_contract_id: wallet_contract.id, external_contract_id: "tanaka-pro", contract_code: "tanaka-pro-2026",
+        external_customer_id: "tanaka", currency: "JPY", balance_cents: 430, ongoing_balance_cents: 415,
+        credits_balance: "430", credits_ongoing_balance: "415"
+      ))
+    end
+  end
+
+  context "when the currency has three decimals" do
+    let(:wallet_customer) { create(:customer, organization:, external_id: "alsabah", currency: "KWD") }
+    let(:wallet_contract) { create(:contract, organization:, customer: wallet_customer, external_id: "alsabah-pro", code: "alsabah-pro-2026") }
+    let(:currency) { "KWD" }
+    let(:balance_cents) { 430_000 }
+    let(:ongoing_balance_cents) { 415_000 }
+
+    it "renders credits with three decimals" do
+      expect(payload).to eq(flat_payload.merge(
+        lago_contract_id: wallet_contract.id, external_contract_id: "alsabah-pro", contract_code: "alsabah-pro-2026",
+        external_customer_id: "alsabah", currency: "KWD", balance_cents: 430_000, ongoing_balance_cents: 415_000,
+        credits_balance: "430.000", credits_ongoing_balance: "415.000"
+      ))
+    end
+  end
+
+  context "when the application sets default money formatting rules" do
+    before { allow(Money).to receive(:default_formatting_rules).and_return(no_cents_if_whole: true, sign_positive: true) }
+
+    it "renders the credits with the currency's decimals and no sign" do
+      expect(payload).to eq(flat_payload)
+    end
   end
 
   context "when the ongoing balance was never synced" do
@@ -74,47 +146,65 @@ describe V2::ContractWalletSerializer do
   end
 
   context "with selectors" do
-    let(:product_category) { create(:product_category, organization:, code: "ai") }
-    let(:product) { create(:product, organization:, code: "api_calls") }
-    let(:product_filter) { create(:product_filter, organization:, product:, code: "premium_model") }
+    let(:api_calls) { create(:product, organization:, code: "api_calls") }
+    let(:storage) { create(:product, organization:, code: "storage") }
+    let(:premium_model) { create(:product_filter, organization:, product: api_calls, code: "premium_model") }
+    let(:batch_model) { create(:product_filter, organization:, product: api_calls, code: "batch_model") }
 
     before do
       [
         {selector_type: "fee_type", fee_type: "metered"},
-        {selector_type: "product_category", fee_type: nil, product_category:},
-        {selector_type: "product", fee_type: nil, product:, with_product_filters: true},
-        {selector_type: "product_filters", fee_type: nil, product_filter:}
+        {selector_type: "product_filters", fee_type: nil, product_filter: premium_model},
+        {selector_type: "product", fee_type: nil, product: api_calls, with_product_filters: true},
+        {selector_type: "fee_type", fee_type: "fixed"},
+        {selector_type: "product_filters", fee_type: nil, product_filter: batch_model},
+        {selector_type: "product", fee_type: nil, product: storage, with_product_filters: false}
       ].each_with_index.reverse_each do |target, index|
         create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, created_at: index.minutes.from_now, **target)
       end
     end
 
-    it "renders each one as a request names it, in the order they were added" do
-      expect(payload).to eq(flat_payload.merge(applies_to: {include: [
-        {type: "fee_type", code: "metered"},
-        {type: "product_category", code: "ai"},
-        {type: "product", code: "api_calls", with_product_filters: true},
-        {type: "product_filters", product_code: "api_calls", code: "premium_model"}
-      ]}))
+    it "groups them per target, in the order their first selector was added" do
+      expect(payload).to eq(flat_payload.merge(scope: [
+        {type: "contract", fee_types: %w[metered fixed]},
+        {type: "contract", product_code: "api_calls", product_filter_codes: %w[premium_model batch_model]},
+        {type: "contract", product_code: "api_calls", with_product_filters: true},
+        {type: "contract", product_code: "storage", with_product_filters: false}
+      ]))
     end
 
-    context "when several selectors name a product" do
-      before do
-        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, selector_type: "product", fee_type: nil,
-          product: create(:product, organization:, code: "storage"))
+    it "loads the products in one query" do
+      product_queries = 0
+      counter = lambda do |_name, _start, _finish, _id, payload|
+        product_queries += 1 if payload[:sql].include?('FROM "products"')
       end
 
-      it "loads the products in one query" do
-        product_queries = 0
-        counter = lambda do |_name, _start, _finish, _id, payload|
-          product_queries += 1 if payload[:sql].include?('FROM "products"')
-        end
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { payload }
 
-        ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { payload }
+      expect(payload[:scope].count { it.key?(:with_product_filters) }).to eq(2)
+      expect(product_queries).to eq(1)
+    end
+  end
 
-        expect(payload[:applies_to][:include].count { it[:type] == "product" }).to eq(2)
-        expect(product_queries).to eq(1)
+  context "with filters of two products" do
+    let(:api_calls) { create(:product, organization:, code: "api_calls") }
+    let(:storage) { create(:product, organization:, code: "storage") }
+    let(:premium_model) { create(:product_filter, organization:, product: api_calls, code: "premium_model") }
+    let(:batch_model) { create(:product_filter, organization:, product: api_calls, code: "batch_model") }
+    let(:region) { create(:product_filter, organization:, product: storage, code: "region") }
+
+    before do
+      [premium_model, region, batch_model].each_with_index do |product_filter, index|
+        target = {selector_type: "product_filters", fee_type: nil, product_filter:}
+        create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet, created_at: index.minutes.from_now, **target)
       end
+    end
+
+    it "keeps the filters of each product in their own entry" do
+      expect(payload).to eq(flat_payload.merge(scope: [
+        {type: "contract", product_code: "api_calls", product_filter_codes: %w[premium_model batch_model]},
+        {type: "contract", product_code: "storage", product_filter_codes: ["region"]}
+      ]))
     end
   end
 

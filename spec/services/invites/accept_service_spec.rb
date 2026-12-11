@@ -47,15 +47,16 @@ RSpec.describe Invites::AcceptService do
       expect(result.token).to be_present
     end
 
-    context "when the organization became a sandbox after the invite was sent" do
-      let(:invite) { create(:invite, organization: create(:organization, :sandbox), email: "new@example.com") }
+    context "when the organization is a sandbox" do
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:invite) { create(:invite, organization: sandbox, email: "new@example.com") }
 
-      it "refuses the acceptance and creates no user" do
+      it "makes the user a member of the sandbox only" do
         result = accept_service.call(**accept_args)
 
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-        expect(User.where(email: "new@example.com")).to be_empty
-        expect(invite.reload).to be_pending
+        expect(result).to be_success
+        expect(result.user.memberships.map(&:organization_id)).to eq([sandbox.id])
+        expect(invite.reload).to be_accepted
       end
     end
 

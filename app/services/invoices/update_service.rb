@@ -66,6 +66,8 @@ module Invoices
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_invoice_metadata_on_invoice_id_and_key" => :key)
     end
 
     private
@@ -76,6 +78,7 @@ module Invoices
       if params.key?(:payment_status)
         handle_prepaid_credits(params[:payment_status])
         handle_payment_gated_activation(params[:payment_status])
+        handle_credit_purchase_payment(params[:payment_status])
         update_fees_payment_status
         expire_open_checkout_urls(old_payment_status)
         cancel_open_provider_payment(old_payment_status)
@@ -141,6 +144,15 @@ module Invoices
 
       Subscriptions::ActivationRules::Payment::ResolveJob
         .perform_after_commit(subscription, invoice, payment_status.to_sym)
+    end
+
+    def handle_credit_purchase_payment(payment_status)
+      return unless invoice.credit_purchase?
+      return unless invoice.open? || invoice.closed?
+
+      if %i[succeeded failed].include?(payment_status.to_sym)
+        Invoices::ResolveCreditPurchasePaymentJob.perform_after_commit(invoice, payment_status.to_sym)
+      end
     end
 
     def valid_metadata_count?(metadata:)

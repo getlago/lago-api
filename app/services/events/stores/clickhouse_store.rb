@@ -14,7 +14,7 @@ module Events
       # ClickHouse escapes quotes and backslashes in strings: 'a\\b''c'
       SQL_STRING_LITERAL = /'(?:[^'\\]|\\.|'')*'/
 
-      def events(force_from: false, ordered: false, extra_columns: [])
+      def events(force_from: false, ordered: false)
         Events::Stores::Utils::ClickhouseConnection.with_retry do
           events_from = (from_datetime if force_from || use_from_boundary)
           events_to = (applicable_to_datetime if applicable_to_datetime)
@@ -22,7 +22,7 @@ module Events
           deduplicated_subquery = deduplicated_events_sql(
             from_datetime: events_from,
             to_datetime: events_to,
-            deduplicated_columns: %w[value decimal_value properties precise_total_amount_cents] + extra_columns
+            deduplicated_columns: %w[value decimal_value properties precise_total_amount_cents]
           )
 
           scope = events_model.from("(#{deduplicated_subquery}) AS events_enriched")

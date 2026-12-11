@@ -39,7 +39,8 @@ module Organizations
 
         if @authentication_methods_diff
           notify_authentication_methods_change
-          SyncSandboxSettingsService.call!(organization:, actor: user)
+          SyncSandboxSettingsService.call!(organization:,
+            enabled_sso_methods: @authentication_methods_diff[:additions])
         end
       end
 
@@ -112,14 +113,20 @@ module Organizations
       organization.document_locale = billing[:document_locale] if billing.key?(:document_locale)
     end
 
-    # Locks the row before anything is assigned (the lock reloads it), so a sandbox linked meanwhile is seen. A sandbox
-    # keeps the methods of its production: resubmitting the same set is accepted, another one is refused.
+    # Locks the row before anything is assigned (the lock reloads it), so the new methods are compared with the last
+    # committed ones, which the SSO integration services also change under this lock. A sandbox has no SSO of its own:
+    # an SSO method it adds must be one its production serves, or no login could reach it.
     def lock_for_authentication_methods
       SandboxLockService.call!(organization:, allow_sandbox: true)
       return unless organization.sandbox?
-      return if requested_authentication_methods.sort == organization.authentication_methods.sort
 
-      result.forbidden_failure!(code: "sandbox_managed_by_production").raise_if_error!
+      added = requested_authentication_methods - organization.authentication_methods
+      unserved = AuthenticationMethods::PREMIUM_AUTHENTICATION_METHODS -
+        organization.production_organization.served_sso_authentication_methods
+      return if (added & unserved).empty?
+
+      result.single_validation_failure!(field: :authentication_methods, error_code: "not_served_by_production")
+        .raise_if_error!
     end
 
     # A `null` is an empty list, which the model refuses with a validation error.

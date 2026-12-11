@@ -6,8 +6,11 @@ module Api
       class TransactionsController < Api::V2::BaseController
         include Api::RequiresCatalogWallets
         include Api::V2::ContractLookup
+        include Api::CatalogWalletParams
 
         FILTERS = %i[direction status reason credit_allocation_code].freeze
+        TOP_UP_PARAMS = %i[credit_amount purchase_amount_cents priority ignore_top_up_limits external_id metadata].freeze
+        VOID_PARAMS = %i[credit_amount external_id].freeze
 
         cursor_paginated_index(CatalogWalletTransaction)
         date_range_filtered_index(:created_at)
@@ -37,6 +40,36 @@ module Api
           render_wallet_transaction(wallet_transaction)
         end
 
+        def create
+          result = ::ContractWallets::TopUpService.call(
+            contract_wallet:,
+            params: top_up_params
+          )
+
+          if result.success?
+            render_wallet_transaction(result.wallet_transaction)
+          else
+            render_error_response(result)
+          end
+        end
+
+        def void
+          wallet_transaction = contract_wallet.transactions.find_by(id: params[:id])
+          return not_found_error(resource: "wallet_transaction") unless wallet_transaction
+
+          result = ::ContractWallets::VoidEntryService.call(
+            contract_wallet:,
+            wallet_transaction:,
+            params: request_params(VOID_PARAMS)
+          )
+
+          if result.success?
+            render_wallet_transaction(result.wallet_transaction)
+          else
+            render_error_response(result)
+          end
+        end
+
         private
 
         def ensure_contract_wallet
@@ -56,8 +89,22 @@ module Api
           FILTERS.index_with { params[it] }
         end
 
+        def top_up_params
+          request_params(TOP_UP_PARAMS)
+        end
+
+        # Read raw rather than permitted, so that a null or a value of another shape is refused by the service
+        # instead of dropped.
+        def request_params(keys)
+          body = params.require(:wallet_transaction)
+          raise ActionController::ParameterMissing, :wallet_transaction unless body.is_a?(ActionController::Parameters)
+
+          keys.select { body.key?(it) }.index_with { unfiltered(body[it]) }
+        end
+
+        # A contract wallet's entries take the contract wallet's permissions, not those of a customer wallet.
         def resource_name
-          "wallet_transaction"
+          "contract_wallet"
         end
       end
     end

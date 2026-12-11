@@ -5,7 +5,8 @@ require "rails_helper"
 RSpec.describe RateCardRates::CreateService do
   subject(:result) { described_class.call(rate_card:, params:) }
 
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: ["product_catalog"]) }
+  # Lets, not let_it_be: a before_all would make the threads of the race below share one connection
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:rate_card) { create(:rate_card, organization:) }
   let(:params) do
     {
@@ -21,13 +22,10 @@ RSpec.describe RateCardRates::CreateService do
   let(:activity_log_calls) { [] }
 
   before do
+    create_default(:billable_metric)
     allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
       activity_log_calls << {args:, kwargs:, block:}
     end
-  end
-
-  before_all do
-    create_default(:billable_metric)
   end
 
   it "creates an active rate when effective now" do
@@ -239,7 +237,11 @@ RSpec.describe RateCardRates::CreateService do
     # 01:00 UTC is still the 14th in Sao Paulo, so the 14th is that org's today.
     around { |example| travel_to(Time.utc(2026, 9, 15, 1, 0)) { example.run } }
 
-    before { organization.default_billing_entity.update!(timezone: "America/Sao_Paulo") }
+    # An active rate takes the card out of the first-rate exception, so the today bound applies.
+    before do
+      organization.default_billing_entity.update!(timezone: "America/Sao_Paulo")
+      create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.ago.beginning_of_day)
+    end
 
     it "accepts that organization's today" do
       params[:effective_from] = "2026-09-14"
@@ -260,7 +262,10 @@ RSpec.describe RateCardRates::CreateService do
     # org's yesterday — the timezone tightens the bound here, it does not relax it.
     around { |example| travel_to(Time.utc(2026, 9, 14, 15, 0)) { example.run } }
 
-    before { organization.default_billing_entity.update!(timezone: "Asia/Tokyo") }
+    before do
+      organization.default_billing_entity.update!(timezone: "Asia/Tokyo")
+      create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.ago.beginning_of_day)
+    end
 
     it "rejects the date the application zone is still on" do
       params[:effective_from] = "2026-09-14"
@@ -276,8 +281,11 @@ RSpec.describe RateCardRates::CreateService do
     end
   end
 
-  context "when the effective_from is yesterday" do
-    before { params[:effective_from] = 1.day.ago.beginning_of_day.iso8601 }
+  context "when the effective_from is yesterday on a card with an active rate" do
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.ago.beginning_of_day)
+      params[:effective_from] = 1.day.ago.beginning_of_day.iso8601
+    end
 
     it "returns a validation failure and creates nothing" do
       expect { result }.not_to change(RateCardRate, :count)
@@ -370,6 +378,338 @@ RSpec.describe RateCardRates::CreateService do
     it "appends the rate" do
       expect(result).to be_success
       expect(result.rate_card_rate).to be_persisted
+    end
+  end
+
+  context "when the card has no rate and bills no one" do
+    around { |example| travel_to(Time.utc(2026, 12, 7, 10)) { example.run } }
+
+    context "when effective_from is earlier this year" do
+      before { params[:effective_from] = "2026-01-01T00:00:00Z" }
+
+      it "creates the rate with that date" do
+        expect { result }.to change(RateCardRate, :count).by(1)
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+        expect(result.rate_card_rate.status).to eq("active")
+      end
+
+      it "enqueues rate-change planning after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with do |id|
+          expect(id).to eq(result.rate_card_rate.id)
+        end
+      end
+    end
+
+    context "when effective_from is yesterday" do
+      before { params[:effective_from] = "2026-12-06T00:00:00Z" }
+
+      it "creates the rate with that date" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 12, 6))
+      end
+    end
+
+    context "when an arrears card receives a past instant" do
+      before { params[:effective_from] = "2026-01-01T13:45:00Z" }
+
+      it "stores the midnight of that day" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+      end
+    end
+
+    context "when an advance card receives a past instant" do
+      let(:rate_card) { create(:rate_card, :advance, organization:) }
+
+      before { params[:effective_from] = "2026-01-01T13:45:00Z" }
+
+      it "keeps the instant" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1, 13, 45))
+      end
+    end
+
+    context "when effective_from is absent" do
+      before { params.delete(:effective_from) }
+
+      it "stores the minimum date" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(1970, 1, 1))
+      end
+    end
+
+    context "when effective_from is nil" do
+      before { params[:effective_from] = nil }
+
+      it "stores the minimum date" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(1970, 1, 1))
+      end
+    end
+
+    context "when effective_from is blank" do
+      before { params[:effective_from] = "" }
+
+      it "stores the minimum date" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(1970, 1, 1))
+      end
+    end
+
+    context "when effective_from is the minimum date" do
+      before { params[:effective_from] = "1970-01-01" }
+
+      it "keeps it" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(1970, 1, 1))
+      end
+    end
+
+    context "when effective_from is before the minimum date" do
+      before { params[:effective_from] = "1969-12-31T23:59:59Z" }
+
+      it "returns a validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(effective_from: ["must_not_be_before_minimum_date"])
+      end
+
+      it "does not enqueue rate-change planning" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+      end
+    end
+
+    context "when effective_from cannot be parsed" do
+      before { params[:effective_from] = "not-a-date" }
+
+      it "returns a validation failure" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages[:effective_from]).to eq(["value_is_invalid"])
+      end
+    end
+
+    context "when a past first rate has rate_properties that do not match the rate model" do
+      before do
+        params[:effective_from] = "2026-01-01T00:00:00Z"
+        params[:rate_properties] = {}
+      end
+
+      it "returns the validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result).not_to be_success
+        expect(result.error.messages[:rate_properties]).to be_present
+      end
+    end
+
+    context "when its only rate was discarded" do
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 6, 1), deleted_at: Time.current)
+        params[:effective_from] = "2026-01-01T00:00:00Z"
+      end
+
+      it "takes the first-rate exception" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+      end
+    end
+
+    context "when its only contract is canceled" do
+      before do
+        create(:contract_rate_card, organization:, rate_card:, contract: create(:contract, :canceled, organization:))
+        params[:effective_from] = "2026-01-01T00:00:00Z"
+      end
+
+      it "takes the first-rate exception" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+      end
+    end
+
+    context "when its contract rate card is discarded" do
+      before do
+        create(:contract_rate_card, organization:, rate_card:, deleted_at: Time.current)
+        params[:effective_from] = "2026-01-01T00:00:00Z"
+      end
+
+      it "takes the first-rate exception" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+      end
+    end
+
+    context "when its plan has only canceled contracts" do
+      before do
+        catalog_plan = create(:catalog_plan, organization:)
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+        create(:contract, :canceled, catalog_plan:, organization:)
+        params[:effective_from] = "2026-01-01T00:00:00Z"
+      end
+
+      it "takes the first-rate exception" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 1, 1))
+      end
+    end
+  end
+
+  context "when two creates race on an empty card", transaction: false do
+    it "lets only one of them take the past first rate" do
+      rate_card_id = rate_card.id
+      arrived = Queue.new
+      release = Queue.new
+      # Holds each create once it has checked the card is empty, while it holds the rate card lock
+      allow_any_instance_of(RateCard).to receive(:attached_to_subscriptions?).and_wrap_original do |original| # rubocop:disable RSpec/AnyInstance
+        arrived << true
+        release.pop
+        original.call
+      end
+
+      create = lambda do |code, effective_from|
+        Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            described_class.call(rate_card: RateCard.find(rate_card_id), params: params.merge(code:, effective_from:))
+          end
+        end
+      end
+      first = create.call("first_price", 2.months.ago.beginning_of_day.iso8601)
+      begin
+        Timeout.timeout(10) { arrived.pop }
+        second = create.call("second_price", 1.month.ago.beginning_of_day.iso8601)
+        # The second create waits for the rate card lock, or reaches the emptiness check without it
+        Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? || arrived.size.positive? }
+      ensure
+        2.times { release << true }
+      end
+
+      results = [first, second].map { |thread| Timeout.timeout(10) { thread.value } }
+      expect(results.map(&:success?)).to eq([true, false])
+      expect(results.last.error.messages).to eq(effective_from: ["must_not_be_before_today"])
+      expect(RateCard.find(rate_card_id).rates.pluck(:code)).to eq(["first_price"])
+    end
+  end
+
+  context "when the card already has an active rate" do
+    around { |example| travel_to(Time.utc(2026, 12, 7, 10)) { example.run } }
+
+    let(:active_rate) { create(:rate_card_rate, organization:, rate_card:, code: "launch_price", effective_from: Time.utc(2026, 1, 1)) }
+
+    before { active_rate }
+
+    ["2026-12-01T00:00:00Z", "2025-12-01T00:00:00Z"].each do |effective_from|
+      context "when effective_from is #{effective_from}" do
+        before { params[:effective_from] = effective_from }
+
+        it "returns a validation failure and leaves the rates unchanged" do
+          expect { result }.not_to change(RateCardRate, :count)
+          expect(result.error.messages).to eq(effective_from: ["must_not_be_before_today"])
+          expect(rate_card.rates.reload).to eq([active_rate])
+        end
+      end
+    end
+
+    context "when effective_from is absent" do
+      before { params.delete(:effective_from) }
+
+      it "returns a validation failure" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages[:effective_from]).to eq(["value_is_mandatory"])
+      end
+    end
+
+    context "when effective_from is before the minimum date" do
+      before { params[:effective_from] = "1969-12-31T23:59:59Z" }
+
+      it "returns a validation failure" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages).to eq(effective_from: ["must_not_be_before_minimum_date"])
+      end
+    end
+
+    context "when effective_from is today" do
+      before { params[:effective_from] = "2026-12-07" }
+
+      it "creates the rate" do
+        expect(result).to be_success
+        expect(result.rate_card_rate.effective_from).to eq(Time.utc(2026, 12, 7))
+      end
+    end
+  end
+
+  context "when the card has only pending rates" do
+    around { |example| travel_to(Time.utc(2026, 12, 7, 10)) { example.run } }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, code: "later_price", effective_from: Time.utc(2027, 1, 1))
+      params[:effective_from] = "2026-12-01T00:00:00Z"
+    end
+
+    it "returns a validation failure" do
+      expect { result }.not_to change(RateCardRate, :count)
+      expect(result.error.messages).to eq(effective_from: ["must_not_be_before_today"])
+    end
+  end
+
+  context "when an empty card bills a contract" do
+    around { |example| travel_to(Time.utc(2026, 12, 7, 10)) { example.run } }
+
+    before { create(:contract_rate_card, organization:, rate_card:) }
+
+    context "when effective_from is in the past" do
+      before { params[:effective_from] = "2026-01-01T00:00:00Z" }
+
+      it "returns a validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages).to eq(effective_from: ["must_not_be_before_today"])
+      end
+
+      it "does not enqueue rate-change planning" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+      end
+    end
+
+    context "when effective_from is absent" do
+      before { params.delete(:effective_from) }
+
+      it "returns a validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages[:effective_from]).to eq(["value_is_mandatory"])
+      end
+
+      it "does not enqueue rate-change planning" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+      end
+    end
+  end
+
+  context "when an empty card is on a plan that has contracts" do
+    around { |example| travel_to(Time.utc(2026, 12, 7, 10)) { example.run } }
+
+    before do
+      catalog_plan = create(:catalog_plan, organization:)
+      create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+      create(:contract, catalog_plan:, organization:)
+    end
+
+    context "when effective_from is in the past" do
+      before { params[:effective_from] = "2026-01-01T00:00:00Z" }
+
+      it "returns a validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages).to eq(effective_from: ["must_not_be_before_today"])
+      end
+
+      it "does not enqueue rate-change planning" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+      end
+    end
+
+    context "when effective_from is absent" do
+      before { params.delete(:effective_from) }
+
+      it "returns a validation failure and creates nothing" do
+        expect { result }.not_to change(RateCardRate, :count)
+        expect(result.error.messages[:effective_from]).to eq(["value_is_mandatory"])
+      end
     end
   end
 

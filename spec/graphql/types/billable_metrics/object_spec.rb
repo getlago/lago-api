@@ -32,6 +32,7 @@ RSpec.describe Types::BillableMetrics::Object do
     expect(subject).to have_field(:has_active_subscriptions).of_type("Boolean!")
     expect(subject).to have_field(:has_draft_invoices).of_type("Boolean!")
     expect(subject).to have_field(:has_plans).of_type("Boolean!")
+    expect(subject).to have_field(:has_products).of_type("Boolean!")
     expect(subject).to have_field(:has_subscriptions).of_type("Boolean!")
   end
 
@@ -229,6 +230,52 @@ RSpec.describe Types::BillableMetrics::Object do
     end
 
     context "when the billable metric is not attached to any plan" do
+      it "returns false" do
+        expect(execute).to eq(false)
+      end
+    end
+  end
+
+  describe "#has_products" do
+    let(:required_permission) { "billable_metrics:view" }
+
+    let(:query) do
+      <<~GQL
+        query($billableMetricId: ID!) {
+          billableMetric(id: $billableMetricId) { hasProducts }
+        }
+      GQL
+    end
+
+    def execute
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {billableMetricId: billable_metric.id}
+      ).dig("data", "billableMetric", "hasProducts")
+    end
+
+    context "when a product uses the billable metric" do
+      before { create(:product, organization:, billable_metric:) }
+
+      it "returns true" do
+        expect(execute).to eq(true)
+      end
+    end
+
+    context "when the only product using the billable metric is discarded" do
+      before { create(:product, organization:, billable_metric:, deleted_at: Time.current) }
+
+      it "returns true" do
+        expect(execute).to eq(true)
+      end
+    end
+
+    context "when only a product of another billable metric exists" do
+      before { create(:product, organization:, billable_metric: create(:billable_metric, organization:)) }
+
       it "returns false" do
         expect(execute).to eq(false)
       end
