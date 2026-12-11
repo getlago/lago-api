@@ -127,6 +127,32 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
     end
   end
 
+  context "with a card starting on its own date after the contract's start" do
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 12, 1)) }
+
+    it "keeps its date" do
+      expect(result.contract_rate_card.reload.effective_date).to eq(Date.new(2026, 12, 1))
+    end
+
+    context "when the contract's start moves earlier" do
+      subject(:result) { described_class.call(contract_rate_card:, billing_anchor_date:, previous_contract_start_date: Date.new(2026, 11, 20)) }
+
+      it "keeps its date" do
+        expect(result.contract_rate_card.reload.effective_date).to eq(Date.new(2026, 12, 1))
+      end
+    end
+  end
+
+  context "with a card on the contract's previous start day" do
+    subject(:result) { described_class.call(contract_rate_card:, billing_anchor_date:, previous_contract_start_date: Date.new(2026, 12, 1)) }
+
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 12, 1)) }
+
+    it "follows the contract's new start, even an earlier one" do
+      expect(result.contract_rate_card.reload.effective_date).to eq(Date.new(2026, 11, 15))
+    end
+  end
+
   context "with an anchor of the card's own" do
     let(:billing_anchor_date) { Date.new(2026, 11, 1) }
 
@@ -140,7 +166,7 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
   context "when the contract started in the past" do
     let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.zone.parse("2026-08-15")) }
     let(:rate_card) { create(:rate_card, organization:) }
-    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 8, 15)) }
 
     before do
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2026-08-01"))

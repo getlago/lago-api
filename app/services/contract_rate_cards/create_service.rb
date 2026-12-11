@@ -2,11 +2,10 @@
 
 module ContractRateCards
   # Attaches a rate card to a contract, pricing it through its own rate
-  # phases. A draft or pending contract's card starts with the contract; a card
-  # added to an active contract starts on its own date and joins the cycle in
-  # progress, while the cards already there stay signed. The card carries the
-  # billing lifecycle (day-grained window, anchor, clock); a plan-less contract
-  # prices entirely through direct cards.
+  # phases. A card starts on its own date, or with the contract without one; a
+  # card added to an active contract joins the cycle in progress, while the cards
+  # already there stay signed. The card carries the billing lifecycle (day-grained
+  # window, anchor, clock); a plan-less contract prices entirely through direct cards.
   class CreateService < BaseService
     Result = BaseResult[:contract_rate_card]
 
@@ -55,12 +54,6 @@ module ContractRateCards
         # a pending one activated since would bill this card from its start, not from today.
         unless accepts_cards? && contract.active? == adding_to_active_contract
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
-        end
-
-        # A draft or pending contract's cards start with it until a dated start can be kept
-        # through a change of the contract's start.
-        if params[:start_date].present? && !adding_to_active_contract
-          return result.single_validation_failure!(field: :start_date, error_code: "contract_not_active")
         end
 
         # One card per pricing slice: a contract may hold several cards of the
@@ -145,16 +138,22 @@ module ContractRateCards
       contract.editable? || (accept_active_contract && contract.active?)
     end
 
+    # A start date switches at midnight in the customer's timezone. A date before the
+    # contract's start starts the card with the contract, as plan cards copied onto it do.
     def lifecycle
       lifecycle = contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
-      return lifecycle unless adding_to_active_contract
+      contract_start_date = lifecycle[:effective_date]
 
-      # Saved once: the card joins the cycle in progress at this instant, and a start date
-      # switches at midnight in the customer's timezone. A date before the contract's start
-      # starts the card with the contract, as plan cards copied onto it do.
-      added_at = Time.current
-      configured_date = start_date || added_at.in_time_zone(contract.customer.applicable_timezone).to_date
-      lifecycle.merge(effective_date: [configured_date, lifecycle[:effective_date]].max, added_to_active_contract_at: added_at)
+      if adding_to_active_contract
+        # Saved once: the card joins the cycle in progress at this instant.
+        added_at = Time.current
+        configured_date = start_date || added_at.in_time_zone(contract.customer.applicable_timezone).to_date
+        lifecycle.merge(effective_date: [configured_date, contract_start_date].max, added_to_active_contract_at: added_at)
+      elsif start_date
+        lifecycle.merge(effective_date: [start_date, contract_start_date].max)
+      else
+        lifecycle
+      end
     end
 
     # Date only (YYYY-MM-DD): a datetime would hide which midnight starts the card.

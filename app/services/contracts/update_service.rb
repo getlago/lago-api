@@ -105,6 +105,7 @@ module Contracts
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
       previous_billing_anchor_date = contract.billing_anchor_date
+      previous_start_date = contract.default_rate_card_lifecycle[:effective_date]
 
       contract.name = params[:name] if params.key?(:name)
       contract.ended_at = ended_at_in_customer_timezone if params.key?(:ended_at)
@@ -141,7 +142,7 @@ module Contracts
           Contracts::MaterializeWalletsService.call!(contract:)
         end
       elsif lifecycle_moved
-        reseed_rate_cards(previous_billing_anchor_date, reset_billing_clock:)
+        reseed_rate_cards(previous_billing_anchor_date, previous_start_date, reset_billing_clock:)
       end
 
       # A start moved to today or earlier takes effect now, as on create. Other
@@ -154,14 +155,19 @@ module Contracts
     end
 
     # The cards were seeded from the previous start and anchor: an inherited
-    # anchor follows the contract, one set on the card is kept.
-    def reseed_rate_cards(previous_billing_anchor_date, reset_billing_clock:)
+    # start or anchor follows the contract, one set on the card is kept.
+    def reseed_rate_cards(previous_billing_anchor_date, previous_start_date, reset_billing_clock:)
       cards = contract.applied_rate_cards.preload(:terms, contract: {customer: :billing_entity})
       cards = cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS) if reset_billing_clock
 
       cards.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         own_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date) ? nil : card.billing_anchor_date
-        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock:)
+        ContractRateCards::SeedLifecycleService.call!(
+          contract_rate_card: card,
+          billing_anchor_date: own_anchor,
+          reset_billing_clock:,
+          previous_contract_start_date: previous_start_date
+        )
         card.rate_card.rates.reset if reset_billing_clock
       end
     end

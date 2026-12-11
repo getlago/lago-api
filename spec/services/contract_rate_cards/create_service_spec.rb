@@ -382,11 +382,40 @@ RSpec.describe ContractRateCards::CreateService do
   end
 
   context "when a start_date is given for a pending contract" do
-    let(:params) { super().merge(start_date: "2026-11-15") }
+    # 20:00 UTC on Feb 28 is already Mar 1 in Tokyo: the contract starts on Mar 1.
+    let(:customer) { create(:customer, organization:, currency: "EUR", timezone: "Asia/Tokyo") }
+    let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.utc(2027, 2, 28, 20)) }
+    let(:params) { super().merge(start_date: "2027-03-15") }
 
-    it "fails with a contract_not_active error" do
-      expect { result }.not_to change(ContractRateCard, :count)
-      expect(result.error.messages[:start_date]).to eq(["contract_not_active"])
+    around { |example| travel_to(Time.utc(2026, 11, 10)) { example.run } }
+
+    it "starts the card on it, as a card of the contract rather than an addition" do
+      expect(result).to be_success
+      expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 3, 15), added_to_active_contract_at: nil, next_billing_at: nil)
+      expect(result.contract_rate_card.terms.sole.effective_date).to eq(Date.new(2027, 3, 15))
+    end
+
+    it "keeps the card editable" do
+      expect(ContractRateCard.find(result.contract_rate_card.id).edit_error_code).to be_nil
+    end
+
+    context "when it is before the contract start" do
+      let(:params) { super().merge(start_date: "2027-02-28") }
+
+      it "starts the card on the contract's start day" do
+        expect(result.contract_rate_card.effective_date).to eq(Date.new(2027, 3, 1))
+      end
+    end
+
+    context "when it is on or after the contract's planned end" do
+      let(:contract) do
+        create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.utc(2027, 2, 28, 20), ended_at: Time.utc(2027, 3, 14, 15))
+      end
+
+      it "fails with a start_date_after_contract_end error and saves nothing" do
+        expect { result }.not_to change(ContractRateCard, :count)
+        expect(result.error.messages[:start_date]).to eq(["start_date_after_contract_end"])
+      end
     end
   end
 
