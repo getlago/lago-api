@@ -328,6 +328,64 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
+        context "with a contract wallet" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+          let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR") }
+          let(:contract) { create(:contract, organization:, customer:) }
+          let(:fixed_product_fee) { create_contract_fee(fixed_rate, 2_000) }
+          let(:usage_product_fee) { create_contract_fee(usage_rate, 1_000) }
+          let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 3_000) }
+          let(:v1_wallet) do
+            create(:wallet, :with_inbound_transaction, organization:, customer:, balance_cents: 10_000, credits_balance: 100.0)
+          end
+
+          def create_contract_fee(rate, amount)
+            contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card: rate.rate_card)
+            create(:product_fee, invoice:, subscription: nil, contract:, contract_rate_card:, rate_card_rate: rate,
+              amount_cents: amount, precise_amount_cents: amount, amount_currency: "EUR",
+              properties: {"from_datetime" => started_at.iso8601})
+          end
+
+          before do
+            invoice.update!(invoice_type: :contract)
+            create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 3_000)
+            v1_wallet
+          end
+
+          it "pays the invoice from the contract wallet once the provider's taxes are in, not from v1 wallets" do
+            result = pull_taxes_service.call
+
+            expect(result.invoice).to be_finalized
+            expect(result.invoice).to have_attributes(
+              prepaid_credit_after_tax_amount_cents: 3_000,
+              prepaid_credit_amount_cents: 0,
+              total_amount_cents: (2_000 + 200) + (1_000 + 150) - 3_000 # fees plus the provider's taxes, minus the wallet
+            )
+            expect(fixed_product_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(2_000 + 200) # largest first
+            expect(usage_product_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(3_000 - 2_200)
+            expect(wallet.reload.balance_cents).to eq(0)
+            expect(v1_wallet.reload.balance_cents).to eq(10_000)
+          end
+
+          context "when the invoice is a draft" do
+            before { invoice.update!(status: :draft) }
+
+            it "pays nothing until it finalizes" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 3_350)
+              expect(wallet.reload.balance_cents).to eq(3_000)
+            end
+          end
+
+          context "without the catalog_wallets flag" do
+            let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+            it "keeps paying it from v1 wallets" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, prepaid_credit_amount_cents: 3_350)
+              expect(wallet.reload.balance_cents).to eq(3_000)
+            end
+          end
+        end
+
         context "when the invoice is a draft" do
           before { invoice.update!(status: :draft) }
 

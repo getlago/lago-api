@@ -368,6 +368,40 @@ RSpec.describe Customers::RefreshWalletsService do
       end
     end
 
+    context "with a 300 cents draft" do
+      let(:feature_flags) { %w[product_catalog catalog_wallets] }
+      let(:invoice_type) { :contract }
+      let(:draft_organization) { create(:organization, feature_flags:) }
+      let(:customer) { create(:customer, organization: draft_organization, awaiting_wallet_refresh: true) }
+
+      before do
+        contract = create(:contract, organization: draft_organization, customer:)
+        draft = create(:invoice, :draft, organization: draft_organization, customer:, invoice_type:, total_amount_cents: 300)
+        create(:product_fee, invoice: draft, subscription: nil, contract:,
+          contract_rate_card: create(:contract_rate_card, organization: draft_organization, contract:), amount_cents: 300)
+      end
+
+      it "leaves a contract draft out of the v1 wallets' ongoing balance, as contract wallets pay it at finalization" do
+        expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900, ongoing_balance_cents: 1_000 - 900) # usage only
+      end
+
+      context "when the draft is not a contract's" do
+        let(:invoice_type) { :subscription }
+
+        it "counts it" do
+          expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900 + 300, ongoing_balance_cents: 1_000 - (900 + 300))
+        end
+      end
+
+      context "without the catalog_wallets flag" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        it "counts the contract draft, as v1 wallets still pay it" do
+          expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900 + 300, ongoing_balance_cents: 1_000 - (900 + 300))
+        end
+      end
+    end
+
     context "when failed to calculate current usage" do
       before do
         create(:anrok_customer, customer:)
