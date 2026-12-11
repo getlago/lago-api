@@ -584,14 +584,81 @@ RSpec.describe Credits::AppliedCouponService do
           let(:fee1) { create(:charge_fee, amount_cents: 200, invoice:, subscription:) }
           let(:fee2) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
 
-          it "does not create a credit and keeps the remaining frequency" do
+          it "creates a zero credit and still consumes a recurring period" do
             result = credit_service.call
 
             expect(result).to be_success
-            expect(result.credit).to be_nil
-            expect(invoice.credits.count).to eq(0)
-            expect(applied_coupon.reload.frequency_duration_remaining).to eq(3)
+            expect(result.credit.amount_cents).to eq(0)
+            expect(invoice.coupons_amount_cents).to eq(0)
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+            expect(applied_coupon.reload.frequency_duration_remaining).to eq(2)
             expect(applied_coupon.reload).not_to be_terminated
+          end
+        end
+
+        context "when the only matching fee has a zero amount" do
+          let(:coupon) do
+            create(:coupon, coupon_type: "fixed_amount", frequency: "recurring", frequency_duration: 3, allowed_fee_types: ["charge"])
+          end
+          let(:applied_coupon) do
+            create(
+              :applied_coupon,
+              coupon:,
+              customer:,
+              amount_cents: 12,
+              frequency: "recurring",
+              frequency_duration: 3,
+              frequency_duration_remaining: 3
+            )
+          end
+
+          let(:fee1) { create(:fee, amount_cents: 300, invoice:, subscription:) }
+          let(:fee2) { create(:charge_fee, amount_cents: 0, invoice:, subscription:) }
+
+          it "creates a zero credit and still consumes a recurring period" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(0)
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+            expect(applied_coupon.reload.frequency_duration_remaining).to eq(2)
+            expect(applied_coupon.reload).not_to be_terminated
+          end
+        end
+
+        context "when coupon targets commitment fees" do
+          let(:coupon) { create(:coupon, coupon_type: "fixed_amount", allowed_fee_types: ["commitment"]) }
+          let(:applied_coupon) { create(:applied_coupon, amount_cents: 500, coupon:, customer:) }
+
+          let(:fee1) { create(:minimum_commitment_fee, amount_cents: 200, invoice:, subscription:) }
+          let(:fee2) { create(:fixed_charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+          it "limits the credit to the commitment fee" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(200) # capped at the 200 commitment fee, not the 500 coupon amount
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(200)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+          end
+        end
+
+        context "when coupon targets fixed charge fees" do
+          let(:coupon) { create(:coupon, coupon_type: "percentage", percentage_rate: 50.00, allowed_fee_types: ["fixed_charge"]) }
+          let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 50.00) }
+
+          let(:fee1) { create(:minimum_commitment_fee, amount_cents: 200, invoice:, subscription:) }
+          let(:fee2) { create(:fixed_charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+          it "computes the credit from the fixed charge fee only" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(50) # 50% of the 100 fixed charge fee
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(50)
           end
         end
       end

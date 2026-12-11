@@ -34,6 +34,34 @@ RSpec.describe AppliedCoupon do
     it { is_expected.to define_enum_for(:frequency).with_values(%i[once recurring forever]) }
   end
 
+  describe "Scopes" do
+    describe ".in_application_order" do
+      let(:unlimited) { create(:applied_coupon, customer:, created_at: 4.days.ago) }
+      let(:fee_type_limited) do
+        create(:applied_coupon, customer:, created_at: 3.days.ago, coupon: create(:coupon, allowed_fee_types: ["subscription"]))
+      end
+      let(:plan_limited) do
+        create(:applied_coupon, customer:, created_at: 2.days.ago, coupon: create(:coupon, limited_plans: true))
+      end
+      let(:billable_metric_limited) do
+        create(:applied_coupon, customer:, created_at: 1.day.ago, coupon: create(:coupon, limited_billable_metrics: true))
+      end
+
+      before do
+        unlimited
+        fee_type_limited
+        plan_limited
+        billable_metric_limited
+      end
+
+      it "orders from the most specific to the least specific limitation" do
+        expect(customer.applied_coupons.in_application_order).to eq(
+          [billable_metric_limited, plan_limited, fee_type_limited, unlimited]
+        )
+      end
+    end
+  end
+
   describe "validations" do
     it { is_expected.to validate_numericality_of(:amount_cents).is_greater_than_or_equal_to(0) }
     it { is_expected.to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list) }

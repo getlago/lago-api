@@ -46,12 +46,7 @@ module Credits
     def applied_coupons
       return @applied_coupons if @applied_coupons
 
-      # NOTE: We want to apply first coupons limited to the billable metrics, then the ones limited to the plans
-      #       and finally the ones with no limitation
-      @applied_coupons = customer
-        .applied_coupons.active
-        .joins(:coupon)
-        .order(Arel.sql("coupons.limited_billable_metrics DESC, coupons.limited_plans DESC, cardinality(coupons.allowed_fee_types) > 0 DESC, applied_coupons.created_at ASC"))
+      @applied_coupons = customer.applied_coupons.active.in_application_order
     end
   end
 end

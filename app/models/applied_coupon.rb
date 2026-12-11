@@ -26,6 +26,16 @@ class AppliedCoupon < ApplicationRecord
 
   has_many :credits
 
+  # NOTE: coupons are applied from the most specific to the least specific:
+  #       first the ones limited to billable metrics, then to plans
+  #       (fee type limited ones first within a tier), then the ones with
+  #       no limitation, by application date within each tier.
+  scope :in_application_order, -> {
+    joins(:coupon).order(
+      Arel.sql("coupons.limited_billable_metrics DESC, coupons.limited_plans DESC, cardinality(coupons.allowed_fee_types) > 0 DESC, applied_coupons.created_at ASC")
+    )
+  }
+
   validates :amount_cents, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
   validates :amount_currency, inclusion: {in: currency_list}, allow_nil: true
   validates :frequency_duration, presence: true, numericality: {greater_than: 0}, if: :recurring?

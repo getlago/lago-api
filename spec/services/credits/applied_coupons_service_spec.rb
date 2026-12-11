@@ -411,5 +411,62 @@ RSpec.describe Credits::AppliedCouponsService do
         expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(0)
       end
     end
+
+    context "when a fee type limited coupon is combined with a plan limited coupon" do
+      let(:invoice) do
+        create(
+          :invoice,
+          fees_amount_cents: 200,
+          sub_total_excluding_taxes_amount_cents: 200,
+          currency: "EUR",
+          customer: subscription.customer
+        )
+      end
+
+      let(:fee) { create(:fee, amount_cents: 100, invoice:, subscription:) }
+      let(:charge_fee) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+      let(:fee_type_coupon) do
+        create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"])
+      end
+      let(:applied_coupon) do
+        create(
+          :applied_coupon,
+          coupon: fee_type_coupon,
+          customer: subscription.customer,
+          percentage_rate: 100.00
+        )
+      end
+
+      let(:coupon_latest) { create(:coupon, limited_plans: true) }
+      let(:applied_coupon_latest) do
+        create(
+          :applied_coupon,
+          coupon: coupon_latest,
+          customer: subscription.customer,
+          amount_cents: 30,
+          amount_currency: plan.amount_currency,
+          created_at: applied_coupon.created_at + 1.day
+        )
+      end
+
+      before do
+        create(:coupon_plan, coupon: coupon_latest, plan:)
+        charge_fee
+      end
+
+      it "applies the plan limited coupon first even when applied later" do
+        result = credit_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.credits.count).to eq(2)
+        # plan coupon runs first: 30 weighted over the 200 of plan fees, 15 on the subscription fee
+        expect(result.invoice.credits.find_by(applied_coupon: applied_coupon_latest).amount_cents).to eq(30)
+        # fee type coupon then takes 100% of the 85 the subscription fee has left (100 - 15)
+        expect(result.invoice.credits.find_by(applied_coupon:).amount_cents).to eq(85)
+        expect(result.invoice.coupons_amount_cents).to eq(115)
+        expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(85)
+      end
+    end
   end
 end

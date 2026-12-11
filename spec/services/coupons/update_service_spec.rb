@@ -303,6 +303,23 @@ RSpec.describe Coupons::UpdateService do
         end
       end
 
+      context "when billable metrics are added to a coupon limited to fee types" do
+        let_it_be(:billable_metric) { create(:billable_metric, organization:) }
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+        let(:applies_to) { {billable_metric_ids: [billable_metric.id]} }
+
+        before { CurrentContext.source = "graphql" }
+
+        it "returns a validation error" do
+          result = update_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_limitations_combination"])
+          expect(coupon.reload.billable_metrics).to be_empty
+        end
+      end
+
       context "when the coupon was already applied" do
         let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
 

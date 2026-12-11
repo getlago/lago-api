@@ -325,12 +325,41 @@ RSpec.describe Coupons::PreviewService do
       context "when no fee matches the targeted fee types" do
         before { invoice.fees = [charge_fee] }
 
-        it "does not create a credit" do
+        it "previews a zero credit" do
           result = preview_service.call
 
           expect(result).to be_success
           expect(result.invoice.coupons_amount_cents).to eq(0)
-          expect(result.invoice.credits.length).to eq(0)
+          expect(result.invoice.credits.length).to eq(1)
+          expect(result.invoice.credits.first.amount_cents).to eq(0)
+        end
+      end
+
+      context "when a plan coupon already discounted the targeted fee" do
+        let(:plan_coupon) { build(:coupon, coupon_type: "percentage", percentage_rate: 50.00, limited_plans: true) }
+        let(:applied_plan_coupon) do
+          build(
+            :applied_coupon,
+            coupon: plan_coupon,
+            customer: subscription.customer,
+            percentage_rate: 50.00
+          )
+        end
+        let(:applied_coupons) { [applied_plan_coupon, applied_coupon] }
+
+        before { plan_coupon.plans = [plan] }
+
+        it "computes the second credit from what the targeted fee has left" do
+          result = preview_service.call
+
+          expect(result).to be_success
+          # plan coupon: 50% of the 300 invoice, weighted 100 on the subscription fee and 50 on the charge fee
+          # fee type coupon: 100% of the 100 the subscription fee has left (200 - 100)
+          expect(result.invoice.credits.map(&:amount_cents)).to eq([150, 100])
+          expect(result.invoice.coupons_amount_cents).to eq(250)
+          expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(50)
+          expect(fee.precise_coupons_amount_cents).to eq(200)
+          expect(charge_fee.precise_coupons_amount_cents).to eq(50)
         end
       end
     end
