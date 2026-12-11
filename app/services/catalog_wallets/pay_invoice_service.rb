@@ -47,7 +47,7 @@ module CatalogWallets
         started_at = Time.zone.parse(fee.properties["from_datetime"].to_s)
         next unless started_at
 
-        SpendingRules::FeeInput.new(fee:, window_started_at: window_started_at(fee, started_at), ranking_amount: BigDecimal(0))
+        SpendingRules::FeeInput.new(fee:, window_started_at: window_started_at(fee, started_at))
       end
     end
 
