@@ -71,7 +71,6 @@ module ContractRateCards
           **lifecycle
         )
         contract_rate_card.save!
-        contract_rate_card.being_added = adding_to_active_contract
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
         # Phases can be authored atomically with the card: a provided sequence
@@ -80,16 +79,14 @@ module ContractRateCards
         # create back. Omitted or null, the card starts on a single default
         # terminal phase.
         if params.key?(:rate_phases) && !params[:rate_phases].nil?
-          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases], emit_events: false)
+          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases], emit_events: false, seeding: true)
         else
-          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false)
+          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false, seeding: true)
         end
         ContractRateCards::SeedLifecycleService.call!(
           contract_rate_card:,
           billing_anchor_date: params[:billing_anchor_date].presence
         )
-
-        contract_rate_card.being_added = false
 
         # Elapsed cycles of a past start, and an advance card's current one, are already due:
         # schedule them as the clock would at its next pass, without waiting for it.
