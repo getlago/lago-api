@@ -43,8 +43,12 @@ RSpec.describe RateCardUsage do
     expect(usage.obligation).to eq(obligation)
   end
 
+  it "reports the active units when they differ from the billed units" do
+    expect(usage.with(active_units: 2)).to have_attributes(units: 2, amount_cents: 350)
+  end
+
   it "exposes the complete coverage" do
-    expect(usage.members).to eq(%i[contract_rate_card obligation rate_phase segments])
+    expect(usage.members).to eq(%i[contract_rate_card obligation rate_phase segments active_units])
     expect(usage).to have_attributes(
       started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1, 0, 0, Rational(123455, 1_000_000))
     )

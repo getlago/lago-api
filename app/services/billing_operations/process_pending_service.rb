@@ -19,7 +19,7 @@ module BillingOperations
         end
       end.value
     rescue BaseService::FailedResult => error
-      result.fail_with_error!(error.result.error)
+      result.fail_with_error!(error)
     end
 
     private
