@@ -2,6 +2,9 @@
 
 module PaymentProviderCustomers
   class WhopCustomer < BaseCustomer
+    # The setup link the customer was last sent: only a setup completed through it connects the customer.
+    settings_accessors :setup_checkout_configuration_id
+
     def require_provider_payment_id?
       false
     end

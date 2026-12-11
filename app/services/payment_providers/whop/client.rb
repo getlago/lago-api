@@ -25,6 +25,14 @@ module PaymentProviders
         delete("webhooks/#{id}")
       end
 
+      def create_checkout_configuration(body)
+        post("checkout_configurations", body)
+      end
+
+      def delete_checkout_configuration(id)
+        delete("checkout_configurations/#{id}")
+      end
+
       def latest_payment_method(member_id:)
         get("payment_methods", params: {member_id:, first: 1, direction: "desc", expired: false, broken: false})["data"]&.first
       end

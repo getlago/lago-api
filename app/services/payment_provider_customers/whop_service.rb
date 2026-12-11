@@ -18,7 +18,8 @@ module PaymentProviderCustomers
 
     delegate :customer, to: :whop_customer
 
-    # A customer connected to an existing Whop member takes its most recent usable method.
+    # Whop creates the member when the buyer saves a payment method, so a synced customer gets a setup link. A customer
+    # connected to an existing member takes its most recent usable method, or gets a setup link when it has none.
     def create(whop_customer)
       @whop_customer = whop_customer
       result.whop_customer = whop_customer
@@ -27,10 +28,12 @@ module PaymentProviderCustomers
       latest = latest_payment_method if whop_customer.provider_customer_id?
       return result if result.failure?
 
-      return result unless latest
-
-      attach_payment_method(whop_customer, member_id: whop_customer.provider_customer_id, payment_method_id: latest["id"],
-        payment_instrument: {"payment_method_type" => latest["payment_method_type"]})
+      if latest
+        attach_payment_method(whop_customer, member_id: whop_customer.provider_customer_id, payment_method_id: latest["id"],
+          payment_instrument: {"payment_method_type" => latest["payment_method_type"]})
+      else
+        generate_checkout_url(whop_customer)
+      end
     end
 
     def update(whop_customer)
@@ -38,10 +41,33 @@ module PaymentProviderCustomers
       result
     end
 
-    # Customers are connected through an existing Whop member until the setup checkout arrives.
     def generate_checkout_url(whop_customer, send_webhook: true)
       @whop_customer = whop_customer
-      result.forbidden_failure!(code: "feature_not_supported")
+      return result.not_found_failure!(resource: "whop_payment_provider") unless whop_payment_provider
+      # Nobody would receive the link.
+      return result if send_webhook && customer.organization.webhook_endpoints.none?
+
+      checkout_configuration = client.create_checkout_configuration(
+        account_id: whop_payment_provider.account_id,
+        mode: "setup",
+        currency: (customer.currency.presence || customer.organization_default_currency).to_s.downcase,
+        redirect_url: whop_payment_provider.success_redirect_url.presence || PaymentProviders::WhopProvider::SUCCESS_REDIRECT_URL,
+        metadata: {
+          lago_customer_id: customer.id,
+          lago_organization_id: customer.organization_id
+        }
+      )
+      result.checkout_url = checkout_configuration["purchase_url"]
+      replace_setup_link(checkout_configuration["id"])
+
+      if send_webhook
+        SendWebhookJob.perform_later("customer.checkout_url_generated", customer, checkout_url: result.checkout_url)
+      end
+
+      result
+    rescue LagoHttpClient::HttpError => e
+      deliver_error_webhook(e)
+      result.third_party_failure!(third_party: "Whop", error_code: e.error_code, error_message: e.error_body)
     end
 
     # The saved method belongs to the member who completed the setup, which may differ from a member entered by hand.
@@ -83,6 +109,15 @@ module PaymentProviderCustomers
     rescue LagoHttpClient::HttpError => e
       deliver_error_webhook(e)
       result.third_party_failure!(third_party: "Whop", error_code: e.error_code, error_message: e.error_body)
+      nil
+    end
+
+    # A customer finishing an older link must not undo what the latest one, or a member entered since, set up.
+    def replace_setup_link(checkout_configuration_id)
+      previous_id = whop_customer.setup_checkout_configuration_id
+      whop_customer.update!(setup_checkout_configuration_id: checkout_configuration_id)
+      client.delete_checkout_configuration(previous_id) if previous_id.present?
+    rescue LagoHttpClient::HttpError
       nil
     end
 

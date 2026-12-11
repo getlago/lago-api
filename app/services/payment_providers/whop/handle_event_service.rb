@@ -6,6 +6,7 @@ module PaymentProviders
       Result = BaseResult
 
       HANDLERS = {
+        "setup_intent.succeeded" => PaymentProviders::Whop::Webhooks::SetupIntentSucceededService,
         "payment.succeeded" => PaymentProviders::Whop::Webhooks::PaymentEventService,
         "payment.failed" => PaymentProviders::Whop::Webhooks::PaymentEventService,
         "payment.pending" => PaymentProviders::Whop::Webhooks::PaymentEventService,
