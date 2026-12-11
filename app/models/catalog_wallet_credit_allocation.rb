@@ -3,6 +3,9 @@
 class CatalogWalletCreditAllocation < ApplicationRecord
   include CreditAllocationRule
 
+  # The grant clock moves on every recompute: versioned, it would push edits out of PaperTrail's version limit.
+  self.paper_trail_options = paper_trail_options.merge(ignore: %w[next_grant_at])
+
   belongs_to :catalog_wallet, -> { with_discarded }
 
   has_many :transactions, class_name: "CatalogWalletTransaction", foreign_key: :credit_allocation_id, inverse_of: :credit_allocation
