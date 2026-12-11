@@ -9,7 +9,7 @@ RSpec.describe Mutations::IntegrationCustomers::Update do
   let(:customer) { create(:customer, organization:) }
   let(:integration) { create(:netsuite_integration, organization:) }
   let(:integration_customer) do
-    create(:netsuite_customer, integration:, customer:, code: "old_code", category: "accounting", is_default: true)
+    create(:netsuite_customer, integration:, customer:, code: "old_code", category: "accounting")
   end
 
   let(:mutation) do

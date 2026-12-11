@@ -82,8 +82,8 @@ RSpec.describe Resolvers::CreditNoteResolver do
         }
       GQL
     end
-    let(:netsuite_customer) { create(:netsuite_customer, customer:, is_default: true) }
-    let(:xero_customer) { create(:xero_customer, customer:) }
+    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
 
     before do
       create(:integration_resource, integration: netsuite_customer.integration, syncable: credit_note, resource_type: :credit_note, external_id: "netsuite-id")

@@ -61,7 +61,7 @@ RSpec.describe IntegrationCustomers::CreateService do
 
         context "when the customer already has a default accounting connection" do
           before do
-            create(:xero_customer, customer:, organization:, category: :accounting, is_default: true)
+            create(:xero_customer, customer:, organization:, category: :accounting)
           end
 
           it "does not mark the quickbooks connection as default" do
@@ -175,7 +175,7 @@ RSpec.describe IntegrationCustomers::CreateService do
 
           context "when the customer already has a default connection in the category" do
             before do
-              create(:xero_customer, customer:, organization:, category: :accounting, is_default: true)
+              create(:xero_customer, customer:, organization:, category: :accounting)
             end
 
             it "does not mark the new connection as default" do

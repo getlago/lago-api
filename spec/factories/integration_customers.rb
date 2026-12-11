@@ -7,6 +7,7 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::NetsuiteCustomer" }
     external_customer_id { SecureRandom.uuid }
+    is_default { true }
 
     settings do
       {sync_with_provider: true, subsidiary_id: Faker::Number.number(digits: 3)}
@@ -43,6 +44,7 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::XeroCustomer" }
     external_customer_id { SecureRandom.uuid }
+    is_default { true }
 
     settings do
       {sync_with_provider: true}
@@ -55,6 +57,7 @@ FactoryBot.define do
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::QuickbooksCustomer" }
     external_customer_id { SecureRandom.uuid }
+    is_default { true }
 
     settings do
       {sync_with_provider: true}

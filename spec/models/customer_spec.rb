@@ -1670,7 +1670,7 @@ RSpec.describe Customer do
 
   describe "#integration_connection" do
     let_it_be(:customer) { create(:customer) }
-    let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
+    let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
 
     it "returns the default connection of the category" do
       expect(customer.integration_connection("accounting")).to eq(default_connection)

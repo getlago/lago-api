@@ -211,8 +211,8 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
 
     context "when the invoice snapshotted a NetSuite connection and the customer default is Xero" do
       before do
-        create(:xero_customer, integration: create(:xero_integration, organization:), customer:, is_default: true)
-        netsuite_customer = create(:netsuite_customer, integration: create(:netsuite_integration, organization:), customer:)
+        create(:xero_customer, integration: create(:xero_integration, organization:), customer:)
+        netsuite_customer = create(:netsuite_customer, integration: create(:netsuite_integration, organization:), customer:, is_default: false)
         create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
       end
 

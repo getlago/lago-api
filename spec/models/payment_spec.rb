@@ -673,7 +673,7 @@ RSpec.describe Payment do
       end
 
       context "with integration customer" do
-        let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
+        let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
         let(:integration) { create(:netsuite_integration, organization:, sync_payments:) }
 
         before { integration_customer }
@@ -707,7 +707,7 @@ RSpec.describe Payment do
         let(:integration) { create(:quickbooks_integration, organization:, sync_payments:) }
         let(:customer) { create(:customer, organization:) }
 
-        before { create(:quickbooks_customer, integration:, customer:, is_default: true) }
+        before { create(:quickbooks_customer, integration:, customer:) }
 
         context "when sync payments is true" do
           let(:sync_payments) { true }
@@ -744,7 +744,7 @@ RSpec.describe Payment do
 
         before do
           integration = create(:netsuite_integration, organization:, sync_payments: true)
-          create(:netsuite_customer, integration:, customer:, is_default: true)
+          create(:netsuite_customer, integration:, customer:)
           create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 

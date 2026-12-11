@@ -1018,7 +1018,7 @@ RSpec.describe Invoice do
       end
 
       context "with integration customer" do
-        let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
+        let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
         let(:integration) { create(:netsuite_integration, organization:, sync_invoices:) }
         let(:customer) { create(:customer, organization:) }
 
@@ -1054,7 +1054,7 @@ RSpec.describe Invoice do
         let(:integration) { create(:quickbooks_integration, organization:, sync_invoices:) }
         let(:customer) { create(:customer, organization:) }
 
-        before { create(:quickbooks_customer, integration:, customer:, is_default: true) }
+        before { create(:quickbooks_customer, integration:, customer:) }
 
         context "when sync invoices is true" do
           let(:sync_invoices) { true }
@@ -1107,7 +1107,7 @@ RSpec.describe Invoice do
       let(:invoice) { create(:invoice, customer:, organization:, invoice_type:, status: :finalized) }
       let(:integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
 
-      before { create(:netsuite_customer, integration:, customer:, is_default: true) }
+      before { create(:netsuite_customer, integration:, customer:) }
 
       context "when the invoice is a contract invoice" do
         let(:invoice_type) { :contract }
@@ -1138,8 +1138,8 @@ RSpec.describe Invoice do
 
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
-    let(:netsuite_customer) { create(:netsuite_customer, customer:, is_default: true) }
-    let(:xero_customer) { create(:xero_customer, customer:) }
+    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
 
     context "without accounting connection" do
       before { create(:hubspot_customer, customer:) }
@@ -1183,7 +1183,6 @@ RSpec.describe Invoice do
 
     context "with a snapshot" do
       before do
-        netsuite_customer.update!(is_default: true)
         create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
       end
 

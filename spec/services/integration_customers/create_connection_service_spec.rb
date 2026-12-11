@@ -200,7 +200,7 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
 
     context "when the customer already has a default connection in the same category" do
       let(:accounting_connection) do
-        create(:xero_customer, organization:, customer:, category: "accounting", code: "xero_main", is_default: true)
+        create(:xero_customer, organization:, customer:, category: "accounting", code: "xero_main")
       end
 
       before { accounting_connection }
