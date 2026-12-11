@@ -130,5 +130,16 @@ RSpec.describe Types::CreditNotes::Object do
 
       it { is_expected.to eq("1055") }
     end
+
+    context "when the credit note has both a credit memo and a refund receipt" do
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 60, refund_amount_cents: 60) }
+
+      before do
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "1055")
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "1054")
+      end
+
+      it { is_expected.to eq("1054") }
+    end
   end
 end
