@@ -194,6 +194,24 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
 
       expect(credit_allocation.reload.next_grant_at).to be_nil
     end
+
+    context "with a card for that product on another contract of the customer" do
+      let(:contract_attributes) { {ended_at: Time.utc(2026, 12, 31)} }
+      let(:other_contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+      let(:other_rate_card) { create(:rate_card, organization:, product: source_product) }
+
+      before do
+        create(:contract_rate_card, organization:, contract: other_contract, rate_card: other_rate_card,
+          effective_date:, billing_anchor_date:, billing_scope:)
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.utc(2026, 1, 1))
+      end
+
+      it "clears the date" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to be_nil
+      end
+    end
   end
 
   context "with a card without rate" do
