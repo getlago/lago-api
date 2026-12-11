@@ -28,6 +28,9 @@ class Contract < ApplicationRecord
   # coverage remain discoverable separately through their billing cursors.
   BILLABLE_STATUSES = %w[active].freeze
 
+  # A terminated contract's wallets still owe its last usage and drafts until they are billed.
+  WALLET_REFRESH_STATUSES = %w[active terminated].freeze
+
   self.ignored_columns += %w[billing_time]
 
   enum :status, STATUSES, validate: true
@@ -81,6 +84,13 @@ class Contract < ApplicationRecord
 
   # Active contracts whose planned end has arrived, compared as an instant like the start.
   scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
+
+  scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
+
+  # A customer tax error holds the refresh as in v1.
+  scope :due_for_wallet_refresh, -> {
+    awaiting_wallet_refresh.where(status: WALLET_REFRESH_STATUSES).joins(:customer).merge(Customer.without_tax_errors)
+  }
 
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
@@ -143,6 +153,11 @@ class Contract < ApplicationRecord
     catalog_plan&.currency || customer.currency || organization.default_currency
   end
 
+  # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
+  def update_awaiting_wallet_refresh!(value)
+    update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations
+  end
+
   def applicable_billing_entity
     billing_entity || customer&.billing_entity
   end
@@ -197,6 +212,7 @@ end
 # Database name: primary
 #
 #  id                           :uuid             not null, primary key
+#  awaiting_wallet_refresh      :boolean          default(FALSE), not null
 #  billing_anchor_date          :date
 #  canceled_at                  :datetime
 #  code                         :string
@@ -222,6 +238,7 @@ end
 #
 #  index_contracts_by_cursor                                    (organization_id,created_at DESC,id DESC)
 #  index_contracts_by_status_cursor                             (organization_id,status,created_at DESC,id DESC)
+#  index_contracts_on_awaiting_wallet_refresh                   (id) WHERE (awaiting_wallet_refresh = true)
 #  index_contracts_on_billing_entity_id                         (billing_entity_id)
 #  index_contracts_on_catalog_plan_id                           (catalog_plan_id)
 #  index_contracts_on_customer_id                               (customer_id)
