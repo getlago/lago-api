@@ -173,7 +173,16 @@ describe Api::V2::ContractWallets::ConsumptionsController do
     end
 
     context "when the contract belongs to another organization" do
-      let(:external_id) { create(:contract, organization: create(:organization), external_id: "other-pro").external_id }
+      let(:contract) { create(:contract, organization:, customer:, external_id: "acme-own") }
+      let(:external_id) { "acme-pro" }
+
+      before do
+        other_organization = create(:organization, feature_flags:)
+        other_customer = create(:customer, organization: other_organization, currency: "USD")
+        other_contract = create(:contract, organization: other_organization, customer: other_customer, external_id: "acme-pro")
+        create(:catalog_wallet, organization: other_organization, customer: other_customer, contract: other_contract, code: "ai_credits",
+          currency: "USD")
+      end
 
       it "returns a not found error" do
         subject
@@ -182,19 +191,19 @@ describe Api::V2::ContractWallets::ConsumptionsController do
       end
     end
 
-    it "loads the entries in one query per side, whatever the number of consumptions" do
+    it "loads the entries and their wallets in a fixed number of queries, whatever the number of consumptions" do
       path = "/api/v2/contracts/#{external_id}/wallets/#{wallet_code}/consumptions"
-      entry_loads = lambda do
-        capture_sql { get_with_token(organization, path, query) }.count { it.start_with?('SELECT "catalog_wallet_transactions"."id", ') }
+      record_loads = lambda do
+        capture_sql { get_with_token(organization, path, query) }.count { it.start_with?('SELECT "catalog_wallet_transactions"."id", ', 'SELECT "catalog_wallets".') }
       end
-      loads_for_two = entry_loads.call
+      loads_for_two = record_loads.call
 
       2.times do
         create(:catalog_wallet_consumption, organization:,
           inbound_transaction: create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet))
       end
 
-      expect(entry_loads.call).to eq(loads_for_two)
+      expect(record_loads.call).to eq(loads_for_two)
       expect(json[:wallet_consumptions].size).to eq(4)
     end
 

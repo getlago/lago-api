@@ -69,7 +69,12 @@ describe ContractWalletConsumptionsQuery, type: :query do
   context "when filtering by invoice" do
     let(:filters) { {contract_wallet_id: contract_wallet.id, invoice_id: invoice_application.invoice_id} }
 
-    it "returns the consumptions that paid its fees, not the voids" do
+    before do
+      other_invoice_application = create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: contract_wallet)
+      create(:catalog_wallet_consumption, organization:, inbound_transaction: top_up, outbound_transaction: other_invoice_application)
+    end
+
+    it "returns the consumptions that paid its fees, not the voids nor another invoice's" do
       expect(result.wallet_consumptions).to eq([top_up_paying_invoice, grant_paying_invoice])
     end
   end
