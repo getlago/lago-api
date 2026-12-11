@@ -963,7 +963,7 @@ RSpec.describe Subscription do
     subject(:method_call) { subscription.should_sync_hubspot_subscription? }
 
     let(:subscription) { create(:subscription, customer:) }
-    let(:organization) { create(:organization) }
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
     let(:customer) { create(:customer, organization:) }
 
     context "without integration hubspot customer" do
@@ -1002,6 +1002,14 @@ RSpec.describe Subscription do
         it "returns false" do
           expect(method_call).to eq(false)
         end
+
+        context "when multi_connection is disabled" do
+          let(:organization) { create(:organization) }
+
+          it "returns true" do
+            expect(method_call).to eq(true)
+          end
+        end
       end
     end
   end
@@ -1010,7 +1018,7 @@ RSpec.describe Subscription do
     subject(:method_call) { subscription.hubspot_integration_customer }
 
     let(:subscription) { create(:subscription, customer:) }
-    let(:organization) { create(:organization) }
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
     let(:customer) { create(:customer, organization:) }
 
     context "without integration customer" do
@@ -1031,11 +1039,20 @@ RSpec.describe Subscription do
       let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
 
       before do
+        hubspot_customer
         create(:salesforce_customer, customer:)
       end
 
       it "returns nil" do
         expect(method_call).to be_nil
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "returns the hubspot connection" do
+          expect(method_call).to eq(hubspot_customer)
+        end
       end
 
       context "when the subscription pins the hubspot connection" do
@@ -1050,8 +1067,10 @@ RSpec.describe Subscription do
     end
 
     context "when the subscription skips the CRM connection" do
+      let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
+
       before do
-        create(:hubspot_customer, customer:, is_default: false)
+        hubspot_customer
         create(:salesforce_customer, customer:)
 
         create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip)
@@ -1059,6 +1078,14 @@ RSpec.describe Subscription do
 
       it "returns nil" do
         expect(method_call).to be_nil
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "returns the hubspot connection" do
+          expect(method_call).to eq(hubspot_customer)
+        end
       end
     end
   end

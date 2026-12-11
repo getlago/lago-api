@@ -622,33 +622,52 @@ RSpec.describe Resolvers::InvoiceResolver do
       create(:integration_resource, integration: salesforce_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "salesforce-id")
     end
 
-    context "when the invoice snapshotted the hubspot connection" do
+    context "when multi_connection is disabled" do
       before do
         create(:invoice_connection, invoice:, category: "crm", integration_customer: hubspot_customer)
       end
 
-      it "returns only the hubspot external id" do
+      it "returns the external id of each CRM" do
         response = execute_query(query:, variables: {id: invoice.id})
 
         expect(response.dig("data", "invoice")).to eq(
           "externalHubspotIntegrationId" => "hubspot-id",
-          "externalSalesforceIntegrationId" => nil
+          "externalSalesforceIntegrationId" => "salesforce-id"
         )
       end
     end
 
-    context "when the invoice snapshotted the salesforce connection" do
-      before do
-        create(:invoice_connection, invoice:, category: "crm", integration_customer: salesforce_customer)
+    context "with multi_connection enabled" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      context "when the invoice snapshotted the hubspot connection" do
+        before do
+          create(:invoice_connection, invoice:, category: "crm", integration_customer: hubspot_customer)
+        end
+
+        it "returns only the hubspot external id" do
+          response = execute_query(query:, variables: {id: invoice.id})
+
+          expect(response.dig("data", "invoice")).to eq(
+            "externalHubspotIntegrationId" => "hubspot-id",
+            "externalSalesforceIntegrationId" => nil
+          )
+        end
       end
 
-      it "returns only the salseforce external id" do
-        response = execute_query(query:, variables: {id: invoice.id})
+      context "when the invoice snapshotted the salesforce connection" do
+        before do
+          create(:invoice_connection, invoice:, category: "crm", integration_customer: salesforce_customer)
+        end
 
-        expect(response.dig("data", "invoice")).to eq(
-          "externalHubspotIntegrationId" => nil,
-          "externalSalesforceIntegrationId" => "salesforce-id"
-        )
+        it "returns only the salesforce external id" do
+          response = execute_query(query:, variables: {id: invoice.id})
+
+          expect(response.dig("data", "invoice")).to eq(
+            "externalHubspotIntegrationId" => nil,
+            "externalSalesforceIntegrationId" => "salesforce-id"
+          )
+        end
       end
     end
   end
