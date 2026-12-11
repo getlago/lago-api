@@ -156,6 +156,7 @@ Rails.application.routes.draw do
             resources :transactions, only: %i[index show create] do
               post :void, on: :member
             end
+            resources :consumptions, only: %i[index]
           end
         end
       end
