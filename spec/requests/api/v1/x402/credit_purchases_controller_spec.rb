@@ -204,6 +204,21 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
         expect(a_request(:post, "#{cdp_facilitator_url}/settle")).not_to have_been_made
         expect(X402::Settlement.count).to eq(0)
       end
+
+      context "with the record mode" do
+        let(:params) { super().merge(mode: "record", settle_response:) }
+        let(:settle_response) do
+          {success: true, transaction: "0x#{"ef" * 32}", network: "eip155:84532", payer: payer_address, extensions: {"trace" => [nil, 1]}}
+        end
+
+        it "answers 422 and records nothing" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(wallet_code: ["value_already_exist"])
+          expect(X402::Settlement.count).to eq(0)
+        end
+      end
     end
 
     context "with a grant failing after the settle" do

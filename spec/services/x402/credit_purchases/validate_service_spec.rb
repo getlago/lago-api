@@ -432,6 +432,14 @@ describe X402::CreditPurchases::ValidateService do
         end
       end
 
+      context "with a wallet code stamped for another customer only" do
+        before { create(:wallet_stamp, customer: create(:customer, organization:), wallet_code: "agent_credits") }
+
+        it "passes" do
+          expect(result).to be_success
+        end
+      end
+
       context "with a stamped wallet code and no active wallet holding it" do
         before do
           create(:wallet, customer:, code: "agent_credits", currency: "USD", status: :terminated)
