@@ -229,20 +229,6 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
       let(:new_privilege) { create(:privilege, organization:, feature: new_feature, code: "max_gb", value_type: "integer") }
       let(:entitlements_params) { {new_feature.code => {new_privilege.code => "100"}} }
 
-      # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-      before { organization.enable_feature_flag!(:entitlement_events) }
-
-      context "without the entitlement_events flag" do
-        before { organization.disable_feature_flag!(:entitlement_events) }
-
-        it "logs nothing and sends no webhook" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
-      end
-
       it "adds the feature and keeps the other ones" do
         expect(result).to be_success
 

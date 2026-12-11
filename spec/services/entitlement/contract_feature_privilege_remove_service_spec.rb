@@ -17,7 +17,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
     # The organization factory also creates a webhook endpoint.
     let(:organization) { create(:organization, feature_flags:) }
-    let(:feature_flags) { %w[entitlement_events] }
+    let(:feature_flags) { [] }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
     let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
@@ -164,18 +164,6 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
             activity_object: after_render,
             changes: {"values" => [before_render[:values], after_render[:values]]}
           ).once
-        end
-      end
-
-      context "without the entitlement_events feature flag" do
-        let(:feature_flags) { [] }
-
-        it "removes the value, returns the entitlement after and sends nothing" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
-          expect(contract_value.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
         end
       end
     end
@@ -498,9 +486,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         end
       end
 
-      context "without a webhook endpoint or the feature flag" do
-        let(:feature_flags) { [] }
-
+      context "without a webhook endpoint" do
         before do
           organization.webhook_endpoints.destroy_all
           create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true")

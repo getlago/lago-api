@@ -3,7 +3,7 @@
 module Entitlement
   # Sets one privilege value of a feature already granted to a catalog plan. It never grants the feature.
   # The write, its limit and its events are those of the merge: a changed value gets a plan_entitlement.updated
-  # activity log and webhook with the entitlement_events flag, and nothing without it.
+  # activity log and webhook.
   class PlanEntitlementValueUpdateService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
 
