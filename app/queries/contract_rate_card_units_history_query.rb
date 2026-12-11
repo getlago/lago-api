@@ -49,15 +49,13 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
   end
 
   def schedule_for(card)
-    return unless card.terms.any?(&:next_billing_cycle?) && card.rate_card.rates.any?
-
-    Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
+    if card.terms.any?(&:next_billing_cycle?) && card.rate_card.rates.any?
+      Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
+    end
   end
 
   def changes_by_card(cards)
     ids = cards.filter_map(&:id)
-    return {} if ids.empty?
-
     BillingOperation.units_changes.where(organization:, contract_rate_card_id: ids)
       .order(:contract_rate_card_id, :billing_at)
       .pluck(:contract_rate_card_id, :billing_at, :units)
