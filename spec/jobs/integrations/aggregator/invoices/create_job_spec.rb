@@ -17,13 +17,30 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
   end
 
   context "when the invoice is a product catalog invoice" do
-    let(:catalog_invoice) { create(:invoice, customer:, organization:, invoice_type: :contract) }
+    let(:catalog_invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+    let(:product_fee) do
+      create(
+        :fee,
+        invoice: catalog_invoice,
+        organization:,
+        subscription: nil,
+        fee_type: :product,
+        invoiceable: contract_rate_card.rate_card.product,
+        contract:,
+        contract_rate_card:,
+        rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+      )
+    end
 
-    it "neither looks it up upstream nor sends it" do
+    before { product_fee }
+
+    it "looks it up upstream and sends it" do
       described_class.perform_now(invoice: catalog_invoice, find_first: true)
 
-      expect(Integrations::Aggregator::Invoices::ReconcileService).not_to have_received(:call)
-      expect(Integrations::Aggregator::Invoices::CreateService).not_to have_received(:call)
+      expect(Integrations::Aggregator::Invoices::ReconcileService).to have_received(:call).with(invoice: catalog_invoice)
+      expect(Integrations::Aggregator::Invoices::CreateService).to have_received(:call).with(invoice: catalog_invoice)
     end
   end
 

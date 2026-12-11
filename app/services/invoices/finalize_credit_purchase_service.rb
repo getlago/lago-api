@@ -52,6 +52,15 @@ module Invoices
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.paid_credit_added")
       Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
 
+      if invoice.should_sync_invoice?
+        Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:)
+      end
+
+      # The payment succeeded while the invoice was still open, so its own sync check refused it.
+      if succeeded_payment&.should_sync_payment?
+        Integrations::Aggregator::Payments::CreateJob.perform_after_commit(payment: succeeded_payment)
+      end
+
       if invoice.should_sync_hubspot_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:)
       end

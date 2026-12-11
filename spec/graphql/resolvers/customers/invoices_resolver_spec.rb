@@ -251,10 +251,11 @@ RSpec.describe Resolvers::Customers::InvoicesResolver do
       end
     end
 
-    it "checks the invoices for contract fees in one query" do
+    it "checks the invoices for contract fees in one query and returns them as syncable" do
       contract_fee_queries = capture_sql { result }.grep(/"contract_id" IS NOT NULL/)
 
       expect(contract_fee_queries.size).to eq(1)
+      expect(result.dig("data", "customerInvoices", "collection").pluck("integrationSyncable").uniq).to eq([true])
     end
   end
 

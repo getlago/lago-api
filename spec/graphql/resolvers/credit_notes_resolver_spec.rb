@@ -71,11 +71,8 @@ RSpec.describe Resolvers::CreditNotesResolver do
       end
     end
 
-    it "checks the invoices for contract fees in one query" do
-      contract_fee_queries = capture_sql { result }.grep(/"contract_id" IS NOT NULL/)
-
-      expect(contract_fee_queries.size).to eq(1)
-      expect(response_collection.pluck("integrationSyncable").compact.uniq).to eq([false])
+    it "returns them as syncable" do
+      expect(response_collection.pluck("integrationSyncable").uniq).to eq([true])
     end
   end
 

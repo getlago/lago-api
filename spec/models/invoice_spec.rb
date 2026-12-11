@@ -1098,16 +1098,18 @@ RSpec.describe Invoice do
       context "when the invoice is a contract invoice" do
         let(:invoice_type) { :contract }
 
-        it "returns false" do
-          expect(method_call).to eq(false)
+        before { contract_fee }
+
+        it "returns true" do
+          expect(method_call).to eq(true)
         end
       end
 
       context "when the invoice holds a contract fee" do
         before { contract_fee }
 
-        it "returns false" do
-          expect(method_call).to eq(false)
+        it "returns true" do
+          expect(method_call).to eq(true)
         end
       end
 
