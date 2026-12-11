@@ -7,7 +7,7 @@ describe CatalogWallets::OngoingBalance::RefreshService do
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
-  let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
+  let(:contract) { create(:contract, organization:, customer:, awaiting_wallet_refresh: true, started_at: Time.zone.parse("2027-01-01")) }
   let(:timestamp) { Time.zone.parse("2027-02-10 12:00:00") }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
   let(:support_card) { create_card(create(:product, :fixed, organization:), "50", units: 1) }
@@ -49,6 +49,10 @@ describe CatalogWallets::OngoingBalance::RefreshService do
     wallets.map { it.reload.slice(:ongoing_balance_cents, :last_ongoing_balance_sync_at).values }
   end
 
+  def flagged?
+    contract.reload.awaiting_wallet_refresh
+  end
+
   it "writes the balance less what the open window's arrears cards will take" do
     expect(result).to be_success
     expect(result.wallets).to eq([wallet])
@@ -57,6 +61,18 @@ describe CatalogWallets::OngoingBalance::RefreshService do
       ongoing_balance_cents: 24_000 - 5_000 - 15_000, # Platform is advance, so never priced.
       last_ongoing_balance_sync_at: Time.current
     )
+  end
+
+  it "clears the contract's refresh flag once the lock is released" do
+    flags_in_lock = []
+    allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **arguments, &block|
+      original.call(**arguments) { block.call.tap { flags_in_lock << Contract.find(contract.id).awaiting_wallet_refresh } }
+    end
+
+    result
+
+    expect(flags_in_lock).to eq([true])
+    expect(flagged?).to be(false)
   end
 
   it "locks the customer and the wallet rows before writing" do
@@ -96,18 +112,20 @@ describe CatalogWallets::OngoingBalance::RefreshService do
         .to_return(body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
     end
 
-    it "returns the failure and writes nothing" do
+    it "returns the failure, writes nothing and keeps the contract flagged" do
       expect(result).to be_failure
       expect(result.error).to be_a(BaseService::ThirdPartyFailure)
       expect(ongoing_columns(wallet, other_wallet)).to eq([[1_000, 1.day.ago], [2_000, 2.days.ago]])
+      expect(flagged?).to be(true)
     end
 
     context "when the provider fails with a transient error" do
       before { stub_request(:post, "https://api.nango.dev/action/trigger").to_raise(Net::ReadTimeout) }
 
-      it "raises it for the job to retry and writes nothing" do
+      it "raises it for the job to retry, writes nothing and keeps the contract flagged" do
         expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
         expect(ongoing_columns(wallet, other_wallet)).to eq([[1_000, 1.day.ago], [2_000, 2.days.ago]])
+        expect(flagged?).to be(true)
       end
     end
   end
@@ -120,10 +138,11 @@ describe CatalogWallets::OngoingBalance::RefreshService do
       )
     end
 
-    it "returns the failure and writes nothing" do
+    it "returns the failure, writes nothing and keeps the contract flagged" do
       expect(result).to be_failure
       expect(result.error).to have_attributes(third_party: "anrok", error_code: "timeout")
       expect(ongoing_columns(wallet)).to eq([[0, nil]])
+      expect(flagged?).to be(true)
     end
   end
 
@@ -135,19 +154,21 @@ describe CatalogWallets::OngoingBalance::RefreshService do
       wrap_estimate { CatalogWallet.find(other_wallet.id).update!(balance_cents: 2_000) }
     end
 
-    it "writes no wallet of the contract, as the estimate may not include the move" do
+    it "writes no wallet of the contract and keeps it flagged, as the estimate may not include the move" do
       expect(result.wallets).to eq([])
       expect(ongoing_columns(wallet, other_wallet)).to eq([[0, nil], [0, nil]])
       expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+      expect(flagged?).to be(true)
     end
   end
 
   context "when a wallet is terminated after the estimate" do
     before { wrap_estimate { CatalogWallet.find(wallet.id).update!(terminated_at: Time.current) } }
 
-    it "leaves it untouched" do
+    it "leaves it untouched and clears the contract's flag" do
       expect(result.wallets).to eq([])
       expect(ongoing_columns(wallet)).to eq([[0, nil]])
+      expect(flagged?).to be(false)
     end
   end
 
@@ -256,31 +277,34 @@ describe CatalogWallets::OngoingBalance::RefreshService do
   context "with only a wallet on another contract of the customer" do
     let(:wallet) { create(:catalog_wallet, organization:, customer:, contract: create(:contract, organization:, customer:), balance_cents: 5_000) }
 
-    it "prices nothing" do
+    it "prices nothing and clears the contract's flag" do
       expect(result.wallets).to eq([])
       expect(CatalogWallets::OngoingBalance::BuildFeeInputsService).not_to have_received(:call)
       expect(ongoing_columns(wallet)).to eq([[0, nil]])
+      expect(flagged?).to be(false)
     end
   end
 
   context "with only a terminated wallet" do
     let(:wallet) { create_wallet(1_000, terminated_at: 1.day.ago) }
 
-    it "prices nothing" do
+    it "prices nothing and clears the contract's flag" do
       expect(result.wallets).to eq([])
       expect(CatalogWallets::OngoingBalance::BuildFeeInputsService).not_to have_received(:call)
       expect(ongoing_columns(wallet)).to eq([[0, nil]])
+      expect(flagged?).to be(false)
     end
   end
 
   %i[draft pending canceled].each do |status|
     context "with a #{status} contract" do
-      let(:contract) { create(:contract, status, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
+      let(:contract) { create(:contract, status, organization:, customer:, awaiting_wallet_refresh: true, started_at: Time.zone.parse("2027-01-01")) }
 
-      it "leaves its wallets untouched" do
+      it "leaves its wallets untouched and clears its flag" do
         expect(result.wallets).to eq([])
         expect(CatalogWallets::OngoingBalance::BuildFeeInputsService).not_to have_received(:call)
         expect(ongoing_columns(wallet)).to eq([[0, nil]])
+        expect(flagged?).to be(false)
       end
     end
   end

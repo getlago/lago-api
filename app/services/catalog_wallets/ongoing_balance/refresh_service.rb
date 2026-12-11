@@ -15,8 +15,8 @@ module CatalogWallets
 
       def call
         result.wallets = []
-        return result unless Contract::WALLET_REFRESH_STATUSES.include?(contract.status)
-        return result unless live_wallets.exists?
+        return clear_flag unless Contract::WALLET_REFRESH_STATUSES.include?(contract.status)
+        return clear_flag unless live_wallets.exists?
 
         balances = live_wallets.pluck(:id, :balance_cents).to_h
         inputs = BuildFeeInputsService.call(contract:, timestamp:)
@@ -25,8 +25,11 @@ module CatalogWallets
         estimate = EstimateService.call(contract:, fee_inputs: inputs.fee_inputs, timestamp:)
         return result.fail_with_error!(estimate.error) if estimate.failure?
 
-        result.wallets = write(estimate.estimates, balances)
-        result
+        wallets = write(estimate.estimates, balances)
+        return result if wallets.nil?
+
+        result.wallets = wallets
+        clear_flag
       end
 
       private
@@ -45,7 +48,7 @@ module CatalogWallets
           wallets = live_wallets.where(id: estimates.keys).order(:id).lock("FOR NO KEY UPDATE").to_a
           # A ledger move during the estimate may be missing from it or counted twice (a debited draft),
           # and moves every wallet's share, so the refresh it triggers writes them instead.
-          next [] if wallets.any? { |wallet| wallet.balance_cents != balances[wallet.id] }
+          next if wallets.any? { |wallet| wallet.balance_cents != balances[wallet.id] }
 
           changed = wallets.select do |wallet|
             # Compared with the value served so far: a wallet never refreshed serves its balance, not the column's 0.
@@ -58,6 +61,13 @@ module CatalogWallets
 
           wallets
         end.value
+      end
+
+      # As v1, cleared only once the balances are written, so a failed run stays flagged and a change
+      # landing during the run waits for the next flag. Outside the lock, which comes after the contract row.
+      def clear_flag
+        contract.update_awaiting_wallet_refresh!(false)
+        result
       end
     end
   end

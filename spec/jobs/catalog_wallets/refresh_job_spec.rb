@@ -1,0 +1,332 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe CatalogWallets::RefreshJob do
+  let(:organization) { create(:organization) }
+  let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
+  let(:contract) { create(:contract, organization:, customer:, awaiting_wallet_refresh:, started_at: Time.zone.parse("2027-01-01")) }
+  let(:awaiting_wallet_refresh) { true }
+
+  describe "queue routing" do
+    context "when the contract's organization is in the dedicated list" do
+      before { stub_const("Utils::DedicatedWorkerConfig::ORGANIZATION_IDS", [contract.organization_id]) }
+
+      it "routes to the dedicated queue" do
+        expect(described_class.new(contract).queue_name).to eq("dedicated_wallets")
+      end
+    end
+
+    context "when the contract's organization is not in the dedicated list" do
+      before { stub_const("Utils::DedicatedWorkerConfig::ORGANIZATION_IDS", ["some-other-org-id"]) }
+
+      it "falls back to low_priority" do
+        expect(described_class.new(contract).queue_name).to eq("low_priority")
+      end
+    end
+
+    it_behaves_like "a configurable queue", "wallets", "SIDEKIQ_WALLETS", "low_priority" do
+      let(:arguments) { contract }
+    end
+
+    context "when the dedicated list is empty" do
+      before { stub_const("Utils::DedicatedWorkerConfig::ORGANIZATION_IDS", []) }
+
+      it "falls back to low_priority" do
+        expect(described_class.new(contract).queue_name).to eq("low_priority")
+      end
+    end
+  end
+
+  describe "#perform" do
+    subject(:perform) { described_class.perform_now(contract) }
+
+    let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents: 24_000) }
+    let(:flags_at_refresh) { [] }
+
+    before do
+      travel_to(Time.zone.parse("2027-02-10 12:00:00"))
+      product = create(:product, :metered, organization:, billable_metric:)
+      rate_card = create(:rate_card, organization:, product:, billing_timing: :arrears, currency: "EUR")
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"), rate_properties: {"amount" => "150"})
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+        code: billable_metric.code, timestamp: Time.zone.parse("2027-02-05"))
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 24_000)
+    end
+
+    def refresh_failing_with(error)
+      allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call!) do
+        flags_at_refresh << Contract.find(contract.id).awaiting_wallet_refresh
+        raise error
+      end
+    end
+
+    context "when the contract is not awaiting a wallet refresh" do
+      let(:awaiting_wallet_refresh) { false }
+
+      before { allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call!).and_call_original }
+
+      it "does not refresh the wallets" do
+        perform
+
+        expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
+        expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+      end
+    end
+
+    context "when the customer has a tax error" do
+      before do
+        create(:error_detail, owner: customer, organization:, error_code: :tax_error)
+        allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call!).and_call_original
+      end
+
+      it "does not refresh the wallets and keeps the flag" do
+        perform
+
+        expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    context "when another customer of the organization has a tax error" do
+      before { create(:error_detail, owner: create(:customer, organization:), organization:, error_code: :tax_error) }
+
+      it "clears the flag and writes the wallet's ongoing balance" do
+        perform
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        expect(wallet.reload.ongoing_balance_cents).to eq(24_000 - 15_000) # one event on the 150 EUR metered card
+      end
+    end
+
+    context "when the customer has an error detail that is not a tax error" do
+      before { create(:error_detail, owner: customer, organization:, error_code: :invoice_generation_error) }
+
+      it "clears the flag and writes the wallet's ongoing balance" do
+        perform
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        expect(wallet.reload).to have_attributes(
+          ongoing_balance_cents: 24_000 - 15_000, # one event on the 150 EUR metered card
+          last_ongoing_balance_sync_at: Time.current
+        )
+      end
+    end
+
+    context "when the contract is awaiting a wallet refresh" do
+      it "clears the flag and writes the wallet's ongoing balance" do
+        perform
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        expect(wallet.reload).to have_attributes(
+          ongoing_balance_cents: 24_000 - 15_000, # one event on the 150 EUR metered card
+          last_ongoing_balance_sync_at: Time.current
+        )
+      end
+
+      context "when the refresh reads the flag" do
+        let(:flag_during_refresh) { [] }
+
+        before do
+          allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call!).and_wrap_original do |original, **arguments|
+            flag_during_refresh << Contract.find(contract.id).awaiting_wallet_refresh
+            original.call(**arguments)
+          end
+        end
+
+        it "finds it still set" do
+          perform
+
+          expect(flag_during_refresh).to eq([true])
+        end
+      end
+    end
+
+    context "when the tax provider cannot resolve the customer's address" do
+      let(:error) do
+        BaseService::Result.new.third_party_failure!(
+          third_party: "anrok",
+          error_code: "validationError",
+          error_message: Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID
+        ).error
+      end
+
+      before { refresh_failing_with(error) }
+
+      it "creates a tax error on the customer without raising and keeps the contract flagged" do
+        expect { perform }.to change { customer.error_details.tax_error.count }.by(1)
+
+        expect(customer.error_details.tax_error.sole).to have_attributes(organization: contract.organization, error_code: "tax_error")
+        expect(customer.error_details.tax_error.sole.details).to match(
+          "tax_error" => Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID,
+          "error" => error.inspect.to_json,
+          "backtrace" => be_an(Array)
+        )
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when the tax error cannot be created" do
+        before { allow(ErrorDetails::CreateService).to receive(:call!).and_raise(StandardError) }
+
+        it "keeps the contract flagged" do
+          expect { perform }.to raise_error(StandardError)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(customer.error_details.tax_error.count).to eq(0)
+        end
+      end
+    end
+
+    context "when the tax provider answers customerAddressCouldNotResolve through the real tax step" do
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        create(:netsuite_collection_mapping, integration:, mapping_type: :fallback_item,
+          settings: {external_id: "1", external_account_code: "11", external_name: ""})
+
+        body = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
+        body["failedInvoices"].first["validation_errors"] = {"type" => Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID}
+        stub_request(:post, "https://api.nango.dev/action/trigger").to_return(body: body.to_json)
+      end
+
+      it "creates the customer's tax error without raising and keeps the contract flagged" do
+        expect { perform }.not_to raise_error
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        expect(customer.error_details.tax_error.sole.details["tax_error"]).to include("customerAddressCouldNotResolve")
+      end
+
+      context "when the provider times out" do
+        before { stub_request(:post, "https://api.nango.dev/action/trigger").to_raise(Net::ReadTimeout) }
+
+        it "retries the job, then raises with the contract flagged and no sync written" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(contract) }.to raise_error(Integrations::Aggregator::TimeoutError)
+          end
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+      end
+
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "retries the job, then gives up without raising, with the contract flagged and no sync written" do
+          assert_performed_jobs(10, only: [described_class]) do
+            expect { described_class.perform_later(contract) }.not_to raise_error
+          end
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+      end
+    end
+
+    context "when the worker shuts down during the refresh" do
+      before { refresh_failing_with(Sidekiq::Shutdown) }
+
+      it "raises with the contract flagged" do
+        expect { perform }.to raise_error(Sidekiq::Shutdown)
+
+        expect(flags_at_refresh).to eq([true])
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    context "when the tax provider refuses for another reason" do
+      before do
+        result = BaseService::Result.new.third_party_failure!(third_party: "anrok", error_code: "validationError", error_message: "invalid product")
+        refresh_failing_with(result.error)
+      end
+
+      it "keeps the contract flagged and raises" do
+        expect { perform }.to raise_error(BaseService::ThirdPartyFailure).and not_change { customer.error_details.count }
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    Integrations::Aggregator::BaseService.retryable_errors.each do |error_class|
+      context "when the refresh raises #{error_class.name.demodulize}" do
+        let(:error) do
+          if error_class <= LagoHttpClient::HttpError
+            error_class.new("bad gateway", "https://api.nango.dev/action/trigger")
+          elsif error_class == Integrations::Aggregator::RequestLimitError
+            error_class.new(LagoHttpClient::HttpError.new(429, "limit", "https://api.nango.dev/action/trigger"))
+          else
+            error_class.new
+          end
+        end
+
+        before { refresh_failing_with(error) }
+
+        it "retries the job, then raises with the contract flagged" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(contract) }.to raise_error(error_class)
+          end
+
+          # A failed attempt never clears the flag, so each retry refreshes again.
+          expect(flags_at_refresh).to eq([true] * 6)
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+    end
+
+    context "when the refresh cannot acquire the lock" do
+      before { refresh_failing_with(BaseLockService::FailedToAcquireLock.new("customer-1-catalog_wallet")) }
+
+      it "retries the job, then raises with the contract flagged" do
+        assert_performed_jobs(ApplicationJob::MAX_LOCK_RETRY_ATTEMPTS, only: [described_class]) do
+          expect { described_class.perform_later(contract) }.to raise_error(BaseLockService::FailedToAcquireLock)
+        end
+
+        # A failed attempt never clears the flag, so each retry refreshes again.
+        expect(flags_at_refresh).to eq([true] * ApplicationJob::MAX_LOCK_RETRY_ATTEMPTS)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    context "when the tax provider throttles the refresh" do
+      let(:error) { BaseService::ThrottlingError.new(provider_name: :anrok) }
+
+      before do
+        refresh_failing_with(error)
+        allow(Rails.logger).to receive(:warn).and_call_original
+      end
+
+      it "retries a bounded number of times, then gives up with a warning and the contract flagged" do
+        assert_performed_jobs(10, only: [described_class]) do
+          expect { described_class.perform_later(contract) }.not_to raise_error
+        end
+
+        expect(Rails.logger).to have_received(:warn).with(/contract_id=#{contract.id} provider=anrok/)
+        # A failed attempt never clears the flag, so each retry refreshes again.
+        expect(flags_at_refresh).to eq([true] * 10)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "with the uniqueness lock enforced" do
+        around do |example|
+          ActiveJob::Uniqueness.reset_manager!
+          example.run
+          described_class.unlock!(contract)
+          ActiveJob::Uniqueness.test_mode!
+        end
+
+        it "releases the uniqueness lock when giving up" do
+          assert_performed_jobs(10, only: [described_class]) do
+            described_class.perform_later(contract)
+          end
+
+          expect { described_class.perform_later(contract) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+        end
+      end
+    end
+  end
+end
