@@ -195,6 +195,47 @@ RSpec.describe PaymentProviders::Stripe::Customers::CreateService do
         end
       end
 
+      context "when customer_balance is added without provider_customer_id" do
+        let(:customer) { create(:customer, payment_provider: "stripe") }
+        let(:params) { {provider_payment_methods: %w[customer_balance]} }
+
+        it "enqueues the funding instructions sync" do
+          stripe_customer = PaymentProviderCustomers::StripeCustomer.find_by(customer_id: customer.id)
+
+          expect { create_service.call }
+            .to have_enqueued_job_after_commit(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).with(stripe_customer)
+        end
+
+        context "when the provider customer already has customer_balance" do
+          before do
+            PaymentProviderCustomers::StripeCustomer.find_by(customer_id: customer.id)
+              .update!(provider_payment_methods: %w[customer_balance])
+          end
+
+          it "does not enqueue the funding instructions sync" do
+            expect { create_service.call }.not_to have_enqueued_job(PaymentProviderCustomers::StripeSyncFundingInstructionsJob)
+          end
+        end
+
+        context "when the provider customer has no provider_customer_id" do
+          before do
+            PaymentProviderCustomers::StripeCustomer.find_by(customer_id: customer.id).update!(provider_customer_id: nil)
+          end
+
+          it "does not enqueue the funding instructions sync" do
+            expect { create_service.call }.not_to have_enqueued_job(PaymentProviderCustomers::StripeSyncFundingInstructionsJob)
+          end
+        end
+
+        context "when the customer pays through another provider" do
+          let(:customer) { create(:customer, payment_provider: "gocardless") }
+
+          it "does not enqueue the funding instructions sync" do
+            expect { create_service.call }.not_to have_enqueued_job(PaymentProviderCustomers::StripeSyncFundingInstructionsJob)
+          end
+        end
+      end
+
       context "when provider payment methods are not present" do
         let(:provider_payment_methods) { nil }
 
@@ -224,6 +265,16 @@ RSpec.describe PaymentProviders::Stripe::Customers::CreateService do
           result = create_service.call
 
           expect(result.provider_customer.provider_payment_methods).to eq(%w[card])
+        end
+      end
+
+      context "when provider payment methods include customer_balance" do
+        let(:customer) { create(:customer, payment_provider: "stripe") }
+        let(:provider_payment_methods) { %w[customer_balance] }
+
+        # The sync of a new provider customer is enqueued by PaymentProviderCustomers::StripeService#create.
+        it "does not enqueue the funding instructions sync" do
+          expect { create_service.call }.not_to have_enqueued_job(PaymentProviderCustomers::StripeSyncFundingInstructionsJob)
         end
       end
     end

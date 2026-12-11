@@ -89,4 +89,28 @@ describe "Funding instructions invoice section", :scenarios, type: :request do
     expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
     expect(InvoiceCustomSection.where(code: funding_code).count).to eq(1)
   end
+
+  it "reattaches the section when customer_balance is added back without provider_customer_id" do
+    upsert_stripe_customer(%w[card])
+    upsert_stripe_customer(%w[customer_balance])
+    customer = organization.customers.find_by!(external_id:)
+    funding_section = organization.invoice_custom_sections.find_by!(code: "funding_instructions_#{customer.id}")
+    expect(customer.system_generated_invoice_custom_sections).to eq([funding_section])
+
+    upsert_stripe_customer(%w[card])
+    expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+
+    # v1 updates Stripe, and syncs, whenever the provider customer has an id: v2 does it only when the request has one
+    organization.update!(feature_flags: organization.feature_flags | ["product_catalog"])
+    api_call do
+      put_with_token(
+        organization,
+        "/api/v2/customers/#{external_id}",
+        {customer: {payment_provider: "stripe", payment_provider_code: stripe_provider.code, provider_payment_methods: %w[customer_balance]}}
+      )
+    end
+    perform_all_enqueued_jobs
+
+    expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+  end
 end

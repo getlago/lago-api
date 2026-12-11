@@ -162,6 +162,17 @@ RSpec.describe PaymentProviderCustomers::StripeCustomer do
     end
   end
 
+  describe "#funding_instructions_syncable?" do
+    it "returns true only for a Stripe customer id paying by customer_balance" do
+      expect(build(:stripe_customer, provider_customer_id: "cus_1", provider_payment_methods: %w[customer_balance]))
+        .to be_funding_instructions_syncable
+      expect(build(:stripe_customer, provider_customer_id: nil, provider_payment_methods: %w[customer_balance]))
+        .not_to be_funding_instructions_syncable
+      expect(build(:stripe_customer, provider_customer_id: "cus_1", provider_payment_methods: %w[card]))
+        .not_to be_funding_instructions_syncable
+    end
+  end
+
   describe "#require_provider_payment_id?" do
     it { expect(stripe_customer).to be_require_provider_payment_id }
   end
