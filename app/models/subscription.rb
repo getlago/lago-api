@@ -271,9 +271,14 @@ class Subscription < ApplicationRecord
     hubspot_integration_customer&.integration&.sync_subscriptions == true
   end
 
+  # Without multi_connection, Hubspot syncs through the customer's Hubspot connection, whatever the default.
   def hubspot_integration_customer
-    connection = effective_crm_connection
-    connection if connection.is_a?(IntegrationCustomers::HubspotCustomer)
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection = effective_crm_connection
+      connection if connection.is_a?(IntegrationCustomers::HubspotCustomer)
+    else
+      customer&.integration_customers&.hubspot_kind&.first
+    end
   end
 
   # TODO: Apply this method in CreateInvoiceSubscriptionService
