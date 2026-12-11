@@ -100,6 +100,64 @@ RSpec.describe "Contract usage billing behavior" do
       end
     end
 
+    context "when the first event of a renewed period is negative" do
+      let(:rate_properties) { {"amount" => "10"} }
+      let(:inputs) do
+        values.each_with_index.map { |value, index| {at: boundary + (index + 1).hours, value: value.to_s} }
+      end
+      let(:values) { [-5, 5, 3] }
+      let(:second_period_fees) { event_fees.select { |fee| fee.pay_in_advance_event_id && fee.created_at >= boundary } }
+
+      before do
+        travel_to(started_at + 1.hour)
+        create_event({external_contract_id: contract.external_id, code: billable_metric.code,
+          timestamp: Time.current.to_i, properties: {field_name => "10"}}, perform_jobs: false)
+        perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
+
+        travel_to(boundary)
+        bill_due_operations(boundary)
+      end
+
+      it "bills only the units above the ten billed at renewal" do
+        # -5 and +5 stay at or below the 10 units billed at renewal; +3 reaches 13 = 3 units x 10 USD.
+        expect(second_period_fees.map(&:amount_cents)).to eq([0, 0, 3000])
+      end
+
+      context "when the rebound stays below the renewal units" do
+        let(:values) { [-5, 3] }
+
+        it "bills nothing" do
+          # 10 - 5 + 3 = 8 units, below the 10 billed at renewal.
+          expect(second_period_fees.map(&:amount_cents)).to eq([0, 0])
+        end
+      end
+
+      context "when checking usage after the rebound" do
+        let(:values) { [-5, 5] }
+
+        it "shows the renewal units in the current usage" do
+          event_fees
+          usage = api_call(perform_jobs: false) do
+            get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage")
+          end
+
+          # 10 - 5 + 5 = 10 units, the 10 billed at renewal: 10 x 10 USD.
+          expect(usage[:current_usage][:rate_cards].sole).to include(units: "10.0", amount_cents: 10_000)
+        end
+      end
+
+      context "with a percentage rate that has a fixed amount" do
+        let(:rate_model) { :percentage }
+        let(:rate_properties) { {"rate" => "10", "fixed_amount" => "2"} }
+        let(:values) { [-5, 5] }
+
+        it "charges no per-event fixed fee for the rebound below the maximum" do
+          # The +5 brings the total back to 10, below the renewal maximum: no units and no fixed fee.
+          expect(second_period_fees.last.amount_cents).to eq(0)
+        end
+      end
+    end
+
     context "when usage is grouped" do
       let(:rate_properties) { {"amount" => "1", "pricing_group_keys" => ["region"]} }
       let(:inputs) do
@@ -171,6 +229,10 @@ RSpec.describe "Contract usage billing behavior" do
           end
         end
       end
+
+      # The threads leave their connections idle in the pools. A later example can be handed one of them,
+      # outside its DatabaseCleaner transaction, and then commit its events into the next examples.
+      after { [ApplicationRecord, EventsRecord].each { it.connection_pool.disconnect! } }
 
       it "counts both events in the persisted state and the current usage" do
         expect(event_fees.map(&:amount_cents)).to eq([100, 100])
