@@ -331,6 +331,35 @@ RSpec.describe BillingOperations::Fees::ComputeService do
           expect(result.fee.amount_details["graduated_ranges"]).not_to eq([])
         end
 
+        context "when increasing from 8 prepaid seats to 10" do
+          let(:rate_card) { create(:rate_card, :advance, organization:, product: fixed_product, currency: "USD", proration: false) }
+          let(:rate_properties) do
+            {"graduated_ranges" => [
+              {"from_value" => 0, "to_value" => 5, "per_unit_amount" => "10", "flat_amount" => "4"},
+              {"from_value" => 5, "to_value" => 9, "per_unit_amount" => "6", "flat_amount" => "3"},
+              {"from_value" => 9, "to_value" => nil, "per_unit_amount" => "2", "flat_amount" => "1"}
+            ]}
+          end
+
+          before do
+            billing_segment.units = 10
+            billing_segment.prepaid_units = 8
+          end
+
+          it "shows the two extra seats in their tiers and only the newly reached flat fee" do
+            expect(result.fee.units).to eq(2)
+            expect(result.fee.amount_cents).to eq(900) # Seat 9 costs $6. Seat 10 costs $2 plus the $1 flat fee.
+            expect(result.fee.amount_details).to eq(
+              "graduated_ranges" => [
+                {"from_value" => 5, "to_value" => 9, "units" => "1.0", "per_unit_amount" => "6.0",
+                 "flat_unit_amount" => "0.0", "per_unit_total_amount" => "6.0", "total_with_flat_amount" => "6.0"},
+                {"from_value" => 9, "to_value" => nil, "units" => "1.0", "per_unit_amount" => "2.0",
+                 "flat_unit_amount" => "1.0", "per_unit_total_amount" => "2.0", "total_with_flat_amount" => "3.0"}
+              ]
+            )
+          end
+        end
+
         context "when prorated over a partial period" do
           let(:rate_card) { create(:rate_card, organization:, product: fixed_product, currency: "USD", proration: true) }
           let(:proration_ratio) { BigDecimal("30") / 31 }
