@@ -99,9 +99,6 @@ module Organizations
         "sandbox_has_live_payment_provider"
       elsif target.integrations.where(type: AuthenticationMethods::SSO_INTEGRATION_TYPES.values).exists?
         "sandbox_has_sso_integration"
-      elsif target.scim_tokens.exists?
-        # Its identity provider would keep provisioning members that production manages.
-        "sandbox_has_scim_tokens"
       elsif (target.premium_integrations - production.premium_integrations).any?
         "sandbox_has_extra_premium_integrations"
       elsif (target.feature_flags.select { FeatureFlag.valid?(it) } - production.feature_flags).any?

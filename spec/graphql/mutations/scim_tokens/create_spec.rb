@@ -93,10 +93,11 @@ RSpec.describe Mutations::ScimTokens::Create do
     context "with a sandbox organization" do
       let(:organization) { create(:organization, :sandbox, premium_integrations:) }
 
-      it "returns sandbox_managed_by_production" do
-        expect_forbidden_error(result)
-        expect(result["errors"].first.dig("extensions", "code")).to eq("sandbox_managed_by_production")
-        expect(ScimToken.count).to eq(0)
+      it "creates a token of the sandbox organization" do
+        scim_token_response = result["data"]["createScimToken"]
+
+        expect(scim_token_response["token"]).to match(ScimToken::TOKEN_FORMAT)
+        expect(organization.scim_tokens.sole.id).to eq(scim_token_response["id"])
       end
     end
   end
