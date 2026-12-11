@@ -41,9 +41,13 @@ module PaymentProviders
         else
           whop_provider.save!
 
-          if payment_provider_code_changed?(whop_provider, old_code, args)
+          code_changed = payment_provider_code_changed?(whop_provider, old_code, args)
+          if code_changed
             whop_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
           end
+
+          # The webhook URL carries the code, so a new code needs a new endpoint.
+          PaymentProviders::Whop::RegisterWebhookJob.perform_after_commit(whop_provider, SecureRandom.uuid) if is_new || code_changed
 
           result.whop_provider = whop_provider
           result

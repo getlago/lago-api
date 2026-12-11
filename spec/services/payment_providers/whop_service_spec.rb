@@ -22,7 +22,7 @@ RSpec.describe PaymentProviders::WhopService do
     end
 
     context "when creating a new provider" do
-      it "creates the provider" do
+      it "creates the provider and registers its webhook" do
         result = whop_service.create_or_update(**args)
 
         expect(result).to be_success
@@ -35,6 +35,7 @@ RSpec.describe PaymentProviders::WhopService do
           success_redirect_url: "https://example.com/success",
           sandbox?: false
         )
+        expect(PaymentProviders::Whop::RegisterWebhookJob).to have_been_enqueued.with(result.whop_provider, kind_of(String))
       end
 
       it "keeps the sandbox choice" do
@@ -69,6 +70,7 @@ RSpec.describe PaymentProviders::WhopService do
           account_id: "biz_Old1234567890",
           success_redirect_url: "https://example.com/success"
         )
+        expect(PaymentProviders::Whop::RegisterWebhookJob).not_to have_been_enqueued
       end
 
       context "when the id is unknown" do

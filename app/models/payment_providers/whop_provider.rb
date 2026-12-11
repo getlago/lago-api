@@ -6,8 +6,17 @@ module PaymentProviders
     SANDBOX_API_URL = "https://sandbox-api.whop.com/api/v1"
     API_VERSION_DATE = "2026-11-25"
 
-    secrets_accessors :api_key
-    settings_accessors :account_id, :sandbox
+    WEBHOOK_EVENTS = %w[
+      payment.succeeded
+      payment.failed
+      payment.pending
+      payment.canceled
+      payment.requires_action
+      setup_intent.succeeded
+    ].freeze
+
+    secrets_accessors :api_key, :webhook_secret
+    settings_accessors :account_id, :sandbox, :webhook_id
 
     validates :api_key, presence: true
     validates :account_id, presence: true, format: {with: /\Abiz_\w+\z/}
@@ -29,6 +38,13 @@ module PaymentProviders
     # environment it was issued in, so the chosen host is what makes the connection test mode.
     def test_mode_credentials?
       sandbox?
+    end
+
+    def webhook_url
+      URI.join(
+        ENV["LAGO_API_URL"],
+        "webhooks/whop/#{organization_id}?code=#{URI.encode_www_form_component(code)}"
+      ).to_s
     end
   end
 end
