@@ -65,7 +65,7 @@ RSpec.describe Mutations::IntegrationCustomers::Create do
   end
 
   context "when the customer already has a default connection in the category" do
-    before { create(:xero_customer, customer:, organization:, category: "accounting", code: "xero_main", is_default: true) }
+    before { create(:xero_customer, customer:, organization:, category: "accounting", code: "xero_main") }
 
     it "does not mark the new connection as default" do
       result = execute_graphql(

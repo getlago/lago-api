@@ -467,7 +467,7 @@ RSpec.describe CreditNote do
       end
 
       context "with integration customer" do
-        let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
+        let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
         let(:integration) { create(:netsuite_integration, organization:, sync_credit_notes:) }
 
         let_it_be(:customer) { create_default(:customer, organization:) }
@@ -495,7 +495,7 @@ RSpec.describe CreditNote do
         let(:integration) { create(:quickbooks_integration, organization:, sync_credit_notes:) }
         let(:customer) { create(:customer, organization:) }
 
-        before { create(:quickbooks_customer, integration:, customer:, is_default: true) }
+        before { create(:quickbooks_customer, integration:, customer:) }
 
         context "when sync credit notes is true" do
           let(:sync_credit_notes) { true }
@@ -532,7 +532,7 @@ RSpec.describe CreditNote do
 
         before do
           integration = create(:netsuite_integration, organization:, sync_credit_notes: true)
-          create(:netsuite_customer, integration:, customer:, is_default: true)
+          create(:netsuite_customer, integration:, customer:)
           create(:invoice_connection, invoice: credit_note.invoice, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
