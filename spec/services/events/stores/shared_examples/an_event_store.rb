@@ -459,6 +459,23 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           end
         end
 
+        context "when an ignored filter applies from an instant" do
+          let(:ignored_filters) do
+            [
+              {"city" => ["caen"]},
+              {
+                "city" => ["cambridge", "london"], "country" => ["united kingdom"],
+                Events::BillingPeriodFilters::IgnoredFilter::FROM_KEY => [subscription_started_at + 6.days]
+              }
+            ]
+          end
+
+          it "keeps the events it matches before that instant" do
+            # The london event of day 5 is counted, the united kingdom cambridge one of day 10 is not
+            expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+          end
+        end
+
         # Charge filters with no values or duplicate values should not exist but
         # can due to missing validations. They produce empty hashes or hashes with
         # all-empty-array values in ignored_filters, which would generate invalid

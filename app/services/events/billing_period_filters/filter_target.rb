@@ -16,6 +16,7 @@ module Events
         :filter_precedence,
         :filter_values,
         :filters,
+        :priced_from_within,
         :selected_filter,
         :target_key,
         :with_filter,

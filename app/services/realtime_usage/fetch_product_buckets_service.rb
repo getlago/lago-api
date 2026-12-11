@@ -10,9 +10,9 @@ module RealtimeUsage
   # `served_segment_keys` names the segments the set answers; any other one reads its events.
   #
   # A row holds every product filter its events matched, not the one billing them: a segment ranks
-  # the filters it prices first (Sources::BillingSegment#filter_precedence), from its customer-local
-  # dates, which the pipeline does not know. So each segment picks the winner of every matched set
-  # as it does for an event, and keeps the rows its own filter wins.
+  # the filters it prices first (Sources::BillingSegment#filter_precedence), from the instants its
+  # contract's cards start, which the pipeline does not know. So each segment picks the winner of
+  # every matched set as it does for an event, and keeps the rows its own filter wins.
   class FetchProductBucketsService < BaseService
     Result = BaseResult[:usage_buckets, :served_segment_keys]
 
@@ -70,12 +70,15 @@ module RealtimeUsage
     end
 
     # The segments the buckets can answer before reading them: a supported card, a window on
-    # bucket walls (a bucket is summed whole), and no change to what ties its events to it.
+    # bucket walls (a bucket is summed whole), and no change to what ties its events to it. A card
+    # starting to price a filter inside the window ranks the window's events by their instant,
+    # which a row summed over the window no longer has.
     def candidate_segments
       @candidate_segments ||= billing_segments.select do |segment|
         on_bucket_walls?(segment) &&
           RealtimeUsage.supported_billing_segment?(Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: segment)) &&
-          !dimensions_changed?(segment)
+          !dimensions_changed?(segment) &&
+          !segment.product_filter_pricing_changes?
       end
     end
 

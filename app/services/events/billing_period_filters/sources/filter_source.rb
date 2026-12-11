@@ -27,8 +27,13 @@ module Events
           filter.to_h
         end
 
-        def filter_precedence(filter)
+        def filter_precedence(filter, at: nil)
           filter.precedence
+        end
+
+        # Filters rank the same over the whole window unless a source says otherwise.
+        def priced_from_within(_filter)
+          nil
         end
       end
     end

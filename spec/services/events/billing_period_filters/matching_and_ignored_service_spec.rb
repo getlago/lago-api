@@ -608,5 +608,83 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
         expect(service_result.ignored_filters).to eq([{"steps" => %w[25 50]}])
       end
     end
+
+    context "when the contract prices filters over time" do
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
+          cycle_started_at: Time.utc(2026, 11, 1))
+      end
+      let(:current_filter) { create_filter }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter: current_filter) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 10, 1))
+      end
+      let(:narrow_filter) { create_filter }
+      let(:narrow_effective_date) { Date.new(2026, 11, 10) }
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(narrow_filter, size_filter, ["512"])
+        create_filter_values(narrow_filter, steps_filter, ["25"])
+        create(:contract_rate_card, organization:, contract:, effective_date: narrow_effective_date,
+          rate_card: create(:rate_card, organization:, product:, product_filter: narrow_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+      end
+
+      it "ignores the narrower filter only from when its card starts" do
+        expect(service_result.ignored_filters).to eq([
+          {"size" => ["512"], "steps" => ["25"], Events::BillingPeriodFilters::IgnoredFilter::FROM_KEY => [Time.utc(2026, 11, 10)]}
+        ])
+      end
+
+      context "with a recurring metric" do
+        let(:billable_metric) { create(:sum_billable_metric, recurring: true) }
+
+        it "ignores the narrower filter priced by the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      context "with a weighted sum, which carries usage from one event to the next" do
+        let(:billable_metric) { create(:weighted_sum_billable_metric) }
+
+        it "ignores the narrower filter priced by the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      context "when the narrower filter is not priced" do
+        let(:narrow_effective_date) { Date.new(2026, 12, 1) }
+
+        it "keeps its events, as the selected filter's card started before the segment" do
+          expect(service_result.ignored_filters).to eq([])
+        end
+      end
+    end
+
+    context "when a broader filter starts to be priced during the segment" do
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
+          cycle_started_at: Time.utc(2026, 11, 1))
+      end
+      let(:current_filter) { create_filter }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter: current_filter) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 10, 1))
+      end
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(current_filter, steps_filter, ["25"])
+        broad_filter = create_filter
+        create_filter_values(broad_filter, size_filter, ["512"])
+        create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 11, 10),
+          rate_card: create(:rate_card, organization:, product:, product_filter: broad_filter)
+            .tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+      end
+
+      it "keeps its events, as the selected filter still takes precedence once both are priced" do
+        expect(service_result.ignored_filters).to eq([])
+      end
+    end
   end
 end

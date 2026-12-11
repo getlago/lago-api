@@ -427,6 +427,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
           billable_metric_filter: kind_filter, value: "paid")
         if precise_filter_priced
           precise_rate_card = create(:rate_card, organization:, product:, product_filter: precise_filter)
+          create(:rate_card_rate, organization:, rate_card: precise_rate_card, effective_from: Time.utc(2026, 1, 1))
           create(:contract_rate_card, organization:, contract: contract_rate_card.contract, rate_card: precise_rate_card,
             effective_date: Date.new(2026, 9, 1))
         end

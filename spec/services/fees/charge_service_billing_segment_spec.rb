@@ -687,7 +687,7 @@ RSpec.describe Fees::ChargeService do
       context "with another priced filter of the product" do
         before do
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD").tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
         end
 
         it "stores every priced filter of the product" do
@@ -891,7 +891,7 @@ RSpec.describe Fees::ChargeService do
               created_at: previous_watermark - 1.day, updated_at: previous_watermark - 1.day)
           end
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1), created_at: previous_watermark - 1.day,
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD").tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
         end
 
         it "reads the snapshot of the filter's bucket" do

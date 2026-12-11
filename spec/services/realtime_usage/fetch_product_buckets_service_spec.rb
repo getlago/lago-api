@@ -148,6 +148,7 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
 
       def filtered_card(product_filter, card_effective_date)
         filtered_rate_card = create(:rate_card, organization:, product:, product_filter:, currency: "EUR")
+        create(:rate_card_rate, organization:, rate_card: filtered_rate_card, effective_from: Time.zone.parse("2027-01-01"))
         create(:contract_rate_card, organization:, contract:, rate_card: filtered_rate_card,
           effective_date: card_effective_date, billing_anchor_date: card_effective_date)
       end
@@ -167,8 +168,19 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
         let(:billing_segments) { [any_tier_segment] }
 
         it "bills them on the filter the segment prices" do
-          # Only tier = any is priced in February (BillingSegment#priced_product_filter_ids).
+          # Only tier = any is priced in February (BillingSegment#priced_product_filters).
           expect(totals_for(any_tier_segment, product_filter_id: any_tier_filter.id).value).to eq(BigDecimal("13.0")) # 10.0 + 3.0
+        end
+      end
+
+      context "when the better filter's card starts during the segment" do
+        let(:eu_effective_date) { Date.new(2027, 2, 10) }
+        let(:billing_segments) { [any_tier_segment] }
+
+        before { eu_card }
+
+        it "reads nothing, as the rows no longer tell the events before the card from those after" do
+          expect(fetch.usage_buckets).to be_nil
         end
       end
     end

@@ -634,16 +634,16 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         # The us event ingested after the watermark is left to the delta
         {to: march_snapshot, filter: "eu", priced_filters: ["eu"], units: 12, events_count: 2},
         {to: march_snapshot, priced_filters: ["eu"], units: 3, events_count: 1},
-        {to: april_snapshot, filter: "eu", units: 17, events_count: 3},
-        {to: april_snapshot, units: 11, events_count: 3},
-        {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), filter: "eu", units: 17, events_count: 3},
-        {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), units: 15, events_count: 4}
+        {to: april_snapshot, filter: "eu", priced_filters: ["eu"], units: 17, events_count: 3},
+        {to: april_snapshot, priced_filters: ["eu"], units: 11, events_count: 3},
+        {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), filter: "eu", priced_filters: ["eu"], units: 17, events_count: 3},
+        {to: BillingSegment.inclusive_end(Time.utc(2026, 6, 1)), priced_filters: ["eu"], units: 15, events_count: 4}
       ]
     end
-    # Both cards start with the contract, so only the March segment prices the EU filter
-    # (BillingSegment#priced_product_filter_ids): April reads the March snapshots as stale.
-    let(:invoice_reads) { [nil, nil, nil, nil, april_snapshot, april_snapshot] }
-    let(:usage_reads) { [nil, nil, april_snapshot, april_snapshot] }
+    # Both cards start with the contract, so every segment prices the EU filter
+    # (BillingSegment#priced_product_filter_ids): each month reads the previous one's snapshots.
+    let(:invoice_reads) { [nil, nil, march_snapshot, march_snapshot, april_snapshot, april_snapshot] }
+    let(:usage_reads) { [march_snapshot, march_snapshot, april_snapshot, april_snapshot] }
 
     def create_product_filters
       api_call do
