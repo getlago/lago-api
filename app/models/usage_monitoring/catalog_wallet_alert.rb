@@ -14,14 +14,8 @@ module UsageMonitoring
       class_name: "UsageMonitoring::CatalogWalletTriggeredAlert",
       inverse_of: :alert
 
-    # Before the ongoing balance is first computed its column holds a default, while with no usage deducted yet the
-    # ongoing balance is the balance itself
     def find_value(catalog_wallet)
-      if ongoing_balance? && catalog_wallet.last_ongoing_balance_sync_at?
-        catalog_wallet.ongoing_balance_cents
-      else
-        catalog_wallet.balance_cents
-      end
+      ongoing_balance? ? catalog_wallet.current_ongoing_balance_cents : catalog_wallet.balance_cents
     end
   end
 end
