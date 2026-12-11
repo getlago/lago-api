@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe CreditNotes::Refunds::StripeService do
   subject(:stripe_service) { described_class.new(credit_note) }
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:code) { "stripe_1" }
   let_it_be(:customer) { create(:customer, payment_provider_code: code) }
   let_it_be(:invoice) { create(:invoice, customer:, organization:) }
@@ -24,6 +24,7 @@ RSpec.describe CreditNotes::Refunds::StripeService do
   let(:credit_note) do
     create(
       :credit_note,
+      organization:,
       customer:,
       invoice:,
       refund_amount_cents: 134,
@@ -111,6 +112,43 @@ RSpec.describe CreditNotes::Refunds::StripeService do
           refund_status: "succeeded"
         }
       )
+    end
+
+    context "when the payment was charged through another provider than the customer's" do
+      let(:other_stripe_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+      let(:payment) do
+        create(
+          :payment,
+          payment_provider: other_stripe_provider,
+          payment_provider_customer: stripe_customer,
+          amount_cents: 200,
+          amount_currency: "CHF",
+          payable_payment_status: "succeeded",
+          payable: credit_note.invoice
+        )
+      end
+
+      before { stripe_payment_provider }
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "refunds through the provider of the payment" do
+          stripe_service.create
+
+          expect(Stripe::Refund).to have_received(:create)
+            .with(anything, hash_including(api_key: other_stripe_provider.secret_key))
+        end
+      end
+
+      context "without multi_connection" do
+        it "refunds through the customer's provider" do
+          stripe_service.create
+
+          expect(Stripe::Refund).to have_received(:create)
+            .with(anything, hash_including(api_key: stripe_payment_provider.secret_key))
+        end
+      end
     end
 
     context "with a payment request for an invoice" do

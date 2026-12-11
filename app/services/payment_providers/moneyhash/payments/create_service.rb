@@ -85,7 +85,12 @@ module PaymentProviders
         end
 
         def moneyhash_payment_provider
-          @moneyhash_payment_provider ||= payment_provider(provider_customer.customer)
+          @moneyhash_payment_provider ||=
+            if provider_customer.organization.feature_flag_enabled?(:multi_connection)
+              provider_customer.payment_provider
+            else
+              payment_provider(provider_customer.customer)
+            end
         end
 
         def moneyhash_payment_method_id

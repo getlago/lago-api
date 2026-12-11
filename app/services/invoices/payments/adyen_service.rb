@@ -3,7 +3,6 @@
 module Invoices
   module Payments
     class AdyenService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       PROVIDER_NAME = "Adyen"
@@ -86,7 +85,7 @@ module Invoices
           payable: invoice,
           customer:,
           payment_provider_id: adyen_payment_provider.id,
-          payment_provider_customer_id: customer.adyen_customer.id,
+          payment_provider_customer_id: adyen_customer.id,
           amount_cents: amount_cents || invoice.total_due_amount_cents,
           amount_currency: invoice.currency.upcase,
           provider_payment_id:
@@ -106,7 +105,12 @@ module Invoices
       end
 
       def adyen_payment_provider
-        @adyen_payment_provider ||= payment_provider(customer)
+        @adyen_payment_provider ||= invoice.payment_provider
+      end
+
+      def adyen_customer
+        @adyen_customer ||=
+          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.adyen_customer
       end
 
       def payment_url_params(payment_intent)

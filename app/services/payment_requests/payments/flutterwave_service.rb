@@ -3,7 +3,6 @@
 module PaymentRequests
   module Payments
     class FlutterwaveService < BaseService
-      include Customers::PaymentProviderFinder
       include Updatable
       include TypedResults
 
@@ -122,7 +121,7 @@ module PaymentRequests
       end
 
       def flutterwave_payment_provider
-        @flutterwave_payment_provider ||= payment_provider(customer)
+        @flutterwave_payment_provider ||= payable.payment_provider
       end
 
       def headers
@@ -151,7 +150,8 @@ module PaymentRequests
       end
 
       def flutterwave_customer
-        @flutterwave_customer ||= customer.flutterwave_customer
+        @flutterwave_customer ||=
+          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.flutterwave_customer
       end
 
       def create_payment(flutterwave_payment, organization_id:)
@@ -165,7 +165,7 @@ module PaymentRequests
           payable:,
           customer:,
           payment_provider_id: flutterwave_payment_provider.id,
-          payment_provider_customer_id: customer.flutterwave_customer.id,
+          payment_provider_customer_id: flutterwave_customer.id,
           amount_cents: payable.total_amount_cents,
           amount_currency: payable.currency.upcase,
           provider_payment_id: flutterwave_payment.id

@@ -4,7 +4,6 @@ module PaymentRequests
   module Payments
     class AdyenService < BaseService
       include Lago::Adyen::ErrorHandlable
-      include Customers::PaymentProviderFinder
       include Updatable
       include TypedResults
 
@@ -79,7 +78,12 @@ module PaymentRequests
       end
 
       def adyen_payment_provider
-        @adyen_payment_provider ||= payment_provider(customer)
+        @adyen_payment_provider ||= payable.payment_provider
+      end
+
+      def adyen_customer
+        @adyen_customer ||=
+          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.adyen_customer
       end
 
       def payment_url_params
@@ -151,7 +155,7 @@ module PaymentRequests
           payable:,
           customer:,
           payment_provider_id: adyen_payment_provider.id,
-          payment_provider_customer_id: customer.adyen_customer.id,
+          payment_provider_customer_id: adyen_customer.id,
           amount_cents: payable.total_amount_cents,
           amount_currency: payable.currency.upcase,
           provider_payment_id:
@@ -160,7 +164,7 @@ module PaymentRequests
 
       def deliver_error_webhook(adyen_error)
         DeliverErrorWebhookService.call_async(payable, {
-          provider_customer_id: customer.adyen_customer.provider_customer_id,
+          provider_customer_id: adyen_customer.provider_customer_id,
           provider_error: {
             message: adyen_error.msg,
             error_code: adyen_error.code

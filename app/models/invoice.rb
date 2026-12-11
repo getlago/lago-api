@@ -659,6 +659,47 @@ class Invoice < ApplicationRecord
     MANUALLY_PAYABLE_INVOICE_STATUS.include?(status.to_sym)
   end
 
+  # The payment connection the invoice is collected through: with multi_connection, its snapshot when it has
+  # one, even an empty one (payment skipped, or the connection removed since), otherwise the customer's
+  # legacy provider. Without multi_connection, always the customer's legacy provider, as before the snapshots.
+  def payment_provider_customer
+    if collected_through_payment_connection?
+      payment_connection.payment_provider_customer
+    else
+      customer.legacy_payment_provider_customer
+    end
+  end
+
+  def payment_provider
+    if collected_through_payment_connection?
+      payment_connection.payment_provider_customer&.payment_provider
+    else
+      customer.legacy_payment_provider
+    end
+  end
+
+  # Without a snapshot, the type stays the customer's: an invoice of a customer with no payment provider
+  # is not collected automatically, even when the organization has a single provider.
+  def payment_provider_type
+    if collected_through_payment_connection?
+      payment_provider&.payment_type
+    else
+      customer.payment_provider
+    end
+  end
+
+  def payment_provider_code
+    if collected_through_payment_connection?
+      payment_provider&.code
+    else
+      customer.payment_provider_code
+    end
+  end
+
+  def collected_through_payment_connection?
+    organization.feature_flag_enabled?(:multi_connection) && payment_connection.present?
+  end
+
   def x402_payment_eligible?
     x402_payment_refusal.nil?
   end

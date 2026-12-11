@@ -3,7 +3,6 @@
 module PaymentRequests
   module Payments
     class GocardlessService < BaseService
-      include Customers::PaymentProviderFinder
       include Updatable
       include TypedResults
 
@@ -67,7 +66,7 @@ module PaymentRequests
       end
 
       def gocardless_payment_provider
-        @gocardless_payment_provider ||= payment_provider(customer)
+        @gocardless_payment_provider ||= payable.payment_provider
       end
 
       def update_payable_payment_status(payment_status:, deliver_webhook: true)

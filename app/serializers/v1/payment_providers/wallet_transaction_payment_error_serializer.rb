@@ -11,13 +11,26 @@ module V1
           lago_customer_id: customer.id,
           external_customer_id: customer.external_id,
           provider_customer_id: options[:provider_customer_id],
-          payment_provider: customer.payment_provider,
-          payment_provider_code: customer.payment_provider_code,
+          payment_provider:,
+          payment_provider_code:,
           provider_error: options[:provider_error]
         }
       end
 
       private
+
+      # The failure comes from a payment of the top-up invoice, collected through its payment connection.
+      def payment_provider
+        invoice ? invoice.payment_provider_type : customer.payment_provider
+      end
+
+      def payment_provider_code
+        invoice ? invoice.payment_provider_code : customer.payment_provider_code
+      end
+
+      def invoice
+        wallet_transaction.invoice
+      end
 
       def customer
         wallet_transaction.wallet.customer

@@ -1668,6 +1668,75 @@ RSpec.describe Customer do
     end
   end
 
+  describe "#legacy_payment_provider" do
+    subject(:method_call) { customer.legacy_payment_provider }
+
+    let(:customer) { create(:customer, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+    let(:stripe_us) { create(:stripe_provider, code: "stripe_us") }
+
+    before do
+      stripe_us
+      create(:stripe_provider, code: "stripe_eu")
+    end
+
+    it "returns the provider named by the payment provider type and code" do
+      expect(method_call).to eq(stripe_us)
+    end
+
+    context "when no provider has that code" do
+      let(:customer) { create(:customer, payment_provider: "stripe", payment_provider_code: "unknown") }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "when the code is missing and the organization has several providers of that type" do
+      let(:customer) { create(:customer, payment_provider: "stripe", payment_provider_code: nil) }
+
+      it "raises" do
+        expect { method_call }.to raise_error(BaseService::ServiceFailure)
+      end
+    end
+  end
+
+  describe "#legacy_payment_provider_customer" do
+    subject(:method_call) { customer.legacy_payment_provider_customer }
+
+    let(:customer) { create(:customer, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+    let(:stripe_us) { create(:stripe_provider, code: "stripe_us") }
+    let(:stripe_eu) { create(:stripe_provider, code: "stripe_eu") }
+    let(:stripe_us_customer) { create(:stripe_customer, customer:, payment_provider: stripe_us) }
+
+    context "when the customer has a connection to the provider" do
+      before do
+        stripe_us_customer
+        create(:gocardless_customer, customer:, is_default: true)
+      end
+
+      it "returns it, whatever the default connection" do
+        expect(method_call).to eq(stripe_us_customer)
+      end
+    end
+
+    context "when the customer has no connection to the provider" do
+      before do
+        stripe_us
+        create(:stripe_customer, customer:, payment_provider: stripe_eu)
+      end
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "when the provider does not exist" do
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+  end
+
   describe "#integration_connection" do
     let_it_be(:customer) { create(:customer) }
     let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }

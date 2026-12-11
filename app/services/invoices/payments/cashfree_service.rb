@@ -3,7 +3,6 @@
 module Invoices
   module Payments
     class CashfreeService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       PROVIDER_NAME = "Cashfree"
@@ -69,7 +68,7 @@ module Invoices
           payable: @invoice,
           customer:,
           payment_provider_id: cashfree_payment_provider.id,
-          payment_provider_customer_id: customer.cashfree_customer.id,
+          payment_provider_customer_id: cashfree_customer.id,
           amount_cents: amount_cents || @invoice.total_due_amount_cents,
           amount_currency: @invoice.currency,
           provider_payment_id: cashfree_payment.id
@@ -99,7 +98,12 @@ module Invoices
       end
 
       def cashfree_payment_provider
-        @cashfree_payment_provider ||= payment_provider(customer)
+        @cashfree_payment_provider ||= invoice.payment_provider
+      end
+
+      def cashfree_customer
+        @cashfree_customer ||=
+          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.cashfree_customer
       end
 
       def payment_url_params(payment_intent)
@@ -160,7 +164,7 @@ module Invoices
 
       def deliver_error_webhook(cashfree_error)
         DeliverErrorWebhookService.call_async(invoice, {
-          provider_customer_id: customer.cashfree_customer.id,
+          provider_customer_id: cashfree_customer.id,
           provider_error: {
             message: cashfree_error.error_body,
             error_code: cashfree_error.error_code

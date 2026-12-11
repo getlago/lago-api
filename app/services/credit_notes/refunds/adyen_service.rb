@@ -150,7 +150,12 @@ module CreditNotes
       end
 
       def adyen_payment_provider
-        @adyen_payment_provider ||= payment_provider(customer)
+        @adyen_payment_provider ||=
+          if organization.feature_flag_enabled?(:multi_connection)
+            payment.payment_provider
+          else
+            payment_provider(customer)
+          end
       end
     end
   end
