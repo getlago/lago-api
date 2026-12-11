@@ -58,6 +58,70 @@ RSpec.describe BillingOperations::ResolveSegmentsService do
     expect(result.billing_segments.sole.units).to eq(0)
   end
 
+  it "uses the initial units for a legacy fixed renewal" do
+    operation.segments.sole.update!(units: nil)
+
+    expect(result.billing_segments.sole.units).to eq(1)
+  end
+
+  context "when an arrears card changes seats immediately" do
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: :arrears) }
+    let(:operation) do
+      rate
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+        billing_at: Time.utc(2026, 1, 15), target_cycle_started_at: Time.utc(2026, 1, 1), units: 10)
+    end
+
+    it "keeps the change as history without pricing an advance adjustment" do
+      expect(result).to be_success
+      expect(result.billing_segments).to be_empty
+    end
+  end
+
+  context "with a saved units adjustment" do
+    let(:operation) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+        billing_at: Time.utc(2026, 1, 15), target_cycle_started_at: Time.utc(2026, 1, 1), units: 10)
+    end
+    let(:saved_units) { 10 }
+    let(:prepaid_units) { 8 }
+
+    before do
+      operation.segments.create!(organization:, position: 0, rate_card_rate: rate, started_at: operation.billing_at,
+        ended_at: Time.utc(2026, 2, 1), units: saved_units, prepaid_units:, proration_ratio: 1)
+    end
+
+    it "prices only the saved adjustment window" do
+      expect(result.billing_segments.sole).to have_attributes(started_at: operation.billing_at, units: 10, prepaid_units: 8)
+    end
+
+    context "without the requested adjustment units" do
+      let(:saved_units) { nil }
+
+      it "reports the missing quantity" do
+        expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+      end
+    end
+
+    context "without the previously billed units" do
+      let(:prepaid_units) { nil }
+
+      it "reports the missing quantity" do
+        expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+      end
+    end
+
+    [8, 5].each do |quantity|
+      context "with #{quantity} seats after paying for 8" do
+        let(:saved_units) { quantity }
+
+        it "has no extra seats to bill" do
+          expect(result.billing_segments).to be_empty
+        end
+      end
+    end
+  end
+
   context "with a saved phase override" do
     let(:override) { create(:rate_override, organization:, rate_properties: {"amount" => "17"}) }
     let(:override_phase) { create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override) }

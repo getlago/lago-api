@@ -53,7 +53,7 @@ RSpec.describe BillingOperations::ReconcileAdvanceCoverageService do
     before { periodic.update!(billing_at: Time.utc(2026, 1, 1)) }
 
     it "waits for periodic billing before processing reconciliation" do
-      expect(result.processed_operation_ids).to be_empty
+      expect(result.invoices).to be_empty
       expect(change.reload.processed_at).to be_nil
       expect(periodic.reload.processed_at).to be_nil
     end
@@ -63,7 +63,7 @@ RSpec.describe BillingOperations::ReconcileAdvanceCoverageService do
     before { periodic.update!(billing_at: change.billing_at) }
 
     it "waits for the periodic operation" do
-      expect(result.processed_operation_ids).to be_empty
+      expect(result.invoices).to be_empty
       expect(change.reload.processed_at).to be_nil
     end
   end
