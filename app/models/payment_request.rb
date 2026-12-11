@@ -61,7 +61,8 @@ class PaymentRequest < ApplicationRecord
     (payment_status.to_sym == :succeeded) ? 0 : total_amount_cents
   end
 
-  # A payment request is collected through the payment connection of its invoices, read from the first one.
+  # With multi_connection, a payment request is collected through the payment connection of its invoices,
+  # read from the first one. Without it, through the customer's legacy provider, as before the snapshots.
   def payment_provider_customer
     connection_invoice ? connection_invoice.payment_provider_customer : customer.legacy_payment_provider_customer
   end
@@ -74,9 +75,19 @@ class PaymentRequest < ApplicationRecord
     connection_invoice ? connection_invoice.payment_provider_type : customer.payment_provider
   end
 
+  def payment_provider_code
+    connection_invoice ? connection_invoice.payment_provider_code : customer.payment_provider_code
+  end
+
+  def collected_through_payment_connection?
+    connection_invoice&.collected_through_payment_connection? || false
+  end
+
   private
 
   def connection_invoice
+    return unless organization.feature_flag_enabled?(:multi_connection)
+
     invoices.order(:issuing_date, :created_at, :id).first
   end
 end

@@ -118,7 +118,8 @@ module Invoices
       end
 
       def flutterwave_customer
-        @flutterwave_customer ||= invoice.payment_provider_customer
+        @flutterwave_customer ||=
+          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.flutterwave_customer
       end
 
       def headers

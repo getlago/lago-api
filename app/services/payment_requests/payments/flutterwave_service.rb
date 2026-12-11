@@ -150,7 +150,8 @@ module PaymentRequests
       end
 
       def flutterwave_customer
-        @flutterwave_customer ||= payable.payment_provider_customer
+        @flutterwave_customer ||=
+          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.flutterwave_customer
       end
 
       def create_payment(flutterwave_payment, organization_id:)

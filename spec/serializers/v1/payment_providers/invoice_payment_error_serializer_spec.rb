@@ -29,7 +29,8 @@ RSpec.describe ::V1::PaymentProviders::InvoicePaymentErrorSerializer do
   end
 
   context "when the invoice snapshotted a payment connection other than the customer's provider" do
-    let(:customer) { create(:customer, payment_provider: "stripe", payment_provider_code: "stripe_1") }
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_1") }
     let(:invoice) { create(:invoice, customer:, organization: customer.organization) }
     let(:gocardless_provider) { create(:gocardless_provider, organization: customer.organization, code: "gocardless_1") }
 
@@ -51,6 +52,25 @@ RSpec.describe ::V1::PaymentProviders::InvoicePaymentErrorSerializer do
         "provider_error" => {"error_message" => "message", "error_code" => "code"},
         "error_details" => nil
       )
+    end
+
+    context "when multi_connection is disabled" do
+      let(:organization) { create(:organization) }
+
+      it "names the customer's provider" do
+        result = JSON.parse(serializer.to_json)
+
+        expect(result["data"]).to eq(
+          "lago_invoice_id" => invoice.id,
+          "lago_customer_id" => customer.id,
+          "external_customer_id" => customer.external_id,
+          "provider_customer_id" => "customer",
+          "payment_provider" => "stripe",
+          "payment_provider_code" => "stripe_1",
+          "provider_error" => {"error_message" => "message", "error_code" => "code"},
+          "error_details" => nil
+        )
+      end
     end
   end
 end

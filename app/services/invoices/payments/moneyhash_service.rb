@@ -136,7 +136,8 @@ module Invoices
       end
 
       def moneyhash_customer
-        @moneyhash_customer ||= invoice.payment_provider_customer
+        @moneyhash_customer ||=
+          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.moneyhash_customer
       end
 
       def payment_url_params(payment_intent)

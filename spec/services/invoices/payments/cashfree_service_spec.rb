@@ -10,7 +10,7 @@ RSpec.describe Invoices::Payments::CashfreeService do
   let(:customer) { create(:customer, payment_provider_code: code) }
   let(:organization) { customer.organization }
   let(:cashfree_payment_provider) { create(:cashfree_provider, organization:, code:) }
-  let(:cashfree_customer) { create(:cashfree_customer, customer:, payment_provider: cashfree_payment_provider) }
+  let(:cashfree_customer) { create(:cashfree_customer, customer:) }
   let(:cashfree_client) { instance_double(LagoHttpClient::Client) }
 
   let(:code) { "cashfree_1" }
