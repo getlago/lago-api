@@ -81,12 +81,13 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
 
   context "with scheduled units on several cards" do
     before do
-      [first_card, second_card].each do |card|
+      [[first_card, 7], [second_card, 9]].each do |card, units|
         card.update!(billing_anchor_date: Date.new(2026, 9, 1))
         create(:rate_card_rate, organization:, rate_card: card.rate_card, effective_from: Time.utc(2026, 9, 1))
-        create(:contract_rate_card_term, organization:, contract_rate_card: card, units: 7,
+        create(:contract_rate_card_term, organization:, contract_rate_card: card, units:,
           effective_date: Date.new(2026, 9, 10), created_at: Time.utc(2026, 9, 10), application_timing: :next_billing_cycle)
       end
+      create(:rate_card_rate, organization:, rate_card: second_card.rate_card, effective_from: Time.utc(2026, 9, 20))
     end
 
     it "keeps the current units when the last price is removed and resolves the term when a price returns" do
@@ -105,8 +106,8 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
       queries = capture_sql { result }
 
       expect(queries.grep(/FROM "rate_card_rates"/).size).to eq(1)
-      expect(result.histories.values.map { it.scheduled_term_at(timestamp).starts_at }).to eq([Time.utc(2026, 10, 1)] * 2)
-      expect(result.histories.values.map { it.units_at(Time.utc(2026, 10, 1)) }).to eq([7, 7])
+      expect(result.histories.fetch(first_card.id).scheduled_term_at(timestamp)).to have_attributes(units: 7, starts_at: Time.utc(2026, 10, 1))
+      expect(result.histories.fetch(second_card.id).scheduled_term_at(timestamp)).to have_attributes(units: 9, starts_at: Time.utc(2026, 9, 20))
     end
   end
 

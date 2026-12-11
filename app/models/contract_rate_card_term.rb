@@ -18,7 +18,7 @@ class ContractRateCardTerm < ApplicationRecord
   validates :units, numericality: {greater_than_or_equal_to: 0}
   validate :validate_organization_matches_contract_rate_card
 
-  def starts_at
+  def effective_at
     effective_date.in_time_zone(contract_rate_card.contract.customer.applicable_timezone)
   end
 

@@ -33,28 +33,30 @@ RSpec.describe BillingOperation do
       expect(operation).to belong_to(:contract_rate_card)
       expect(operation).to belong_to(:invoice).optional
       expect(operation).to have_many(:segments).class_name("BillingOperationSegment").inverse_of(:billing_operation).order(:position)
-    end
-  end
-
-  describe "#reconciliations" do
-    let(:cycle_start) { Time.utc(2026, 9, 1) }
-    let(:renewal) do
-      create(:billing_operation, organization:, customer:, contract_rate_card:,
-        action_type: "renew_fixed_advance", target_cycle_started_at: cycle_start)
+      expect(operation).to have_many(:reconciliations).class_name("BillingOperation")
+        .with_foreign_key(:contract_rate_card_id).with_primary_key(:contract_rate_card_id).inverse_of(false)
     end
 
-    it "groups reconciliations by card and cycle, including work waiting for the clock" do
-      pending = create(:billing_operation, organization:, customer:, contract_rate_card:,
-        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
-      completed = create(:billing_operation, organization:, customer:, contract_rate_card:,
-        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start,
-        billing_at: pending.billing_at + 1.hour, processed_at: Time.current)
-      create(:billing_operation, organization:, customer:, contract_rate_card:,
-        action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start + 1.month, billing_at: pending.billing_at + 2.hours)
-      create(:billing_operation, action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
-      renewal
+    describe "#reconciliations" do
+      let(:cycle_start) { Time.utc(2026, 9, 1) }
+      let(:renewal) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "renew_fixed_advance", target_cycle_started_at: cycle_start)
+      end
 
-      expect(renewal.reconciliations).to eq([pending, completed])
+      it "groups reconciliations by card and cycle, including work waiting for the clock" do
+        pending = create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
+        completed = create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start,
+          billing_at: pending.billing_at + 1.hour, processed_at: Time.current)
+        create(:billing_operation, organization:, customer:, contract_rate_card:,
+          action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start + 1.month, billing_at: pending.billing_at + 2.hours)
+        create(:billing_operation, action_type: "reconcile_advance_coverage", target_cycle_started_at: cycle_start)
+        renewal
+
+        expect(renewal.reconciliations).to eq([pending, completed])
+      end
     end
   end
 
@@ -331,6 +333,11 @@ RSpec.describe BillingOperation do
       it "retains quantity history when billing completes without an invoice" do
         expect(operation.update(processed_at: Time.current)).to be(true)
         expect(operation.reload).to have_attributes(units: 5, invoice_id: nil)
+      end
+
+      it "allows a rate change on the same card at the same instant" do
+        duplicate.reason = :rate_change
+        expect { duplicate.save! }.to change(described_class, :count).by(1)
       end
 
       it "rejects another change for the same card and exact instant" do

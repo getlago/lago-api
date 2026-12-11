@@ -7,11 +7,22 @@ module ContractRateCards
     end
     private_constant :ScheduledTerm
 
+    State = Data.define(:units, :scheduled_term)
+    private_constant :State
+
+    def self.for(card)
+      ContractRateCardUnitsHistoryQuery.call!(organization: card.organization, contract_rate_cards: [card]).histories.fetch(card.id)
+    end
+
     attr_reader :units_by_timestamp
 
     def initialize(terms:, changes:, schedule:)
       @scheduled_terms = resolve_scheduled_terms(terms, schedule)
       @units_by_timestamp = build_timeline(terms, changes).freeze
+    end
+
+    def at(timestamp)
+      State.new(units: units_at(timestamp), scheduled_term: scheduled_term_at(timestamp))
     end
 
     def units_at(timestamp)
@@ -54,7 +65,7 @@ module ContractRateCards
       terms.each do |term|
         next unless term.current_billing_cycle?
 
-        timeline[term.starts_at.utc] = term.units
+        timeline[term.effective_at.utc] = term.units
       end
 
       scheduled_terms.each do |scheduled_term|

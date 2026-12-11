@@ -78,7 +78,7 @@ class BillingOperation < ApplicationRecord
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
   validates :units, numericality: {greater_than_or_equal_to: 0}, if: :units_change?
-  validate :validate_units_change_immutability
+  validate :validate_units_change_immutability, if: :persisted_units_change?
 
   def self.latest_periodic_by_card(cards, organization_id:, through:)
     history = cards.group_by(&:periodic_billing_action).filter_map do |action_type, group|
@@ -99,10 +99,12 @@ class BillingOperation < ApplicationRecord
 
   private
 
-  def validate_units_change_immutability
-    return unless persisted? && action_type_in_database == "reconcile_advance_coverage" &&
+  def persisted_units_change?
+    persisted? && action_type_in_database == "reconcile_advance_coverage" &&
       reason_in_database == "contract_units_change"
+  end
 
+  def validate_units_change_immutability
     %w[units billing_at target_cycle_started_at contract_rate_card_id customer_id organization_id action_type reason].each do |attribute|
       errors.add(attribute, :readonly) if will_save_change_to_attribute?(attribute)
     end
