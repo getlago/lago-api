@@ -15,8 +15,6 @@ module CatalogWallets
         case selector.selector_type
         when "fee_type"
           selector.fee_type == rate_card.product.product_type
-        when "product_category"
-          selector.product_category_id == rate_card.product.product_category_id
         when "product"
           rate_card.in_product_scope?(
             product_id: selector.product_id,

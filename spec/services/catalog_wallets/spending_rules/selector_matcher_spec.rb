@@ -6,8 +6,7 @@ describe CatalogWallets::SpendingRules::SelectorMatcher do
   subject(:match) { described_class.match?(selectors, fee) }
 
   let_it_be(:organization) { create(:organization) }
-  let_it_be(:category) { create(:product_category, organization:) }
-  let_it_be(:api_calls) { create(:product, organization:, product_category: category) }
+  let_it_be(:api_calls) { create(:product, organization:) }
   let_it_be(:eu) { create(:product_filter, organization:, product: api_calls) }
   let_it_be(:us) { create(:product_filter, organization:, product: api_calls) }
   let_it_be(:storage) { create(:product, organization:) }
@@ -62,28 +61,6 @@ describe CatalogWallets::SpendingRules::SelectorMatcher do
       it "reads the product's current type" do
         expect(match).to be(true)
       end
-    end
-  end
-
-  context "with a product_category selector" do
-    let(:selectors) do
-      [build(:catalog_wallet_selector, organization:, selector_type: "product_category", fee_type: nil, product_category: category)]
-    end
-
-    it "matches a fee of a product in that category" do
-      expect(match).to be(true)
-    end
-
-    context "when the product is in another category" do
-      let(:rate_card) { storage_card }
-
-      it { is_expected.to be(false) }
-    end
-
-    context "when the product has no category" do
-      let(:rate_card) { seats_card }
-
-      it { is_expected.to be(false) }
     end
   end
 
