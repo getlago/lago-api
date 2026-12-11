@@ -155,10 +155,11 @@ RSpec.describe Api::V2::ContractRateCardsController do
         let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1, 12), ended_at: Time.utc(2026, 12, 1)) }
         let(:create_params) { super().merge(start_date: "2026-12-15") }
 
-        it "rejects the card" do
-          expect { subject }.not_to change(ContractRateCard, :count)
-          expect(response).to have_http_status(:unprocessable_content)
-          expect(json[:details]).to eq([{field: "start_date", code: "start_date_after_contract_end", meta: {}}])
+        it "attaches the card without a billing clock" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:applied_rate_card]).to include(effective_date: "2026-12-15", next_billing_at: nil)
         end
       end
 

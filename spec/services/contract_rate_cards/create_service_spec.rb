@@ -252,19 +252,23 @@ RSpec.describe ContractRateCards::CreateService do
       let(:contract) do
         create(:contract, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 9, 1), ended_at: Time.utc(2026, 12, 31, 15))
       end
+      let(:rate_card) { create(:rate_card, organization:, currency: "EUR", product: create(:product, :fixed, organization:)) }
       let(:params) { super().merge(start_date: "2027-01-01") }
 
-      it "fails with a start_date_after_contract_end error and saves nothing" do
-        expect { result }.not_to change(ContractRateCard, :count)
-        expect(result.error.messages[:start_date]).to eq(["start_date_after_contract_end"])
+      before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1)) }
+
+      it "attaches the card without a billing clock until the end moves past its start" do
+        expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
+        expect(result).to be_success
+        expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 1, 1), next_billing_at: nil)
+        expect(result.contract_rate_card.billing_operations).to be_empty
       end
 
       context "when the card starts the day before" do
         let(:params) { super().merge(start_date: "2026-12-31") }
 
-        it "attaches the card" do
-          expect(result).to be_success
-          expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 12, 31))
+        it "attaches the card with a billing clock" do
+          expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2026, 12, 31), next_billing_at: Time.utc(2026, 12, 31, 15))
         end
       end
     end
@@ -420,10 +424,14 @@ RSpec.describe ContractRateCards::CreateService do
       let(:contract) do
         create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.utc(2027, 2, 28, 20), ended_at: Time.utc(2027, 3, 14, 15))
       end
+      let(:rate_card) { create(:rate_card, organization:, currency: "EUR", product: create(:product, :fixed, organization:)) }
 
-      it "fails with a start_date_after_contract_end error and saves nothing" do
-        expect { result }.not_to change(ContractRateCard, :count)
-        expect(result.error.messages[:start_date]).to eq(["start_date_after_contract_end"])
+      before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1)) }
+
+      it "attaches the card without a billing clock" do
+        expect(result).to be_success
+        expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 3, 15), next_billing_at: nil)
+        expect(result.contract_rate_card.billing_operations).to be_empty
       end
     end
   end

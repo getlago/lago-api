@@ -130,6 +130,60 @@ describe "A rate card added to an active contract" do
     expect(added_card_fees.last).to eq([Time.utc(2026, 11, 1), 1, (1_000 * 19.fdiv(30)).round]) # Nov 1 to the Nov 20 termination: 19 of 30 days.
   end
 
+  context "when the card starts after the contract's planned end" do
+    let(:card_effective_date) { Date.new(2026, 12, 15) }
+
+    def update_contract(external_id, at:, **params)
+      travel_to(at) do
+        api_call { put_with_token(organization, "/api/v2/contracts/#{external_id}", {contract: params}) }
+      end
+    end
+
+    it "stays dormant, then bills from its start once the end moves past it" do
+      update_contract("join-contract", at: Time.utc(2026, 11, 5), ended_at: "2026-12-01T00:00:00Z")
+      add_card
+      tick(added_at + 1.hour)
+
+      expect(added_card.reload.next_billing_at).to be_nil
+      expect(added_card_operations).to eq([])
+
+      pending "Restarting the card clocks when an active contract's end is extended is not on this branch yet"
+      update_contract("join-contract", at: Time.utc(2026, 11, 20), ended_at: "2027-03-01T00:00:00Z")
+      tick(Time.utc(2027, 1, 1, 0, 5))
+
+      expect(added_card_fees).to eq([[Time.utc(2026, 12, 15), 1, (1_000 * 17.fdiv(31)).round]]) # Dec 15 to Jan 1: 17 of 31 days.
+    end
+
+    it "wakes at activation on a pending contract whose end moved past its start" do
+      travel_to(added_at) do
+        api_call do
+          post_with_token(organization, "/api/v2/contracts", {contract: {
+            code: "later-contract", external_id: "later-contract", external_customer_id: "join-customer", plan_code: "join-plan",
+            started_at: "2027-01-01T00:00:00Z", ended_at: "2027-02-01T00:00:00Z"
+          }})
+        end
+        api_call do
+          post_with_token(organization, "/api/v2/contracts/later-contract/applied_rate_cards", {
+            applied_rate_card: {rate_card_code: "added-card", units: 1, start_date: "2027-02-15"}
+          })
+        end
+      end
+      later_card = organization.contracts.find_by!(external_id: "later-contract").applied_rate_cards
+        .joins(:rate_card).find_by!(rate_cards: {code: "added-card"})
+
+      expect(later_card.next_billing_at).to be_nil
+
+      update_contract("later-contract", at: Time.utc(2026, 11, 20), ended_at: "2027-06-01T00:00:00Z")
+      travel_to(Time.utc(2027, 1, 1, 0, 5)) { clock_job { Clock::ActivateContractsJob.perform_now } }
+
+      expect(later_card.reload).to have_attributes(effective_date: Date.new(2027, 2, 15), next_billing_at: Time.utc(2027, 3, 1))
+
+      tick(Time.utc(2027, 3, 1, 0, 5))
+
+      expect(later_card.fees.map { [Time.zone.parse(it.properties["from_datetime"]), it.amount_cents] }).to eq([[Time.utc(2027, 2, 15), 500]]) # Feb 15 to Mar 1: 14 of 28 days.
+    end
+  end
+
   context "with a free phase covering the elapsed cycles" do
     let(:rate_phases) do
       [
