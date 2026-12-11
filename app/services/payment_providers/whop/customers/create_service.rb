@@ -25,6 +25,8 @@ module PaymentProviders
 
           if params.key?(:provider_customer_id)
             provider_customer.provider_customer_id = params[:provider_customer_id].presence
+            # A member entered by hand replaces whatever a setup link still out there would connect.
+            provider_customer.setup_checkout_configuration_id = nil if provider_customer.provider_customer_id_changed?
           end
 
           synced_before = provider_customer.persisted? && provider_customer.sync_with_provider.present?

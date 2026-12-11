@@ -5,6 +5,7 @@ module PaymentProviders
     API_URL = "https://api.whop.com/api/v1"
     SANDBOX_API_URL = "https://sandbox-api.whop.com/api/v1"
     API_VERSION_DATE = "2026-11-25"
+    SUCCESS_REDIRECT_URL = "https://whop.com/"
 
     WEBHOOK_EVENTS = %w[
       payment.succeeded
