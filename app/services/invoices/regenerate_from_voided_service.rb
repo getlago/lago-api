@@ -67,6 +67,11 @@ module Invoices
       result
     rescue BaseLockService::FailedToAcquireLock
       result.lock_acquisition_failure!(message: "subscription lock not acquired")
+    rescue BaseService::FailedResult => e
+      # The amount of a units-only adjustment comes from the charge model, so it is only known inside the transaction.
+      raise unless units_out_of_range?(e.result.error)
+
+      result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
     end
 
     private
@@ -237,6 +242,10 @@ module Invoices
         fee_params[:unit_amount_cents].present? &&
           AdjustedFee.unit_precise_amount_out_of_range?(fee_params[:unit_amount_cents], currency: voided_invoice.currency, units: fee_params[:units])
       end
+    end
+
+    def units_out_of_range?(error)
+      error.is_a?(BaseService::ValidationFailure) && error.messages[:units]&.include?("value_is_out_of_range")
     end
 
     def process_fees

@@ -75,6 +75,21 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "when a units-only adjustment gives an amount that does not fit the bigint columns" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: "1#{"0" * 21}"}]
+      end
+
+      it "returns a validation failure without regenerating the invoice" do
+        result = nil
+        expect { result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+          .not_to change(Invoice, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+      end
+    end
+
     context "with billing entity resolution" do
       it "carries the voided invoice's billing_entity to the regenerated invoice" do
         other_billing_entity = create(:billing_entity, organization:)
