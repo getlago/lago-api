@@ -1764,14 +1764,14 @@ RSpec.describe BillingOperations::ProcessService do
       end
     end
 
-    context "with a credit allocation not yet due" do
-      let(:next_grant_at) { Time.utc(2026, 3, 1) }
+    context "with a credit allocation due one second after the run" do
+      let(:next_grant_at) { Time.utc(2026, 2, 1, 0, 0, 1) }
 
       it "grants nothing" do
         expect(result).to be_success
         expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
         expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
-        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1, 0, 0, 1))
         expect(result.invoices.sole.total_amount_cents).to eq(3_100)
       end
     end
