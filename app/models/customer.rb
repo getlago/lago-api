@@ -447,14 +447,6 @@ class Customer < ApplicationRecord
     end
   end
 
-  def default_connection(category)
-    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
-      payment_connection
-    else
-      integration_connection(category)
-    end
-  end
-
   def address_changed?
     ADDRESS_FIELDS.any? { |field| send(:"#{field}_changed?") }
   end
