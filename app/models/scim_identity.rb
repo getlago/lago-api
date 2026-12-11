@@ -39,9 +39,9 @@ end
 #
 # Indexes
 #
-#  index_scim_identities_on_external_id                         (organization_id,resource_type,external_id) UNIQUE WHERE (deleted_at IS NULL)
-#  index_scim_identities_on_organization_id_and_scim_user_name  (organization_id,scim_user_name)
-#  index_scim_identities_on_resource_id                         (organization_id,resource_type,resource_id) UNIQUE WHERE (deleted_at IS NULL)
+#  index_scim_identities_on_external_id     (organization_id,resource_type,external_id) UNIQUE WHERE (deleted_at IS NULL)
+#  index_scim_identities_on_resource_id     (organization_id,resource_type,resource_id) UNIQUE WHERE (deleted_at IS NULL)
+#  index_scim_identities_on_scim_user_name  (organization_id, resource_type, lower((scim_user_name)::text)) UNIQUE WHERE ((deleted_at IS NULL) AND (scim_user_name IS NOT NULL))
 #
 # Foreign Keys
 #

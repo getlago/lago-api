@@ -639,8 +639,8 @@ DROP INDEX IF EXISTS public.index_streaming_destinations_on_event_types;
 DROP INDEX IF EXISTS public.index_search_quantified_events;
 DROP INDEX IF EXISTS public.index_scim_tokens_on_value;
 DROP INDEX IF EXISTS public.index_scim_tokens_on_organization_id;
+DROP INDEX IF EXISTS public.index_scim_identities_on_scim_user_name;
 DROP INDEX IF EXISTS public.index_scim_identities_on_resource_id;
-DROP INDEX IF EXISTS public.index_scim_identities_on_organization_id_and_scim_user_name;
 DROP INDEX IF EXISTS public.index_scim_identities_on_external_id;
 DROP INDEX IF EXISTS public.index_scim_groups_on_organization_id;
 DROP INDEX IF EXISTS public.index_scim_groups_by_id_and_organization;
@@ -14714,17 +14714,17 @@ CREATE UNIQUE INDEX index_scim_identities_on_external_id ON public.scim_identiti
 
 
 --
--- Name: index_scim_identities_on_organization_id_and_scim_user_name; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_scim_identities_on_organization_id_and_scim_user_name ON public.scim_identities USING btree (organization_id, scim_user_name);
-
-
---
 -- Name: index_scim_identities_on_resource_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX index_scim_identities_on_resource_id ON public.scim_identities USING btree (organization_id, resource_type, resource_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: index_scim_identities_on_scim_user_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_scim_identities_on_scim_user_name ON public.scim_identities USING btree (organization_id, resource_type, lower((scim_user_name)::text)) WHERE ((deleted_at IS NULL) AND (scim_user_name IS NOT NULL));
 
 
 --

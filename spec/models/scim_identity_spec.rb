@@ -80,6 +80,24 @@ RSpec.describe ScimIdentity do
         end.to change(described_class.with_discarded, :count).by(1)
       end
 
+      it "rejects a second kept identity with the same user name in another case" do
+        expect { insert_row(scim_user_name: existing.scim_user_name.upcase) }
+          .to raise_error(ActiveRecord::RecordNotUnique)
+      end
+
+      it "allows the user name of a discarded identity" do
+        existing.discard!
+
+        expect { insert_row(scim_user_name: existing.scim_user_name) }
+          .to change(described_class.with_discarded, :count).by(1)
+      end
+
+      it "allows several kept identities without user name" do
+        insert_row(scim_user_name: nil, external_id: "ext-3")
+
+        expect { insert_row(scim_user_name: nil, external_id: "ext-4") }.to change(described_class, :count).by(1)
+      end
+
       it "allows several kept identities without external id" do
         insert_row(external_id: nil)
 

@@ -22,7 +22,11 @@ class CreateScimIdentities < ActiveRecord::Migration[8.1]
         unique: true,
         where: "deleted_at IS NULL",
         name: "index_scim_identities_on_resource_id"
-      t.index %i[organization_id scim_user_name]
+      # SCIM userName is unique per service provider, compared case-insensitively.
+      t.index "organization_id, resource_type, lower(scim_user_name)",
+        unique: true,
+        where: "deleted_at IS NULL AND scim_user_name IS NOT NULL",
+        name: "index_scim_identities_on_scim_user_name"
     end
   end
 end
