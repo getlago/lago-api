@@ -2,10 +2,10 @@
 
 module ContractRateCards
   # Starts a card's billing lifecycle from its contract: the card begins on the
-  # contract's start day, or on its own when it joined an active contract, and
+  # contract's start day, or on its own when it was added to an active contract, and
   # keeps an anchor of its own or inherits the contract's. The cursor starts at
   # the first priced obligation, including overdue coverage when the contract
-  # starts in the past, but none that ended before the card joined.
+  # starts in the past, but none that ended before the card was added.
   class SeedLifecycleService < BaseService
     Result = BaseResult[:contract_rate_card]
 
@@ -20,8 +20,8 @@ module ContractRateCards
       ActiveRecord::Base.transaction do
         previous_effective_date = contract_rate_card.effective_date
         lifecycle = contract_rate_card.contract.default_rate_card_lifecycle(billing_anchor_date:)
-        # A card added to an active contract keeps the start it joined with.
-        lifecycle = lifecycle.except(:effective_date) if contract_rate_card.joined_at
+        # A card added to an active contract keeps the start it was added with.
+        lifecycle = lifecycle.except(:effective_date) if contract_rate_card.added_to_active_contract_at
         contract_rate_card.update!(lifecycle)
         sync_initial_term_date(previous_effective_date) if previous_effective_date != contract_rate_card.effective_date
         ResetBillingClockService.call!(contract_rate_card:) if reset_billing_clock

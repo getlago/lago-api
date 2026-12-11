@@ -110,12 +110,12 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
     end
   end
 
-  context "when the card joined an active contract" do
+  context "when the card was added to an active contract" do
     let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2026-08-15")) }
 
-    before { contract_rate_card.update!(joined_at: Time.current) }
+    before { contract_rate_card.update!(added_to_active_contract_at: Time.current) }
 
-    it "keeps the start it joined with and inherits the contract anchor" do
+    it "keeps the start it was added with and inherits the contract anchor" do
       unit
 
       expect(result).to be_success

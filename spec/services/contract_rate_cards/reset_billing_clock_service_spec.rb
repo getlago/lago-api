@@ -63,10 +63,10 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
     end
   end
 
-  context "when the card joined the active contract after cycles had elapsed" do
+  context "when the card was added to the active contract after cycles had elapsed" do
     let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2026-09-30")) }
 
-    before { contract_rate_card.update!(joined_at: Time.zone.parse("2026-10-16 10:00")) }
+    before { contract_rate_card.update!(added_to_active_contract_at: Time.zone.parse("2026-10-16 10:00")) }
 
     it "sets the clock to the end of the cycle in progress, not to the first elapsed close" do
       expect(result.planned_operation).to have_attributes(
@@ -76,13 +76,13 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
     end
   end
 
-  context "when the card joined with a start after its contract's end" do
+  context "when the card was added with a start after its contract's end" do
     let(:contract) do
       create(:contract, :terminated, organization:, customer:, started_at: Time.zone.parse("2026-09-01"),
         terminated_at: Time.zone.parse("2026-09-20"))
     end
 
-    before { contract_rate_card.update!(joined_at: Time.zone.parse("2026-09-10")) }
+    before { contract_rate_card.update!(added_to_active_contract_at: Time.zone.parse("2026-09-10")) }
 
     it "clears the clock instead of failing on an empty schedule" do
       expect(result).to be_success

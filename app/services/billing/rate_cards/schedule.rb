@@ -6,13 +6,13 @@ module Billing
     class Schedule
       def initialize(
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
-        ends_at: nil, termination_billing_at: nil, joined_at: nil
+        ends_at: nil, termination_billing_at: nil, added_to_active_contract_at: nil
       )
         @terms = terms
         @ends_at = ends_at
-        # A card added to an active contract owes nothing whose coverage ended before it joined.
+        # A card added to an active contract owes nothing whose coverage ended before it was added.
         # Cycles still count from starts_at, so a phase keeps its position.
-        @joined_at = joined_at
+        @added_to_active_contract_at = added_to_active_contract_at
         # When to bill the final outstanding obligation, separately from when coverage ends.
         # Example: contract coverage ends Nov 10; termination happens Nov 15.
         # When continuing after earlier billing, the final operation bills on Nov 15,
@@ -62,24 +62,24 @@ module Billing
 
       private
 
-      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :joined_at
+      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :added_to_active_contract_at
 
       def billable?(obligation)
         return false unless obligation
 
-        joined_at.nil? || obligation.coverage_ended_at > joined_at
+        added_to_active_contract_at.nil? || obligation.coverage_ended_at > added_to_active_contract_at
       end
 
       def billable_from(from)
-        joined_at ? [from, joined_floor].max : from
+        added_to_active_contract_at ? [from, billable_floor].max : from
       end
 
-      # The coverage start of the first obligation still open when the card joined, so the
+      # The coverage start of the first obligation still open when the card was added, so the
       # cycle in progress is billed whole.
-      def joined_floor
-        @joined_floor ||= begin
-          first_open = obligations(from: joined_at).first
-          first_open ? [first_open.coverage_started_at, joined_at].min : joined_at
+      def billable_floor
+        @billable_floor ||= begin
+          first_open = obligations(from: added_to_active_contract_at).first
+          first_open ? [first_open.coverage_started_at, added_to_active_contract_at].min : added_to_active_contract_at
         end
       end
 

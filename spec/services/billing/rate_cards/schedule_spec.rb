@@ -827,14 +827,14 @@ RSpec.describe Billing::RateCards::Schedule do
     end
   end
 
-  describe "a card that joined an active contract" do
+  describe "a card added to an active contract" do
     subject(:schedule) do
-      described_class.new(anchor_date:, phases:, rates:, terms:, timezone:, starts_at:, ends_at:, termination_billing_at:, joined_at:)
+      described_class.new(anchor_date:, phases:, rates:, terms:, timezone:, starts_at:, ends_at:, termination_billing_at:, added_to_active_contract_at:)
     end
 
     let(:anchor_date) { Date.new(2026, 9, 1) }
     let(:starts_at) { Time.utc(2026, 9, 1) }
-    let(:joined_at) { Time.utc(2026, 11, 10, 10) }
+    let(:added_to_active_contract_at) { Time.utc(2026, 11, 10, 10) }
     let(:billing_scope) { "cycle" }
 
     it "bills the cycle in progress and none of the elapsed ones" do
@@ -857,15 +857,15 @@ RSpec.describe Billing::RateCards::Schedule do
       let(:timing) { :advance }
 
       it "makes the cycle in progress due at its own start" do
-        due = schedule.obligations_due_by(joined_at, from: starts_at).to_a
+        due = schedule.obligations_due_by(added_to_active_contract_at, from: starts_at).to_a
 
         expect(due.map { |obligation, at| [obligation.coverage_started_at, at] }).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 1)]])
       end
     end
 
-    context "when the card joins inside a time-limited phase" do
+    context "when the card is added inside a time-limited phase" do
       let(:starts_at) { Time.utc(2026, 11, 1) }
-      let(:joined_at) { Time.utc(2026, 11, 3, 10) }
+      let(:added_to_active_contract_at) { Time.utc(2026, 11, 3, 10) }
       let(:phases) do
         [
           phase(cycle_count: 5, every: 1, unit: :day, code: "free"),
@@ -873,7 +873,7 @@ RSpec.describe Billing::RateCards::Schedule do
         ]
       end
 
-      it "joins on the day the phase has reached instead of starting it again" do
+      it "starts on the day the phase has reached instead of starting it again" do
         due = schedule.obligations_due_by(Time.utc(2026, 11, 7), from: starts_at).map { |obligation, _| obligation }
 
         expect(due.map { [it.cycle.phase.code, it.cycle.index, it.coverage_started_at] }).to eq([
@@ -887,7 +887,7 @@ RSpec.describe Billing::RateCards::Schedule do
       let(:billing_scope) { "segment" }
       let(:rates) { [card_rate(Time.utc(2026, 1, 1)), card_rate(Time.utc(2026, 11, 5))] }
 
-      it "drops the segment that ended before the card joined, even when it bills at the floor" do
+      it "drops the segment that ended before the card was added, even when it bills at the floor" do
         expect(schedule.obligation_at(Time.utc(2026, 11, 3))).to be_nil
         expect(schedule.next_obligation(from: starts_at).segments.sole).to have_attributes(
           started_at: Time.utc(2026, 11, 5), rate: rates.last
@@ -898,7 +898,7 @@ RSpec.describe Billing::RateCards::Schedule do
       end
     end
 
-    context "when the card starts after it joined" do
+    context "when the card starts after it was added" do
       let(:starts_at) { Time.utc(2026, 12, 15) }
 
       it "owes nothing before its start" do
@@ -909,7 +909,7 @@ RSpec.describe Billing::RateCards::Schedule do
       end
     end
 
-    context "when the contract ended before the card joined" do
+    context "when the contract ended before the card was added" do
       let(:ends_at) { Time.utc(2026, 11, 1) }
 
       it "owes nothing" do
