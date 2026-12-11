@@ -17,6 +17,7 @@ module BillingOperations
       scheduled_operations = []
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
+          scheduled_operations.concat(reconcile_due_terms)
           ContractRateCard.due_for_billing(timestamp)
             .where(organization_id: customer.organization_id).merge(schedulable_contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
@@ -48,6 +49,17 @@ module BillingOperations
       organization = Organization.select(:id, :deletion_requested_at).lock("FOR SHARE").find(customer.organization_id)
       contracts = customer.contracts.where(organization_id: customer.organization_id)
       organization.pending_deletion? ? contracts.terminated : contracts
+    end
+
+    def reconcile_due_terms
+      terms = ContractRateCardTerm.due_for_reconciliation(timestamp)
+        .where(organization_id: customer.organization_id, contracts: {customer_id: customer.id})
+        .preload(contract_rate_card: [:organization, {rate_card: [:rates, :product], rate_phases: :rate_override, contract: :customer}])
+      terms.filter_map do |term|
+        card = term.contract_rate_card
+        schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule if card.rate_card.rates.any?
+        ReconcileScheduledUnitsService.call!(term:, schedule:, timestamp:).operation
+      end
     end
 
     def schedule_card(contract_rate_card, previous_operation, units_history)

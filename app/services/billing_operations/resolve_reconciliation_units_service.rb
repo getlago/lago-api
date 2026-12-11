@@ -114,7 +114,10 @@ module BillingOperations
         # The new renewal can already include the increase. Never lose coverage recorded on the original.
         {units: segment.units, prepaid_units: [segment.prepaid_units, coverage.units].max, proration_ratio: ratio}
       else
-        {units: history.units_at(segment.started_at), prepaid_units: coverage.units, proration_ratio: ratio}
+        # A later scheduled increase buys its extra units when it takes effect.
+        covered_or_requested = [coverage.units, operation.units].max
+        units = history.units_at(segment.started_at)&.clamp(..covered_or_requested)
+        {units:, prepaid_units: coverage.units, proration_ratio: ratio}
       end
     end
 

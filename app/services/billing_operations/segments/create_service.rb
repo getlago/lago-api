@@ -5,7 +5,8 @@ module BillingOperations
     class CreateService < BaseService
       Result = BaseResult
 
-      def initialize(operation:, obligation:, units_history: nil)
+      def initialize(operation:, obligation:, units_history: nil, inputs: nil)
+        @inputs = inputs
         @operation = operation
         @obligation = obligation
         @units_history = units_history
@@ -15,7 +16,6 @@ module BillingOperations
       def call
         return result if operation.units_adjustment? && !contract_rate_card.needs_reconciliation?
 
-        inputs = fixed_units_inputs
         segments = operation.units_adjustment? ? inputs.keys : obligation.segments
         segments.each_with_index do |segment, position|
           attributes = {proration_ratio: obligation.proration_ratio_for(segment)}.merge(inputs.fetch(segment, {}))
@@ -32,6 +32,10 @@ module BillingOperations
       attr_reader :operation, :obligation, :units_history
 
       delegate :contract_rate_card, to: :operation
+
+      def inputs
+        @inputs ||= fixed_units_inputs
+      end
 
       def rate_override(segment)
         if operation.units_adjustment? && operation.contract_termination?

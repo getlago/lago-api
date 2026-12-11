@@ -45,6 +45,8 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
 
     before do
       create(:rate_card_rate, organization: closed_organization, rate_card: closed_rate_card.rate_card)
+      create(:contract_rate_card_term, organization: closed_organization, contract_rate_card: closed_rate_card,
+        application_timing: :next_billing_cycle, effective_date: 1.day.ago.to_date, reconcile_at: 1.minute.ago, units: 10)
       create(:billing_operation, organization: closed_organization, customer: closed_customer, contract_rate_card: closed_rate_card,
         billing_at: 1.minute.ago)
     end
