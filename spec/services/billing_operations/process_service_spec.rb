@@ -59,6 +59,14 @@ RSpec.describe BillingOperations::ProcessService do
         rate_properties: {"amount" => "62"})
     end
 
+    it "bills a pending segment created before units were saved" do
+      operation.segments.sole.update!(units: nil)
+
+      expect(result).to be_success
+      expect(result.invoices.sole.fees.sole).to have_attributes(units: 3, amount_cents: 30_000)
+      expect(operation.reload.processed_at).to eq(timestamp)
+    end
+
     it "bills and refreshes the original plan without changing its coverage or billing again" do
       invoice = result.invoices.sole
 

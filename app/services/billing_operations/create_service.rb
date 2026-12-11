@@ -43,7 +43,7 @@ module BillingOperations
     private
 
     def fixed_units
-      contract_rate_card.terms.first&.units || 0.to_d if contract_rate_card.rate_card.product.fixed?
+      contract_rate_card.initial_units if contract_rate_card.rate_card.product.fixed?
     end
 
     attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id

@@ -80,6 +80,10 @@ class ContractRateCard < ApplicationRecord
     effective_date.in_time_zone(contract.customer.applicable_timezone)
   end
 
+  def initial_units
+    terms.first&.units || 0.to_d
+  end
+
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
   # would have inherited follows the contract, any other was set on the card.
