@@ -92,17 +92,14 @@ module Types
         object.error_details.tax_error.any?
       end
 
+      # The credit memo, or the QuickBooks refund receipt of a credit note that only refunds.
       def external_integration_id
         integration_customer = object.customer&.integration_customers&.accounting_kind&.first
 
         return nil unless integration_customer
 
-        IntegrationResource.find_by(
-          integration: integration_customer.integration,
-          syncable_id: object.id,
-          syncable_type: "CreditNote",
-          resource_type: :credit_note
-        )&.external_id
+        resources = IntegrationResource.where(integration: integration_customer.integration, syncable: object)
+        (resources.find_by(resource_type: :credit_note) || resources.find_by(resource_type: :refund_receipt))&.external_id
       end
 
       def tax_provider_id
