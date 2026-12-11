@@ -521,6 +521,37 @@ RSpec.describe ContractRateCard do
     end
   end
 
+  describe "#starts_before_contract_end?" do
+    subject(:starts_before_contract_end) { card.starts_before_contract_end? }
+
+    let(:card) { described_class.new(effective_date: Date.new(2026, 12, 15), contract:) }
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    let(:contract) { build_stubbed(:contract, customer:, ended_at:, terminated_at:) }
+    let(:ended_at) { nil }
+    let(:terminated_at) { nil }
+
+    it { is_expected.to be(true) }
+
+    context "when the contract ends after the card's start" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 6) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the contract ends at the card's start in the customer timezone" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 5) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when a termination ends the contract before the card's start" do
+      let(:ended_at) { Time.utc(2027, 1, 1) }
+      let(:terminated_at) { Time.utc(2026, 12, 1) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#requires_termination_billing?" do
     subject(:requires_termination_billing) { card.requires_termination_billing?(timestamp:) }
 

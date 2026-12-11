@@ -827,6 +827,98 @@ RSpec.describe Billing::RateCards::Schedule do
     end
   end
 
+  describe "a card that joined an active contract" do
+    subject(:schedule) do
+      described_class.new(anchor_date:, phases:, rates:, terms:, timezone:, starts_at:, ends_at:, termination_billing_at:, joined_at:)
+    end
+
+    let(:anchor_date) { Date.new(2026, 9, 1) }
+    let(:starts_at) { Time.utc(2026, 9, 1) }
+    let(:joined_at) { Time.utc(2026, 11, 10, 10) }
+    let(:billing_scope) { "cycle" }
+
+    it "bills the cycle in progress and none of the elapsed ones" do
+      expect(schedule.obligation_at(Time.utc(2026, 10, 15))).to be_nil
+      expect(schedule.obligation_at(Time.utc(2026, 11, 5))).to have_attributes(
+        coverage_started_at: Time.utc(2026, 11, 1), billing_at: Time.utc(2026, 12, 1)
+      )
+      expect(schedule.next_obligation(from: starts_at).coverage_started_at).to eq(Time.utc(2026, 11, 1))
+      expect(schedule.obligations_due_by(Time.utc(2027, 1, 1), from: starts_at).map { |obligation, at| [obligation.coverage_started_at, at] })
+        .to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 12, 1)], [Time.utc(2026, 12, 1), Time.utc(2027, 1, 1)]])
+      expect(schedule.obligations_for_cycle(Time.utc(2026, 10, 1))).to eq([])
+      expect(schedule.obligations_for_cycle(Time.utc(2026, 11, 1)).map(&:coverage_started_at)).to eq([Time.utc(2026, 11, 1)])
+    end
+
+    it "keeps counting cycles from the card's start" do
+      expect(schedule.next_obligation(from: starts_at).cycle.index).to eq(2)
+    end
+
+    context "when the card bills in advance" do
+      let(:timing) { :advance }
+
+      it "makes the cycle in progress due at its own start" do
+        due = schedule.obligations_due_by(joined_at, from: starts_at).to_a
+
+        expect(due.map { |obligation, at| [obligation.coverage_started_at, at] }).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 1)]])
+      end
+    end
+
+    context "when the card joins inside a time-limited phase" do
+      let(:starts_at) { Time.utc(2026, 11, 1) }
+      let(:joined_at) { Time.utc(2026, 11, 3, 10) }
+      let(:phases) do
+        [
+          phase(cycle_count: 5, every: 1, unit: :day, code: "free"),
+          phase(cycle_count: nil, every: 1, unit: :month)
+        ]
+      end
+
+      it "joins on the day the phase has reached instead of starting it again" do
+        due = schedule.obligations_due_by(Time.utc(2026, 11, 7), from: starts_at).map { |obligation, _| obligation }
+
+        expect(due.map { [it.cycle.phase.code, it.cycle.index, it.coverage_started_at] }).to eq([
+          ["free", 2, Time.utc(2026, 11, 3)], ["free", 3, Time.utc(2026, 11, 4)], ["free", 4, Time.utc(2026, 11, 5)]
+        ])
+        expect(schedule.obligation_at(Time.utc(2026, 11, 6)).cycle.phase.code).to eq("standard")
+      end
+    end
+
+    context "with segment scope and a rate change earlier in the cycle in progress" do
+      let(:billing_scope) { "segment" }
+      let(:rates) { [card_rate(Time.utc(2026, 1, 1)), card_rate(Time.utc(2026, 11, 5))] }
+
+      it "drops the segment that ended before the card joined, even when it bills at the floor" do
+        expect(schedule.obligation_at(Time.utc(2026, 11, 3))).to be_nil
+        expect(schedule.next_obligation(from: starts_at).segments.sole).to have_attributes(
+          started_at: Time.utc(2026, 11, 5), rate: rates.last
+        )
+        due = schedule.obligations_due_by(Time.utc(2026, 12, 1), from: starts_at).to_a
+
+        expect(due.map { |obligation, at| [obligation.segments.sole.started_at, at] }).to eq([[Time.utc(2026, 11, 5), Time.utc(2026, 12, 1)]])
+      end
+    end
+
+    context "when the card starts after it joined" do
+      let(:starts_at) { Time.utc(2026, 12, 15) }
+
+      it "owes nothing before its start" do
+        expect(schedule.obligation_at(Time.utc(2026, 11, 20))).to be_nil
+        expect(schedule.next_obligation(from: starts_at)).to have_attributes(
+          coverage_started_at: Time.utc(2026, 12, 15), billing_at: Time.utc(2027, 1, 1)
+        )
+      end
+    end
+
+    context "when the contract ended before the card joined" do
+      let(:ends_at) { Time.utc(2026, 11, 1) }
+
+      it "owes nothing" do
+        expect(schedule.next_obligation(from: starts_at)).to be_nil
+        expect(schedule.obligations_due_by(Time.utc(2027, 1, 1), from: starts_at).to_a).to eq([])
+      end
+    end
+  end
+
   describe "cycle selection" do
     it "returns the cycle containing the timestamp" do
       cycle = schedule.obligation_at(Time.utc(2022, 2, 10)).cycle

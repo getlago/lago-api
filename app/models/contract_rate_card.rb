@@ -123,6 +123,10 @@ class ContractRateCard < ApplicationRecord
       effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
+  def starts_before_contract_end?
+    contract.billing_ends_at.nil? || effective_date_in_customer_timezone < contract.billing_ends_at
+  end
+
   def edit_error_code
     "contract_locked" unless contract.editable?
   end
@@ -145,6 +149,7 @@ end
 #  billing_scope       :enum             default("cycle"), not null
 #  deleted_at          :datetime
 #  effective_date      :date             not null
+#  joined_at           :datetime
 #  next_billing_at     :datetime
 #  created_at          :datetime         not null
 #  updated_at          :datetime         not null

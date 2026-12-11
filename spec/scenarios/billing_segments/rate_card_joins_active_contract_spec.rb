@@ -1,0 +1,216 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+describe "A rate card added to an active contract" do
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:customer) { organization.customers.find_by!(external_id: "join-customer") }
+  let(:contract) { organization.contracts.find_by!(external_id: "join-contract") }
+  let(:base_card) { contract.applied_rate_cards.joins(:rate_card).find_by!(rate_cards: {code: "base-card"}) }
+  let(:started_at) { Time.utc(2026, 9, 1) }
+  let(:joined_at) { Time.utc(2026, 11, 10, 10) }
+  let(:card_effective_date) { Date.new(2026, 9, 1) }
+  let(:product_type) { "fixed" }
+  let(:billing_timing) { "arrears" }
+  let(:proration) { product_type == "fixed" } # Only fixed and recurring metered cards prorate.
+  let(:joined_card) { contract.applied_rate_cards.joins(:rate_card).find_by!(rate_cards: {code: "joined-card"}) }
+
+  around do |example|
+    travel_to(Time.utc(2026, 8, 31))
+    example.run
+  ensure
+    travel_back
+  end
+
+  before do
+    stub_pdf_generation
+    create_or_update_customer({external_id: "join-customer", timezone: "UTC", currency: "USD"})
+    create_metric({name: "Seats", code: "seats", aggregation_type: "sum_agg", field_name: "quantity"})
+
+    create_product("base-product", "fixed")
+    create_rate_card("base-card", "base-product", billing_timing: "arrears", proration: true)
+    product_params = (product_type == "metered") ? {billable_metric_code: "seats"} : {}
+    create_product("joined-product", product_type, **product_params)
+    create_rate_card("joined-card", "joined-product", billing_timing:, proration:)
+
+    api_call do
+      post_with_token(organization, "/api/v2/plans", {plan: {name: "Join plan", code: "join-plan", currency: "USD"}})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/plans/join-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "base-card", units: 1}})
+    end
+    travel_to(started_at + 5.minutes) do
+      api_call do
+        post_with_token(organization, "/api/v2/contracts", {contract: {
+          code: "join-contract", external_id: "join-contract", external_customer_id: "join-customer", plan_code: "join-plan",
+          started_at: started_at.iso8601
+        }})
+      end
+    end
+    tick(Time.utc(2026, 10, 1, 0, 5))
+    tick(Time.utc(2026, 11, 1, 0, 5))
+  end
+
+  def create_product(code, product_type, **params)
+    api_call do
+      post_with_token(organization, "/api/v2/products", {product: {name: code, code:, product_type:, **params}})
+    end
+  end
+
+  def create_rate_card(code, product_code, billing_timing:, proration:)
+    api_call do
+      post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
+        name: code, code:, product_code:, currency: "USD", billing_timing:, proration:, display_on_invoice: true,
+        rates: [{
+          code: "#{code}-rate", effective_from: "2026-01-01T00:00:00Z", rate_model: "standard",
+          billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {amount: "10"}
+        }]
+      }})
+    end
+  end
+
+  # Stands in for adding a card to an active contract, which the API does not allow yet.
+  def join_card
+    travel_to(joined_at) do
+      card = create(
+        :contract_rate_card, organization:, contract:, rate_card: organization.rate_cards.find_by!(code: "joined-card"),
+        effective_date: card_effective_date, billing_anchor_date: contract.effective_billing_anchor_date,
+        next_billing_at: contract.started_at, joined_at: Time.current, units: 1
+      )
+      create(:rate_phase, :contract_level, organization:, contract_rate_card: card)
+      ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card)
+    end
+  end
+
+  def tick(at)
+    travel_to(at) { clock_job { Clock::ScheduleBillingOperationsJob.perform_now } }
+  end
+
+  def send_event(timestamp, quantity, sent_at: timestamp)
+    travel_to(sent_at) do
+      create_event({external_contract_id: "join-contract", code: "seats", timestamp: timestamp.to_i, properties: {quantity:}})
+    end
+  end
+
+  def joined_operations
+    joined_card.billing_operations.order(:billing_at).map { [it.target_cycle_started_at, it.billing_at, it.processed_at.present?] }
+  end
+
+  def joined_fees
+    joined_card.fees.order(:created_at).map do |fee|
+      [Time.zone.parse(fee.properties["from_datetime"]), fee.units, fee.amount_cents]
+    end
+  end
+
+  it "bills the cycle in progress at its end and none of the elapsed cycles" do
+    join_card
+    base_clock = base_card.reload.next_billing_at
+    tick(joined_at + 1.hour)
+
+    expect(joined_operations).to eq([])
+    expect(Invoice.where(customer:).where(created_at: joined_at..).count).to eq(0)
+    expect(base_card.reload.next_billing_at).to eq(base_clock)
+    expect(contract.reload.billing_anchor_date).to be_nil
+
+    tick(Time.utc(2026, 12, 1, 0, 5))
+
+    expect(joined_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 12, 1), true]])
+    expect(joined_fees).to eq([[Time.utc(2026, 11, 1), 1, 1_000]]) # The whole November cycle: 1 unit * $10.
+    expect(base_card.fees.where(created_at: Time.utc(2026, 12, 1)..).count).to eq(1)
+  end
+
+  context "when the card bills in advance" do
+    let(:billing_timing) { "advance" }
+
+    it "bills the cycle in progress right away, then renews" do
+      join_card
+      tick(joined_at + 1.hour)
+
+      expect(joined_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 1), true]])
+      expect(joined_fees).to eq([[Time.utc(2026, 11, 1), 1, 1_000]]) # Started Sept 1, so November is not prorated.
+
+      tick(Time.utc(2026, 12, 1, 0, 5))
+
+      expect(joined_operations.map(&:first)).to eq([Time.utc(2026, 11, 1), Time.utc(2026, 12, 1)])
+    end
+  end
+
+  context "when the card starts inside the cycle in progress" do
+    let(:card_effective_date) { Date.new(2026, 11, 5) }
+
+    it "prorates its first cycle" do
+      join_card
+      tick(Time.utc(2026, 12, 1, 0, 5))
+
+      expect(joined_fees).to eq([[Time.utc(2026, 11, 5), 1, (1_000 * 26.fdiv(30)).round]]) # Nov 5 to Dec 1: 26 of 30 days.
+    end
+
+    context "without proration" do
+      let(:proration) { false }
+
+      it "bills the full cycle" do
+        join_card
+        tick(Time.utc(2026, 12, 1, 0, 5))
+
+        expect(joined_fees).to eq([[Time.utc(2026, 11, 5), 1, 1_000]])
+      end
+    end
+  end
+
+  context "when the card starts after it was added" do
+    let(:card_effective_date) { Date.new(2026, 12, 15) }
+
+    it "bills nothing before its start" do
+      join_card
+      tick(Time.utc(2026, 12, 1, 0, 5))
+      tick(Time.utc(2026, 12, 15, 0, 5))
+
+      expect(joined_operations).to eq([])
+
+      tick(Time.utc(2027, 1, 1, 0, 5))
+
+      expect(joined_operations).to eq([[Time.utc(2026, 12, 15), Time.utc(2027, 1, 1), true]])
+      expect(joined_fees).to eq([[Time.utc(2026, 12, 15), 1, (1_000 * 17.fdiv(31)).round]]) # Dec 15 to Jan 1: 17 of 31 days.
+    end
+
+    it "lets the contract be terminated before the card starts, without billing it" do
+      join_card
+      travel_to(Time.utc(2026, 12, 1, 12)) do
+        api_call { delete_with_token(organization, "/api/v2/contracts/join-contract") }
+      end
+
+      expect(contract.reload).to be_terminated
+      expect(joined_operations).to eq([])
+      expect(joined_card.reload.next_billing_at).to be_nil
+    end
+  end
+
+  context "with a metered card billed in arrears" do
+    let(:product_type) { "metered" }
+
+    it "bills the usage of the cycle in progress only" do
+      send_event(Time.utc(2026, 10, 20), 7)
+      send_event(Time.utc(2026, 11, 3), 2)
+      join_card
+      send_event(Time.utc(2026, 11, 15), 3)
+      tick(Time.utc(2026, 12, 1, 0, 5))
+
+      expect(joined_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 12, 1), true]])
+      expect(joined_fees).to eq([[Time.utc(2026, 11, 1), 5, 5_000]]) # Nov 3 and Nov 15 events: (2 + 3) * $10.
+    end
+  end
+
+  context "with a metered card billed in advance" do
+    let(:product_type) { "metered" }
+    let(:billing_timing) { "advance" }
+
+    it "never bills the usage received before it was added, nor usage of an elapsed cycle" do
+      send_event(Time.utc(2026, 11, 3), 2)
+      join_card
+      send_event(Time.utc(2026, 10, 20), 7, sent_at: joined_at + 1.hour)
+      send_event(Time.utc(2026, 11, 12), 3)
+
+      expect(joined_fees).to eq([[Time.utc(2026, 11, 1), 3, 3_000]]) # Only the Nov 12 event: 3 * $10.
+    end
+  end
+end

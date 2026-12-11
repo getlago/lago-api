@@ -110,6 +110,23 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
     end
   end
 
+  context "when the card joined an active contract" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2026-08-15")) }
+
+    before { contract_rate_card.update!(joined_at: Time.current) }
+
+    it "keeps the start it joined with and inherits the contract anchor" do
+      unit
+
+      expect(result).to be_success
+      expect(contract_rate_card.reload).to have_attributes(
+        effective_date: Date.new(2026, 10, 1),
+        billing_anchor_date: Date.new(2026, 8, 15)
+      )
+      expect(unit.reload.effective_date).to eq(Date.new(2026, 10, 1))
+    end
+  end
+
   context "with an anchor of the card's own" do
     let(:billing_anchor_date) { Date.new(2026, 11, 1) }
 

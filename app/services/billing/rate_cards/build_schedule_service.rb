@@ -31,6 +31,7 @@ module Billing
             starts_at: contract_rate_card.effective_date_in_customer_timezone,
             ends_at: contract.billing_ends_at,
             termination_billing_at: contract.terminated_at,
+            joined_at: contract_rate_card.joined_at,
             anchor_date: contract_rate_card.billing_anchor_date,
             timezone:
           )
