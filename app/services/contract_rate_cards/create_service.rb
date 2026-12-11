@@ -69,12 +69,19 @@ module ContractRateCards
           return result.single_validation_failure!(field: :rate_card, error_code: slice_error_code(rate_card))
         end
 
-        contract_rate_card = contract.applied_rate_cards.create!(
+        contract_rate_card = ContractRateCard.new(
           organization:,
+          contract:,
           rate_card:,
           **params.slice(:billing_scope).compact,
           **lifecycle
         )
+        # A card starting once its contract has ended, as planned or terminated, would never bill.
+        unless contract_rate_card.starts_before_contract_end?
+          return result.single_validation_failure!(field: :start_date, error_code: "start_date_after_contract_end")
+        end
+
+        contract_rate_card.save!
         contract_rate_card.being_added = adding_to_active_contract
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 

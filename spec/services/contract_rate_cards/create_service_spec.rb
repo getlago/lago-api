@@ -237,17 +237,25 @@ RSpec.describe ContractRateCards::CreateService do
       end
     end
 
-    context "with a start_date after the contract's planned end" do
+    context "with a start_date on or after the contract's planned end" do
+      # Midnight of Jan 1 in Tokyo is Dec 31, 15:00 UTC: the card would start as the contract ends.
       let(:contract) do
-        create(:contract, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 9, 1), ended_at: Time.utc(2026, 12, 31))
+        create(:contract, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 9, 1), ended_at: Time.utc(2026, 12, 31, 15))
       end
-      let(:params) { super().merge(start_date: "2027-01-15") }
+      let(:params) { super().merge(start_date: "2027-01-01") }
 
-      before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1)) }
+      it "fails with a start_date_after_contract_end error and saves nothing" do
+        expect { result }.not_to change(ContractRateCard, :count)
+        expect(result.error.messages[:start_date]).to eq(["start_date_after_contract_end"])
+      end
 
-      it "saves the card without a billing clock" do
-        expect(result).to be_success
-        expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 1, 15), next_billing_at: nil)
+      context "when the card starts the day before" do
+        let(:params) { super().merge(start_date: "2026-12-31") }
+
+        it "attaches the card" do
+          expect(result).to be_success
+          expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 12, 31))
+        end
       end
     end
 
