@@ -127,16 +127,10 @@ RSpec.describe ScimTokens::CreateService do
       let(:production) { create(:organization) }
       let(:organization) { create(:organization, :sandbox, production_organization: production, premium_integrations:) }
 
-      it "returns sandbox_managed_by_production" do
-        expect { result }.not_to change(ScimToken, :count)
-
-        expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::ForbiddenFailure)
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-      end
-
-      it_behaves_like "does not produce a security log" do
-        before { result }
+      it "creates a token like any other organization" do
+        expect(result).to be_success
+        expect(result.scim_token.organization).to eq(organization)
+        expect(ScimToken.authenticate(result.scim_token.token).organization).to eq(organization)
       end
     end
   end
