@@ -113,4 +113,22 @@ RSpec.describe Types::CreditNotes::Object do
       end
     end
   end
+
+  describe "#external_integration_id" do
+    subject(:external_integration_id) { described_class.authorized_new(credit_note, context).external_integration_id }
+
+    let(:context) { GraphQL::Query::Context.new(query: GraphQL::Query.new(LagoApiSchema), values: {}) }
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 0, refund_amount_cents: 120) }
+
+    before { create(:quickbooks_customer, integration:, customer:) }
+
+    context "when a credit note that only refunds has its QuickBooks refund receipt" do
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "1055") }
+
+      it { is_expected.to eq("1055") }
+    end
+  end
 end
