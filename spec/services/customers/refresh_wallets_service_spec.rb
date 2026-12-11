@@ -396,7 +396,7 @@ RSpec.describe Customers::RefreshWalletsService do
       context "without the catalog_wallets flag" do
         let(:feature_flags) { %w[product_catalog] }
 
-        it "counts the contract draft, as v1 wallets still pay it" do
+        it "counts the contract draft, as before" do
           expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900 + 300, ongoing_balance_cents: 1_000 - (900 + 300))
         end
       end
