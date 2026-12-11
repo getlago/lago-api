@@ -637,7 +637,7 @@ DROP INDEX IF EXISTS public.index_sub_fc_units_overrides_on_sub_id_and_fc_id;
 DROP INDEX IF EXISTS public.index_streaming_destinations_on_organization_id;
 DROP INDEX IF EXISTS public.index_streaming_destinations_on_event_types;
 DROP INDEX IF EXISTS public.index_search_quantified_events;
-DROP INDEX IF EXISTS public.index_scim_tokens_on_value;
+DROP INDEX IF EXISTS public.index_scim_tokens_on_token_digest;
 DROP INDEX IF EXISTS public.index_scim_tokens_on_organization_id;
 DROP INDEX IF EXISTS public.index_scim_identities_on_scim_user_name;
 DROP INDEX IF EXISTS public.index_scim_identities_on_resource_id;
@@ -7529,7 +7529,7 @@ CREATE TABLE public.scim_tokens (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     organization_id uuid NOT NULL,
     name character varying NOT NULL,
-    value character varying NOT NULL,
+    token_digest character varying NOT NULL,
     last_used_at timestamp(6) without time zone,
     expires_at timestamp(6) without time zone,
     deleted_at timestamp(6) without time zone,
@@ -14735,10 +14735,10 @@ CREATE INDEX index_scim_tokens_on_organization_id ON public.scim_tokens USING bt
 
 
 --
--- Name: index_scim_tokens_on_value; Type: INDEX; Schema: public; Owner: -
+-- Name: index_scim_tokens_on_token_digest; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_scim_tokens_on_value ON public.scim_tokens USING btree (value) WHERE (deleted_at IS NULL);
+CREATE INDEX index_scim_tokens_on_token_digest ON public.scim_tokens USING btree (token_digest) WHERE (deleted_at IS NULL);
 
 
 --

@@ -18,34 +18,8 @@ RSpec.describe ScimToken do
       expect(scim_token).to validate_presence_of(:name)
     end
 
-    it "requires a value once created, as creation generates it" do
-      expect(create(:scim_token)).to validate_presence_of(:value)
-    end
-
-    describe "value validation" do
-      let(:existing) { create(:scim_token) }
-
-      def insert_duplicate
-        described_class.insert_all!([ # rubocop:disable Rails/SkipsModelValidations
-          {
-            organization_id: existing.organization_id,
-            name: "duplicate",
-            value: existing.value,
-            created_at: Time.current,
-            updated_at: Time.current
-          }
-        ])
-      end
-
-      it "rejects a second kept token with the same value" do
-        expect { insert_duplicate }.to raise_error(ActiveRecord::RecordNotUnique)
-      end
-
-      it "allows the same value when the existing token is discarded" do
-        existing.discard!
-
-        expect { insert_duplicate }.to change(described_class.with_discarded, :count).by(1)
-      end
+    it "requires a token digest once created, as creation generates it" do
+      expect(create(:scim_token)).to validate_presence_of(:token_digest)
     end
   end
 
@@ -55,10 +29,10 @@ RSpec.describe ScimToken do
     it "stores only the SHA-256 digest of the secret" do
       secret = described_class::TOKEN_FORMAT.match(scim_token.token)[2]
 
-      expect(scim_token.value).to match(/\A\h{64}\z/)
-      expect(scim_token.value).to eq(OpenSSL::Digest::SHA256.hexdigest(secret))
-      expect(scim_token.value).not_to eq(scim_token.token)
-      expect(scim_token.value).not_to include(secret)
+      expect(scim_token.token_digest).to match(/\A\h{64}\z/)
+      expect(scim_token.token_digest).to eq(OpenSSL::Digest::SHA256.hexdigest(secret))
+      expect(scim_token.token_digest).not_to eq(scim_token.token)
+      expect(scim_token.token_digest).not_to include(secret)
     end
 
     it "returns a plaintext token that embeds the id" do
@@ -81,11 +55,11 @@ RSpec.describe ScimToken do
     it "generates a new secret for each token" do
       other = create(:scim_token, organization: scim_token.organization)
 
-      expect(other.value).not_to eq(scim_token.value)
+      expect(other.token_digest).not_to eq(scim_token.token_digest)
     end
 
     it "does not change the digest on update" do
-      expect { scim_token.update!(name: "renamed") }.not_to change { scim_token.reload.value }
+      expect { scim_token.update!(name: "renamed") }.not_to change { scim_token.reload.token_digest }
     end
   end
 

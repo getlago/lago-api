@@ -17,7 +17,7 @@ class ScimToken < ApplicationRecord
 
   default_scope -> { kept }
 
-  validates :name, :value, presence: true
+  validates :name, :token_digest, presence: true
 
   before_validation :generate_token, on: :create
 
@@ -31,7 +31,7 @@ class ScimToken < ApplicationRecord
     return unless match
 
     record = find_by(id: match[1])
-    if record && ActiveSupport::SecurityUtils.secure_compare(record.value, digest(match[2])) && !record.expired?
+    if record && ActiveSupport::SecurityUtils.secure_compare(record.token_digest, digest(match[2])) && !record.expired?
       record
     end
   end
@@ -45,7 +45,7 @@ class ScimToken < ApplicationRecord
   def generate_token
     self.id ||= SecureRandom.uuid
     secret = SecureRandom.urlsafe_base64(32)
-    self.value = self.class.digest(secret)
+    self.token_digest = self.class.digest(secret)
     @token = "#{TOKEN_PREFIX}#{id}_#{secret}"
   end
 end
@@ -60,7 +60,7 @@ end
 #  expires_at      :datetime
 #  last_used_at    :datetime
 #  name            :string           not null
-#  value           :string           not null
+#  token_digest    :string           not null
 #  created_at      :datetime         not null
 #  updated_at      :datetime         not null
 #  organization_id :uuid             not null
@@ -68,7 +68,7 @@ end
 # Indexes
 #
 #  index_scim_tokens_on_organization_id  (organization_id)
-#  index_scim_tokens_on_value            (value) UNIQUE WHERE (deleted_at IS NULL)
+#  index_scim_tokens_on_token_digest     (token_digest) WHERE (deleted_at IS NULL)
 #
 # Foreign Keys
 #
