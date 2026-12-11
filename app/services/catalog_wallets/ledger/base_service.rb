@@ -19,7 +19,8 @@ module CatalogWallets
         wallet.balance_cents += by
         wallet.save!
 
-        after_commit { CatalogWallets::ThresholdTopUpService.call(wallet:) }
+        # After commit, so the contract row stays out of the ledger lock order. The refresh runs the threshold check.
+        after_commit { wallet.contract.flag_wallets_for_refresh(enqueue: true) if wallet.organization.catalog_wallets_enabled? }
       end
     end
   end

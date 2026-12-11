@@ -29,13 +29,12 @@ describe ContractWallets::TopUpService do
   end
 
   context "with one request at a time" do
-    let_it_be(:organization) { create(:organization) }
+    let_it_be(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
     let_it_be(:customer) { create(:customer, organization:, currency: "USD") }
 
     let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency:, balance_cents: 3_000) }
 
     before do
-      allow(CatalogWallets::ThresholdTopUpService).to receive(:call).and_call_original
       contract_wallet
       other_wallet
     end
@@ -102,14 +101,14 @@ describe ContractWallets::TopUpService do
           .and not_change(Invoice, :count)
       end
 
-      it "checks the top-up threshold once the transaction commits" do
+      it "enqueues the contract's wallet refresh once the transaction commits" do
         ApplicationRecord.transaction do
           result
 
-          expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+          expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
         end
 
-        expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet: contract_wallet).once
+        expect(CatalogWallets::RefreshJob).to have_been_enqueued.with(contract).once
       end
 
       it "locks the contract, then the customer, then the wallet" do
@@ -290,7 +289,7 @@ describe ContractWallets::TopUpService do
 
       it "does not move the balance" do
         expect { result }.not_to change { contract_wallet.reload.balance_cents }
-        expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+        expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
       end
 
       context "when the invoice can't be built" do
@@ -687,10 +686,10 @@ describe ContractWallets::TopUpService do
           expect(result.replayed).to be(true)
         end
 
-        it "does not check the top-up threshold" do
+        it "does not enqueue a wallet refresh" do
           result
 
-          expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+          expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
         end
       end
 

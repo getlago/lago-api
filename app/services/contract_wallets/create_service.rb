@@ -39,6 +39,8 @@ module ContractWallets
 
         replace_metadata!(contract_wallet, params[:metadata]) unless params[:metadata].nil?
         replace_taxes_and_scope!(contract_wallet)
+        # A new wallet takes part of what the others pay, so their ongoing balances move.
+        contract.flag_wallets_for_refresh
 
         result.contract_wallet = contract_wallet
       end

@@ -35,6 +35,8 @@ module ContractWallets
         UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(catalog_wallets: contract_wallet)
         # The taxes, scope and metadata stay on the deleted wallet, which still renders them.
         contract_wallet.discard!
+        # The shortfall the deleted wallet took moves to the other wallets.
+        contract.flag_wallets_for_refresh
       end
 
       result.contract_wallet = contract_wallet
