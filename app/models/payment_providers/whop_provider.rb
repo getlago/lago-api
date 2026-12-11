@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+module PaymentProviders
+  class WhopProvider < BaseProvider
+    API_URL = "https://api.whop.com/api/v1"
+    SANDBOX_API_URL = "https://sandbox-api.whop.com/api/v1"
+    API_VERSION_DATE = "2026-11-25"
+
+    secrets_accessors :api_key
+    settings_accessors :account_id, :sandbox
+
+    validates :api_key, presence: true
+    validates :account_id, presence: true, format: {with: /\Abiz_\w+\z/}
+    validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
+
+    def payment_type
+      "whop"
+    end
+
+    def sandbox?
+      ActiveModel::Type::Boolean.new.cast(sandbox) || false
+    end
+
+    def api_url
+      sandbox? ? SANDBOX_API_URL : API_URL
+    end
+
+    # Whop keys look the same in both environments, which live on separate hosts: a key can only work against the
+    # environment it was issued in, so the chosen host is what makes the connection test mode.
+    def test_mode_credentials?
+      sandbox?
+    end
+  end
+end
+
+# == Schema Information
+#
+# Table name: payment_providers
+# Database name: primary
+#
+#  id              :uuid             not null, primary key
+#  code            :string           not null
+#  deleted_at      :datetime
+#  name            :string           not null
+#  secrets         :string
+#  settings        :jsonb            not null
+#  type            :string           not null
+#  created_at      :datetime         not null
+#  updated_at      :datetime         not null
+#  organization_id :uuid             not null
+#
+# Indexes
+#
+#  index_payment_providers_on_code_and_organization_id  (code,organization_id) UNIQUE WHERE (deleted_at IS NULL)
+#  index_payment_providers_on_organization_id           (organization_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (organization_id => organizations.id)
+#
