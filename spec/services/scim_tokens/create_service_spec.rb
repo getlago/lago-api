@@ -24,7 +24,7 @@ RSpec.describe ScimTokens::CreateService do
 
       match = ScimToken::TOKEN_FORMAT.match(scim_token.token)
       expect(match[1]).to eq(scim_token.id)
-      expect(ScimToken.find(scim_token.id).value).to eq(ScimToken.digest(match[2]))
+      expect(ScimToken.find(scim_token.id).token_digest).to eq(ScimToken.digest(match[2]))
       expect(ScimToken.authenticate(scim_token.token)).to eq(scim_token)
     end
 
@@ -47,7 +47,7 @@ RSpec.describe ScimTokens::CreateService do
         logged = args.to_s
         expect(logged).not_to include(scim_token.token)
         expect(logged).not_to include(secret)
-        expect(logged).not_to include(scim_token.value)
+        expect(logged).not_to include(scim_token.token_digest)
       end
     end
 

@@ -57,8 +57,8 @@ RSpec.describe Mutations::ScimTokens::Create do
 
       expect(match).to be_present
       expect(match[1]).to eq(scim_token.id)
-      expect(scim_token.value).to eq(ScimToken.digest(match[2]))
-      expect(scim_token.value).not_to include(match[2])
+      expect(scim_token.token_digest).to eq(ScimToken.digest(match[2]))
+      expect(scim_token.token_digest).not_to include(match[2])
       expect(scim_token_response["id"]).to eq(scim_token.id)
       expect(scim_token_response["name"]).to eq("Okta")
       expect(scim_token_response["expiresAt"]).to eq(expires_at.iso8601)
