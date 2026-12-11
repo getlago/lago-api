@@ -673,6 +673,48 @@ RSpec.describe Api::V2::CustomersController do
         end
       end
 
+      context "when a Stripe customer replaces customer_balance" do
+        let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
+        let(:provider_customer) { customer.stripe_customer }
+        let(:funding_section) do
+          create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+        end
+        let(:manual_section) { create(:invoice_custom_section, organization:) }
+        let(:provider_payment_methods) { %w[sepa_debit card] }
+        let(:attributes) do
+          {payment_provider: "stripe", payment_provider_code: customer.payment_provider_code, provider_payment_methods:}
+        end
+
+        before do
+          provider_customer.update!(provider_payment_methods: %w[customer_balance])
+          create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+          create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+        end
+
+        it "detaches the funding instructions section and keeps the manual one" do
+          request
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:customer][:provider_payment_methods]).to eq(%w[sepa_debit card])
+          expect(provider_customer.reload.provider_payment_methods).to eq(%w[sepa_debit card])
+          expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+          expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+          expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+        end
+
+        context "when the payment methods keep customer_balance" do
+          let(:provider_payment_methods) { %w[customer_balance] }
+
+          it "keeps the funding instructions section attached" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+            expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+          end
+        end
+      end
+
       context "when the provider fails on the provider customer id" do
         let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
         let(:attributes) do

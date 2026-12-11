@@ -326,6 +326,101 @@ RSpec.describe Mutations::Customers::Update do
     end
   end
 
+  context "when a Stripe customer replaces customer_balance" do
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
+    let(:funding_section) do
+      create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+    end
+    let(:manual_section) { create(:invoice_custom_section, organization:) }
+    let(:provider_customer) do
+      create(
+        :stripe_customer,
+        customer:,
+        payment_provider: stripe_provider,
+        provider_customer_id: "cus_funding",
+        provider_payment_methods: %w[customer_balance]
+      )
+    end
+
+    before do
+      provider_customer
+      create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+      create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+    end
+
+    context "with the payment_provider_customers array" do
+      let(:array_mutation) do
+        <<~GQL
+          mutation($input: UpdateCustomerInput!) {
+            updateCustomer(input: $input) {
+              id
+              paymentProviderCustomers { id providerPaymentMethods }
+            }
+          }
+        GQL
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        result = execute_query(
+          query: array_mutation,
+          input: {
+            id: customer.id,
+            externalId: customer.external_id,
+            paymentProviderCustomers: [
+              {
+                id: provider_customer.id,
+                providerCustomerId: "cus_funding",
+                providerPaymentMethods: %w[sepa_debit card]
+              }
+            ]
+          }
+        )
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["updateCustomer"]["paymentProviderCustomers"])
+          .to eq([{"id" => provider_customer.id, "providerPaymentMethods" => %w[sepa_debit card]}])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+    end
+
+    context "with the legacy provider customer" do
+      let(:provider_payment_methods) { %w[sepa_debit card] }
+      let(:legacy_input) do
+        {
+          id: customer.id,
+          externalId: customer.external_id,
+          paymentProvider: "stripe",
+          paymentProviderCode: stripe_provider.code,
+          providerCustomer: {providerCustomerId: "cus_funding", providerPaymentMethods: provider_payment_methods}
+        }
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        result = execute_query(query: mutation, input: legacy_input)
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["updateCustomer"]["providerCustomer"]["providerPaymentMethods"]).to eq(%w[sepa_debit card])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+
+      context "when the payment methods keep customer_balance" do
+        let(:provider_payment_methods) { %w[customer_balance] }
+
+        it "keeps the funding instructions section attached" do
+          result = execute_query(query: mutation, input: legacy_input)
+
+          expect(result["errors"]).to be_nil
+          expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+          expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        end
+      end
+    end
+  end
+
   context "with payment_term" do
     let(:payment_term_mutation) do
       <<~GQL
