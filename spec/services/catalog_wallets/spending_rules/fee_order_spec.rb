@@ -194,6 +194,33 @@ describe CatalogWallets::SpendingRules::FeeOrder do
     end
   end
 
+  context "with two contracts billing one card on one invoice" do
+    let(:rows) do
+      {
+        "Contract A" => {amount: "99.5", code: "api_calls", from: march_start},
+        "Contract B" => {amount: "99.5", code: "api_calls", from: march_start}
+      }
+    end
+    let(:saved_attributes) do
+      {
+        "Contract A" => {contract_id: "00000000-0000-0000-0000-00000000000a"},
+        "Contract B" => {contract_id: "00000000-0000-0000-0000-00000000000b"}
+      }
+    end
+
+    it "orders them by contract" do
+      expect(sorted_labels).to eq(["Contract A", "Contract B"])
+    end
+
+    context "with the fees given in another order" do
+      let(:input_order) { rows.keys }
+
+      it "gives the same order" do
+        expect(sorted_labels).to eq(["Contract A", "Contract B"])
+      end
+    end
+  end
+
   context "with two pay-in-advance fees of one card in one window" do
     let(:rows) do
       {
