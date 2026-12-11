@@ -343,6 +343,18 @@ RSpec.describe ContractRateCard do
 
       it { expect(card.inherited_billing_anchor?(nil)).to be(false) }
     end
+
+    context "with the contract's start day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 1) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_start_date: Date.new(2026, 10, 1))).to be(true) }
+    end
+
+    context "with another day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 5) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_start_date: Date.new(2026, 10, 1))).to be(false) }
+    end
   end
 
   describe "#periodic_billing_action" do

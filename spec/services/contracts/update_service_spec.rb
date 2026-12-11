@@ -601,28 +601,51 @@ RSpec.describe Contracts::UpdateService do
       context "when the start moves earlier" do
         let(:params) { {started_at: "2026-10-01T00:00:00"} }
 
-        it "keeps the card's date while the cards on the old start follow the contract" do
+        it "keeps the card's date and moves the anchor it inherited, as the cards on the old start do" do
           expect(result).to be_success
-          expect(dated_card.reload.effective_date).to eq(Date.new(2026, 10, 25))
-          expect(inherited_card.reload.effective_date).to eq(Date.new(2026, 10, 1))
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 1))
+          expect(inherited_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 1), billing_anchor_date: Date.new(2026, 10, 1))
         end
       end
 
       context "when the start moves later, before the card's date" do
         let(:params) { {started_at: "2026-10-20T00:00:00"} }
 
-        it "keeps the card's date" do
+        it "keeps the card's date and moves its inherited anchor" do
           result
 
-          expect(dated_card.reload.effective_date).to eq(Date.new(2026, 10, 25))
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 20))
         end
       end
 
       context "when the start moves past the card's date" do
-        it "starts the card on the new start" do
+        it "starts the card on the new start, anchored on it" do
           result
 
-          expect(dated_card.reload.effective_date).to eq(Date.new(2026, 11, 1))
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1))
+        end
+      end
+
+      context "when an anchor is set on the contract" do
+        let(:params) { {billing_anchor_date: "2026-10-20"} }
+
+        it "moves the card's inherited anchor to it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 20))
+        end
+      end
+
+      context "when the card has an anchor of its own" do
+        let(:dated_card) do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 5))
+        end
+        let(:params) { {started_at: "2026-10-01T00:00:00"} }
+
+        it "keeps it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 5))
         end
       end
     end

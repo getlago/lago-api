@@ -87,8 +87,10 @@ class ContractRateCard < ApplicationRecord
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
   # would have inherited follows the contract, any other was set on the card.
-  def inherited_billing_anchor?(contract_billing_anchor_date)
-    billing_anchor_date == (contract_billing_anchor_date || effective_date)
+  # A card with a start date of its own inherited the contract's start day.
+  def inherited_billing_anchor?(contract_billing_anchor_date, contract_start_date: nil)
+    inherited_dates = [effective_date, contract_start_date].compact.map { contract_billing_anchor_date || it }
+    billing_anchor_date.in?(inherited_dates)
   end
 
   # NOTE: Metered advance billing has no periodic action unless it renews displayed recurring usage

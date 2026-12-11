@@ -161,7 +161,8 @@ module Contracts
       cards = cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS) if reset_billing_clock
 
       cards.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
-        own_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date) ? nil : card.billing_anchor_date
+        inherited = card.inherited_billing_anchor?(previous_billing_anchor_date, contract_start_date: previous_start_date)
+        own_anchor = inherited ? nil : card.billing_anchor_date
         ContractRateCards::SeedLifecycleService.call!(
           contract_rate_card: card,
           billing_anchor_date: own_anchor,
