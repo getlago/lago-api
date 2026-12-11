@@ -94,6 +94,20 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
           expect(count_queries(filter_tables) { service_result }.size).to eq(3)
         end
 
+        it "shares the load and the index with an earlier event lookup on the same owner" do
+          allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
+          event = Event.new(properties: {"size" => "512", "steps" => "25", "model" => "llama-2"})
+
+          queries = count_queries(filter_tables) do
+            Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:)
+            service_result
+          end
+
+          # The event lookup also reads the metric's filter keys.
+          expect(queries.grep_v(/SELECT "billable_metric_filters"."key"/).size).to eq(3)
+          expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+        end
+
         context "when fully preloaded" do
           let(:preload) { true }
 

@@ -5,17 +5,13 @@ module Events
     module Sources
       module FilterSource
         def filters
-          filters = if filter_owner.association_cached?(:filters)
-            filter_owner.filters
-          else
-            filter_owner.filters.includes(values: :billable_metric_filter)
-          end
-
+          load_filters
           # An empty filter has no constraints and would otherwise match every event.
-          filters.reject { filter_values(it).empty? }
+          filter_owner.filters.reject { filter_values(it).empty? }
         end
 
         def filter_index
+          load_filters
           filter_owner.filter_index { FilterIndex.new(self) }
         end
 
@@ -33,6 +29,18 @@ module Events
 
         def filter_precedence(filter)
           filter.precedence
+        end
+
+        private
+
+        # Loaded on the owner, the filters and their index serve every later lookup on it, such as the
+        # matching then the ignored filters of one pay-in-advance event.
+        def load_filters
+          return if filter_owner.association(:filters).loaded?
+
+          ActiveRecord::Associations::Preloader.new(
+            records: [filter_owner], associations: {filters: {values: :billable_metric_filter}}
+          ).call
         end
       end
     end
