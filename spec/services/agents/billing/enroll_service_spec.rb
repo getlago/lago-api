@@ -31,6 +31,57 @@ RSpec.describe Agents::Billing::EnrollService, :premium do
     )
   end
 
+  describe "stamp lock" do
+    let(:calls) { [] }
+
+    before do
+      allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+        calls << [:lock, kwargs[:scope]]
+        original.call(**kwargs, &block)
+      end
+      allow(Subscriptions::CreateService).to receive(:call!).and_wrap_original do |original, *args, **kwargs|
+        calls << :subscription
+        original.call(*args, **kwargs)
+      end
+    end
+
+    it "is taken before the subscription is created when the organization has the flag" do
+      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(result).to be_success
+
+      expect(calls).to include([:lock, :wallet_stamp], :subscription)
+      expect(calls.index([:lock, :wallet_stamp])).to be < calls.index(:subscription)
+    end
+
+    it "is not taken when the registration already has a wallet" do
+      Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+      described_class.call(storefront:, registration:, plan_code:)
+      calls.clear
+
+      expect(described_class.call(storefront:, registration: registration.reload, plan_code:)).to be_success
+
+      expect(calls).not_to include([:lock, :wallet_stamp])
+    end
+
+    it "is taken without the flag when the customer has stamps" do
+      first = described_class.call(storefront:, registration:, plan_code:)
+      first.wallet.destroy!
+      create(:wallet_stamp, customer: first.subscription.customer, wallet_code: "other")
+      calls.clear
+
+      described_class.call(storefront:, registration: registration.reload, plan_code:)
+
+      expect(calls).to include([:lock, :wallet_stamp])
+    end
+
+    it "is not taken without the flag" do
+      expect(result).to be_success
+
+      expect(calls).not_to include([:lock, :wallet_stamp])
+    end
+  end
+
   it "returns the same records when called again" do
     first = described_class.call(storefront:, registration:, plan_code:)
 

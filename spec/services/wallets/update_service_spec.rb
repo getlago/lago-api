@@ -278,6 +278,195 @@ RSpec.describe Wallets::UpdateService do
       end
     end
 
+    describe "code of a stamped wallet" do
+      let(:wallet) { create(:wallet, customer:, allowed_fee_types: [], code: "wallet_a") }
+      let(:stamped) { true }
+
+      before { create(:wallet_stamp, customer:, wallet_code: "wallet_a") if stamped }
+
+      def flag_organization(flags)
+        Organization.where(id: wallet.organization_id).update_all(feature_flags: flags) # rubocop:disable Rails/SkipsModelValidations
+        wallet.reload
+      end
+
+      it "refuses a different code and leaves the wallet and its refresh flag untouched" do
+        result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages[:code]).to eq(["value_cannot_be_changed"])
+        expect(wallet.reload.code).to eq("wallet_a")
+        expect(customer.reload).not_to be_awaiting_wallet_refresh
+      end
+
+      it "refuses an empty code" do
+        result = described_class.call(wallet:, params: {id: wallet.id, code: ""})
+
+        expect(result.error.messages[:code]).to eq(["value_cannot_be_changed"])
+        expect(wallet.reload.code).to eq("wallet_a")
+      end
+
+      it "still refuses the rename after the flag is turned off" do
+        flag_organization([])
+
+        result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+        expect(result.error.messages[:code]).to eq(["value_cannot_be_changed"])
+        expect(wallet.reload.code).to eq("wallet_a")
+      end
+
+      it "accepts the same code" do
+        result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+
+        expect(result).to be_success
+        expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+      end
+
+      it "accepts a request without code" do
+        result = described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+
+        expect(result).to be_success
+        expect(wallet.reload).to have_attributes(code: "wallet_a", name: "Renamed")
+      end
+
+      context "when the code was stamped for another customer only" do
+        let(:stamped) { false }
+
+        before { create(:wallet_stamp, customer: create(:customer, organization:), wallet_code: "wallet_a") }
+
+        it "changes the code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).to be_success
+          expect(wallet.reload.code).to eq("wallet_b")
+        end
+      end
+
+      context "when the requested code was stamped on a terminated wallet" do
+        let(:stamped) { false }
+
+        before do
+          create(:wallet, customer:, code: "wallet_c", status: :terminated)
+          create(:wallet_stamp, customer:, wallet_code: "wallet_c")
+        end
+
+        it "refuses the code and leaves the wallet untouched" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_c"})
+
+          expect(result).not_to be_success
+          expect(result.error.messages[:code]).to eq(["value_already_exist"])
+          expect(wallet.reload.code).to eq("wallet_a")
+          expect(customer.reload).not_to be_awaiting_wallet_refresh
+        end
+      end
+
+      context "with the stamp lock" do
+        let(:stamped) { false }
+        let(:events) { [] }
+
+        before do
+          allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+            events << [:lock, kwargs[:scope]]
+            original.call(**kwargs, &block)
+          end
+        end
+
+        def stamp_lock_taken?
+          events.include?([:lock, :wallet_stamp])
+        end
+
+        it "is taken on a code change, with or without the flag" do
+          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(stamp_lock_taken?).to be(true)
+        end
+
+        it "is not taken when the code is unchanged" do
+          described_class.call(wallet:, params: {id: wallet.id, code: "wallet_a", name: "Renamed"})
+
+          expect(stamp_lock_taken?).to be(false)
+        end
+
+        it "is not taken without a code" do
+          described_class.call(wallet:, params: {id: wallet.id, name: "Renamed"})
+
+          expect(stamp_lock_taken?).to be(false)
+        end
+
+        it "is taken after the wallet row" do
+          callback = lambda do |*, payload|
+            events << :wallet_row if payload[:sql].match?(/FROM "wallets".*FOR UPDATE/)
+          end
+
+          ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+            described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+          end
+
+          expect(events.index(:wallet_row)).to be < events.index([:lock, :wallet_stamp])
+        end
+
+        it "locks the wallet row without reloading the wallet, so the billing entity assigned before is saved" do
+          billing_entity = create(:billing_entity, organization:)
+
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b", billing_entity_id: billing_entity.id})
+
+          expect(result).to be_success
+          expect(wallet.reload).to have_attributes(code: "wallet_b", billing_entity_id: billing_entity.id)
+        end
+
+        context "when the organization has the flag" do
+          before { flag_organization(["top_prio_wallet_stamping"]) }
+
+          it "refuses a stamped current code under the lock" do
+            create(:wallet_stamp, customer:, wallet_code: "wallet_a")
+
+            result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+            expect(result.error.messages[:code]).to eq(["value_cannot_be_changed"])
+            expect(stamp_lock_taken?).to be(true)
+          end
+
+          it "refuses a stamped requested code under the lock" do
+            create(:wallet_stamp, customer:, wallet_code: "wallet_c")
+
+            result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_c"})
+
+            expect(result.error.messages[:code]).to eq(["value_already_exist"])
+            expect(stamp_lock_taken?).to be(true)
+          end
+        end
+      end
+
+      context "when the wallet's code was never stamped, on a flagged organization" do
+        let(:stamped) { false }
+
+        before { flag_organization(["top_prio_wallet_stamping"]) }
+
+        it "changes the code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).to be_success
+          expect(wallet.reload.code).to eq("wallet_b")
+        end
+      end
+
+      context "when the wallet has no code and the customer has stamps for no wallet" do
+        let(:stamped) { false }
+
+        before do
+          create(:wallet_stamp, customer:, wallet_code: nil)
+          wallet.update_columns(code: nil) # rubocop:disable Rails/SkipsModelValidations
+        end
+
+        it "gives it a code" do
+          result = described_class.call(wallet:, params: {id: wallet.id, code: "wallet_b"})
+
+          expect(result).to be_success
+          expect(wallet.reload.code).to eq("wallet_b")
+        end
+      end
+    end
+
     context "when wallet is not found" do
       let(:wallet) { nil }
 

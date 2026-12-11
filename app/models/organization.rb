@@ -285,6 +285,7 @@ class Organization < ApplicationRecord
   validate :validate_environment_link,
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
   validate :validate_activation_status, if: :activation_status_pending_payment_method?
+  validate :validate_wallet_stamping_events_store
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
@@ -473,6 +474,16 @@ class Organization < ApplicationRecord
     return if customer_portal_locked_fields.all? { |v| CUSTOMER_PORTAL_FIELDS.include?(v) }
 
     errors.add(:customer_portal_locked_fields, :unsupported_value)
+  end
+
+  # The stamp runs in the ClickHouse events pipeline only. The sandbox mirrors the flag, so it needs the store too.
+  def validate_wallet_stamping_events_store
+    flag = "top_prio_wallet_stamping"
+    return unless feature_flags.include?(flag)
+    return unless !feature_flags_was.include?(flag) || will_save_change_to_clickhouse_events_store?
+    return if clickhouse_events_store? && (sandbox_organization.nil? || sandbox_organization.clickhouse_events_store?)
+
+    errors.add(:feature_flags, :requires_clickhouse_events_store)
   end
 
   def validate_premium_integrations

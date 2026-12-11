@@ -153,6 +153,21 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_has_extra_feature_flags")
     end
 
+    context "when production has the top-priority wallet stamping flag" do
+      let(:production) { create(:organization, premium_integrations: %w[okta], clickhouse_events_store: true, feature_flags: %w[top_prio_wallet_stamping]) }
+
+      it "refuses a target that is not on the ClickHouse events store" do
+        expect(refusal).to eq("sandbox_events_store_mismatch")
+        expect(target.reload).to be_production
+      end
+
+      it "links a target on the ClickHouse events store" do
+        target.update!(clickhouse_events_store: true, feature_flags: %w[top_prio_wallet_stamping])
+
+        expect(result).to be_success
+      end
+    end
+
     context "when production runs x402 on mainnet" do
       let(:production) { create(:organization, premium_integrations: %w[okta], feature_flags: %w[x402_mainnet]) }
 

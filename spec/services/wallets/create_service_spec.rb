@@ -53,6 +53,98 @@ RSpec.describe Wallets::CreateService do
       expect(wallet.paid_top_up_max_amount_cents).to eq(1_000_00)
     end
 
+    context "when a terminated wallet's code was stamped for the customer" do
+      before do
+        create(:wallet, customer:, code: "new_wallet", status: :terminated)
+        create(:wallet_stamp, customer:, wallet_code: "new_wallet")
+      end
+
+      it "gives a generated code the timestamp suffix" do
+        wallet = service_result.wallet
+
+        expect(service_result).to be_success
+        expect(wallet.code).to match(/\Anew_wallet_\d+\z/)
+      end
+
+      it "refuses the same explicit code" do
+        params[:code] = "new_wallet"
+
+        expect { service_result }.not_to change(Wallet, :count)
+
+        expect(service_result).not_to be_success
+        expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
+      end
+
+      context "with the stamp lock" do
+        let(:lock_scopes) { [] }
+
+        before do
+          allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+            lock_scopes << kwargs[:scope]
+            original.call(**kwargs, &block)
+          end
+        end
+
+        it "is taken by an organization without the flag whose customer has stamps" do
+          expect(service_result).to be_success
+
+          expect(lock_scopes).to include(:wallet_stamp)
+        end
+
+        context "when the organization has the flag" do
+          before do
+            Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+            customer.reload
+          end
+
+          it "suffixes a stamped generated code under the lock" do
+            expect(service_result.wallet.code).to match(/\Anew_wallet_\d+\z/)
+            expect(lock_scopes).to include(:wallet_stamp)
+          end
+
+          it "refuses a stamped explicit code under the lock" do
+            params[:code] = "new_wallet"
+
+            expect(service_result.error.messages[:code]).to eq(["value_already_exist"])
+            expect(lock_scopes).to include(:wallet_stamp)
+          end
+        end
+      end
+
+      it "accepts an explicit code that was never stamped" do
+        params[:code] = "other_code"
+
+        expect(service_result).to be_success
+        expect(service_result.wallet.code).to eq("other_code")
+      end
+    end
+
+    context "when the customer has no stamps and the organization has no flag" do
+      it "takes no lock and reads wallet_stamps once" do
+        scopes = []
+        allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **kwargs, &block|
+          scopes << kwargs[:scope]
+          original.call(**kwargs, &block)
+        end
+        queries = []
+        callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "wallet_stamps"') }
+
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { service_result }
+
+        expect(service_result).to be_success
+        expect(scopes).not_to include(:wallet_stamp)
+        expect(queries.size).to eq(1)
+      end
+    end
+
+    context "when the same code was stamped for another customer" do
+      before { create(:wallet_stamp, customer: create(:customer, organization:), wallet_code: "new_wallet") }
+
+      it "keeps the generated code" do
+        expect(service_result.wallet.code).to eq("new_wallet")
+      end
+    end
+
     context "when recurring transaction rules are requested without Premium" do
       let(:params) do
         super().merge(recurring_transaction_rules: [

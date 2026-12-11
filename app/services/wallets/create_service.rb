@@ -31,6 +31,7 @@ module Wallets
         code_taken = Wallet.where(organization_id:, customer_id: customer.id, status: "active", code: code).exists?
         code += "_#{Time.current.to_i}" if code_taken
       end
+      generated_code = params[:code].blank?
 
       attributes = {
         organization_id:,
@@ -77,6 +78,8 @@ module Wallets
       recurring_transaction_rule = nil
 
       ActiveRecord::Base.transaction do
+        claim_code!(wallet, generated: generated_code)
+
         if currency.present? && customer.currency.blank?
           Customers::UpdateCurrencyService.call!(customer: customer, currency:)
         end
@@ -157,6 +160,27 @@ module Wallets
 
     def granted_credits
       params[:granted_credits]
+    end
+
+    # Stamped usage can only be paid by a wallet with that code, so a stamped code is not handed out again. Stamps
+    # outlive the flag, so the check runs whenever the customer has any; the lock of the stamp recompute is kept until
+    # the transaction commits.
+    def claim_code!(wallet, generated:)
+      WalletStamps::CodeLock.call(customer:) do |stamps|
+        next unless stamps && stamped_code?(wallet.code)
+
+        if generated
+          wallet.code += "_#{Time.current.to_i}"
+        elsif !Wallet.exists?(organization_id:, customer_id: customer.id, status: "active", code: wallet.code)
+          result.single_validation_failure!(field: :code, error_code: "value_already_exist")
+        end
+      end
+
+      result.raise_if_error!
+    end
+
+    def stamped_code?(code)
+      WalletStamp.exists?(customer_id: customer.id, wallet_code: code)
     end
 
     def customer

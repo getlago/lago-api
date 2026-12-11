@@ -189,6 +189,38 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
       end
     end
 
+    context "with a wallet code that was stamped for the buyer and no active wallet holds" do
+      let(:customer) { create(:customer, organization:, x402_agent_address: payer_address, external_id: "x402_#{payer_address}") }
+
+      before do
+        create(:wallet_stamp, customer:, wallet_code: "agent_credits")
+      end
+
+      it "answers 422 before anything is settled" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(wallet_code: ["value_already_exist"])
+        expect(a_request(:post, "#{cdp_facilitator_url}/settle")).not_to have_been_made
+        expect(X402::Settlement.count).to eq(0)
+      end
+
+      context "with the record mode" do
+        let(:params) { super().merge(mode: "record", settle_response:) }
+        let(:settle_response) do
+          {success: true, transaction: "0x#{"ef" * 32}", network: "eip155:84532", payer: payer_address, extensions: {"trace" => [nil, 1]}}
+        end
+
+        it "answers 422 and records nothing" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(wallet_code: ["value_already_exist"])
+          expect(X402::Settlement.count).to eq(0)
+        end
+      end
+    end
+
     context "with a grant failing after the settle" do
       before { allow(X402::Subscriptions::ResolveService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout) }
 

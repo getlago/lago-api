@@ -1095,8 +1095,115 @@ RSpec.describe Organization do
     end
   end
 
+  describe "wallet stamping flag requires the ClickHouse events store" do
+    let(:flag) { "top_prio_wallet_stamping" }
+    let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
+    let(:organization) { create(:organization, clickhouse_events_store:) }
+    let(:clickhouse_events_store) { false }
+
+    context "when the events are not in the ClickHouse store" do
+      it "refuses enable_feature_flag! and enqueues nothing" do
+        expect { organization.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.errors[:feature_flags]).to eq(["requires_clickhouse_events_store"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+        expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+      end
+
+      it "refuses update!" do
+        expect { organization.update!(feature_flags: organization.feature_flags | [flag]) }
+          .to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.reload.feature_flags).not_to include(flag)
+      end
+
+      it "fails the admin service without changing the flags or enqueuing" do
+        result = Admin::ApplyFeatureChangeService.call(
+          actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+        )
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages[:feature_flags]).to eq(["requires_clickhouse_events_store"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+        expect(CsAdminAuditLog.where(organization:)).to be_empty
+        expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+      end
+
+      it "accepts other feature flags" do
+        organization.enable_feature_flag!("wallet_traceability")
+
+        expect(organization.reload.feature_flags).to include("wallet_traceability")
+      end
+    end
+
+    context "when the events are in the ClickHouse store" do
+      let(:clickhouse_events_store) { true }
+
+      it "enables the flag and enqueues the fan-out" do
+        organization.enable_feature_flag!(flag)
+
+        expect(organization.reload.feature_flags).to include(flag)
+        expect(WalletStamps::FanOutFlagChangeJob).to have_been_enqueued.with(organization, true, anything)
+      end
+
+      it "refuses to move a flagged organization off the ClickHouse store" do
+        organization.enable_feature_flag!(flag)
+
+        expect { organization.update!(clickhouse_events_store: false) }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.reload.clickhouse_events_store).to be(true)
+      end
+    end
+
+    context "when the organization has a sandbox" do
+      let(:clickhouse_events_store) { true }
+      let(:sandbox_store) { false }
+
+      before { create(:organization, :sandbox, production_organization: organization, clickhouse_events_store: sandbox_store) }
+
+      it "refuses the flag while the sandbox is not on the ClickHouse store" do
+        expect { organization.reload.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.errors[:feature_flags]).to eq(["requires_clickhouse_events_store"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+      end
+
+      context "when the sandbox is on the ClickHouse store" do
+        let(:sandbox_store) { true }
+
+        it "enables the flag" do
+          organization.reload.enable_feature_flag!(flag)
+
+          expect(organization.reload.feature_flags).to include(flag)
+        end
+      end
+    end
+
+    context "when a flagged organization predates the guard" do
+      let(:organization) { create(:organization) }
+
+      before do
+        described_class.where(id: organization.id).update_all(feature_flags: [flag]) # rubocop:disable Rails/SkipsModelValidations
+        organization.reload
+      end
+
+      it "can still enable another feature flag" do
+        organization.enable_feature_flag!("wallet_traceability")
+
+        expect(organization.reload.feature_flags).to include(flag, "wallet_traceability")
+      end
+
+      it "still saves unrelated changes" do
+        organization.update!(name: "Renamed")
+
+        expect(organization.reload.name).to eq("Renamed")
+      end
+    end
+  end
+
   describe "wallet stamping flag callback" do
-    let(:organization) { create(:organization) }
+    let(:organization) { create(:organization, clickhouse_events_store: true) }
     let(:flag) { "top_prio_wallet_stamping" }
     let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
 
@@ -1137,7 +1244,7 @@ RSpec.describe Organization do
     end
 
     it "enqueues the fan-out for the turned-off state when the flag is disabled" do
-      organization = create(:organization, feature_flags: [flag])
+      organization = create(:organization, clickhouse_events_store: true, feature_flags: [flag])
 
       organization.disable_feature_flag!(flag)
 
@@ -1156,7 +1263,7 @@ RSpec.describe Organization do
     end
 
     it "enqueues for the sandbox when the admin toggle is mirrored by the sandbox sync" do
-      sandbox = create(:organization, :sandbox, production_organization: organization)
+      sandbox = create(:organization, :sandbox, production_organization: organization, clickhouse_events_store: true)
 
       Admin::ApplyFeatureChangeService.call!(
         actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
@@ -1201,7 +1308,7 @@ RSpec.describe Organization do
     end
 
     it "does not enqueue when the flag is enabled while already on" do
-      organization = create(:organization, feature_flags: [flag])
+      organization = create(:organization, clickhouse_events_store: true, feature_flags: [flag])
 
       organization.enable_feature_flag!(flag)
 
@@ -1215,7 +1322,7 @@ RSpec.describe Organization do
     end
 
     it "does not enqueue when another feature flag changes while this one stays on" do
-      organization = create(:organization, feature_flags: [flag])
+      organization = create(:organization, clickhouse_events_store: true, feature_flags: [flag])
 
       organization.update!(feature_flags: [flag, "wallet_traceability"])
 

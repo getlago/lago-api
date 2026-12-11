@@ -702,7 +702,7 @@ RSpec.describe Wallets::Balance::AllocateOngoingUsageByWalletsService do
 
       let(:flags) { ["top_prio_wallet_stamping"] }
       let(:integrations) { ["events_targeting_wallets"] }
-      let(:organization) { create(:organization, premium_integrations: integrations, feature_flags: flags) }
+      let(:organization) { create(:organization, premium_integrations: integrations, feature_flags: flags, clickhouse_events_store: true) }
       let(:customer) { create(:customer, organization:) }
       let(:charge) { create(:standard_charge, organization:, accepts_target_wallet: true) }
       let(:wallet_types) { [] }

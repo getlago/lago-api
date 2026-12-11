@@ -41,6 +41,8 @@ module Wallets
       end
 
       ActiveRecord::Base.transaction do
+        validate_code_change! if code_changing?
+
         wallet.name = params[:name] if params.key?(:name)
         wallet.code = params[:code] if params[:code]
         wallet.priority = params[:priority] if params[:priority]
@@ -157,6 +159,34 @@ module Wallets
       false
     end
 
+    def code_changing?
+      params[:code] && params[:code].to_s != wallet.code.to_s
+    end
+
+    # Stamped usage can only be paid by a wallet with exactly the stamped code, so neither the current code can be
+    # given up nor a stamped one taken. Stamps outlive the flag and renames are rare, so the check and the lock the
+    # stamp recompute holds always apply; as an advisory transaction lock it is kept until this transaction commits,
+    # after the save.
+    def validate_code_change!
+      # Same order as invoicing and termination: the wallet row, then the stamp lock, then the customer row. The row is
+      # locked without reloading the wallet, which holds the changes assigned so far.
+      Wallet.where(id: wallet.id).lock.pick(:id)
+
+      Customers::LockService.call!(customer: wallet.customer, scope: :wallet_stamp) do
+        if wallet.code.present? && stamped_code?(wallet.code)
+          result.single_validation_failure!(field: :code, error_code: "value_cannot_be_changed")
+        elsif stamped_code?(params[:code])
+          result.single_validation_failure!(field: :code, error_code: "value_already_exist")
+        end
+      end
+
+      result.raise_if_error!
+    end
+
+    def stamped_code?(code)
+      WalletStamp.exists?(customer_id: wallet.customer_id, wallet_code: code.to_s)
+    end
+
     def valid_limitations?
       result.billable_metrics = billable_metrics
       result.billable_metric_identifiers = billable_metric_identifiers
@@ -257,7 +287,7 @@ module Wallets
     end
 
     def organization_flag_enabled?(flag)
-      wallet.customer.organization.feature_flag_enabled?(flag)
+      wallet.organization.feature_flag_enabled?(flag)
     end
 
     def organization_flag_disabled?(flag)

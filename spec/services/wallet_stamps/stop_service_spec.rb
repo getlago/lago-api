@@ -62,7 +62,7 @@ RSpec.describe WalletStamps::StopService do
     end
 
     context "when the flag is on again by the time it runs" do
-      let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
 
       it "still records the off window" do
         expect { result }.to change(stamps, :count).by(1)
@@ -171,7 +171,7 @@ RSpec.describe WalletStamps::StopService do
   end
 
   describe "with a quick off and on while the first row is still pending" do
-    let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
     let(:off_at) { Time.current - 30.seconds }
     let(:on_at) { Time.current - 5.seconds }
 
@@ -200,7 +200,7 @@ RSpec.describe WalletStamps::StopService do
   end
 
   describe "with a re-enable before the stop job ran" do
-    let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
     let(:flipped_at) { Time.current - 10.minutes }
 
     before do

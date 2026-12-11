@@ -6,6 +6,30 @@ RSpec.describe Organizations::CreateService do
   describe "#call" do
     subject(:service_result) { described_class.call(params) }
 
+    context "with the top-priority wallet stamping flag" do
+      let(:params) { {name: Faker::Company.name, document_numbering: "per_customer", feature_flags: ["top_prio_wallet_stamping"], clickhouse_events_store:} }
+
+      context "without the ClickHouse events store" do
+        let(:clickhouse_events_store) { false }
+
+        it "refuses the organization" do
+          expect { service_result }.not_to change(Organization, :count)
+
+          expect(service_result).not_to be_success
+          expect(service_result.error.messages[:feature_flags]).to eq(["requires_clickhouse_events_store"])
+        end
+      end
+
+      context "with the ClickHouse events store" do
+        let(:clickhouse_events_store) { true }
+
+        it "creates the organization" do
+          expect(service_result).to be_success
+          expect(service_result.organization.feature_flags).to include("top_prio_wallet_stamping")
+        end
+      end
+    end
+
     context "with valid params" do
       let(:params) do
         {
