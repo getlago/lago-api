@@ -3,7 +3,8 @@
 module Api
   module V2
     module Contracts
-      # The entitlements of a contract: the v1 request body, the v2 contract entitlement shape and the v2 errors.
+      # Shows the effective entitlement of one feature on a contract, and sets or resets one of its values, in the v2
+      # contract entitlement shape.
       class EntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
         include Api::V2::ContractLookup
@@ -19,20 +20,15 @@ module Api
           render_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
         end
 
-        def update
-          permitted = params.slice(:entitlements).permit(entitlements: {})
-          # An empty map is valid: it changes nothing. A missing or non-map value is a 400.
-          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlements)) unless permitted.key?(:entitlements)
+        # A feature that does not apply to the contract (unknown, never granted or removed) is not found.
+        def show
+          feature = current_organization.features.find_by(code: params[:code])
+          entitlement = feature && ::Entitlement::SubscriptionEntitlement.for_contract_feature(contract, feature)
 
-          result = ::Entitlement::ContractEntitlementUpdateService.call(
-            contract:,
-            entitlements_params: permitted[:entitlements].to_h
-          )
-
-          if result.success?
-            render_entitlements(result.entitlements)
+          if entitlement
+            render_entitlement(entitlement)
           else
-            render_entitlements_error(result)
+            not_found_error(resource: "feature")
           end
         end
 
@@ -47,9 +43,27 @@ module Api
           end
         end
 
-        # Renders the entitlement after the removal of the value.
-        def destroy_privilege
-          result = ::Entitlement::ContractFeaturePrivilegeRemoveService.call(
+        # REST pins the value, even when it equals the plan value; null removes the plan value for the contract.
+        def update_value
+          return missing_parameter_error(ActionController::ParameterMissing.new(:value)) unless params.key?(:value)
+
+          result = ::Entitlement::ContractEntitlementValueUpdateService.call(
+            contract:,
+            feature_code: params[:code],
+            privilege_code: params[:privilege_code],
+            value: params[:value]
+          )
+
+          if result.success?
+            render_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
+        end
+
+        # Drops the contract's own value or removal of the privilege, so the plan value applies again.
+        def destroy_value
+          result = ::Entitlement::ContractEntitlementValueResetService.call(
             contract:,
             feature_code: params[:code],
             privilege_code: params[:privilege_code]

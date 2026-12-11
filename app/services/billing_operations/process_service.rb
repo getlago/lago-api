@@ -114,6 +114,8 @@ module BillingOperations
         end
         complete_operations(operations)
       end
+      # The run keeps each invoice until it ends, while its fees are only needed by its own batch.
+      invoice&.association(:fees)&.reset
       invoice
     end
 
@@ -125,7 +127,7 @@ module BillingOperations
           :organization,
           :terms,
           {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
-          {rate_card: [:rates, {product: :billable_metric}]},
+          {rate_card: [:rates, {product: :billable_metric}, {product_filter: {values: :billable_metric_filter}}]},
           {rate_phases: :rate_override},
           {contract: :customer}
         ]}
@@ -164,7 +166,7 @@ module BillingOperations
         outputs = BillingOperations::ComputeInvoiceService.call!(
           invoice:, billing_segments: segments, context:
         ).outputs
-        raise EmptyInvoice if context == :finalize && invoice.fees.reload.empty?
+        raise EmptyInvoice if context == :finalize && !invoice.fees.exists?
 
         Invoices::ApplyInvoiceCustomSectionsService.call!(
           invoice:, resources: segments.map(&:contract).uniq.map do |resource|
@@ -230,6 +232,8 @@ module BillingOperations
     # The clock moves to the obligation after this one, in the same transaction as the billing.
     def complete_operations(operations)
       operations.each do |operation|
+        # Validating the invoice link reads the customer, which would otherwise load once per operation.
+        operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
         operation.contract_rate_card.update!(next_billing_at: next_planned_operation(operation)&.billing_at)
       end

@@ -60,6 +60,10 @@ module BillingObjectConnections
       code = choice[:code]
       behavior = choice[:behavior]
 
+      if code.present? && !code.is_a?(String)
+        return add_error(field: :connections, error_code: "invalid_connection_choice")
+      end
+
       if code.present? && behavior.present?
         return add_error(field: :connections, error_code: "invalid_connection_choice")
       end

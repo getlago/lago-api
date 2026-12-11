@@ -378,7 +378,6 @@ ALTER TABLE IF EXISTS ONLY public.products DROP CONSTRAINT IF EXISTS fk_rails_37
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_catalog_wallet_triggered_alerts DROP CONSTRAINT IF EXISTS fk_rails_37996f8882;
 ALTER TABLE IF EXISTS ONLY public.product_filter_values DROP CONSTRAINT IF EXISTS fk_rails_36e9122b3e;
 ALTER TABLE IF EXISTS ONLY public.inbound_webhooks DROP CONSTRAINT IF EXISTS fk_rails_36cda06530;
-ALTER TABLE IF EXISTS ONLY public.catalog_wallet_selectors DROP CONSTRAINT IF EXISTS fk_rails_364d5e8b54;
 ALTER TABLE IF EXISTS ONLY public.subscriptions DROP CONSTRAINT IF EXISTS fk_rails_364213cc3e;
 ALTER TABLE IF EXISTS ONLY public.charge_filter_values DROP CONSTRAINT IF EXISTS fk_rails_3640b4a66a;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_transactions DROP CONSTRAINT IF EXISTS fk_rails_35cbea9f8b;
@@ -1110,7 +1109,7 @@ DROP INDEX IF EXISTS public.index_catalog_wallets_on_customer_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id_and_code;
 DROP INDEX IF EXISTS public.index_catalog_wallets_by_cursor;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_one_pending_ongoing_balance;
-DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_idempotency_key;
+DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_external_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_organization_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_invoice_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_grant_occurrence;
@@ -2006,7 +2005,6 @@ CREATE TYPE public.catalog_wallet_selector_fee_type AS ENUM (
 
 CREATE TYPE public.catalog_wallet_selector_type AS ENUM (
     'fee_type',
-    'product_category',
     'product',
     'product_filters'
 );
@@ -3445,7 +3443,6 @@ CREATE TABLE public.catalog_wallet_selectors (
     organization_id uuid NOT NULL,
     plan_wallet_id uuid,
     catalog_wallet_id uuid,
-    product_category_id uuid,
     product_id uuid,
     product_filter_id uuid,
     selector_type public.catalog_wallet_selector_type NOT NULL,
@@ -3454,10 +3451,9 @@ CREATE TABLE public.catalog_wallet_selectors (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     CONSTRAINT catalog_wallet_selectors_exactly_one_owner CHECK ((num_nonnulls(plan_wallet_id, catalog_wallet_id) = 1)),
-    CONSTRAINT catalog_wallet_selectors_target_matches_type CHECK (((num_nonnulls(fee_type, product_category_id, product_id, product_filter_id) = 1) AND
+    CONSTRAINT catalog_wallet_selectors_target_matches_type CHECK (((num_nonnulls(fee_type, product_id, product_filter_id) = 1) AND
 CASE selector_type
     WHEN 'fee_type'::public.catalog_wallet_selector_type THEN (fee_type IS NOT NULL)
-    WHEN 'product_category'::public.catalog_wallet_selector_type THEN (product_category_id IS NOT NULL)
     WHEN 'product'::public.catalog_wallet_selector_type THEN (product_id IS NOT NULL)
     WHEN 'product_filters'::public.catalog_wallet_selector_type THEN (product_filter_id IS NOT NULL)
     ELSE NULL::boolean
@@ -3485,7 +3481,7 @@ CREATE TABLE public.catalog_wallet_transactions (
     remaining_credit_amount_cents bigint,
     invoice_requires_successful_payment boolean,
     source_cycle_started_at timestamp(6) without time zone,
-    idempotency_key character varying,
+    external_id character varying,
     request_digest character varying,
     settled_at timestamp(6) without time zone,
     failed_at timestamp(6) without time zone,
@@ -11060,7 +11056,7 @@ CREATE UNIQUE INDEX index_catalog_wallet_credit_allocations_one_ongoing_balance 
 -- Name: index_catalog_wallet_selectors_on_catalog_wallet_and_target; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_catalog_wallet_selectors_on_catalog_wallet_and_target ON public.catalog_wallet_selectors USING btree (catalog_wallet_id, selector_type, fee_type, product_category_id, product_id, product_filter_id) NULLS NOT DISTINCT WHERE (catalog_wallet_id IS NOT NULL);
+CREATE UNIQUE INDEX index_catalog_wallet_selectors_on_catalog_wallet_and_target ON public.catalog_wallet_selectors USING btree (catalog_wallet_id, selector_type, fee_type, product_id, product_filter_id) NULLS NOT DISTINCT WHERE (catalog_wallet_id IS NOT NULL);
 
 
 --
@@ -11074,7 +11070,7 @@ CREATE INDEX index_catalog_wallet_selectors_on_organization_id ON public.catalog
 -- Name: index_catalog_wallet_selectors_on_plan_wallet_and_target; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_catalog_wallet_selectors_on_plan_wallet_and_target ON public.catalog_wallet_selectors USING btree (plan_wallet_id, selector_type, fee_type, product_category_id, product_id, product_filter_id) NULLS NOT DISTINCT WHERE (plan_wallet_id IS NOT NULL);
+CREATE UNIQUE INDEX index_catalog_wallet_selectors_on_plan_wallet_and_target ON public.catalog_wallet_selectors USING btree (plan_wallet_id, selector_type, fee_type, product_id, product_filter_id) NULLS NOT DISTINCT WHERE (plan_wallet_id IS NOT NULL);
 
 
 --
@@ -11120,10 +11116,10 @@ CREATE INDEX index_catalog_wallet_transactions_on_organization_id ON public.cata
 
 
 --
--- Name: index_catalog_wallet_transactions_on_wallet_and_idempotency_key; Type: INDEX; Schema: public; Owner: -
+-- Name: index_catalog_wallet_transactions_on_wallet_and_external_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_catalog_wallet_transactions_on_wallet_and_idempotency_key ON public.catalog_wallet_transactions USING btree (catalog_wallet_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+CREATE UNIQUE INDEX index_catalog_wallet_transactions_on_wallet_and_external_id ON public.catalog_wallet_transactions USING btree (catalog_wallet_id, external_id) WHERE (external_id IS NOT NULL);
 
 
 --
@@ -16320,14 +16316,6 @@ ALTER TABLE ONLY public.subscriptions
 
 
 --
--- Name: catalog_wallet_selectors fk_rails_364d5e8b54; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.catalog_wallet_selectors
-    ADD CONSTRAINT fk_rails_364d5e8b54 FOREIGN KEY (product_category_id) REFERENCES public.product_categories(id);
-
-
---
 -- Name: inbound_webhooks fk_rails_36cda06530; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19286,8 +19274,13 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261210171804'),
+('20261210171801'),
+('20261210171758'),
 ('20261210092102'),
 ('20261208141150'),
+('20261207113004'),
+('20261207113001'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
