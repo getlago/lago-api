@@ -157,6 +157,97 @@ RSpec.describe Customers::RefreshWalletJob do
         end
       end
 
+      context "when refresh customer's wallets times out on a wallet lock" do
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:)
+            .and_raise(ActiveRecord::LockWaitTimeout, "PG::LockNotAvailable: canceling statement due to lock timeout")
+        end
+
+        it "retries the job, then raises the error" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.to raise_error(ActiveRecord::LockWaitTimeout)
+          end
+        end
+
+        context "when the lock is released before the retry" do
+          before do
+            allow(Customers::RefreshWalletsService).to receive(:call).with(customer:)
+              .and_invoke(->(**) { raise ActiveRecord::LockWaitTimeout }, ->(**) { result })
+          end
+
+          it "retries the job once and does not raise" do
+            assert_performed_jobs(2, only: [described_class]) do
+              expect { described_class.perform_later(customer) }.not_to raise_error
+            end
+          end
+        end
+
+        context "with the uniqueness lock enforced" do
+          around do |example|
+            ActiveJob::Uniqueness.reset_manager!
+            example.run
+            described_class.unlock!(customer)
+            ActiveJob::Uniqueness.test_mode!
+          end
+
+          # The last attempt runs outside an enqueue: an inline perform raising inside `perform_later` is
+          # unlocked by the enqueue callback of the gem, which would hide whether the job released the lock.
+          let(:last_attempt) { described_class.new(customer) }
+
+          before do
+            last_attempt.lock_strategy.lock(resource: last_attempt.lock_key, ttl: 60_000)
+            # 5 of the 6 attempts of the LockWaitTimeout retry are already used, under its own counter.
+            last_attempt.exception_executions = {"[ActiveRecord::LockWaitTimeout]" => 5}
+          end
+
+          it "releases the uniqueness lock when the retries are used up" do
+            expect { last_attempt.perform_now }.to raise_error(ActiveRecord::LockWaitTimeout)
+
+            expect { described_class.perform_later(customer) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+          end
+
+          context "when flagging the customer times out as well" do
+            before do
+              create(:wallet, customer:)
+              allow(customer).to receive(:flag_wallets_for_refresh).and_raise(ActiveRecord::LockWaitTimeout)
+            end
+
+            it "releases the uniqueness lock even when flagging the customer times out" do
+              expect { last_attempt.perform_now }.to raise_error(ActiveRecord::LockWaitTimeout)
+
+              expect { described_class.perform_later(customer) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+            end
+          end
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::LockWaitTimeout)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+
+          context "when the customer has no active wallet" do
+            let(:wallet) { create(:wallet, :terminated, customer:) }
+
+            it "raises the error without flagging the customer" do
+              assert_performed_jobs(6, only: [described_class]) do
+                expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::LockWaitTimeout)
+              end
+
+              expect(customer.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+        end
+      end
+
       context "when refresh customer's wallets fails with a non-tax error" do
         let(:result) { Customers::RefreshWalletsService::Result.new.validation_failure!(errors: {other_error: ["something"]}) }
 
