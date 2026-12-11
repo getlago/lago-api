@@ -176,27 +176,13 @@ module Contracts
     end
 
     # A card whose schedule ran out at the previous end has no cursor: replan it
-    # from its completed billing, as a rate edit does.
+    # from its completed billing, as a rate edit does, unless its last cycle was partial.
     def restart_billing_clocks
       contract.applied_rate_cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS)
         .find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
-          next if partial_final_cycle_billed?(card)
-
-          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card)
+          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, keep_after_partial_cycle: true)
           card.rate_card.rates.reset
         end
-    end
-
-    # next_obligation skips the cycle holding the stub's end, so a reset would
-    # leave the stub's remainder unbilled: the card stays as it was.
-    def partial_final_cycle_billed?(card)
-      previous = card.latest_completed_periodic_operation
-      # Without rates the schedule cannot be built, and the reset clears the clock.
-      return false unless previous&.coverage_ended_at && card.rate_card.rates.to_a.any?
-
-      schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
-      obligation = schedule.obligation_at(previous.coverage_ended_at)
-      obligation.present? && obligation.coverage_started_at < previous.coverage_ended_at
     end
 
     # The wallets came from the previous plan, as the rate cards did. Their scope, taxes and metadata stay on the

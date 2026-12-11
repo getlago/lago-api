@@ -303,6 +303,77 @@ RSpec.describe Contracts::UpdateService do
           end
         end
 
+        context "when the card clock is still running" do
+          # The Sep 1 - Oct 1 renewal was billed, but the clock already points past the Oct 1 one still owed.
+          let(:coverage_started_at) { started_at }
+          let(:coverage_ended_at) { Time.zone.parse("2026-10-01T00:00:00Z") }
+          let(:running_billing_at) { Time.zone.parse("2026-11-01T00:00:00Z") }
+          let(:card) do
+            create(:contract_rate_card, organization:, contract:, rate_card:, next_billing_at: running_billing_at,
+              effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+          end
+
+          context "when it matches the completed coverage" do
+            # The clock waits for the Oct 1 renewal that follows the billed Sep 1 - Oct 1 one.
+            let(:running_billing_at) { coverage_ended_at }
+
+            it "keeps the running clock and the operations" do
+              expect { result }.not_to change { [card.reload.next_billing_at, operations.map(&:attributes)] }
+              expect(result).to be_success
+              expect(card.next_billing_at).to eq(coverage_ended_at)
+            end
+          end
+
+          it "replans the running clock from the completed coverage without new operations" do
+            expect { result }.not_to change { operations.map(&:attributes) }
+            expect(result).to be_success
+            # The next cycle after the Sep 1 - Oct 1 coverage starts Oct 1.
+            expect(card.reload.next_billing_at).to eq(coverage_ended_at)
+          end
+
+          context "when a periodic operation is due" do
+            # Due before the replanned Oct 1 renewal, so it wins as the wake date.
+            let(:pending_billing_at) { Time.zone.parse("2026-09-15T00:00:00Z") }
+
+            before do
+              create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "renew_fixed_advance",
+                billing_at: pending_billing_at, target_cycle_started_at: pending_billing_at,
+                coverage_started_at: pending_billing_at, coverage_ended_at:)
+            end
+
+            it "moves the clock to the due operation" do
+              expect { result }.not_to change { operations.map(&:attributes) }
+              expect(card.reload.next_billing_at).to eq(pending_billing_at)
+            end
+          end
+        end
+
+        context "with a customer in America/New_York" do
+          # Cycles start at local midnight on the 1st: 04:00 UTC in summer time, 05:00 UTC in winter.
+          let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+          let(:started_at) { Time.zone.parse("2026-09-01T04:00:00Z") }
+          let(:ended_at) { Time.zone.parse("2027-01-01T05:00:00Z") }
+          let(:coverage_started_at) { Time.zone.parse("2026-12-01T05:00:00Z") }
+          let(:params) { {ended_at: "2027-02-01T05:00:00Z"} }
+
+          it "restarts the card clock at the local cycle boundary of the old end" do
+            expect { result }.not_to change { operations.map(&:attributes) }
+            expect(result).to be_success
+            expect(card.reload.next_billing_at).to eq(Time.zone.parse("2027-01-01T05:00:00Z"))
+          end
+
+          context "when the last billed cycle ended mid-cycle in local time" do
+            # A Dec 1-15 local stub, inside the Dec 1 - Jan 1 local cycle.
+            let(:ended_at) { Time.zone.parse("2026-12-15T05:00:00Z") }
+
+            it "leaves the card clock stopped" do
+              expect { result }.not_to change { operations.map(&:attributes) }
+              expect(result).to be_success
+              expect(card.reload.next_billing_at).to be_nil
+            end
+          end
+        end
+
         context "when the last billed cycle was partial" do
           # A Dec 1-15 stub billed for a contract that ended mid-cycle.
           let(:ended_at) { Time.zone.parse("2026-12-15T00:00:00Z") }
