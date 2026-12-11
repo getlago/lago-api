@@ -19,10 +19,11 @@ describe "Billing timestamped contract units changes" do
   let(:rate_model) { "standard" }
   let(:rate_properties) { {"amount" => "30"} }
   let(:future_rate) { nil }
+  let(:first_price_at) { Time.utc(2026, 9, 1) }
 
   before do
     stub_pdf_generation
-    create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 1), rate_model:, rate_properties:)
+    create(:rate_card_rate, organization:, rate_card:, effective_from: first_price_at, rate_model:, rate_properties:)
     future_rate
     contract_rate_card
     travel_to(Time.utc(2026, 9, 1)) do
@@ -43,6 +44,24 @@ describe "Billing timestamped contract units changes" do
 
   def bill_at(timestamp)
     travel_to(timestamp) { perform_enqueued_jobs { Clock::ScheduleBillingOperationsJob.perform_now } }
+  end
+
+  context "when the only price starts in the future" do
+    let(:first_price_at) { Time.utc(2026, 9, 20) }
+    let(:timing) { "advance" }
+
+    it "still returns the current units after the pending price is deleted" do
+      change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+      travel_to(Time.utc(2026, 9, 12)) do
+        perform_enqueued_jobs do
+          delete_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{rate_card.rates.sole.code}")
+          expect(response).to have_http_status(:success)
+        end
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{rate_card.code}")
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to include(units: "8.0", scheduled_units_effective_at: nil)
+      end
+    end
   end
 
   it "weights an arrears decrease from the exact instant, including part of a day" do
@@ -190,6 +209,81 @@ describe "Billing timestamped contract units changes" do
             expect(customer.invoices.order(:created_at, :id).pluck(:total_amount_cents)).to eq([41_600, 2_000, 900])
             expect(contract_rate_card.units_changes.order(:billing_at).first.segments.pluck(:units)).to eq([10, 12])
           end
+        end
+
+        it "bills a scheduled increase once from the boundary inside prepaid coverage" do
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+          bill_at(Time.utc(2026, 9, 19))
+          expect(customer.invoices.pluck(:total_amount_cents)).to eq([32_800])
+
+          2.times { bill_at(Time.utc(2026, 9, 22)) }
+          expect(contract_rate_card.units_changes.sole).to have_attributes(billing_at: Time.utc(2026, 9, 20))
+          expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 10, 1))
+          bill_at(Time.utc(2026, 10, 1))
+
+          # September adjustment: 2 extra seats × 6000 cents × 11/30 days. October renews all 10 seats.
+          expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 4_400, 60_000])
+        end
+
+        it "uses an earlier price boundary added after the units were scheduled" do
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+          travel_to(Time.utc(2026, 9, 12)) do
+            perform_enqueued_jobs do
+              post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates",
+                {rate: {code: "earlier_price", effective_from: "2026-09-15T00:00:00Z", rate_model: "standard",
+                        billing_interval_unit: "month", rate_properties: {amount: "30"}}})
+              expect(response).to have_http_status(:success)
+            end
+          end
+
+          bill_at(Time.utc(2026, 9, 15))
+          bill_at(Time.utc(2026, 9, 20))
+          expect(contract_rate_card.units_changes.sole.billing_at).to eq(Time.utc(2026, 9, 15))
+          # Two seats at 3000 cents for 5/30 days, then at 6000 cents for 11/30 days.
+          expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 5_400])
+        end
+
+        it "drops the old boundary when its pending price is deleted" do
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+          travel_to(Time.utc(2026, 9, 12)) do
+            perform_enqueued_jobs do
+              delete_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{future_rate.code}")
+              expect(response).to have_http_status(:success)
+            end
+          end
+
+          bill_at(Time.utc(2026, 9, 20))
+          expect(customer.invoices.pluck(:total_amount_cents)).to eq([32_800])
+          bill_at(Time.utc(2026, 10, 1))
+          expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 30_000])
+        end
+
+        it "keeps seats already prepaid by an earlier increase" do
+          change_units(11, at: Time.utc(2026, 9, 5))
+          change_units(5, at: Time.utc(2026, 9, 7))
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+
+          expect { bill_at(Time.utc(2026, 9, 20)) }.not_to change { customer.invoices.count }
+          expect(contract_rate_card.units_changes.where(billing_at: Time.utc(2026, 9, 20))).to be_empty
+        end
+
+        it "waits for the scheduled increase when an immediate decrease arrives first" do
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+          change_units(5, at: Time.utc(2026, 9, 12))
+          expect(customer.invoices.pluck(:total_amount_cents)).to eq([32_800])
+
+          bill_at(Time.utc(2026, 9, 20))
+          # The renewal covered 8 seats. Two extra seats × 6000 cents × 11/30 days.
+          expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 4_400])
+        end
+
+        it "accounts for the scheduled increase before a later immediate increase when the clock is late" do
+          change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
+          change_units(11, at: Time.utc(2026, 9, 25))
+          bill_at(Time.utc(2026, 9, 26))
+
+          # Two seats for 11/30 days, followed by one more for 6/30 days, each at 6000 cents.
+          expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 4_400, 1_200])
         end
 
         it "adjusts each remaining prepaid window without moving the periodic clock" do
