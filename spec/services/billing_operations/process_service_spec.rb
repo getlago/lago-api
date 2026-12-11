@@ -35,15 +35,6 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
-  it "preserves microseconds when saving pricing inputs" do
-    inputs = operation.reload.segments.sole
-    expect(operation.processed_at).to be_nil
-    expect(inputs.units).to eq(1)
-    expect(inputs.started_at.iso8601(6)).to eq("2026-01-01T00:00:00.000000Z")
-    expect(inputs.ended_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
-    expect(operation.billing_at.iso8601(6)).to eq("2026-02-01T00:00:00.000000Z")
-  end
-
   it "reads due operations once when there are no units adjustments" do
     queries = capture_sql { result }
 

@@ -133,7 +133,7 @@ RSpec.describe BillingOperations::CreateService do
   end
 
   context "with an explicitly planned obligation" do
-    let(:started_at) { Time.utc(2026, 6, 6) }
+    let(:started_at) { Time.utc(2026, 6, 6, 0, 0, 0, 123456) }
     let(:cycle_started_at) { started_at - 5.days }
     let(:ended_at) { started_at + 15.days }
     let(:rate) { first_rate }
@@ -163,8 +163,18 @@ RSpec.describe BillingOperations::CreateService do
       )
       expect(result.operation.segments.sole).to have_attributes(
         organization:, position: 0, started_at:, ended_at:, rate_card_rate: rate, rate_override: override,
-        proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
+        units: 0, proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
       )
+    end
+
+    context "with a metered product" do
+      let(:product) { create(:product, organization:) }
+
+      it "saves the planned segment without a fixed quantity" do
+        expect(result.operation.reload.segments.sole).to have_attributes(
+          started_at:, ended_at:, rate_card_rate: rate, rate_override: override, units: nil
+        )
+      end
     end
 
     context "when the obligation spans a rate change" do
@@ -180,7 +190,7 @@ RSpec.describe BillingOperations::CreateService do
         expect(result.operation.segments).to match([
           have_attributes(
             organization:, position: 0, started_at:, ended_at:, rate_card_rate: rate, rate_override: override,
-            proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
+            units: 0, proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
           ),
           have_attributes(
             organization:, position: 1, started_at: ended_at, ended_at: next_ended_at, rate_card_rate: next_rate, rate_override: override,

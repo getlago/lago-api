@@ -235,20 +235,17 @@ module BillingOperations
         # Validating the invoice link reads the customer, which would otherwise load once per operation.
         operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
-        operation.contract_rate_card.update!(next_billing_at: next_planned_operation(operation)&.billing_at)
+        reset_billing_clock(operation)
       end
     end
 
-    def next_planned_operation(operation)
-      return if obsolete_terminal_renewal?(operation)
-
+    def reset_billing_clock(operation)
       card = operation.contract_rate_card
-      return if card.rate_card.rates.empty?
-
-      Schedule::BuildPlannedOperation.call!(
-        schedule: Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule,
-        previous_operation: operation
-      ).planned_operation
+      if obsolete_terminal_renewal?(operation)
+        card.update!(next_billing_at: nil)
+      else
+        ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:, completed_operation: operation)
+      end
     end
 
     def finalize_generating_invoices
