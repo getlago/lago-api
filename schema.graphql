@@ -15152,7 +15152,6 @@ type RateProperties {
   perTransactionMaxAmount: String
   perTransactionMinAmount: String
   presentationGroupKeys: [PresentationGroupKey!]
-  pricingGroupKeys: [String!]
   rate: String
   volumeRanges: [RateTier!]
 }
@@ -15170,7 +15169,6 @@ input RatePropertiesInput {
   perTransactionMaxAmount: String
   perTransactionMinAmount: String
   presentationGroupKeys: [PresentationGroupKeyInput!]
-  pricingGroupKeys: [String!]
   rate: String
   volumeRanges: [RateTierInput!]
 }
