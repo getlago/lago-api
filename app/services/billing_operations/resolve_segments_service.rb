@@ -19,9 +19,8 @@ module BillingOperations
           billing_at: operation.billing_at, proration_ratio: row.proration_ratio, pricing_units_by_code:
         ).billing_segment
         if operation.contract_rate_card.product.fixed?
-          return result.single_validation_failure!(field: :operation, error_code: "missing_saved_units") if row.units.nil?
-
-          segment.units = row.units
+          # Operations created before units were saved used the card's first term.
+          segment.units = row.units || operation.contract_rate_card.initial_units
           segment.prepaid_units = row.prepaid_units
           segment.units_intervals = row.units_intervals
         end

@@ -87,6 +87,10 @@ class ContractRateCard < ApplicationRecord
     billing_timezone || contract.customer.applicable_timezone
   end
 
+  def initial_units
+    terms.first&.units || 0.to_d
+  end
+
   def effective_date_in_billing_timezone
     effective_date.in_time_zone(applicable_billing_timezone)
   end
