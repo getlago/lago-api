@@ -64,9 +64,7 @@ module Scim
     end
 
     def authorize_organization
-      # A sandbox mirrors the members and roles of its production, so SCIM provisions production only.
-      if !current_organization.scim_enabled? || current_organization.awaiting_payment_method? ||
-          current_organization.sandbox?
+      if !current_organization.scim_enabled? || current_organization.awaiting_payment_method?
         render_scim_error(status: 403, detail: "Forbidden")
       end
     end
