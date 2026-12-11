@@ -15,7 +15,6 @@ module PaymentRequests
       def create(payable)
         @payable = payable
         result.payable = payable
-        return result if moneyhash_payment_provider.blank?
         return result.not_found_failure!(resource: "moneyhash_customer") if moneyhash_customer&.provider_customer_id.blank?
         return result.not_found_failure!(resource: "payment_method") if moneyhash_payment_method_id.nil?
         return result unless should_process_payment?
@@ -146,7 +145,8 @@ module PaymentRequests
       end
 
       def moneyhash_customer
-        @moneyhash_customer ||= payable.payment_provider_customer
+        @moneyhash_customer ||=
+          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.moneyhash_customer
       end
 
       def create_moneyhash_payment

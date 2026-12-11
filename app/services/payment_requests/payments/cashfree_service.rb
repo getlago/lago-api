@@ -71,7 +71,8 @@ module PaymentRequests
       end
 
       def cashfree_customer
-        @cashfree_customer ||= payable.payment_provider_customer
+        @cashfree_customer ||=
+          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.cashfree_customer
       end
 
       def client

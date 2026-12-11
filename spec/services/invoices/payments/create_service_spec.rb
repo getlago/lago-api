@@ -616,6 +616,7 @@ RSpec.describe Invoices::Payments::CreateService do
     end
 
     context "when the invoice snapshotted a payment connection other than the customer's provider" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:customer) { create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_1") }
 
       before do
@@ -635,6 +636,8 @@ RSpec.describe Invoices::Payments::CreateService do
     end
 
     context "when the invoice skipped the payment connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
       before do
         create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil)
       end
@@ -645,6 +648,19 @@ RSpec.describe Invoices::Payments::CreateService do
         expect(result).to be_success
         expect(result.payment).to be_nil
         expect(provider_class).not_to have_received(:new)
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "charges the payment through the customer's provider" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.payment.payment_provider).to eq(payment_provider)
+          expect(result.payment.payment_provider_customer).to eq(provider_customer)
+          expect(provider_service).to have_received(:call!)
+        end
       end
     end
 
@@ -1299,6 +1315,8 @@ RSpec.describe Invoices::Payments::CreateService do
     context "when the invoice snapshotted a payment connection" do
       subject(:create_service) { described_class.new(invoice:, payment_method_params:) }
 
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
       before do
         gocardless_provider = create(:gocardless_provider, organization:)
         gocardless_customer = create(:gocardless_customer, customer:, payment_provider: gocardless_provider)
@@ -1310,10 +1328,22 @@ RSpec.describe Invoices::Payments::CreateService do
           .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
           .with(invoice:, payment_provider: :gocardless, payment_method_params: {})
       end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "enqueues a job for the customer's provider" do
+          expect { create_service.call_async }
+            .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
+            .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+        end
+      end
     end
 
     context "when the invoice skipped the payment connection" do
       subject(:create_service) { described_class.new(invoice:, payment_method_params:) }
+
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
 
       before { create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil) }
 

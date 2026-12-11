@@ -8,7 +8,7 @@ RSpec.describe PaymentRequests::Payments::StripeService do
   let(:billing_entity) { organization.default_billing_entity }
   let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:) }
   let(:stripe_customer) {
-    create(:stripe_customer, customer:, payment_provider: stripe_payment_provider, payment_method_id: stripe_payment_method_id)
+    create(:stripe_customer, customer:, payment_method_id: stripe_payment_method_id)
   }
   let(:stripe_payment_method_id) { "pm_123456" }
   let(:code) { "stripe_1" }

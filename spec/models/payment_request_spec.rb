@@ -123,6 +123,7 @@ RSpec.describe PaymentRequest do
   end
 
   describe "payment connection" do
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
     let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_us") }
     let(:payment_request) { create(:payment_request, organization:, customer:, invoices:) }
     let(:stripe_us) { create(:stripe_provider, organization:, code: "stripe_us") }
@@ -149,6 +150,18 @@ RSpec.describe PaymentRequest do
         expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
         expect(payment_request.payment_provider).to eq(gocardless)
         expect(payment_request.payment_provider_type).to eq("gocardless")
+        expect(payment_request.payment_provider_code).to eq("gocardless_eu")
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "ignores the snapshots and returns the connection of the customer's payment provider" do
+          expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
+          expect(payment_request.payment_provider).to eq(stripe_us)
+          expect(payment_request.payment_provider_type).to eq("stripe")
+          expect(payment_request.payment_provider_code).to eq("stripe_us")
+        end
       end
     end
 
@@ -159,6 +172,7 @@ RSpec.describe PaymentRequest do
         expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
         expect(payment_request.payment_provider).to eq(stripe_us)
         expect(payment_request.payment_provider_type).to eq("stripe")
+        expect(payment_request.payment_provider_code).to eq("stripe_us")
       end
     end
 
@@ -169,6 +183,7 @@ RSpec.describe PaymentRequest do
         expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
         expect(payment_request.payment_provider).to eq(stripe_us)
         expect(payment_request.payment_provider_type).to eq("stripe")
+        expect(payment_request.payment_provider_code).to eq("stripe_us")
       end
     end
   end

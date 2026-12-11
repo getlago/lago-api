@@ -25,7 +25,7 @@ module V1
       end
 
       def payment_provider_code
-        invoice ? invoice.payment_provider&.code : customer.payment_provider_code
+        invoice ? invoice.payment_provider_code : customer.payment_provider_code
       end
 
       def invoice

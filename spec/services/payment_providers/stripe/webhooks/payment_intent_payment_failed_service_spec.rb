@@ -48,8 +48,8 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentPaymentFailedSer
       end
 
       before do
-        stripe_provider = create(:stripe_provider, organization:, code: "stripe_1")
-        create(:stripe_customer, customer:, payment_provider: stripe_provider)
+        create(:stripe_provider, organization:, code: "stripe_1")
+        create(:stripe_customer, customer:)
       end
 
       it "stores the Stripe amount in Lago units" do

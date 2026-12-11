@@ -264,7 +264,8 @@ module Invoices
       end
 
       def stripe_customer
-        @stripe_customer ||= invoice.payment_provider_customer
+        @stripe_customer ||=
+          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.stripe_customer
       end
     end
   end

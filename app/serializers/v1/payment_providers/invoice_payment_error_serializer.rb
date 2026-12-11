@@ -12,7 +12,7 @@ module V1
           external_customer_id: invoice.customer.external_id,
           provider_customer_id: options[:provider_customer_id],
           payment_provider: invoice.payment_provider_type,
-          payment_provider_code: invoice.payment_provider&.code,
+          payment_provider_code: invoice.payment_provider_code,
           provider_error: options[:provider_error],
           error_details: options[:error_details]
         }
