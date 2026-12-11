@@ -98,8 +98,7 @@ module Invoices
     def find_or_build_applied_coupons
       applied_coupons = result.customer
         .applied_coupons.active
-        .joins(:coupon)
-        .order("coupons.limited_billable_metrics DESC, coupons.limited_plans DESC, applied_coupons.created_at ASC")
+        .in_application_order
         .presence
 
       applied_coupons || Array(params[:coupons]).map do |coupon_attr|

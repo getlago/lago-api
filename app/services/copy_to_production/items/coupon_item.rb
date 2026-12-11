@@ -27,9 +27,12 @@ module CopyToProduction
       # The create service reads metric ids or codes depending on the caller, so both are given.
       def copy!(source, resolved)
         live_metrics = targeted_metrics(source).map { resolved.fetch(["billable_metric", it.id]) }
-        applies_to = if live_metrics.any?
-          {billable_metric_ids: live_metrics.map(&:id), billable_metric_codes: live_metrics.map(&:code)}
+        applies_to = {}
+        if live_metrics.any?
+          applies_to[:billable_metric_ids] = live_metrics.map(&:id)
+          applies_to[:billable_metric_codes] = live_metrics.map(&:code)
         end
+        applies_to[:fee_types] = source.allowed_fee_types if source.allowed_fee_types.present?
 
         Coupons::CreateService.call!(
           **source.slice(*ATTRIBUTES).symbolize_keys,

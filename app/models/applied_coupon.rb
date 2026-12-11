@@ -26,6 +26,12 @@ class AppliedCoupon < ApplicationRecord
 
   has_many :credits
 
+  scope :in_application_order, -> {
+    joins(:coupon).order(
+      Arel.sql("coupons.limited_billable_metrics DESC, cardinality(coupons.allowed_fee_types) > 0 DESC, coupons.limited_plans DESC, applied_coupons.created_at ASC")
+    )
+  }
+
   validates :amount_cents, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
   validates :amount_currency, inclusion: {in: currency_list}, allow_nil: true
   validates :frequency_duration, presence: true, numericality: {greater_than: 0}, if: :recurring?

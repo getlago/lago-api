@@ -3664,10 +3664,12 @@ type Coupon {
   description: String
   expiration: CouponExpiration!
   expirationAt: ISO8601DateTime
+  feeTypes: [FeeTypesEnum!]!
   frequency: CouponFrequency!
   frequencyDuration: Int
   id: ID!
   limitedBillableMetrics: Boolean!
+  limitedFeeTypes: Boolean!
   limitedPlans: Boolean!
   name: String!
   organization: Organization
@@ -9049,6 +9051,7 @@ input JoinOrganizationInput {
 
 input LimitationInput {
   billableMetricIds: [ID!]
+  feeTypes: [FeeTypesEnum!]
   planIds: [ID!]
 }
 

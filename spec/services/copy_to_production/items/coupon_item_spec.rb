@@ -11,13 +11,26 @@ RSpec.describe CopyToProduction::Items::CouponItem do
 
   it_behaves_like "a copy to production item matched by code", :coupon
 
-  # The expiration date is copied only for a time limit; targets are remapped; a copy starts active.
+  # The expiration date is copied only for a time limit; targets are remapped; fee types travel
+  # through applies_to; a copy starts active.
   it_behaves_like "a copy to production item copying every column", Coupon,
-    left_out: %w[expiration_at limited_billable_metrics limited_plans status terminated_at]
+    left_out: %w[allowed_fee_types expiration_at limited_billable_metrics limited_plans status terminated_at]
 
   it "answers its item type and activity type" do
     expect(item.item_type).to eq("coupon")
     expect(item.activity_type).to eq("coupon.copied_to_production")
+  end
+
+  describe "#copy!" do
+    context "when the coupon has fee type limitations" do
+      let(:coupon) { create(:coupon, organization: sandbox, code: "welcome", allowed_fee_types: ["subscription"]) }
+
+      it "copies the fee types" do
+        copy = item.copy!(coupon, {})
+
+        expect(copy).to have_attributes(organization: production, code: "welcome", allowed_fee_types: ["subscription"])
+      end
+    end
   end
 
   describe "#dependencies" do

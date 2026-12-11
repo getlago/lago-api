@@ -25,7 +25,9 @@ module Types
 
       field :activity_logs, [Types::ActivityLogs::Object], null: true, permission: "audit_logs:view"
       field :billable_metrics, [Types::BillableMetrics::Object]
+      field :fee_types, [Types::Fees::TypesEnum], null: false, method: :allowed_fee_types
       field :limited_billable_metrics, Boolean, null: false
+      field :limited_fee_types, Boolean, null: false, method: :limited_fee_types?
       field :limited_plans, Boolean, null: false
       field :plans, [Types::Plans::Object]
 

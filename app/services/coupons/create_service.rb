@@ -37,6 +37,7 @@ module Coupons
         expiration_at: args[:expiration_at],
         limited_plans: plan_identifiers.present?,
         limited_billable_metrics: billable_metric_identifiers.present?,
+        allowed_fee_types: fee_types || [],
         reusable:
       )
 
@@ -94,6 +95,10 @@ module Coupons
     def billable_metric_identifiers
       key = api_context? ? :billable_metric_codes : :billable_metric_ids
       limitations[key]&.compact&.uniq
+    end
+
+    def fee_types
+      limitations[:fee_types]
     end
 
     def billable_metrics

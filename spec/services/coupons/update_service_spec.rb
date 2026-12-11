@@ -238,6 +238,102 @@ RSpec.describe Coupons::UpdateService do
       end
     end
 
+    context "with fee type limitations" do
+      let(:applies_to) { {fee_types: ["subscription", "charge"]} }
+
+      it "updates the allowed fee types" do
+        result = update_service.call
+
+        expect(result).to be_success
+        expect(result.coupon.allowed_fee_types).to eq(%w[subscription charge])
+      end
+
+      context "when the key is omitted" do
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+        let(:applies_to) { nil }
+
+        it "keeps the stored fee types" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        end
+      end
+
+      context "when the list is empty" do
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+        let(:applies_to) { {fee_types: []} }
+
+        it "clears the fee types" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.allowed_fee_types).to eq([])
+        end
+      end
+
+      context "with an invalid fee type" do
+        let(:applies_to) { {fee_types: ["credit_purchase"]} }
+
+        it "returns a validation error" do
+          result = update_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+        end
+      end
+
+      context "when the coupon is limited to billable metrics" do
+        let_it_be(:billable_metric) { create(:billable_metric, organization:) }
+        let(:coupon) { create(:coupon, organization:, limited_billable_metrics: true) }
+        let(:applies_to) { {fee_types: ["subscription"]} }
+
+        before do
+          CurrentContext.source = "graphql"
+          create(:coupon_billable_metric, coupon:, billable_metric:)
+        end
+
+        it "updates the coupon and keeps both limitations" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+          expect(result.coupon.limited_billable_metrics).to eq(true)
+        end
+      end
+
+      context "when billable metrics are added to a coupon limited to fee types" do
+        let_it_be(:billable_metric) { create(:billable_metric, organization:) }
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+        let(:applies_to) { {billable_metric_ids: [billable_metric.id]} }
+
+        before { CurrentContext.source = "graphql" }
+
+        it "updates the coupon and keeps the fee types" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.billable_metrics).to eq([billable_metric])
+          expect(result.coupon.limited_billable_metrics).to eq(true)
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        end
+      end
+
+      context "when the coupon was already applied" do
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+
+        before { create(:applied_coupon, coupon:) }
+
+        it "does not change the fee types" do
+          result = update_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        end
+      end
+    end
+
     context "when coupon is not found" do
       let(:coupon) { nil }
 
