@@ -14422,6 +14422,7 @@ enum ProviderTypeEnum {
   gocardless
   moneyhash
   stripe
+  whop
 }
 
 """

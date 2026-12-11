@@ -5,7 +5,13 @@ module PaymentProviders
     class HandleEventService < BaseService
       Result = BaseResult
 
-      HANDLERS = {}.freeze
+      HANDLERS = {
+        "payment.succeeded" => PaymentProviders::Whop::Webhooks::PaymentEventService,
+        "payment.failed" => PaymentProviders::Whop::Webhooks::PaymentEventService,
+        "payment.pending" => PaymentProviders::Whop::Webhooks::PaymentEventService,
+        "payment.canceled" => PaymentProviders::Whop::Webhooks::PaymentEventService,
+        "payment.requires_action" => PaymentProviders::Whop::Webhooks::PaymentEventService
+      }.freeze
 
       def initialize(payment_provider:, event_json:)
         @payment_provider = payment_provider
