@@ -182,21 +182,30 @@ class Contract < ApplicationRecord
 
   private
 
-  # A card covers its product filter from the start of its first customer-local day
-  # (Billing::RateCards::BuildScheduleService), the earliest card of a filter first.
+  # A card prices its product filter from the start of its first customer-local day, or from its
+  # first rate when that starts later, and not at all without a rate (Billing::RateCards::Schedule).
+  # The earliest card of a filter counts.
   def product_filters_priced_from(product_id:)
     @product_filters_priced_from ||= {}
     @product_filters_priced_from[product_id] ||= begin
       timezone = customer.applicable_timezone
-
-      applied_rate_cards
+      cards = applied_rate_cards
         .joins(:rate_card)
         .where(rate_cards: {product_id:})
         .where.not(rate_cards: {product_filter_id: nil})
         .reorder(nil)
-        .group("rate_cards.product_filter_id")
-        .minimum("contract_rate_cards.effective_date")
-        .transform_values { it.in_time_zone(timezone) }
+      first_rate_at = RateCardRate.where(organization_id:, rate_card_id: cards.select(:rate_card_id))
+        .reorder(nil)
+        .group(:rate_card_id)
+        .minimum(:effective_from)
+
+      cards.pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date)
+        .each_with_object({}) do |(filter_id, rate_card_id, effective_date), priced_from|
+          next unless first_rate_at.key?(rate_card_id)
+
+          from = [effective_date.in_time_zone(timezone), first_rate_at[rate_card_id]].max
+          priced_from[filter_id] = from if priced_from[filter_id].nil? || from < priced_from[filter_id]
+        end
     end
   end
 

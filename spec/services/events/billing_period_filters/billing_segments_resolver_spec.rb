@@ -186,7 +186,7 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
       end
       let(:target_filter) { Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment:) }
       let(:matching) { Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:) }
-      let(:priced_rate_card) { create(:rate_card, organization:, product:, product_filter: priced_filter) }
+      let(:priced_rate_card) { create(:rate_card, organization:, product:, product_filter: priced_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) } }
 
       before do
         create(:product_filter_value, organization:, product_filter: priced_filter, billable_metric_filter: region_filter, value: "eu")

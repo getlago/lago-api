@@ -155,6 +155,7 @@ RSpec.describe Events::BillingPeriodFilters::EventMatchingService do
       before do
         create(:product_filter_value, value: "card", billable_metric_filter: payment_method, product_filter: card_filter)
         priced_rate_card = create(:rate_card, organization:, product:, product_filter:)
+        create(:rate_card_rate, organization:, rate_card: priced_rate_card, effective_from: Time.utc(2026, 1, 1))
         create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card)
       end
 
@@ -179,6 +180,7 @@ RSpec.describe Events::BillingPeriodFilters::EventMatchingService do
       before do
         create(:product_filter_value, value: "card", billable_metric_filter: payment_method, product_filter: card_filter)
         priced_rate_card = create(:rate_card, organization:, product:, product_filter:)
+        create(:rate_card_rate, organization:, rate_card: priced_rate_card, effective_from: Time.utc(2026, 1, 1))
         create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card, effective_date: Date.new(2026, 10, 10))
       end
 
