@@ -324,6 +324,20 @@ RSpec.describe Role do
       it "grants every permission" do
         expect(permissions_hash.values).to all(be(true))
       end
+
+      it "grants the SCIM permissions" do
+        expect(permissions_hash.slice("scim:view", "scim:update")).to eq("scim:view" => true, "scim:update" => true)
+      end
+    end
+
+    %i[finance manager].each do |code|
+      context "with the predefined #{code} role" do
+        let(:role) { create(:role, code) }
+
+        it "does not grant the SCIM permissions" do
+          expect(permissions_hash.slice("scim:view", "scim:update")).to eq("scim:view" => false, "scim:update" => false)
+        end
+      end
     end
 
     context "with the predefined finance role" do

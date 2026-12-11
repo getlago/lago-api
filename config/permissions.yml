@@ -254,6 +254,9 @@ roles:
   create:
   update:
   delete:
+scim:
+  view:
+  update:
 security_logs:
   view:
 subscriptions:
