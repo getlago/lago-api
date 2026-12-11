@@ -33,7 +33,7 @@ describe CatalogWallets::SpendingRules::StageAmount do
     rows.to_h do |label, row|
       fee_invoice = row.fetch(:invoice) { invoice }
       fee = public_send(
-        fee_invoice ? :create : :build,
+        (fee_invoice && row.fetch(:saved, true)) ? :create : :build,
         :fee,
         organization:,
         invoice: fee_invoice,
@@ -123,6 +123,14 @@ describe CatalogWallets::SpendingRules::StageAmount do
       amounts
 
       expect(invoice).to have_received(:booked_tax_by_fee).once
+    end
+  end
+
+  context "with a fee built on a saved invoice that has not booked it" do
+    let(:rows) { {"Support" => {code: "support", amount: 100, tax: 20, saved: false}} }
+
+    it "adds the fee's own tax" do
+      expect(labelled_amounts).to eq([["Support", 100 + 20]])
     end
   end
 

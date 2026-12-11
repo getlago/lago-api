@@ -25,7 +25,8 @@ module CatalogWallets
         if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
           fee.sub_total_excluding_taxes_amount_cents
         else
-          tax = fee.invoice ? booked_tax[fee.invoice].fetch(fee) : fee.taxes_amount_cents
+          # A fee its invoice has not booked yet, such as one built outside `invoice.fees`, keeps its own tax.
+          tax = fee.invoice ? booked_tax[fee.invoice].fetch(fee, fee.taxes_amount_cents) : fee.taxes_amount_cents
           fee.sub_total_excluding_taxes_amount_cents + tax - fee.precise_credit_notes_amount_cents
         end
       end
