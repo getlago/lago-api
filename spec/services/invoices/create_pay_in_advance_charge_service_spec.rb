@@ -223,6 +223,26 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.invoice.fees.sole).to have_attributes(subscription: nil, charge: nil, fee_type: "product")
       end
 
+      context "with a contract wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:, currency: "EUR") }
+        let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100) }
+
+        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 100) }
+
+        it "pays the instant invoice from the contract wallet" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice).to have_attributes(
+            prepaid_credit_after_tax_amount_cents: 10 + 2, # the fee and its 20% tax
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 0,
+            payment_status: "succeeded"
+          )
+          expect(wallet.reload.balance_cents).to eq(100 - 12)
+        end
+      end
+
       context "with aggregation state" do
         let(:aggregation_result) do
           super().tap do |result|
