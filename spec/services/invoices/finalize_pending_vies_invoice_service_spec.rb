@@ -219,6 +219,37 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
       end
 
+      context "with a contract wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR") }
+        let(:contract) { create(:contract, organization:, customer:) }
+        let(:fee_subscription) { create_contract_fee(2_000) }
+        let(:fee_charge) { create_contract_fee(1_000) }
+        let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500) }
+
+        def create_contract_fee(amount)
+          rate = create(:rate_card_rate, organization:, rate_card: create(:rate_card, organization:))
+          contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card: rate.rate_card)
+          create(:product_fee, invoice:, subscription: nil, contract:, contract_rate_card:, rate_card_rate: rate,
+            amount_cents: amount, precise_amount_cents: amount, amount_currency: "EUR", properties: {"from_datetime" => started_at.iso8601})
+        end
+
+        before do
+          invoice.update!(invoice_type: :contract)
+          create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 2_500)
+        end
+
+        it "pays the invoice from the contract wallet once the VIES check is done" do
+          finalize_service.call
+
+          expect(invoice.reload).to have_attributes(
+            status: "finalized", prepaid_credit_after_tax_amount_cents: 2_500,
+            total_amount_cents: 2_000 + 1_000 - 2_500 # both fees, no tax, minus the wallet
+          )
+          expect(wallet.reload.balance_cents).to eq(0)
+        end
+      end
+
       context "when total_amount_cents is zero" do
         let(:fee_subscription) do
           create(:fee, invoice:, subscription:, fee_type: :subscription, amount_cents: 0)
