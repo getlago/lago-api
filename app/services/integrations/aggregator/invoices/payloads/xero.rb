@@ -25,7 +25,7 @@ module Integrations
               base_item["precise_unit_amount"] = amount(fee.amount_cents, resource: invoice)
             end
 
-            base_item
+            with_tax_type(base_item)
           end
 
           def discounts
@@ -33,6 +33,7 @@ module Integrations
 
             discounts.each do |discount|
               discount["item_code"] = discount.delete("external_id")
+              with_tax_type(discount)
             end
           end
 

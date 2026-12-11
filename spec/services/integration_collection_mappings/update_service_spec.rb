@@ -127,5 +127,18 @@ RSpec.describe IntegrationCollectionMappings::UpdateService do
         expect(integration_collection_mapping.reload.external_id).to eq("456")
       end
     end
+
+    context "with a xero tax mapping" do
+      let(:integration) { create(:xero_integration, organization:) }
+      let(:integration_collection_mapping) { create(:xero_collection_mapping, integration:, mapping_type: :tax) }
+      let(:update_args) { {tax_type: "OUTPUT2"} }
+
+      it "saves the tax type" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(integration_collection_mapping.reload.tax_type).to eq("OUTPUT2")
+      end
+    end
   end
 end

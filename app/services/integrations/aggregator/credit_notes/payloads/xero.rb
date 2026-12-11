@@ -10,13 +10,13 @@ module Integrations
           def item(credit_note_item)
             item = super
             item["item_code"] = item.delete("external_id")
-            item
+            with_tax_type(item)
           end
 
           def coupons
-            coupons = super
-            coupons.each do |coupon|
+            super.each do |coupon|
               coupon["item_code"] = coupon.delete("external_id")
+              with_tax_type(coupon)
             end
           end
         end

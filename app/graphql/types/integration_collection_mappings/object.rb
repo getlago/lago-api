@@ -22,7 +22,7 @@ module Types
 
       field :tax_code_error, String, null: true
 
-      # Only NetSuite mappings define currencies and tax settings: other providers answer null.
+      # NetSuite and Xero mappings define tax settings, only NetSuite defines currencies: other providers answer null.
       def currencies
         object.try(:currencies)&.map do |currency_code, currency_external_code|
           {currency_code:, currency_external_code:}
