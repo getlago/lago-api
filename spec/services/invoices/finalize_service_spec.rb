@@ -85,6 +85,85 @@ RSpec.describe Invoices::FinalizeService do
         end
       end
 
+      context "when the invoice bills a contract with a catalog wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:invoice) { create(:invoice, :draft, customer:, organization:, total_amount_cents: 850_00) }
+        let(:contract) { create(:contract, organization:, customer:) }
+        let(:wallet_attributes) { {} }
+
+        before do
+          contract_rate_card = create(:contract_rate_card, organization:, contract:)
+          rate_card_rate = create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+          create(:product_fee, invoice:, contract:, contract_rate_card:, rate_card_rate:, organization:)
+          create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes)
+        end
+
+        it "flags the contract for the clock without enqueueing a refresh" do
+          expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+
+        context "when catalog wallets are disabled" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+          it "does not flag the contract" do
+            expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the contract only has a terminated wallet" do
+          let(:wallet_attributes) { {terminated_at: Time.current} }
+
+          it "does not flag the contract" do
+            expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the draft has a zero total" do
+          let(:invoice) { create(:invoice, :draft, customer:, organization:, total_amount_cents: 0) }
+
+          it "does not flag the contract" do
+            expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the invoice is pending with a non-zero total" do
+          let(:invoice) { create(:invoice, customer:, organization:, status: :pending, total_amount_cents: 850_00) }
+
+          it "does not flag the contract" do
+            expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the draft is consolidated with a second contract" do
+          let(:other_contract) { create(:contract, organization:, customer:) }
+
+          before do
+            contract_rate_card = create(:contract_rate_card, organization:, contract: other_contract)
+            rate_card_rate = create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+            create(:product_fee, invoice:, contract: other_contract, contract_rate_card:, rate_card_rate:, organization:)
+            create(:catalog_wallet, organization:, customer:, contract: other_contract)
+          end
+
+          it "flags both contracts for the clock" do
+            expect { service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+            expect(other_contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+
       context "when the invoice is not a draft" do
         let(:invoice) do
           create(:invoice, status: :open, invoice_type: :credit, total_amount_cents: 850_00, customer:, organization:)

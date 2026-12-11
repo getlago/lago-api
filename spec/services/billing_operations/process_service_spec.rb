@@ -80,6 +80,68 @@ RSpec.describe BillingOperations::ProcessService do
     end
   end
 
+  context "when the invoice bills a contract with a catalog wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+    let(:wallet_attributes) { {} }
+
+    before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+    it "flags the contract of the created draft for the clock without enqueueing a refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(result.invoices.sole).to be_draft
+      expect(result.invoices.sole.contracts).to eq([contract])
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      expect(customer.reload.awaiting_wallet_refresh).to be(false)
+    end
+
+    context "when catalog wallets are disabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the contract only has a terminated wallet" do
+      let(:wallet_attributes) { {terminated_at: Time.current} }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has no grace period" do
+      let(:customer) { create(:customer, organization:, timezone: "UTC") }
+
+      it "finalizes the invoice and flags only the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_finalized
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        expect(customer.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has an active v1 wallet" do
+      before { create(:wallet, organization:, customer:) }
+
+      it "flags both the customer and the contract" do
+        result
+
+        expect(customer.reload.awaiting_wallet_refresh).to be(true)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+  end
+
   context "when the pending operation has no saved segments" do
     let(:operation) do
       create(:billing_operation, organization:, customer:, contract_rate_card:,
