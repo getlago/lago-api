@@ -853,6 +853,14 @@ RSpec.describe Billing::RateCards::Schedule do
       expect(schedule.next_obligation(from: starts_at).cycle.index).to eq(2)
     end
 
+    it "resumes from a cursor past the cycle in progress" do
+      from = Time.utc(2026, 12, 1)
+
+      expect(schedule.next_obligation(from:).coverage_started_at).to eq(Time.utc(2026, 12, 1))
+      expect(schedule.obligations_due_by(Time.utc(2027, 1, 1), from:).map { |obligation, at| [obligation.coverage_started_at, at] })
+        .to eq([[Time.utc(2026, 12, 1), Time.utc(2027, 1, 1)]])
+    end
+
     context "when the card is added exactly at a cycle boundary" do
       let(:added_to_active_contract_at) { Time.utc(2026, 12, 1) }
 
@@ -927,6 +935,10 @@ RSpec.describe Billing::RateCards::Schedule do
         due = schedule.obligations_due_by(Time.utc(2026, 12, 1), from: starts_at).to_a
 
         expect(due.map { |obligation, at| [obligation.segments.sole.started_at, at] }).to eq([[Time.utc(2026, 11, 5), Time.utc(2026, 12, 1)]])
+      end
+
+      it "resumes from a cursor past the segment in progress" do
+        expect(schedule.next_obligation(from: Time.utc(2026, 12, 1)).segments.sole.started_at).to eq(Time.utc(2026, 12, 1))
       end
     end
 
