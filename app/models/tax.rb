@@ -56,7 +56,6 @@ class Tax < ApplicationRecord
   # without any own tax of the billing entities it applies to. Taxes without customers are left out.
   # Links are counted on customers_taxes alone, then the links of discarded customers are subtracted,
   # so neither side scans the organization's customers whatever the join plan.
-  # Must match `applicable_customers`, which the update and destroy services keep using.
   def self.customers_counts(organization_id:, tax_ids:)
     links = Customer::AppliedTax.where(organization_id:, tax_id: tax_ids).reorder(nil)
     direct_counts = links.group(:tax_id).count
@@ -65,11 +64,7 @@ class Tax < ApplicationRecord
       .where("customers.organization_id = ? AND customers.deleted_at IS NOT NULL", organization_id)
       .group(:tax_id)
       .count
-    billing_entity_counts = Customer.where(organization_id:)
-      .joins("INNER JOIN billing_entities ON billing_entities.id = customers.billing_entity_id AND billing_entities.deleted_at IS NULL")
-      .joins("INNER JOIN billing_entities_taxes ON billing_entities_taxes.billing_entity_id = customers.billing_entity_id")
-      .where(billing_entities_taxes: {tax_id: tax_ids})
-      .where.not(Customer::AppliedTax.where("customers_taxes.customer_id = customers.id").arel.exists)
+    billing_entity_counts = billing_entity_customers_without_tax(organization_id:, tax_ids:)
       .reorder(nil)
       .group("billing_entities_taxes.tax_id")
       .count
@@ -79,8 +74,14 @@ class Tax < ApplicationRecord
     counts.select { |_tax_id, count| count.positive? }
   end
 
-  def customers_count
-    self.class.customers_counts(organization_id:, tax_ids: [id]).fetch(id, 0)
+  # Kept customers of the organization that have no own tax and belong to a kept billing entity carrying
+  # one of the taxes, which then applies to them by default. A customer appears once per matching tax.
+  def self.billing_entity_customers_without_tax(organization_id:, tax_ids:)
+    Customer.where(organization_id:)
+      .joins("INNER JOIN billing_entities ON billing_entities.id = customers.billing_entity_id AND billing_entities.deleted_at IS NULL")
+      .joins("INNER JOIN billing_entities_taxes ON billing_entities_taxes.billing_entity_id = customers.billing_entity_id")
+      .where(billing_entities_taxes: {tax_id: tax_ids})
+      .where.not(Customer::AppliedTax.where("customers_taxes.customer_id = customers.id").arel.exists)
   end
 
   def applicable_customers
@@ -90,12 +91,8 @@ class Tax < ApplicationRecord
     # NOTE: When applied to a billing_entity
     #       customer list = customer without tax in billing_entities with this tax (tax used as default) +
     #                       customer attached to the current tax
-    customers_without_taxes_query = organization.customers.left_joins(:applied_taxes)
-      .where(billing_entity_id: billing_entities.select(:id))
-      .group("customers.id")
-      .having("COUNT(customers_taxes.id) = 0")
-      .select(:id)
-    organization.customers.where(id: customers_without_taxes_query)
+    customers_without_taxes_query = self.class.billing_entity_customers_without_tax(organization_id:, tax_ids: [id])
+    organization.customers.where(id: customers_without_taxes_query.select(:id))
       .or(organization.customers.where(id: customers.select(:id)))
   end
 end

@@ -26,10 +26,11 @@ end
 #
 # Indexes
 #
-#  index_customers_taxes_on_customer_id             (customer_id)
-#  index_customers_taxes_on_customer_id_and_tax_id  (customer_id,tax_id) UNIQUE
-#  index_customers_taxes_on_organization_id         (organization_id)
-#  index_customers_taxes_on_tax_id                  (tax_id)
+#  index_customers_taxes_on_customer_id                 (customer_id)
+#  index_customers_taxes_on_customer_id_and_tax_id      (customer_id,tax_id) UNIQUE
+#  index_customers_taxes_on_organization_id             (organization_id)
+#  index_customers_taxes_on_tax_id                      (tax_id)
+#  index_customers_taxes_on_tax_id_and_organization_id  (tax_id,organization_id)
 #
 # Foreign Keys
 #

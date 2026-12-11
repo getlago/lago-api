@@ -993,6 +993,7 @@ DROP INDEX IF EXISTS public.index_daily_usages_on_organization_id;
 DROP INDEX IF EXISTS public.index_daily_usages_on_customer_id;
 DROP INDEX IF EXISTS public.index_daily_usages_on_contract_rate_card_id_and_usage_date;
 DROP INDEX IF EXISTS public.index_daily_usages_on_contract_id_and_usage_date;
+DROP INDEX IF EXISTS public.index_customers_taxes_on_tax_id_and_organization_id;
 DROP INDEX IF EXISTS public.index_customers_taxes_on_tax_id;
 DROP INDEX IF EXISTS public.index_customers_taxes_on_organization_id;
 DROP INDEX IF EXISTS public.index_customers_taxes_on_customer_id_and_tax_id;
@@ -11942,6 +11943,13 @@ CREATE INDEX index_customers_taxes_on_tax_id ON public.customers_taxes USING btr
 
 
 --
+-- Name: index_customers_taxes_on_tax_id_and_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_customers_taxes_on_tax_id_and_organization_id ON public.customers_taxes USING btree (tax_id, organization_id);
+
+
+--
 -- Name: index_daily_usages_on_contract_id_and_usage_date; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19281,6 +19289,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211133407'),
 ('20261211103958'),
 ('20261210171804'),
 ('20261210171801'),
