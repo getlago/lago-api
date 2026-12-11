@@ -81,6 +81,16 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
 
   it_behaves_like "a unique job" do
     let(:job_args) { [wallet.id] }
+    let(:failed_transaction) do
+      create(:catalog_wallet_transaction, :ongoing_balance, :failed, organization:, catalog_wallet: wallet, credit_allocation:)
+    end
+
+    it "keys the delayed job on the wallet and the failed entry" do
+      expect do
+        described_class.perform_later(wallet.id)
+        described_class.set(wait_until: 1.hour.from_now).perform_later(wallet.id, failed_transaction.id)
+      end.to change { enqueued_jobs.count }.by(2) # rubocop:disable RSpec/ExpectChange
+    end
   end
 
   describe "#perform" do
@@ -107,6 +117,31 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
       perform
 
       expect { described_class.perform_now(wallet.id) }.not_to change(CatalogWalletTransaction, :count)
+    end
+
+    context "with a failed entry id" do
+      subject(:perform) { described_class.perform_now(wallet.id, other_failed_entry.id) }
+
+      let(:other_failed_entry) do
+        create(
+          :catalog_wallet_transaction,
+          :ongoing_balance,
+          :failed,
+          organization:,
+          catalog_wallet: wallet,
+          credit_allocation:,
+          failed_at: 2.hours.ago
+        )
+      end
+
+      before { other_failed_entry }
+
+      it "creates one automatic entry with a credit purchase invoice" do
+        expect { perform }.to change(CatalogWalletTransaction, :count).by(1)
+
+        expect(wallet.transactions.settled.sole).to have_attributes(allocation_type: "ongoing_balance", credit_amount_cents: 7_000)
+        expect(wallet.transactions.settled.sole.invoice).to have_attributes(invoice_type: "credit_purchase", total_amount_cents: 5_500)
+      end
     end
 
     context "with a discarded wallet" do

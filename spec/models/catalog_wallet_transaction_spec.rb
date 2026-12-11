@@ -234,4 +234,22 @@ describe CatalogWalletTransaction do
       it { is_expected.not_to be_settles_at_finalization }
     end
   end
+
+  describe "#automatic_paid?" do
+    it "returns true for an ongoing-balance entry bought for a price" do
+      expect(build(:catalog_wallet_transaction, :ongoing_balance)).to be_automatic_paid
+    end
+
+    it "returns false for a free ongoing-balance entry" do
+      expect(build(:catalog_wallet_transaction, :ongoing_balance, purchase_amount_cents: 0)).not_to be_automatic_paid
+    end
+
+    it "returns false for a paid explicit top-up" do
+      expect(build(:catalog_wallet_transaction, purchase_amount_cents: 4_200)).not_to be_automatic_paid
+    end
+
+    it "returns false for a paid billing-cycle grant" do
+      expect(build(:catalog_wallet_transaction, :billing_cycle_grant, purchase_amount_cents: 4_200)).not_to be_automatic_paid
+    end
+  end
 end

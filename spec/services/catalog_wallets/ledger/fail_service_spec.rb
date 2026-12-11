@@ -5,8 +5,10 @@ require "rails_helper"
 describe CatalogWallets::Ledger::FailService do
   subject(:result) { described_class.call(wallet_transaction:) }
 
-  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+  let(:organization) { create(:organization, feature_flags:) }
+  let(:feature_flags) { %w[product_catalog catalog_wallets] }
   let(:wallet) { create(:catalog_wallet, organization:, balance_cents: 5_000) }
+  let(:credit_allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet) }
   let(:wallet_transaction) do
     create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000)
   end
@@ -74,6 +76,135 @@ describe CatalogWallets::Ledger::FailService do
     it "raises a lock error" do
       expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
       expect(wallet_transaction.reload).to be_pending
+    end
+  end
+
+  context "when the entry is an automatic paid top-up" do
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:, purchase_amount_cents: 6_500)
+    end
+
+    before do
+      freeze_time
+      credit_allocation
+    end
+
+    it "schedules the top-up job for the end of the pause, keyed on the wallet and the failed entry" do
+      expect { result }.to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+        .with(wallet.id, wallet_transaction.id)
+        .at(Time.current + 1.hour)
+    end
+
+    it "enqueues the scheduled top-up job after commit" do
+      expect { result }.to have_enqueued_job_after_commit(CatalogWallets::ThresholdTopUp::CreateJob).with(wallet.id, wallet_transaction.id)
+    end
+
+    context "when the previous automatic paid top-up failed too" do
+      before do
+        create(:catalog_wallet_transaction, :failed, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
+          purchase_amount_cents: 6_500, created_at: 2.hours.ago, failed_at: 2.hours.ago)
+      end
+
+      it "schedules nothing, so the next balance change rechecks the threshold" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "when the previous automatic paid top-up was settled" do
+      before do
+        create(:catalog_wallet_transaction, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
+          purchase_amount_cents: 6_500, created_at: 2.hours.ago)
+        create(:catalog_wallet_transaction, :failed, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
+          purchase_amount_cents: 6_500, created_at: 3.hours.ago, failed_at: 3.hours.ago)
+      end
+
+      it "schedules the top-up job for the end of the pause" do
+        expect { result }.to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+          .with(wallet.id, wallet_transaction.id)
+          .at(Time.current + 1.hour)
+      end
+    end
+
+    context "when the entry already failed" do
+      let(:wallet_transaction) do
+        create(:catalog_wallet_transaction, :failed, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:, purchase_amount_cents: 6_500)
+      end
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "when the entry is settled" do
+      let(:wallet_transaction) do
+        create(:catalog_wallet_transaction, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:, purchase_amount_cents: 6_500)
+      end
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "when the credit allocation is discarded" do
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet, deleted_at: Time.current)
+      end
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "when the catalog_wallets flag is off" do
+      let(:feature_flags) { %w[product_catalog] }
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+  end
+
+  context "when the entry is a free automatic top-up" do
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:, purchase_amount_cents: 0)
+    end
+
+    before { credit_allocation }
+
+    it "enqueues nothing" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+    end
+  end
+
+  context "when the entry is an explicit top-up" do
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, reason: "top_up", purchase_amount_cents: 4_000)
+    end
+
+    before { credit_allocation }
+
+    it "enqueues the per-wallet top-up job after commit" do
+      expect { result }.to have_enqueued_job_after_commit(CatalogWallets::ThresholdTopUp::CreateJob).with(wallet.id)
+    end
+
+    it "enqueues it at once" do
+      expect { result }.to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob).with(wallet.id).at(:no_wait)
+    end
+
+    context "when the wallet has a billing-cycle credit allocation only" do
+      let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet) }
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "when the catalog_wallets flag is off" do
+      let(:feature_flags) { %w[product_catalog] }
+
+      it "enqueues nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+      end
     end
   end
 end
