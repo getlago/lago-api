@@ -466,12 +466,12 @@ RSpec.describe FixedCharges::UpdateService do
       context "when the plan is a child plan" do
         let(:fixed_charge) { create(:fixed_charge, plan: create(:plan, organization:, parent: plan), add_on:) }
 
-        it "sends the webhook and flags the draft invoices without an activity log" do
-          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", notified_plan)
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 

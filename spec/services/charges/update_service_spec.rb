@@ -505,12 +505,12 @@ RSpec.describe Charges::UpdateService do
       context "when the plan is a child plan" do
         let(:plan) { create(:plan, parent: create(:plan)) }
 
-        it "sends the webhook and flags the draft invoices without an activity log" do
-          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 

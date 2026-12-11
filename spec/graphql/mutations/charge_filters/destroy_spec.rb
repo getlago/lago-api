@@ -107,6 +107,18 @@ RSpec.describe Mutations::ChargeFilters::Destroy, type: :graphql do
       expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
     end
 
+    context "when the filter belongs to a child plan" do
+      let(:child_plan) { create(:plan, organization:, parent: plan) }
+      let(:charge) { create(:standard_charge, plan: child_plan, billable_metric:) }
+
+      it "notifies nothing" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(result["data"]["destroyChargeFilter"]["id"]).to be_present
+        expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+      end
+    end
+
     context "when the write fails" do
       let(:variables) { {input: {id: "unknown"}} }
 

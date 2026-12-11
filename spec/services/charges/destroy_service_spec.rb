@@ -94,12 +94,12 @@ RSpec.describe Charges::DestroyService do
         let(:plan) { create(:plan, parent: subscription.plan) }
         let(:charge) { create(:standard_charge, plan:, billable_metric:) }
 
-        it "sends the webhook and flags the draft invoices without an activity log" do
-          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result.charge).to be_discarded
           expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 

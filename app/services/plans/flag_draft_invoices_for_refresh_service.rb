@@ -9,15 +9,18 @@ module Plans
 
     BATCH_SIZE = 1_000
 
-    SUBSCRIPTION_ON_PLAN_SQL = <<~SQL.squish
-      EXISTS (
+    # LIMIT 1 keeps the lateral lookup dependent on each candidate invoice. An EXISTS lets the planner
+    # pick a hash semi-join that reads every invoice_subscriptions row of the plan's subscriptions.
+    MATCHING_SUBSCRIPTION_JOIN_SQL = <<~SQL.squish
+      CROSS JOIN LATERAL (
         SELECT 1
         FROM invoice_subscriptions
         INNER JOIN subscriptions
           ON subscriptions.id = invoice_subscriptions.subscription_id
         WHERE invoice_subscriptions.invoice_id = invoices.id
           AND subscriptions.plan_id = :plan_id
-      )
+        LIMIT 1
+      ) matching_subscription
     SQL
 
     def initialize(plan:)
@@ -32,7 +35,7 @@ module Plans
       # No index returns them in id order, so keyset batching on invoices would scan all the
       # organization's drafts for each batch.
       draft_ids = plan.organization.invoices.draft
-        .where(SUBSCRIPTION_ON_PLAN_SQL, plan_id: plan.id)
+        .joins(ActiveRecord::Base.sanitize_sql_array([MATCHING_SUBSCRIPTION_JOIN_SQL, {plan_id: plan.id}]))
         .pluck(:id)
 
       # One statement per batch, outside any transaction: row locks are held for one batch only.

@@ -30,4 +30,8 @@ RSpec.describe Plans::FlagDraftInvoicesForRefreshJob do
   it "releases its uniqueness lock when it starts executing" do
     expect(described_class.lock_strategy_class).to eq(ActiveJob::Uniqueness::Strategies::UntilExecuting)
   end
+
+  it "keeps its uniqueness lock for 5 minutes at most" do
+    expect(described_class.lock_options[:lock_ttl]).to eq(5.minutes)
+  end
 end

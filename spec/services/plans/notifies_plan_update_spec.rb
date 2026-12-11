@@ -49,12 +49,11 @@ RSpec.describe Plans::NotifiesPlanUpdate do
   context "with a child plan" do
     let(:plan) { create(:plan, organization:, parent_id: parent_plan.id) }
 
-    it "enqueues the draft invoices flag and sends the webhook without an activity log" do
-      expect { result }.to have_enqueued_job_after_commit(Plans::FlagDraftInvoicesForRefreshJob).with(plan.id)
-
+    it "emits nothing" do
       expect(result).to be_success
+      expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce)
-      expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan)
+      expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
 

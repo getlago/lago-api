@@ -174,12 +174,12 @@ RSpec.describe ChargeFilters::UpdateService do
           )
         end
 
-        it "sends the webhook and flags the draft invoices without an activity log" do
-          expect { service }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", charge.plan)
+        it "notifies nothing" do
+          expect { service }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(service).to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
 
