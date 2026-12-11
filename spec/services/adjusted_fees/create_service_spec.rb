@@ -128,6 +128,31 @@ RSpec.describe AdjustedFees::CreateService do
         end
       end
 
+      context "when a units-only adjustment computes a fee amount above what amount_cents holds" do
+        # 1e18 units * 10 EUR (standard charge amount) * 100 (EUR subunit) = 1e21 > 2**63 - 1
+        let(:charge) { create(:standard_charge, billable_metric:, plan: subscription.plan, properties: {amount: "10"}) }
+        let(:charge_filter) { nil }
+        let(:params) { {fee_id: fee.id, units: 1e18} }
+
+        it "returns a validation failure on the units without creating an adjusted fee" do
+          result = nil
+          expect { result = create_service.call }.not_to change(AdjustedFee, :count)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+        end
+      end
+
+      context "when a units-only adjustment computes a fee amount that amount_cents holds" do
+        let(:charge) { create(:standard_charge, billable_metric:, plan: subscription.plan, properties: {amount: "10"}) }
+        let(:charge_filter) { nil }
+        let(:params) { {fee_id: fee.id, units: 1e15} }
+
+        it "creates the adjusted fee" do
+          expect { create_service.call }.to change(AdjustedFee, :count).by(1)
+        end
+      end
+
       context "when the unit cents exceed the bigint maximum in a currency with a subunit of 10000" do
         # 999_999_999_999_999 * 10_000 (CLF subunit) = 9.99e18 > 2**63 - 1
         let(:params) { {fee_id: fee.id, units: 1, unit_precise_amount: "9" * 15} }

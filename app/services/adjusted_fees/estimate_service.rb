@@ -32,6 +32,11 @@ module AdjustedFees
         init_from_charge_fee(adjusted_fee)
       end
 
+      # A units-only adjustment gets its amount from the charge model, so the bound is checked on the result.
+      if estimated_fee.amount_cents.abs > AdjustedFee::MAX_AMOUNT_CENTS
+        return result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
+      end
+
       reset_presentation_breakdowns(estimated_fee)
 
       apply_taxes_and_assign_ids(estimated_fee) unless customer.tax_customer
