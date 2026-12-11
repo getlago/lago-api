@@ -61,6 +61,18 @@ RSpec.describe BillingOperation do
   end
 
   describe "Scopes" do
+    describe ".processable" do
+      it "selects periodic operations and units changes and skips rate-change reconciliations" do
+        periodic = described_class::PERIODIC_ACTIONS.keys.map do |action_type|
+          create(:billing_operation, organization:, customer:, contract_rate_card:, action_type:)
+        end
+        change = create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage")
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage", reason: :rate_change)
+
+        expect(described_class.processable).to contain_exactly(*periodic, change)
+      end
+    end
+
     describe ".reconciliation_sources" do
       subject(:sources) { contract_rate_card.billing_operations.reconciliation_sources(at:) }
 
