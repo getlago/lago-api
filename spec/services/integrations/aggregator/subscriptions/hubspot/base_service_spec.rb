@@ -36,8 +36,26 @@ RSpec.describe Integrations::Aggregator::Subscriptions::Hubspot::BaseService do
     context "when the subscription skips the CRM connection" do
       before { create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip) }
 
-      it "returns nil" do
-        expect(service.send(:integration_customer)).to be_nil
+      it "returns the customer's hubspot connection" do
+        expect(service.send(:integration_customer)).to eq(integration_customer)
+      end
+    end
+
+    context "with multi_connection enabled" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:plan) { create(:plan, organization:) }
+
+      it "returns the customer's default hubspot connection" do
+        expect(service.send(:integration_customer)).to eq(integration_customer)
+      end
+
+      context "when the subscription skips the CRM connection" do
+        before { create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip) }
+
+        it "returns nil" do
+          expect(service.send(:integration_customer)).to be_nil
+        end
       end
     end
   end
