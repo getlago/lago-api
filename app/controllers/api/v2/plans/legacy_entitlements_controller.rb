@@ -3,8 +3,8 @@
 module Api
   module V2
     module Plans
-      # Replaces and merges the entitlements of a catalog plan, and removes one of their privilege values, with the v1
-      # body, and the v2 response and errors.
+      # Merges the entitlements of a catalog plan, and removes one of their privilege values, with the v1 body, and
+      # the v2 response and errors.
       class LegacyEntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
 
@@ -28,11 +28,6 @@ module Api
           end
         end
 
-        # Replaces: discards the features and values left out of the body.
-        def create
-          update_entitlements(partial: false)
-        end
-
         # Merges: keeps the features and values left out of the body.
         def update
           update_entitlements(partial: true)
@@ -44,7 +39,7 @@ module Api
 
         def update_entitlements(partial:)
           permitted = params.slice(:entitlements).permit(entitlements: {})
-          # An empty map is valid, and a replace with it discards every entitlement. A missing or non-map value is a 400.
+          # An empty map is valid and changes nothing. A missing or non-map value is a 400.
           return missing_parameter_error(ActionController::ParameterMissing.new(:entitlements)) unless permitted.key?(:entitlements)
 
           result = ::Entitlement::PlanEntitlementsUpdateService.call(

@@ -3,8 +3,8 @@
 module Api
   module V2
     module Plans
-      # Lists, shows and removes the entitlements of a catalog plan, and sets or removes one of their privilege values,
-      # with the v2 response and errors.
+      # Lists, shows, grants and removes the entitlements of a catalog plan, and sets or removes one of their
+      # privilege values, with the v2 body, response and errors.
       class EntitlementsController < Api::V2::BaseController
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
@@ -34,6 +34,29 @@ module Api
           return not_found_error(resource: "feature") unless entitlement
 
           result = ::Entitlement::PlanEntitlementDestroyService.call(entitlement:)
+
+          if result.success?
+            render_plan_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
+        end
+
+        # The feature, the privileges and the values are checked by the service under the plan lock.
+        def create
+          entitlement = params[:entitlement]
+          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
+
+          # permit drops a values that is not a list of objects, and a single object would fail on map.
+          values = entitlement[:values]
+          values_list = values.nil? || (values.is_a?(Array) && values.all?(ActionController::Parameters))
+          return validation_errors(errors: {values: ["value_is_invalid"]}) unless values_list
+
+          result = ::Entitlement::PlanEntitlementGrantService.call(
+            plan: catalog_plan,
+            feature_code: create_params[:feature_code],
+            values: create_params[:values].presence&.map(&:to_h)
+          )
 
           if result.success?
             render_plan_entitlement(result.entitlement)
@@ -81,6 +104,12 @@ module Api
         private
 
         attr_reader :catalog_plan
+
+        # Not params.expect, which raises on a root holding only a blank values. permit keeps an explicit null value,
+        # which the service refuses as value_is_mandatory.
+        def create_params
+          @create_params ||= params[:entitlement].permit(:feature_code, values: %i[privilege_code value])
+        end
 
         # A partial unique index allows one kept entitlement per feature and catalog plan. The join leaves out a
         # discarded feature.

@@ -14,7 +14,7 @@ describe "Override the entitlements of a contract through API v2" do
 
     api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Pro", code: "pro", currency: "USD"}}) }
     api_call do
-      post_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 10, admins: 2}, sso: {domains: "a.com"}}})
+      patch_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 10, admins: 2}, sso: {domains: "a.com"}}})
     end
 
     api_call do

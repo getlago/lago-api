@@ -89,7 +89,7 @@ RSpec.describe "API v2 routing parity" do
   it "routes the plan entitlement routes to the v2 controllers under /api/v2" do
     {
       [:get, "/plans/foo/entitlements"] => {controller: "api/v2/plans/entitlements", action: "index", plan_code: "foo"},
-      [:post, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "create", plan_code: "foo"},
+      [:post, "/plans/foo/entitlements"] => {controller: "api/v2/plans/entitlements", action: "create", plan_code: "foo"},
       [:patch, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "update", plan_code: "foo"},
       [:get, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "show", plan_code: "foo", code: "seats.v2"},
       [:delete, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "destroy", plan_code: "foo", code: "seats.v2"},
@@ -99,6 +99,11 @@ RSpec.describe "API v2 routing parity" do
     }.each do |(method, path), expected|
       expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(expected)
     end
+  end
+
+  it "routes the plan entitlements collection POST to the native v2 controller under /api/v2" do
+    expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/entitlements", method: :post))
+      .to eq(controller: "api/v2/plans/entitlements", action: "create", plan_code: "foo")
   end
 
   it "does not route the plan entitlements collection DELETE to the v1 plan destroy under /api/v2" do

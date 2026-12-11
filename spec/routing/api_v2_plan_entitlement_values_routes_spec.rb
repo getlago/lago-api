@@ -95,6 +95,38 @@ RSpec.describe "API v2 plan entitlement value routes" do
     )
   end
 
+  describe "POST of the collection" do
+    it "routes to the plan entitlements controller, without a feature code" do
+      expect(recognize("/api/v2/plans/premium/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "premium"
+      )
+    end
+
+    it "keeps the dots of the plan code" do
+      expect(recognize("/api/v2/plans/a.b/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "a.b"
+      )
+    end
+
+    it "reads a plan code ending in entitlements greedily" do
+      expect(recognize("/api/v2/plans/x/entitlements/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "x/entitlements"
+      )
+    end
+
+    it "keeps routing the applied rate cards create" do
+      expect(recognize("/api/v2/plans/p/entitlements/applied_rate_cards", :post)).to eq(
+        controller: "api/v2/plan_rate_cards", action: "create", plan_code: "p/entitlements"
+      )
+    end
+
+    it "keeps routing the plan wallets create" do
+      expect(recognize("/api/v2/plans/p/wallets", :post)).to eq(
+        controller: "api/v2/plan_wallets", action: "create", plan_code: "p"
+      )
+    end
+  end
+
   it "keeps routing the phase 1 merge" do
     expect(recognize("/api/v2/plans/p/entitlements", :patch)).to eq(
       controller: "api/v2/plans/legacy_entitlements", action: "update", plan_code: "p"

@@ -1207,6 +1207,462 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     end
   end
 
+  describe "POST /api/v2/plans/:plan_code/entitlements" do
+    subject(:request) { post_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements#{query}", request_params) }
+
+    let(:plan_code) { catalog_plan.code }
+    let(:query) { "" }
+    let(:sso) { create(:feature, organization:, code: "sso", name: "SSO", description: nil) }
+    let(:provider) { create(:privilege, organization:, feature: sso, code: "provider", name: nil, value_type: "string") }
+    let(:seats_value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "10") }
+    let(:values) { [{privilege_code: "provider", value: "okta"}] }
+    let(:request_params) { {entitlement: {feature_code: "sso", values:}} }
+
+    before do
+      provider
+      seats_value
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+    end
+
+    shared_examples "a refused grant" do |status, body|
+      it "returns the error and writes nothing" do
+        expect { request }
+          .to not_change(Entitlement::Entitlement.with_discarded, :count)
+          .and not_change(Entitlement::EntitlementValue.with_discarded, :count)
+
+        expect(response).to have_http_status(status)
+        expect(json).to eq(body)
+        expect(seats_value.reload).to have_attributes(value: "10", deleted_at: nil)
+      end
+    end
+
+    shared_examples "a grant not found" do |resource|
+      it "returns not found and writes nothing" do
+        expect { request }
+          .to not_change(Entitlement::Entitlement.with_discarded, :count)
+          .and not_change(Entitlement::EntitlementValue.with_discarded, :count)
+
+        expect(response).to be_v2_not_found_error(resource)
+      end
+    end
+
+    def granted(feature_code)
+      catalog_plan.entitlements.for_feature_code(feature_code).sole
+    end
+
+    include_examples "requires API permission", "plan", "write"
+
+    it "grants the feature, renders it and keeps the other features" do
+      expect { request }.to change(Entitlement::Entitlement, :count).by(1)
+
+      expect(response).to have_http_status(:success)
+      expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+      expect(granted("sso").values.sole).to have_attributes(privilege: provider, value: "okta")
+      expect(catalog_plan.entitlements.map { it.feature.code }).to match_array(%w[seats sso])
+      expect(seats_value.reload).to have_attributes(value: "10", deleted_at: nil)
+    end
+
+    context "without values" do
+      let(:request_params) { {entitlement: {feature_code: "sso"}} }
+
+      it "grants the feature with no values" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), []))
+        expect(granted("sso").values).to be_empty
+      end
+    end
+
+    [nil, []].each do |blank_values|
+      context "with values #{blank_values.inspect}" do
+        let(:values) { blank_values }
+
+        it "grants the feature with no values" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), []))
+          expect(granted("sso").values).to be_empty
+        end
+      end
+    end
+
+    context "with a value of each type" do
+      let(:values) do
+        [
+          {privilege_code: "provider", value: "okta"},
+          {privilege_code: "users", value: "25"},
+          {privilege_code: "enabled", value: false},
+          {privilege_code: "tier", value: "gold"}
+        ]
+      end
+
+      before do
+        create(:privilege, organization:, feature: sso, code: "users", name: nil, value_type: "integer")
+        create(:privilege, organization:, feature: sso, code: "enabled", name: nil, value_type: "boolean")
+        create(:privilege, organization:, feature: sso, code: "tier", name: nil, value_type: "select", config: {select_options: %w[basic gold]})
+      end
+
+      it "saves and renders each value cast by type" do
+        request
+
+        expect(response).to have_http_status(:success)
+        # `match` rather than `eq`, so that the values compose with match_array: the whole body is still compared.
+        expect(json).to match(
+          plan_entitlement: entitlement_json(
+            granted("sso"),
+            match_array([
+              {privilege_code: "provider", value: "okta"},
+              {privilege_code: "users", value: 25},
+              {privilege_code: "enabled", value: false},
+              {privilege_code: "tier", value: "gold"}
+            ])
+          )
+        )
+        expect(granted("sso").values.to_h { [it.privilege.code, it.value] })
+          .to eq("provider" => "okta", "users" => "25", "enabled" => "false", "tier" => "gold")
+      end
+    end
+
+    context "with a plan code containing a dot" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, code: "a.b") }
+
+      it "grants the feature" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+      end
+    end
+
+    context "when the feature is already granted" do
+      before { post_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements", request_params) }
+
+      include_examples "a refused grant", :unprocessable_content, {code: "validation_errors", details: [{code: "value_already_exist", field: "feature_code", meta: {}}]}
+    end
+
+    context "with a repeated privilege code" do
+      let(:values) { [{privilege_code: "provider", value: "okta"}, {privilege_code: "provider", value: "azure"}] }
+
+      include_examples "a refused grant", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_already_exist", field: "values[1].privilege_code", meta: {}}]}
+    end
+
+    context "without feature_code" do
+      let(:request_params) { {entitlement: {values:}} }
+
+      include_examples "a refused grant", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_mandatory", field: "feature_code", meta: {}}]}
+    end
+
+    [
+      ["a list", ["sso"]],
+      ["an object", {a: 1}]
+    ].each do |name, feature_code|
+      # permit drops a feature_code that is not a scalar.
+      context "with a feature_code that is #{name}" do
+        let(:request_params) { {entitlement: {feature_code:, values:}} }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "feature_code", meta: {}}]}
+      end
+    end
+
+    [
+      ["without privilege_code", {value: "okta"}],
+      ["with a null privilege_code", {privilege_code: nil, value: "okta"}],
+      ["with a blank privilege_code", {privilege_code: "", value: "okta"}]
+    ].each do |name, item|
+      context "with an item #{name}" do
+        let(:values) { [item] }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "values[0].privilege_code", meta: {}}]}
+      end
+    end
+
+    [
+      ["without value", {privilege_code: "provider"}],
+      ["with a null value", {privilege_code: "provider", value: nil}]
+    ].each do |name, item|
+      context "with an item #{name}" do
+        let(:values) { [item] }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_mandatory", field: "values[0].value", meta: {}}]}
+      end
+    end
+
+    context "with a numeric feature_code and privilege_code" do
+      let(:request_params) { {entitlement: {feature_code: 123, values: [{privilege_code: 5, value: 10}]}} }
+      let(:numbered) { create(:feature, organization:, code: "123", name: nil, description: nil) }
+
+      before { create(:privilege, organization:, feature: numbered, code: "5", name: nil, value_type: "integer") }
+
+      it "grants the feature of the same string code" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(granted("123"), [{privilege_code: "5", value: 10}]))
+      end
+
+      context "when the feature is already granted" do
+        before { post_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements", request_params) }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_already_exist", field: "feature_code", meta: {}}]}
+      end
+    end
+
+    context "with an unknown feature" do
+      let(:request_params) { {entitlement: {feature_code: "unknown", values: []}} }
+
+      include_examples "a grant not found", "feature"
+    end
+
+    context "with a discarded feature" do
+      before { sso.discard! }
+
+      include_examples "a grant not found", "feature"
+    end
+
+    context "with an unknown privilege" do
+      let(:values) { [{privilege_code: "unknown", value: "okta"}] }
+
+      include_examples "a grant not found", "privilege"
+    end
+
+    context "with an unknown plan code" do
+      let(:plan_code) { "unknown" }
+
+      include_examples "a grant not found", "plan"
+    end
+
+    context "with the catalog plan of another organization" do
+      let(:plan_code) { create(:catalog_plan, organization: create(:organization), code: "shared").code }
+
+      include_examples "a grant not found", "plan"
+    end
+
+    context "with a legacy plan code" do
+      let(:plan_code) { create(:plan, organization:, code: "legacy").code }
+
+      before { allow(Entitlement::PlanEntitlementGrantService).to receive(:call).and_call_original }
+
+      include_examples "a grant not found", "plan"
+
+      it "does not call the service" do
+        request
+
+        expect(Entitlement::PlanEntitlementGrantService).not_to have_received(:call)
+      end
+    end
+
+    context "with an invalid integer value" do
+      let(:values) { [{privilege_code: "provider", value: "okta"}, {privilege_code: "users", value: "many"}] }
+
+      before { create(:privilege, organization:, feature: sso, code: "users", name: nil, value_type: "integer") }
+
+      include_examples "a refused grant", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_is_invalid", field: "values[1].value", meta: {}}]}
+    end
+
+    context "with a select value outside its options" do
+      let(:values) { [{privilege_code: "tier", value: "silver"}] }
+
+      before { create(:privilege, organization:, feature: sso, code: "tier", name: nil, value_type: "select", config: {select_options: %w[basic gold]}) }
+
+      include_examples "a refused grant", :unprocessable_content,
+        {code: "validation_errors", details: [{code: "value_not_in_select_options", field: "values[0].value", meta: {allowed_values: %w[basic gold]}}]}
+    end
+
+    context "with more values than an entitlement holds" do
+      let(:values) { Array.new(value_count) { {privilege_code: "p_#{it}", value: "x"} } }
+
+      before do
+        now = Time.current
+        rows = Array.new(51) do
+          {organization_id: organization.id, entitlement_feature_id: sso.id, code: "p_#{it}", value_type: "string", config: {}, created_at: now, updated_at: now}
+        end
+        Entitlement::Privilege.insert_all!(rows) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      context "with 50 values" do
+        let(:value_count) { 50 }
+
+        it "accepts them" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan_entitlement][:values].size).to eq(50)
+          expect(granted("sso").values.count).to eq(50)
+        end
+      end
+
+      context "with 51 values" do
+        let(:value_count) { 51 }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "too_many_values", field: "values", meta: {max_items: 50}}]}
+      end
+    end
+
+    context "with more entitlements than a catalog plan holds" do
+      let(:values) { [] }
+
+      before do
+        now = Time.current
+        rows = bulk_create_features(organization, bulk_count).values.map do |feature_id|
+          {organization_id: organization.id, catalog_plan_id: catalog_plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+        end
+        Entitlement::Entitlement.insert_all!(rows) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      context "with the 200th feature" do
+        let(:bulk_count) { 198 } # seats and 198 bulk features: sso is the 200th
+
+        it "grants it" do
+          request
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.entitlements.count).to eq(200)
+        end
+      end
+
+      context "with the 201st feature" do
+        let(:bulk_count) { 199 } # seats and 199 bulk features: the plan is full
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "too_many_entitlements", field: "base", meta: {max_items: 200}}]}
+      end
+    end
+
+    [
+      ["values is a string", "okta", "values"],
+      ["values is an empty string", "", "values"],
+      ["values is false", false, "values"],
+      ["values is an empty object", {}, "values"],
+      ["values is an object", {privilege_code: "provider", value: "okta"}, "values"],
+      ["an item is not an object", ["okta"], "values"],
+      ["an item after a valid one is not an object", [{privilege_code: "provider", value: "okta"}, "okta"], "values"]
+    ].each do |name, raw_values, field|
+      context "when #{name}" do
+        let(:values) { raw_values }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_invalid", field:, meta: {}}]}
+      end
+    end
+
+    context "with a form encoded body" do
+      subject(:request) do
+        post "/api/v2/plans/#{plan_code}/entitlements", params: request_params,
+          headers: {"Accept" => "application/json", "Authorization" => "Bearer #{organization.api_keys.first.value}"}
+      end
+
+      it "grants the feature with its values" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+      end
+
+      context "when values is not a list" do
+        let(:values) { "okta" }
+
+        include_examples "a refused grant", :unprocessable_content,
+          {code: "validation_errors", details: [{code: "value_is_invalid", field: "values", meta: {}}]}
+      end
+    end
+
+    context "without the entitlement key" do
+      let(:request_params) { {feature_code: "sso", values:} }
+
+      include_examples "a refused grant", :bad_request,
+        {code: "missing_parameter", details: [{code: "missing", field: "entitlement", meta: {}}]}
+    end
+
+    context "when entitlement is not an object" do
+      let(:request_params) { {entitlement: "sso"} }
+
+      include_examples "a refused grant", :bad_request,
+        {code: "missing_parameter", details: [{code: "missing", field: "entitlement", meta: {}}]}
+    end
+
+    context "with expands" do
+      let(:query) { "?expands[]=feature" }
+
+      include_examples "a refused grant", :bad_request,
+        {code: "expand_not_supported", details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["feature"]}}]}
+    end
+
+    [
+      ["limit", "1"],
+      ["page", "1"],
+      ["after", "x"]
+    ].each do |name, value|
+      context "with the #{name} pagination parameter" do
+        let(:query) { "?#{name}=#{value}" }
+
+        include_examples "a refused grant", :bad_request,
+          {code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: name, meta: {}}]}
+      end
+    end
+
+    context "with the entitlement_events flag and a webhook endpoint" do
+      before do
+        organization.enable_feature_flag!(:entitlement_events)
+        create(:webhook_endpoint, organization:)
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+      end
+
+      it "sends one plan_entitlement.created webhook and activity log" do
+        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once)
+
+        expect(response).to have_http_status(:success)
+        expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", granted("sso"))
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          granted("sso"), "plan_entitlement.created", after_commit: true,
+          changes: {"values" => [nil, [{privilege_code: "provider", value: "okta"}]]},
+          activity_object: hash_including(lago_id: granted("sso").id, values: [{privilege_code: "provider", value: "okta"}])
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).once
+      end
+
+      context "when the grant is refused" do
+        before { post_with_token(organization, "/api/v2/plans/#{plan_code}/entitlements", request_params) }
+
+        it "sends no webhook and writes no activity log" do
+          expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          # The activity log of the first grant only.
+          expect(Utils::ActivityLog).to have_received(:produce).once
+        end
+      end
+    end
+
+    it "sends nothing without the entitlement_events flag" do
+      expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+      expect(response).to have_http_status(:success)
+      expect(Utils::ActivityLog).not_to have_received(:produce)
+    end
+
+    context "without the product catalog", product_catalog: false do
+      include_examples "a refused grant", :forbidden, {code: "feature_unavailable", details: []}
+    end
+
+    context "without an API key" do
+      it "returns unauthorized" do
+        post("/api/v2/plans/#{plan_code}/entitlements", params: request_params.to_json)
+
+        expect(response).to have_http_status(:unauthorized)
+      end
+    end
+  end
+
   def entitlement_json(entitlement, values)
     entitlement = Entitlement::Entitlement.with_discarded.find(entitlement.id)
 
