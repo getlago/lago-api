@@ -123,7 +123,7 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
   describe "#effective_accounting_connection" do
     context "when the customer has a default accounting connection" do
       let!(:default_connection) do
-        create(:netsuite_customer, customer: resolution_customer, organization:, is_default: true)
+        create(:netsuite_customer, customer: resolution_customer, organization:)
       end
 
       it "returns the customer default" do

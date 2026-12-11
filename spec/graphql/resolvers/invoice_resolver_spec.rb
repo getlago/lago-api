@@ -617,8 +617,8 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
     let(:hubspot_customer) { create(:hubspot_customer, customer:) }
     let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: false) }
-    let(:netsuite_customer) { create(:netsuite_customer, customer:, is_default: true) }
-    let(:xero_customer) { create(:xero_customer, customer:) }
+    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
 
     before do
       create(:integration_resource, integration: hubspot_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "hubspot-id")
