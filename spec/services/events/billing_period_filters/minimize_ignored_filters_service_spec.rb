@@ -147,6 +147,52 @@ RSpec.describe Events::BillingPeriodFilters::MinimizeIgnoredFiltersService do
     end
   end
 
+  describe "clauses applying from an instant" do
+    let(:from_key) { Events::BillingPeriodFilters::IgnoredFilter::FROM_KEY }
+    let(:early) { Time.utc(2026, 10, 10) }
+    let(:late) { Time.utc(2026, 10, 20) }
+
+    context "when a clause has no property key left" do
+      let(:ignored_filters) { [{"size" => [], from_key => [early]}, {"steps" => ["25"]}] }
+
+      it "drops the clause, as it would exclude every event from then on" do
+        expect(service_result.ignored_filters).to eq([{"steps" => ["25"]}])
+      end
+    end
+
+    context "when a clause applying always covers one applying from an instant" do
+      let(:ignored_filters) { [{"size" => ["512"], "steps" => ["25"], from_key => [early]}, {"size" => ["512"]}] }
+
+      it "drops the one applying from an instant" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"]}])
+      end
+    end
+
+    context "when a clause applying from an instant constrains fewer keys than one applying always" do
+      let(:ignored_filters) { [{"size" => ["512"], "steps" => ["25"]}, {"size" => ["512"], from_key => [early]}] }
+
+      it "keeps both, as the first one also leaves out earlier events" do
+        expect(service_result.ignored_filters).to eq(ignored_filters)
+      end
+    end
+
+    context "when clauses on the same values apply from different instants" do
+      let(:ignored_filters) { [{"size" => ["512"], from_key => [late]}, {"size" => ["512"], from_key => [early]}] }
+
+      it "merges them into one, which the stores apply from the earliest" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"], from_key => [late, early]}])
+      end
+    end
+
+    context "when clauses applying from the same instant differ on a single key" do
+      let(:ignored_filters) { [{"size" => ["512"], from_key => [early]}, {"size" => ["1024"], from_key => [early]}] }
+
+      it "merges them on that key" do
+        expect(service_result.ignored_filters).to eq([{"size" => %w[512 1024], from_key => [early]}])
+      end
+    end
+  end
+
   describe "with a charge holding thousands of filters" do
     let(:models) { Array.new(160) { "model-#{it}" } }
     let(:types) { %w[input output cached] }
