@@ -32,8 +32,9 @@ end
 #
 # Indexes
 #
-#  idx_contract_alerts_code_unique                (organization_id,contract_external_id,code) UNIQUE WHERE (deleted_at IS NULL)
-#  idx_contract_alerts_scope_with_filters_unique  (organization_id,contract_external_id,alert_type,product_id,product_filter_id,with_product_filters) UNIQUE NULLS NOT DISTINCT WHERE (deleted_at IS NULL)
+#  idx_contract_alerts_code_unique                            (organization_id,contract_external_id,code) UNIQUE WHERE (deleted_at IS NULL)
+#  idx_contract_alerts_scope_with_filters_unique              (organization_id,contract_external_id,alert_type,product_id,product_filter_id,with_product_filters) UNIQUE NULLS NOT DISTINCT WHERE (deleted_at IS NULL)
+#  index_usage_monitoring_contract_alerts_on_organization_id  (organization_id)
 #
 # Foreign Keys
 #

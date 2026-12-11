@@ -576,6 +576,7 @@ DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_wallet_id
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_triggered_at;
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_subscription_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_organization_id;
+DROP INDEX IF EXISTS public.index_usage_monitoring_contract_alerts_on_organization_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_wallet_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_subscription_external_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_organization_id;
@@ -14909,6 +14910,13 @@ CREATE INDEX index_usage_monitoring_alerts_on_wallet_id ON public.usage_monitori
 
 
 --
+-- Name: index_usage_monitoring_contract_alerts_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_usage_monitoring_contract_alerts_on_organization_id ON public.usage_monitoring_contract_alerts USING btree (organization_id);
+
+
+--
 -- Name: index_usage_monitoring_triggered_alerts_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19329,6 +19337,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211164521'),
 ('20261211164520'),
 ('20261211164519'),
 ('20261211164517'),
