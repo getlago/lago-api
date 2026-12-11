@@ -33,7 +33,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlements: [seats_body, sso_body])
+      expect(json).to eq(entitlements: [seats_body, sso_body])
     end
 
     context "with two values on an entitlement" do
@@ -50,7 +50,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_entitlements].first[:values].pluck(:privilege_code)).to eq(%w[max admins])
+        expect(json[:entitlements].first[:values].pluck(:privilege_code)).to eq(%w[max admins])
       end
     end
 
@@ -63,7 +63,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_entitlements]).to eq([[entitlement.id, seats_body], [sso_entitlement.id, sso_body]].sort_by(&:first).map(&:last))
+        expect(json[:entitlements]).to eq([[entitlement.id, seats_body], [sso_entitlement.id, sso_body]].sort_by(&:first).map(&:last))
       end
     end
 
@@ -74,7 +74,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(entitlements: [seats_body])
       end
     end
 
@@ -85,7 +85,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(entitlements: [seats_body])
         expect(sso_entitlement.reload).not_to be_discarded
       end
     end
@@ -104,7 +104,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body, sso_body])
+        expect(json).to eq(entitlements: [seats_body, sso_body])
       end
     end
 
@@ -117,7 +117,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(entitlements: [seats_body])
       end
     end
 
@@ -128,7 +128,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [])
+        expect(json).to eq(entitlements: [])
       end
     end
 
@@ -242,7 +242,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlement: plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}]))
+      expect(json).to eq(entitlement: plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}]))
     end
 
     context "with a feature code containing a dot" do
@@ -252,7 +252,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}]))
+        expect(json).to eq(entitlement: plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}]))
       end
     end
 
@@ -439,9 +439,9 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect(response).to have_http_status(:success)
         # `match` rather than `eq`, so that the values compose with match_array: the whole body is still compared.
         expect(json).to match(
-          plan_entitlement: plan_entitlement_json(entitlement, match_array([{privilege_code: "max", value: 30}, {privilege_code: "min", value: 5}]))
+          entitlement: plan_entitlement_json(entitlement, match_array([{privilege_code: "max", value: 30}, {privilege_code: "min", value: 5}]))
         )
-        expect(json[:plan_entitlement][:deleted_at]).to be_present
+        expect(json[:entitlement][:deleted_at]).to be_present
         expect(entitlement.reload).to be_discarded
         expect(value.reload).to be_discarded
       end
@@ -463,7 +463,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       request
       get_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/entitlements")
 
-      expect(json).to eq(plan_entitlements: [])
+      expect(json).to eq(entitlements: [])
       expect(other_entitlement.reload).not_to be_discarded
       expect(other_value.reload).to have_attributes(value: "40", deleted_at: nil)
     end
@@ -495,7 +495,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_entitlement][:feature_code]).to eq("seats.v2")
+        expect(json[:entitlement][:feature_code]).to eq("seats.v2")
         expect(entitlement.reload).to be_discarded
       end
     end
@@ -678,7 +678,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       expect { request }.to change(Entitlement::EntitlementValue, :count).by(1)
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
+      expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
       expect(entitlement.values.sole).to have_attributes(privilege:, value: "60")
     end
 
@@ -689,7 +689,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
+        expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
       end
     end
 
@@ -703,7 +703,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect { request }.not_to change(Entitlement::EntitlementValue, :count)
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 70}]))
+        expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 70}]))
         expect(value.reload.value).to eq("70")
       end
     end
@@ -741,7 +741,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
             .and not_change { entitlement.reload.updated_at }
 
           expect(response).to have_http_status(:success)
-          expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
+          expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
           expect(Utils::ActivityLog).not_to have_received(:produce)
         end
       end
@@ -763,7 +763,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max.users", value: 60}]))
+        expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "max.users", value: 60}]))
       end
     end
 
@@ -989,7 +989,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
+      expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
       expect(entitlement.reload.updated_at).to be > created_at
       expect(value.reload).to be_discarded
       expect(other_value.reload).not_to be_discarded
@@ -1074,7 +1074,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
+        expect(json).to eq(entitlement: entitlement_json(entitlement, [{privilege_code: "label", value: "gold"}]))
         expect(value.reload).to be_discarded
       end
     end
@@ -1256,7 +1256,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       expect { request }.to change(Entitlement::Entitlement, :count).by(1)
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+      expect(json).to eq(entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
       expect(granted("sso").values.sole).to have_attributes(privilege: provider, value: "okta")
       expect(catalog_plan.entitlements.map { it.feature.code }).to match_array(%w[seats sso])
       expect(seats_value.reload).to have_attributes(value: "10", deleted_at: nil)
@@ -1269,7 +1269,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), []))
+        expect(json).to eq(entitlement: entitlement_json(granted("sso"), []))
         expect(granted("sso").values).to be_empty
       end
     end
@@ -1282,7 +1282,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), []))
+          expect(json).to eq(entitlement: entitlement_json(granted("sso"), []))
           expect(granted("sso").values).to be_empty
         end
       end
@@ -1310,7 +1310,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect(response).to have_http_status(:success)
         # `match` rather than `eq`, so that the values compose with match_array: the whole body is still compared.
         expect(json).to match(
-          plan_entitlement: entitlement_json(
+          entitlement: entitlement_json(
             granted("sso"),
             match_array([
               {privilege_code: "provider", value: "okta"},
@@ -1332,7 +1332,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+        expect(json).to eq(entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
       end
     end
 
@@ -1404,7 +1404,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(granted("123"), [{privilege_code: "5", value: 10}]))
+        expect(json).to eq(entitlement: entitlement_json(granted("123"), [{privilege_code: "5", value: 10}]))
       end
 
       context "when the feature is already granted" do
@@ -1495,7 +1495,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json[:plan_entitlement][:values].size).to eq(50)
+          expect(json[:entitlement][:values].size).to eq(50)
           expect(granted("sso").values.count).to eq(50)
         end
       end
@@ -1565,7 +1565,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
+        expect(json).to eq(entitlement: entitlement_json(granted("sso"), [{privilege_code: "provider", value: "okta"}]))
       end
 
       context "when values is not a list" do
