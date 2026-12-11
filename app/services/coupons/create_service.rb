@@ -53,10 +53,6 @@ module Coupons
         return result.not_allowed_failure!(code: "only_one_limitation_type_per_coupon_allowed")
       end
 
-      if fee_types.present? && billable_metrics.present?
-        return result.single_validation_failure!(field: :allowed_fee_types, error_code: "invalid_limitations_combination")
-      end
-
       ActiveRecord::Base.transaction do
         coupon.save!
 
@@ -102,7 +98,7 @@ module Coupons
     end
 
     def fee_types
-      limitations[:fee_types]&.compact&.map(&:to_s)&.uniq
+      limitations[:fee_types]
     end
 
     def billable_metrics

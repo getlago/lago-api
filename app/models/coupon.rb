@@ -26,7 +26,7 @@ class Coupon < ApplicationRecord
     :forever
   ].freeze
 
-  LIMITATION_FEE_TYPES = %w[subscription charge fixed_charge commitment].freeze
+  LIMITATION_FEE_TYPES = %w[subscription charge fixed_charge].freeze
 
   self.discard_column = :deleted_at
 

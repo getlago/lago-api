@@ -440,16 +440,17 @@ RSpec.describe Coupons::CreateService do
 
       context "when combined with billable metric limitations in graphql context" do
         let_it_be(:billable_metric) { create(:billable_metric, organization:) }
-        let(:applies_to) { {billable_metric_ids: [billable_metric.id], fee_types: ["charge"]} }
+        let(:applies_to) { {billable_metric_ids: [billable_metric.id], fee_types: ["charge", "subscription"]} }
 
         before { CurrentContext.source = "graphql" }
 
-        it "returns a validation error" do
+        it "creates the coupon with both limitations" do
           result = create_service.call
 
-          expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::ValidationFailure)
-          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_limitations_combination"])
+          expect(result).to be_success
+          expect(result.coupon.limited_billable_metrics).to eq(true)
+          expect(result.coupon.billable_metrics).to eq([billable_metric])
+          expect(result.coupon.allowed_fee_types).to eq(["charge", "subscription"])
         end
       end
     end

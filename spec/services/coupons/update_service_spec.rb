@@ -287,19 +287,19 @@ RSpec.describe Coupons::UpdateService do
       context "when the coupon is limited to billable metrics" do
         let_it_be(:billable_metric) { create(:billable_metric, organization:) }
         let(:coupon) { create(:coupon, organization:, limited_billable_metrics: true) }
-        let(:applies_to) { {fee_types: ["charge"]} }
+        let(:applies_to) { {fee_types: ["subscription"]} }
 
         before do
           CurrentContext.source = "graphql"
           create(:coupon_billable_metric, coupon:, billable_metric:)
         end
 
-        it "returns a validation error" do
+        it "updates the coupon and keeps both limitations" do
           result = update_service.call
 
-          expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::ValidationFailure)
-          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_limitations_combination"])
+          expect(result).to be_success
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+          expect(result.coupon.limited_billable_metrics).to eq(true)
         end
       end
 
@@ -310,13 +310,13 @@ RSpec.describe Coupons::UpdateService do
 
         before { CurrentContext.source = "graphql" }
 
-        it "returns a validation error" do
+        it "updates the coupon and keeps the fee types" do
           result = update_service.call
 
-          expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::ValidationFailure)
-          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_limitations_combination"])
-          expect(coupon.reload.billable_metrics).to be_empty
+          expect(result).to be_success
+          expect(result.coupon.billable_metrics).to eq([billable_metric])
+          expect(result.coupon.limited_billable_metrics).to eq(true)
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
         end
       end
 

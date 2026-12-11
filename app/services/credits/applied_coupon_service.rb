@@ -18,7 +18,7 @@ module Credits
 
       return result unless matches_currency?
       return result if already_applied?
-      return result unless limitation_scope.any?
+      return result unless fees.any?
 
       credit_amount = AppliedCoupons::AmountService.call(applied_coupon:, base_amount_cents:).amount
 
@@ -104,20 +104,17 @@ module Credits
     end
 
     def fees
-      @fees ||= if coupon.limited_fee_types?
-        limitation_scope.where(fee_type: coupon.allowed_fee_types)
-      else
-        limitation_scope
-      end
-    end
+      @fees ||= begin
+        scope = if coupon.limited_billable_metrics?
+          billable_metric_related_fees
+        elsif coupon.limited_plans?
+          plan_related_fees
+        else
+          invoice.fees
+        end
 
-    def limitation_scope
-      @limitation_scope ||= if coupon.limited_billable_metrics?
-        billable_metric_related_fees
-      elsif coupon.limited_plans?
-        plan_related_fees
-      else
-        invoice.fees
+        scope = scope.where(fee_type: coupon.allowed_fee_types) if coupon.limited_fee_types?
+        scope
       end
     end
 

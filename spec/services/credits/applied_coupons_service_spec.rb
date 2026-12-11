@@ -426,46 +426,46 @@ RSpec.describe Credits::AppliedCouponsService do
       let(:fee) { create(:fee, amount_cents: 100, invoice:, subscription:) }
       let(:charge_fee) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
 
-      let(:fee_type_coupon) do
-        create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"])
-      end
+      let(:coupon) { create(:coupon, limited_plans: true) }
       let(:applied_coupon) do
         create(
           :applied_coupon,
-          coupon: fee_type_coupon,
+          coupon:,
           customer: subscription.customer,
-          percentage_rate: 100.00
+          amount_cents: 30,
+          amount_currency: plan.amount_currency
         )
       end
 
-      let(:coupon_latest) { create(:coupon, limited_plans: true) }
+      let(:coupon_latest) do
+        create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"])
+      end
       let(:applied_coupon_latest) do
         create(
           :applied_coupon,
           coupon: coupon_latest,
           customer: subscription.customer,
-          amount_cents: 30,
-          amount_currency: plan.amount_currency,
+          percentage_rate: 100.00,
           created_at: applied_coupon.created_at + 1.day
         )
       end
 
       before do
-        create(:coupon_plan, coupon: coupon_latest, plan:)
+        create(:coupon_plan, coupon:, plan:)
         charge_fee
       end
 
-      it "applies the plan limited coupon first even when applied later" do
+      it "applies the fee type limited coupon first even when applied later" do
         result = credit_service.call
 
         expect(result).to be_success
         expect(result.invoice.credits.count).to eq(2)
-        # plan coupon runs first: 30 weighted over the 200 of plan fees, 15 on the subscription fee
-        expect(result.invoice.credits.find_by(applied_coupon: applied_coupon_latest).amount_cents).to eq(30)
-        # fee type coupon then takes 100% of the 85 the subscription fee has left (100 - 15)
-        expect(result.invoice.credits.find_by(applied_coupon:).amount_cents).to eq(85)
-        expect(result.invoice.coupons_amount_cents).to eq(115)
-        expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(85)
+        # fee type coupon runs first: 100% of the 100 subscription fee
+        expect(result.invoice.credits.find_by(applied_coupon: applied_coupon_latest).amount_cents).to eq(100)
+        # plan coupon then takes its 30 from the 100 the charge fee has left
+        expect(result.invoice.credits.find_by(applied_coupon:).amount_cents).to eq(30)
+        expect(result.invoice.coupons_amount_cents).to eq(130)
+        expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(70)
       end
     end
   end

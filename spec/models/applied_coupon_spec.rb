@@ -46,17 +46,21 @@ RSpec.describe AppliedCoupon do
       let(:billable_metric_limited) do
         create(:applied_coupon, customer:, created_at: 1.day.ago, coupon: create(:coupon, limited_billable_metrics: true))
       end
+      let(:plan_and_fee_type_limited) do
+        create(:applied_coupon, customer:, created_at: 1.hour.ago, coupon: create(:coupon, limited_plans: true, allowed_fee_types: ["subscription"]))
+      end
 
       before do
         unlimited
         fee_type_limited
         plan_limited
         billable_metric_limited
+        plan_and_fee_type_limited
       end
 
       it "orders from the most specific to the least specific limitation" do
         expect(customer.applied_coupons.in_application_order).to eq(
-          [billable_metric_limited, plan_limited, fee_type_limited, unlimited]
+          [billable_metric_limited, plan_and_fee_type_limited, fee_type_limited, plan_limited, unlimited]
         )
       end
     end

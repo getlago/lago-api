@@ -55,10 +55,6 @@ module Coupons
 
         coupon.allowed_fee_types = fee_types || [] if limitations.key?(:fee_types)
 
-        if coupon.allowed_fee_types.present? && coupon.limited_billable_metrics?
-          return result.single_validation_failure!(field: :allowed_fee_types, error_code: "invalid_limitations_combination")
-        end
-
         coupon.code = params[:code] if params.key?(:code)
         coupon.coupon_type = params[:coupon_type] if params.key?(:coupon_type)
         coupon.amount_cents = params[:amount_cents] if params.key?(:amount_cents)
@@ -133,7 +129,7 @@ module Coupons
     end
 
     def fee_types
-      limitations[:fee_types]&.compact&.map(&:to_s)&.uniq
+      limitations[:fee_types]
     end
 
     def billable_metrics
