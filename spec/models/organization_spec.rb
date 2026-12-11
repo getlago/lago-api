@@ -1156,6 +1156,30 @@ RSpec.describe Organization do
       end
     end
 
+    context "when the organization has a sandbox" do
+      let(:clickhouse_events_store) { true }
+      let(:sandbox_store) { false }
+
+      before { create(:organization, :sandbox, production_organization: organization, clickhouse_events_store: sandbox_store) }
+
+      it "refuses the flag while the sandbox is not on the ClickHouse store" do
+        expect { organization.reload.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.errors[:feature_flags]).to eq(["requires_clickhouse_events_store"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+      end
+
+      context "when the sandbox is on the ClickHouse store" do
+        let(:sandbox_store) { true }
+
+        it "enables the flag" do
+          organization.reload.enable_feature_flag!(flag)
+
+          expect(organization.reload.feature_flags).to include(flag)
+        end
+      end
+    end
+
     context "when a flagged organization predates the guard" do
       let(:organization) { create(:organization) }
 

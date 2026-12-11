@@ -476,12 +476,12 @@ class Organization < ApplicationRecord
     errors.add(:customer_portal_locked_fields, :unsupported_value)
   end
 
-  # The stamp runs in the ClickHouse events pipeline only.
+  # The stamp runs in the ClickHouse events pipeline only. The sandbox mirrors the flag, so it needs the store too.
   def validate_wallet_stamping_events_store
     flag = "top_prio_wallet_stamping"
     return unless feature_flags.include?(flag)
-    return if clickhouse_events_store?
     return unless !feature_flags_was.include?(flag) || will_save_change_to_clickhouse_events_store?
+    return if clickhouse_events_store? && (sandbox_organization.nil? || sandbox_organization.clickhouse_events_store?)
 
     errors.add(:feature_flags, :requires_clickhouse_events_store)
   end
