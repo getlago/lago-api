@@ -28,6 +28,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
   # One read per segment, nil when it falls back to the full history
   let(:invoice_reads) { [nil, march_snapshot, april_snapshot] }
   let(:usage_reads) { [march_snapshot, april_snapshot] }
+  # Segments of the March invoice, each one read with reads on
+  let(:march_buckets) { 1 }
   # Bucket of the snapshot row edited by "bills from the stored snapshot"
   let(:edited_filter) { nil }
 
@@ -271,36 +273,14 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
   end
 
   shared_examples "bills the same with every snapshot flag" do
-    context "with both flags off" do
-      it "bills from the full history" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to be_empty
-        expect(read_periods).to eq(usage: [], invoice: [])
-      end
+    it "bills what the full history bills, starting from the snapshots" do
+      expect(bill.slice(*billed.keys)).to eq(billed)
+      expect(written_snapshots).to match_array(expected_snapshots)
+      expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
     end
 
-    context "with snapshot writes only" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots] }
-
-      it "writes the snapshots and bills from the full history" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(usage: [], invoice: [])
-      end
-    end
-
-    context "with snapshot writes and reads" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
-
-      it "bills what the full history bills, starting from the snapshots" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
-      end
-    end
-
-    context "with snapshot writes and reads skipped by the opt-out" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values skip_recurring_aggregation_snapshots] }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots persisted_recurring_values] }
 
       it "bills from the full history without writing snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
@@ -309,13 +289,20 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       end
     end
 
-    context "with snapshot reads only" do
-      let(:snapshot_flags) { %w[persisted_recurring_values] }
+    context "when opted out for the March invoice, then back in" do
+      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots] }
 
-      it "finds no snapshot and bills from the full history" do
+      def bill_at(time)
+        super.tap { organization.update!(feature_flags: organization.feature_flags - %w[skip_recurring_aggregation_snapshots]) if time == march_billed_at }
+      end
+
+      it "bills what the full history bills, starting from the April snapshot" do
         expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to be_empty
-        expect(read_periods).to eq(invoice: invoice_reads.map { nil }, usage: usage_reads.map { nil })
+        expect(written_snapshots).to match_array(expected_snapshots.reject { it[:to] == march_snapshot })
+        expect(read_periods).to eq(
+          invoice: invoice_reads.drop(march_buckets).map { (it == march_snapshot) ? nil : it },
+          usage: usage_reads.map { (it == march_snapshot) ? nil : it }
+        )
       end
     end
   end
@@ -643,6 +630,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     # Both cards start with the contract, so only the March segment prices the EU filter
     # (BillingSegment#priced_product_filter_ids): April reads the March snapshots as stale.
     let(:invoice_reads) { [nil, nil, nil, nil, april_snapshot, april_snapshot] }
+    let(:march_buckets) { 2 }
     let(:usage_reads) { [nil, nil, april_snapshot, april_snapshot] }
 
     def create_product_filters

@@ -90,10 +90,9 @@ namespace :recipes do
 end
 
 def recurring_snapshots_backfill_warn_writes_off(organization)
-  return if RecurringAggregationSnapshots.write_enabled?(organization)
+  return if RecurringAggregationSnapshots.enabled?(organization)
 
-  puts "Warning: recurring_aggregation_snapshots is off or skip_recurring_aggregation_snapshots is on, " \
-    "so no invoice will write the snapshots of later periods."
+  puts "Warning: skip_recurring_aggregation_snapshots is on, so no invoice will write the snapshots of later periods."
 end
 
 def recurring_snapshots_backfill_report(
