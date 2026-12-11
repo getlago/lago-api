@@ -131,11 +131,11 @@ RSpec.describe Scim::BaseController do
     context "with a sandbox organization", :premium do
       let(:organization) { create(:organization, :sandbox, premium_integrations: ["scim"]) }
 
-      it "answers 403, as the sandbox mirrors the members of its production" do
+      it "lets the token through like any other organization" do
         get("/scim/v2/Users", headers:)
 
-        expect_scim_error(403, "Forbidden")
-        expect(scim_token.reload.last_used_at).to be_nil
+        expect_scim_error(404, "Resource not found")
+        expect(scim_token.reload.last_used_at).to be_present
       end
     end
   end
