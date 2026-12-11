@@ -61,6 +61,31 @@ RSpec.describe Entitlement::Entitlement do
         expect(described_class.where(organization:).for_feature_code("sso")).to be_empty
       end
     end
+
+    describe ".on_plan_or_contract" do
+      let(:organization) { create(:organization) }
+      let(:feature) { create(:feature, organization:) }
+      let(:plan_entitlement) { create(:entitlement, organization:, feature:, plan: create(:plan, organization:)) }
+      let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, feature:) }
+      let(:contract_entitlement) { create(:entitlement, :contract, organization:, feature:) }
+      let(:canceled_contract_entitlement) do
+        create(:entitlement, organization:, feature:, plan: nil, contract: create(:contract, :canceled, organization:))
+      end
+      let(:subscription_entitlement) { create(:entitlement, :subscription, organization:, feature:) }
+
+      before do
+        plan_entitlement
+        catalog_plan_entitlement
+        contract_entitlement
+        canceled_contract_entitlement
+        subscription_entitlement
+      end
+
+      it "returns the entitlements of a plan, a catalog plan or a contract that is not canceled" do
+        expect(described_class.where(organization:).on_plan_or_contract)
+          .to match_array([plan_entitlement, catalog_plan_entitlement, contract_entitlement])
+      end
+    end
   end
 
   describe "#owner_plan" do
