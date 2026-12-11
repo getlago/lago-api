@@ -62,6 +62,84 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::CustomerUpdatedService do
         end
       end
 
+      context "when the customer is deleted while the webhook is processed" do
+        before do
+          # The link lookup finds the customer kept, then the customer is deleted before its payment method is updated.
+          allow(PaymentProviderCustomers::Stripe::UpdatePaymentMethodService).to receive(:call).and_wrap_original do |method, **args|
+            Customer.find(customer.id).discard!
+            method.call(**args)
+          end
+        end
+
+        it "succeeds without updating the payment method" do
+          result = webhook_service.call
+
+          expect(result).to be_success
+          expect(stripe_customer.reload.payment_method_id).to be_nil
+          expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
+        end
+      end
+
+      context "when the customer is deleted right after the link lookup" do
+        before do
+          # The link is found while the customer is kept, then the customer is deleted before it is loaded.
+          allow(PaymentProviderCustomers::StripeCustomer).to receive(:by_provider_id_from_organization).and_wrap_original do |method, *args|
+            link = method.call(*args).first
+            Customer.find(customer.id).discard!
+            PaymentProviderCustomers::StripeCustomer.where(id: link.id)
+          end
+        end
+
+        it "succeeds without updating the payment method" do
+          result = webhook_service.call
+
+          expect(result).to be_success
+          expect(stripe_customer.reload.payment_method_id).to be_nil
+          expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
+        end
+
+        it "does not raise through the event handler" do
+          expect { PaymentProviders::Stripe::HandleEventService.call(organization:, event_json:) }.not_to raise_error
+
+          expect(stripe_customer.reload.payment_method_id).to be_nil
+          expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
+        end
+      end
+
+      context "when the customer was deleted before the webhook" do
+        let(:event_json) do
+          get_stripe_fixtures("webhooks/customer_updated.json", version:) do |h|
+            h["data"]["object"]["metadata"] = {lago_customer_id: customer.id}
+          end
+        end
+
+        before { Customer.find(customer.id).discard! }
+
+        it "succeeds without updating the payment method" do
+          result = webhook_service.call
+
+          expect(result).to be_success
+          expect(result.stripe_customer).to be_nil
+          expect(stripe_customer.reload.payment_method_id).to be_nil
+          expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
+        end
+      end
+
+      context "when updating the payment method fails for another reason" do
+        before do
+          allow(PaymentProviderCustomers::Stripe::UpdatePaymentMethodService).to receive(:call)
+            .and_return(BaseService::Result.new.service_failure!(code: "other_error", message: "Other error"))
+        end
+
+        it "returns the failure" do
+          result = webhook_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ServiceFailure)
+          expect(result.error.code).to eq("other_error")
+        end
+      end
+
       context "when customer is not found" do
         let(:provider_customer_id) { "cus_InvaLid" }
 
