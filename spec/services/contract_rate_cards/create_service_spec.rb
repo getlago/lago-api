@@ -340,6 +340,29 @@ RSpec.describe ContractRateCards::CreateService do
         expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 11, 10, 15))
         expect(result.contract_rate_card.billing_operations).to be_empty
       end
+
+      context "when the card starts in a later cycle" do
+        let(:params) { super().merge(start_date: "2027-01-15") }
+
+        it "schedules nothing yet" do
+          expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
+          expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2027, 1, 14, 15)) # Jan 15 00:00 in Tokyo, the card's start
+        end
+      end
+    end
+
+    context "when the contract is terminated before the lock is taken" do
+      before do
+        allow(contract).to receive(:lock!).and_wrap_original do |original, *args|
+          Contract.find(contract.id).update!(status: :terminated, terminated_at: Time.current)
+          original.call(*args)
+        end
+      end
+
+      it "fails with a contract_locked error and saves nothing" do
+        expect { result }.not_to change(ContractRateCard, :count)
+        expect(result.error.messages[:contract]).to eq(["contract_locked"])
+      end
     end
 
     context "when the billing-schedule lock is held" do
@@ -358,7 +381,7 @@ RSpec.describe ContractRateCards::CreateService do
 
       it "leaves the cycle in progress to its end" do
         expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
-        expect(result.contract_rate_card.next_billing_at).to be > now
+        expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 11, 30, 15)) # Dec 1 00:00 in Tokyo, end of the cycle holding the Nov 11 start
       end
 
       context "with a past start_date" do

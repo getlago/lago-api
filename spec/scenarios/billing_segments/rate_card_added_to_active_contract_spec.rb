@@ -237,6 +237,16 @@ describe "A rate card added to an active contract" do
 
       expect(added_card_operations.map(&:first).last).to eq(Time.utc(2026, 12, 1))
     end
+
+    context "when the card starts on the day it is added" do
+      let(:card_effective_date) { nil }
+
+      it "bills the rest of the cycle in progress at once, prorated" do
+        add_card
+
+        expect(added_card_fees).to eq([[Time.utc(2026, 11, 10), 1, (1_000 * 21.fdiv(30)).round]]) # Nov 10 to Dec 1: 21 of 30 days.
+      end
+    end
   end
 
   context "when the card starts inside the cycle in progress" do
