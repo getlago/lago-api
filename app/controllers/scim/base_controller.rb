@@ -4,6 +4,10 @@ module Scim
   # Entry point of the SCIM API under /scim/v2. Every answer, errors included, uses the RFC 7644 envelope. The
   # organization comes only from the token, never from headers, path or params. The token is never logged.
   class BaseController < ApplicationController
+    # Rails picks the handler declared last, so the not-found rescues are redeclared after the catch-all.
+    rescue_from StandardError, with: :internal_error
+    rescue_from ActionController::RoutingError, ActiveRecord::RecordNotFound, with: :not_found
+
     before_action :authenticate
     before_action :throttle_token
     before_action :authorize_organization
@@ -28,15 +32,13 @@ module Scim
       request.authorization.to_s[/\ABearer +(.+)\z/i, 1]
     end
 
-    # A token with the right secret always authenticates, whatever the failure counters say. Failures are counted per
-    # (network, token id) for a known token id, so a dead token behind an identity provider IP shared by many tenants
-    # only blocks itself. A malformed or missing token, or an unknown id, is counted and refused per network, before
-    # any further work. Each answer for a well-formed token costs one primary key lookup.
+    # The right secret always authenticates, whatever the failure counters say (see AttemptsThrottle::RULES).
     def authenticate
       token_id, secret = ScimToken.parse(bearer_token)
       return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless token_id
 
-      candidate = ScimToken.find_by(id: token_id)
+      # Revoked tokens included, so a dead token left in an identity provider is counted on its own id.
+      candidate = ScimToken.with_discarded.find_by(id: token_id)
       return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless candidate
 
       if candidate.authentic?(secret)
@@ -46,13 +48,13 @@ module Scim
       end
     end
 
-    # 429 when the counter is already at its limit, otherwise the failure is counted and answered 401.
     def fail_authentication(rule, *identifiers)
-      return render_too_many_requests(rule, *identifiers) if ::Auth::AttemptsThrottle.at_limit?(rule, *identifiers)
-
-      ::Auth::AttemptsThrottle.hit!(rule, *identifiers)
-      response.set_header("WWW-Authenticate", "Bearer")
-      render_scim_error(status: 401, detail: "Unauthorized")
+      if ::Auth::AttemptsThrottle.hit!(rule, *identifiers)
+        render_too_many_requests(rule, *identifiers)
+      else
+        response.set_header("WWW-Authenticate", "Bearer")
+        render_scim_error(status: 401, detail: "Unauthorized")
+      end
     end
 
     def throttle_token
@@ -62,7 +64,9 @@ module Scim
     end
 
     def authorize_organization
-      if !current_organization.scim_enabled? || current_organization.awaiting_payment_method?
+      # A sandbox mirrors the members and roles of its production, so SCIM provisions production only.
+      if !current_organization.scim_enabled? || current_organization.awaiting_payment_method? ||
+          current_organization.sandbox?
         render_scim_error(status: 403, detail: "Forbidden")
       end
     end
@@ -75,6 +79,12 @@ module Scim
     def render_too_many_requests(rule, *identifiers)
       response.set_header("Retry-After", ::Auth::AttemptsThrottle.retry_after(rule, *identifiers).to_s)
       render_scim_error(status: 429, detail: "Too many requests")
+    end
+
+    def internal_error(error)
+      Sentry.capture_exception(error) if ENV["SENTRY_DSN"].present?
+      Rails.logger.error("[SCIM] #{error.class}: #{error.message}")
+      render_scim_error(status: 500, detail: "Internal server error")
     end
 
     def render_scim_error(status:, detail:)

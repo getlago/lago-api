@@ -30,18 +30,9 @@ class ScimToken < ApplicationRecord
     TOKEN_FORMAT.match(token.to_s)&.captures
   end
 
-  # A malformed token is refused before any query; a known id is checked in constant time against the digest.
-  def self.authenticate(token)
-    id, secret = parse(token)
-    return unless id
-
-    record = find_by(id:)
-    record if record&.authentic?(secret)
-  end
-
-  # The secret matches the stored digest, compared in constant time, and the token has not expired.
+  # The secret matches the stored digest, compared in constant time, and the token is neither revoked nor expired.
   def authentic?(secret)
-    ActiveSupport::SecurityUtils.secure_compare(token_digest, self.class.digest(secret.to_s)) && !expired?
+    ActiveSupport::SecurityUtils.secure_compare(token_digest, self.class.digest(secret.to_s)) && kept? && !expired?
   end
 
   def expired?(now = Time.current)
