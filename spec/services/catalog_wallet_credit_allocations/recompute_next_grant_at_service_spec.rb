@@ -206,6 +206,18 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
     end
   end
 
+  context "with a stored date later than a cycle the rate now prices" do
+    let(:rates) { [{effective_from: Time.utc(2026, 4, 20)}] }
+    let(:stored) { Time.utc(2026, 6, 1) }
+    let(:floor) { Time.utc(2026, 4, 15) }
+
+    it "moves the date back to that cycle" do
+      result
+
+      expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+    end
+  end
+
   context "with a first rate starting mid-cycle" do
     let(:rates) { [{effective_from: Time.utc(2026, 1, 15)}] }
 

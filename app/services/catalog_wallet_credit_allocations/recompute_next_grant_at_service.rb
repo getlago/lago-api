@@ -54,8 +54,9 @@ module CatalogWalletCreditAllocations
 
     def next_cycle_start(schedule)
       last_grant = credit_allocation.transactions.counted_grants.maximum(:source_cycle_started_at)
+      stored = [credit_allocation.next_grant_at, floor].compact.min if credit_allocation.next_grant_at
       # The epoch precedes any first cycle, which starts at the card's local midnight, before contract.started_at.
-      from = [last_grant, credit_allocation.next_grant_at].compact.max || floor || Time.zone.at(0)
+      from = [last_grant, stored].compact.max || floor || Time.zone.at(0)
 
       while (obligation = schedule.next_obligation(from:))
         cycle = obligation.cycle
