@@ -17,7 +17,7 @@ module Api
           )
 
           if result.success?
-            render_entitlements(result.entitlements)
+            render_contract_entitlements(result.entitlements)
           else
             render_entitlements_error(result)
           end
@@ -32,7 +32,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_contract_entitlement(result.entitlement)
           else
             render_error_response(result)
           end

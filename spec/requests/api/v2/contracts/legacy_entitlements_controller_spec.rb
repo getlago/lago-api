@@ -49,7 +49,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlements: [seats(value: 60, source: "contract")])
+      expect(json).to eq(contract_entitlements: [seats(value: 60, source: "contract")])
       expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])
     end
 
@@ -78,7 +78,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(
-          entitlements: [
+          contract_entitlements: [
             {
               lago_contract_id: contract.id,
               feature_code: "sso",
@@ -98,7 +98,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlements: [seats(value: 50, source: "plan")])
+        expect(json).to eq(contract_entitlements: [seats(value: 50, source: "plan")])
       end
     end
 
@@ -124,7 +124,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json[:entitlements].size).to eq(200) # 199 bulk features + seats of the catalog plan
+          expect(json[:contract_entitlements].size).to eq(200) # 199 bulk features + seats of the catalog plan
         end
       end
 
@@ -142,7 +142,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json[:entitlements].sole[:values].size).to eq(50)
+          expect(json[:contract_entitlements].sole[:values].size).to eq(50)
         end
       end
 
@@ -215,7 +215,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlements: [seats(value: 60, source: "contract")])
+        expect(json).to eq(contract_entitlements: [seats(value: 60, source: "contract")])
       end
     end
 
@@ -335,7 +335,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlement: seats_without_max)
+      expect(json).to eq(contract_entitlement: seats_without_max)
       expect(contract_value.reload).to be_discarded
       # The contract row has no value left and the plan grants seats, so it is discarded too.
       expect(contract_entitlement.reload).to be_discarded
@@ -343,7 +343,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         .to eq([[privilege.id, nil]])
 
       get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements")
-      expect(json).to eq(entitlements: [seats_without_max])
+      expect(json).to eq(contract_entitlements: [seats_without_max])
     end
 
     it "keeps the value of another contract on the same catalog plan" do
@@ -372,7 +372,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
           .with("contract_entitlement.updated", contract, {contract_entitlement: seats_without_max})
 
-        expect(json).to eq(entitlement: seats_without_max)
+        expect(json).to eq(contract_entitlement: seats_without_max)
         expect(SendWebhookJob).to have_been_enqueued.once
         expect(Utils::ActivityLog).to have_received(:produce).with(
           contract, "contract_entitlement.updated", after_commit: true,
@@ -413,7 +413,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(
-          entitlements: [
+          contract_entitlements: [
             contract_entitlement_render(
               feature_code: "seats",
               source: "plan",
@@ -436,7 +436,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(
-          entitlement: contract_entitlement_render(
+          contract_entitlement: contract_entitlement_render(
             feature_code: "seats",
             source: "plan",
             values: [sso_plan_value, {privilege_code: "max", value: 80, plan_value: 50, source: "contract"}]
@@ -461,7 +461,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage", source: "contract", values: []))
+        expect(json).to eq(contract_entitlement: contract_entitlement_render(feature_code: "storage", source: "contract", values: []))
         expect(limit_value.reload).to be_discarded
         expect(storage_entitlement.reload).not_to be_discarded
         expect(contract.entitlement_removals.reload).to be_empty
@@ -483,7 +483,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage.v2", source: "contract", values: []))
+        expect(json).to eq(contract_entitlement: contract_entitlement_render(feature_code: "storage.v2", source: "contract", values: []))
       end
     end
 
@@ -502,7 +502,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "storage/v2", source: "contract", values: []))
+        expect(json).to eq(contract_entitlement: contract_entitlement_render(feature_code: "storage/v2", source: "contract", values: []))
       end
     end
 
@@ -577,7 +577,7 @@ RSpec.describe Api::V2::Contracts::LegacyEntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json).to eq(entitlement: contract_entitlement_render(feature_code: "seats", source: "plan", owner: pending_contract, values: [sso_plan_value, max_removed]))
+          expect(json).to eq(contract_entitlement: contract_entitlement_render(feature_code: "seats", source: "plan", owner: pending_contract, values: [sso_plan_value, max_removed]))
           expect(pending_contract.entitlement_removals.map(&:entitlement_privilege_id)).to eq([privilege.id])
           expect(contract.entitlement_removals.reload).to be_empty
           expect(contract_value.reload).not_to be_discarded
