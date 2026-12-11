@@ -653,7 +653,7 @@ class Invoice < ApplicationRecord
     if tax_connection
       tax_connection.integration_customer
     else
-      customer.default_connection(:tax)
+      customer.integration_connection(:tax)
     end
   end
 
