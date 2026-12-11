@@ -103,10 +103,11 @@ describe Invoices::FinalizeCreditPurchaseService do
         .to have_enqueued_job_after_commit(Invoices::GenerateDocumentsJob).exactly(:once).with(invoice:, notify: false)
     end
 
-    it "sends neither invoice.created nor an accounting sync" do
+    it "sends no invoice.created, and no integration sync without an integration" do
       expect { result }
         .to not_have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
         .and not_have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
+        .and not_have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
         .and not_have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
         .and not_have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob)
     end
@@ -171,6 +172,39 @@ describe Invoices::FinalizeCreditPurchaseService do
 
       it "does not sync the invoice" do
         expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
+      end
+    end
+
+    context "when a provider payment paid the purchase" do
+      let(:sync_payments) { true }
+      let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices:, sync_payments:) }
+      let(:payment) do
+        create(:payment, payable: invoice, amount_cents: 8_000, status: "succeeded", payable_payment_status: :succeeded)
+      end
+
+      it "syncs the payment once the invoice is finalized" do
+        expect { result }
+          .to have_enqueued_job_after_commit(Integrations::Aggregator::Payments::CreateJob).exactly(:once).with(payment:)
+      end
+
+      context "when the integration does not sync payments" do
+        let(:sync_payments) { false }
+
+        it "does not sync the payment" do
+          expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
+        end
+      end
+    end
+
+    context "when the purchase settles at finalization unpaid" do
+      let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices:, sync_payments: true) }
+      let(:invoice_requires_successful_payment) { false }
+      let(:payment_status) { :pending }
+
+      it "syncs the invoice and leaves the payment to its own sync" do
+        expect { result }
+          .to have_enqueued_job_after_commit(Integrations::Aggregator::Invoices::CreateJob).exactly(:once).with(invoice:)
+          .and not_have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
       end
     end
   end
