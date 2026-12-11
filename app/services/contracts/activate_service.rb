@@ -57,8 +57,9 @@ module Contracts
 
     attr_reader :contract, :timestamp
 
-    # Cards seeded before a pending contract's start moved still start on the old
-    # day, from which billing would invoice periods before the contract started.
+    # Cards seeded before a pending contract's start moved later still start on the
+    # old day, from which billing would invoice periods before the contract started.
+    # A card starting after the contract keeps its own date.
     def reseed_stale_rate_card(card)
       own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
       ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock: false)
@@ -72,7 +73,7 @@ module Contracts
       start_day = contract.default_rate_card_lifecycle[:effective_date]
       created_operation = false
       cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
-        reseed_stale_rate_card(card) if card.effective_date != start_day
+        reseed_stale_rate_card(card) if card.effective_date < start_day
         planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
         if planned_operation && planned_operation.billing_at <= timestamp
           BillingOperations::CreateService.call!(

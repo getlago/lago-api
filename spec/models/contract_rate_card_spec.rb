@@ -343,6 +343,24 @@ RSpec.describe ContractRateCard do
 
       it { expect(card.inherited_billing_anchor?(nil)).to be(false) }
     end
+
+    context "with the contract's start day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 1) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_start_date: Date.new(2026, 10, 1))).to be(true) }
+    end
+
+    context "with its own start day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 15) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_start_date: Date.new(2026, 10, 1))).to be(false) }
+    end
+
+    context "with another day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 5) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_start_date: Date.new(2026, 10, 1))).to be(false) }
+    end
   end
 
   describe "#periodic_billing_action" do
@@ -518,6 +536,37 @@ RSpec.describe ContractRateCard do
           expect(next_billing_at).to be_nil
         end
       end
+    end
+  end
+
+  describe "#starts_before_contract_end?" do
+    subject(:starts_before_contract_end) { card.starts_before_contract_end? }
+
+    let(:card) { described_class.new(effective_date: Date.new(2026, 12, 15), contract:) }
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    let(:contract) { build_stubbed(:contract, customer:, ended_at:, terminated_at:) }
+    let(:ended_at) { nil }
+    let(:terminated_at) { nil }
+
+    it { is_expected.to be(true) }
+
+    context "when the contract ends after the card's start" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 6) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the contract ends at the card's start in the customer timezone" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 5) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when a termination ends the contract before the card's start" do
+      let(:ended_at) { Time.utc(2027, 1, 1) }
+      let(:terminated_at) { Time.utc(2026, 12, 1) }
+
+      it { is_expected.to be(false) }
     end
   end
 

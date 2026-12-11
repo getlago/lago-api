@@ -2,9 +2,11 @@
 
 module ContractRateCards
   # Attaches a rate card to a contract, pricing it through its own rate
-  # phases. Authoring is pending-only: once the contract is active its cards
-  # are signed. The card carries the billing lifecycle (day-grained window,
-  # anchor, clock); a plan-less contract prices entirely through direct cards.
+  # phases. A card starts on its own date, never before the contract, or without
+  # one with the contract, or today on an active contract, where the cards already
+  # there stay signed. A past start bills the elapsed cycles, as a contract created
+  # with a past start does. The card carries the billing lifecycle (day-grained
+  # window, anchor, clock); a plan-less contract prices entirely through direct cards.
   class CreateService < BaseService
     Result = BaseResult[:contract_rate_card]
 
@@ -13,16 +15,17 @@ module ContractRateCards
       record: -> { result.contract_rate_card }
     )
 
-    def initialize(contract:, params:)
+    def initialize(contract:, params:, accept_active_contract: true)
       @contract = contract
       @params = params.to_h.with_indifferent_access
+      @accept_active_contract = accept_active_contract
       super
     end
 
     def call
       return result.not_found_failure!(resource: "contract") unless contract
 
-      unless contract.editable?
+      unless accepts_cards?
         return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
       end
 
@@ -30,6 +33,10 @@ module ContractRateCards
       # failing, so the format is rejected explicitly.
       if params[:billing_anchor_date].present? && !Utils::Datetime.valid_format?(params[:billing_anchor_date])
         return result.single_validation_failure!(field: :billing_anchor_date, error_code: "value_is_invalid")
+      end
+
+      if params[:start_date].present? && start_date.nil?
+        return result.single_validation_failure!(field: :start_date, error_code: "value_is_invalid")
       end
 
       rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
@@ -42,9 +49,11 @@ module ContractRateCards
         return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
       end
 
-      contract.with_lock do
-        # Re-checked under lock: the clock may have activated the contract since.
-        unless contract.editable?
+      @adding_to_active_contract = contract.active?
+      with_contract_lock do
+        # Re-checked under lock: the contract may have been canceled or terminated since, and
+        # a pending one activated since would bill this card from its start, not from today.
+        unless accepts_cards? && contract.active? == adding_to_active_contract
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
         end
 
@@ -54,12 +63,14 @@ module ContractRateCards
           return result.single_validation_failure!(field: :rate_card, error_code: slice_error_code(rate_card))
         end
 
-        contract_rate_card = contract.applied_rate_cards.create!(
+        contract_rate_card = ContractRateCard.new(
           organization:,
+          contract:,
           rate_card:,
           **params.slice(:billing_scope).compact,
-          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+          **lifecycle
         )
+        contract_rate_card.save!
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
         # Phases can be authored atomically with the card: a provided sequence
@@ -68,14 +79,20 @@ module ContractRateCards
         # create back. Omitted or null, the card starts on a single default
         # terminal phase.
         if params.key?(:rate_phases) && !params[:rate_phases].nil?
-          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases], emit_events: false)
+          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases], emit_events: false, seeding: true)
         else
-          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false)
+          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false, seeding: true)
         end
         ContractRateCards::SeedLifecycleService.call!(
           contract_rate_card:,
           billing_anchor_date: params[:billing_anchor_date].presence
         )
+
+        # Elapsed cycles of a past start, and an advance card's current one, are already due:
+        # schedule them as the clock would at its next pass, without waiting for it.
+        if adding_to_active_contract && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= Time.current
+          BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id)
+        end
 
         result.contract_rate_card = contract_rate_card
         contract_rate_card.association(:rate_phases).reset
@@ -87,11 +104,55 @@ module ContractRateCards
       result.record_validation_failure!(record: e.record)
     rescue BaseService::FailedResult => e
       e.result
+    rescue BaseLockService::FailedToAcquireLock => e
+      result.lock_acquisition_failure!(message: e.message, error: e)
     end
 
     private
 
-    attr_reader :contract, :params
+    attr_reader :contract, :params, :accept_active_contract, :adding_to_active_contract
+
+    # A card added to an active contract sets its own billing clock, so it follows the lock order
+    # of contract billing: the billing-schedule lock, then the contract row. A draft or pending
+    # contract's card has no clock running yet and only needs the row.
+    def with_contract_lock(&)
+      if adding_to_active_contract
+        Customers::LockService.call!(customer: contract.customer, scope: :billing_schedule) do
+          contract.lock!
+          yield
+        end
+      else
+        contract.with_lock(&)
+      end
+    end
+
+    # Canceled and terminated contracts take no card; an active one takes new cards only.
+    def accepts_cards?
+      contract.editable? || (accept_active_contract && contract.active?)
+    end
+
+    # A start date switches at midnight in the customer's timezone. A date before the
+    # contract's start starts the card with the contract, as plan cards copied onto it do.
+    def lifecycle
+      lifecycle = contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+      configured_date = start_date
+      configured_date ||= Time.current.in_time_zone(contract.customer.applicable_timezone).to_date if adding_to_active_contract
+      return lifecycle unless configured_date
+
+      lifecycle.merge(effective_date: [configured_date, lifecycle[:effective_date]].max)
+    end
+
+    # Date only (YYYY-MM-DD): a datetime would hide which midnight starts the card.
+    def start_date
+      return @start_date if defined?(@start_date)
+
+      value = params[:start_date]
+      @start_date = if value.instance_of?(Date)
+        value
+      elsif value.is_a?(String) && value.match?(Regex::ISO8601_DATE)
+        Utils::Datetime.parse_iso8601_date(value)
+      end
+    end
 
     def slice_error_code(rate_card)
       if rate_card.product_filter_id

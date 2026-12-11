@@ -218,6 +218,27 @@ RSpec.describe RatePhases::CreateService do
     end
   end
 
+  context "when the contract rate card belongs to an active contract" do
+    subject(:result) { described_class.call(contract_rate_card:, params:) }
+
+    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:)) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+    let(:params) { super().merge(billing_interval_cycle_count: nil) }
+
+    it "fails with a contract_locked error" do
+      expect(result.error.messages[:rate_phase]).to eq(["contract_locked"])
+    end
+
+    context "when seeding the card being created" do
+      subject(:result) { described_class.call(contract_rate_card:, params:, emit_events: false, seeding: true) }
+
+      it "creates the phase" do
+        expect(result).to be_success
+        expect(result.rate_phase).to be_persisted
+      end
+    end
+  end
+
   context "when logging a phase insertion", :capture_kafka_messages, transaction: false do
     let(:organization) { create(:organization) }
     let!(:terminal) { create(:rate_phase, plan_rate_card:, organization:, code: "forever", position: 2, billing_interval_cycle_count: nil) }

@@ -83,8 +83,11 @@ class ContractRateCard < ApplicationRecord
   # A card seeded from its contract carries the contract's explicit anchor, or
   # its own start day when the contract set none: an anchor matching what it
   # would have inherited follows the contract, any other was set on the card.
-  def inherited_billing_anchor?(contract_billing_anchor_date)
-    billing_anchor_date == (contract_billing_anchor_date || effective_date)
+  # A card starting after the contract inherited the contract's start day, so an
+  # anchor on its own start day was set on it.
+  def inherited_billing_anchor?(contract_billing_anchor_date, contract_start_date: nil)
+    starts_after_contract = contract_start_date && effective_date > contract_start_date
+    billing_anchor_date == (contract_billing_anchor_date || (starts_after_contract ? contract_start_date : effective_date))
   end
 
   # NOTE: Metered advance billing has no periodic action unless it renews displayed recurring usage
@@ -121,6 +124,10 @@ class ContractRateCard < ApplicationRecord
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
       effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
+  end
+
+  def starts_before_contract_end?
+    contract.billing_ends_at.nil? || effective_date_in_customer_timezone < contract.billing_ends_at
   end
 
   def edit_error_code

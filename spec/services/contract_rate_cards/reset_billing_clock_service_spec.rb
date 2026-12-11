@@ -63,6 +63,23 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
     end
   end
 
+  context "when the card starts after its contract's end" do
+    let(:contract) do
+      create(:contract, :terminated, organization:, customer:, started_at: Time.zone.parse("2026-09-01"),
+        terminated_at: Time.zone.parse("2026-09-20"))
+    end
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 9, 25),
+        billing_anchor_date: Date.new(2026, 9, 1), next_billing_at: Time.zone.parse("2026-10-01"))
+    end
+
+    it "clears the clock instead of failing on an empty schedule" do
+      expect(result).to be_success
+      expect(result.schedule).to be_nil
+      expect(contract_rate_card.reload.next_billing_at).to be_nil
+    end
+  end
+
   context "when the card has no schedule" do
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, next_billing_at: Time.zone.parse("2026-10-30")) }
 

@@ -115,11 +115,98 @@ RSpec.describe Api::V2::ContractRateCardsController do
     end
 
     context "when the contract is active" do
-      let(:contract) { create(:contract, organization:, customer:) }
+      let(:customer) { create(:customer, organization:, currency: "EUR", timezone: "America/New_York") }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1, 12)) }
 
-      it "returns an unprocessable entity error" do
+      # 02:00 UTC on Nov 10 is still Nov 9 in New York.
+      around { |example| travel_to(Time.utc(2026, 11, 10, 2)) { example.run } }
+
+      it "attaches the card from today in the customer's timezone" do
         subject
-        expect(response).to have_http_status(:unprocessable_entity)
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:applied_rate_card]).to include(effective_date: "2026-11-09", billing_anchor_date: "2026-09-01")
+        expect(contract.reload).to be_active
+      end
+
+      context "with a start_date and a billing_anchor_date" do
+        let(:create_params) { super().merge(start_date: "2026-12-15", billing_anchor_date: "2026-11-20") }
+
+        it "attaches the card from that date with that anchor" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:applied_rate_card]).to include(effective_date: "2026-12-15", billing_anchor_date: "2026-11-20")
+        end
+      end
+
+      context "with a start_date before the contract start" do
+        let(:create_params) { super().merge(start_date: "2026-08-31") }
+
+        it "starts the card on the contract's start day" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:applied_rate_card]).to include(effective_date: "2026-09-01")
+        end
+      end
+
+      context "with a start_date after the contract's planned end" do
+        let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1, 12), ended_at: Time.utc(2026, 12, 1)) }
+        let(:create_params) { super().merge(start_date: "2026-12-15") }
+
+        it "attaches the card without a billing clock" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:applied_rate_card]).to include(effective_date: "2026-12-15", next_billing_at: nil)
+        end
+      end
+
+      context "with a malformed start_date" do
+        let(:create_params) { super().merge(start_date: "2026-11-15T00:00:00Z") }
+
+        it "rejects the card" do
+          expect { subject }.not_to change(ContractRateCard, :count)
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{field: "start_date", code: "value_is_invalid", meta: {}}])
+        end
+      end
+
+      context "when the product is already priced" do
+        before do
+          create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, currency: "EUR", product: rate_card.product))
+        end
+
+        it "rejects the card" do
+          expect { subject }.not_to change(ContractRateCard, :count)
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{field: "rate_card", code: "product_already_priced", meta: {}}])
+        end
+      end
+    end
+
+    context "when the contract is pending and a start_date is given" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.utc(2026, 12, 1)) }
+      let(:create_params) { super().merge(start_date: "2026-12-15") }
+
+      around { |example| travel_to(Time.utc(2026, 11, 10)) { example.run } }
+
+      it "starts the card on it" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:applied_rate_card]).to include(effective_date: "2026-12-15")
+      end
+    end
+
+    context "when the contract is terminated" do
+      let(:contract) { create(:contract, :terminated, organization:, customer:) }
+
+      it "rejects the card" do
+        expect { subject }.not_to change(ContractRateCard, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{field: "contract", code: "contract_locked", meta: {}}])
       end
     end
 
