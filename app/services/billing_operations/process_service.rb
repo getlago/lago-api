@@ -30,7 +30,8 @@ module BillingOperations
         result.invoices.each(&:reload)
         result.has_more_operations = made_progress && processable_operations.exists?
       end
-      raise @first_error if @first_error
+      failure = @first_error || @settle_error
+      raise failure if failure
 
       result
     rescue BaseService::FailedResult => error
@@ -44,7 +45,7 @@ module BillingOperations
     def settle_due_grants
       due_catalog_wallets.each do |catalog_wallet|
         settle_result = CatalogWallets::SettleDueGrantsService.call(catalog_wallet:, timestamp:)
-        @first_error ||= settle_result.error if settle_result.failure?
+        @settle_error ||= settle_result.error if settle_result.failure?
       end
     end
 
