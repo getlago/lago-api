@@ -479,7 +479,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService)
-              .to have_received(:call).with(invoice:, fees: invoice.fees)
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
             expect(result.invoice).to have_attributes(
               status: "finalized",
@@ -528,7 +528,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService)
-              .to have_received(:call).with(invoice:, fees: invoice.fees)
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
             expect(result.invoice).to have_attributes(
               prepaid_credit_amount_cents: 500,
               total_amount_cents: 2_850, # 2000 + 1000 fees + 350 provider taxes - 500 wallet
