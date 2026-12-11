@@ -15,6 +15,8 @@ module PaymentRequests
 
       retry_on ::Stripe::RateLimitError, wait: :polynomially_longer, attempts: 6
       retry_on ::Stripe::APIConnectionError, wait: :polynomially_longer, attempts: 6
+      retry_on Invoices::Payments::ConnectionError, wait: :polynomially_longer, attempts: 6
+      retry_on Invoices::Payments::RateLimitError, wait: :polynomially_longer, attempts: 6
 
       def perform(payable)
         # NOTE: Legacy job, kept only to avoid faileure with existing jobs

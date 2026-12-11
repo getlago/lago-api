@@ -19,4 +19,22 @@ RSpec.describe PaymentRequests::Payments::CreateJob do
 
     expect(PaymentRequests::Payments::CreateService).to have_received(:call!)
   end
+
+  describe "retry_on" do
+    [
+      Invoices::Payments::ConnectionError.new(StandardError.new("Connection failed")),
+      Invoices::Payments::RateLimitError.new(StandardError.new("Too many requests"))
+    ].each do |error|
+      context "when the provider raises #{error.class.name}" do
+        before { allow(PaymentRequests::Payments::CreateService).to receive(:call!).and_raise(error) }
+
+        it "retries the job" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(payable: payment_request, payment_provider:, payment_method_params: {}) }
+              .to raise_error(error.class)
+          end
+        end
+      end
+    end
+  end
 end

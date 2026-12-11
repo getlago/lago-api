@@ -52,6 +52,27 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
         end.not_to have_enqueued_job(PaymentReceipts::CreateJob)
       end
 
+      context "when the intent is unknown but its metadata names a pending Payment with no provider id" do
+        let(:payment) { create(:payment, payable: invoice, provider_payment_id: nil) }
+
+        let(:event_json) do
+          get_stripe_fixtures("webhooks/payment_intent_succeeded.json", version:) do |h|
+            h["data"]["object"]["id"] = "pi_unknown"
+            h["data"]["object"]["metadata"] = {lago_invoice_id: invoice.id, lago_payment_id: payment.id}
+          end
+        end
+
+        it "reconciles that payment and saves its payment method" do
+          result = event_service.call
+
+          expect(result).to be_success
+          expect(result.payment).to eq(payment)
+          expect(payment.reload).to have_attributes(provider_payment_id: "pi_unknown", payable_payment_status: "succeeded")
+          expect(Payments::SetPaymentMethodAndCreateReceiptJob).to have_been_enqueued
+            .with(payment:, provider_payment_method_id: event.data.object.payment_method)
+        end
+      end
+
       context "when issue_receipts_enabled is true", :premium do
         before { organization.update!(premium_integrations: %w[issue_receipts]) }
 
