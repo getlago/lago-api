@@ -132,9 +132,14 @@ module Fees
     end
 
     def apply_taxes(fees)
-      if customer&.tax_customer.present?
+      integration_customer = subscriptions.first.effective_tax_connection
+
+      if integration_customer.present?
         Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
-          customer:, fees:, currency: subscriptions.first.plan.amount_currency
+          customer:,
+          fees:,
+          currency: subscriptions.first.plan.amount_currency,
+          integration_customer:
         )
       else
         fees.each { |fee| Fees::ApplyTaxesService.call!(fee:) }

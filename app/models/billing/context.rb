@@ -144,6 +144,14 @@ module Billing
       end
     end
 
+    def tax_integration_customer
+      if subscription?
+        record.effective_tax_connection
+      else
+        customer.integration_connection(:tax)
+      end
+    end
+
     private
 
     attr_reader :record

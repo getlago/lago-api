@@ -418,7 +418,7 @@ class Customer < ApplicationRecord
   end
 
   def tax_customer
-    anrok_customer || avalara_customer
+    integration_connection(:tax)
   end
 
   def payment_connection(code = nil)

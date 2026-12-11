@@ -40,6 +40,10 @@ module Invoices
         created_at: Time.current,
         updated_at: Time.current
       )
+      invoice.build_tax_connection(
+        organization:,
+        integration_customer: first_subscription.effective_tax_connection
+      )
       invoice.credits = []
       invoice.subscriptions = subscriptions
       invoice.fees = []
@@ -397,7 +401,7 @@ module Invoices
     end
 
     def provider_taxation?
-      customer.integration_customers.find { |ic| ic.tax_kind? }
+      invoice.tax_integration_customer
     end
 
     def should_create_subscription_fee?(subscription)

@@ -40,7 +40,10 @@ module Fees
 
           if !metered_item.invoiceable? && customer_provider_taxation?
             Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
-              customer: billing_context.customer, fees: result.fees, currency: metered_item.currency
+              customer: billing_context.customer,
+              fees: result.fees,
+              currency: metered_item.currency,
+              integration_customer: tax_integration_customer
             )
           end
         end
@@ -201,9 +204,11 @@ module Fees
     end
 
     def customer_provider_taxation?
-      return @customer_provider_taxation if defined?(@customer_provider_taxation)
+      tax_integration_customer.present?
+    end
 
-      @customer_provider_taxation = billing_context.customer.tax_customer.present?
+    def tax_integration_customer
+      @tax_integration_customer ||= billing_context.tax_integration_customer
     end
 
     def isolation_mode

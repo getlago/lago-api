@@ -240,7 +240,7 @@ module Invoices
             customer: subscription.customer,
             options: Fees::ChargeService::Options.new(
               context: :recurring,
-              apply_taxes: invoice.customer.tax_customer.blank?
+              apply_taxes: invoice.tax_integration_customer.blank?
             )
           )
 

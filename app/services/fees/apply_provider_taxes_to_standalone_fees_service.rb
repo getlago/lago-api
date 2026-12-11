@@ -4,10 +4,11 @@ module Fees
   class ApplyProviderTaxesToStandaloneFeesService < BaseService
     Result = BaseResult
 
-    def initialize(customer:, fees:, currency:)
+    def initialize(customer:, fees:, currency:, integration_customer:)
       @customer = customer
       @fees = fees
       @currency = currency
+      @integration_customer = integration_customer
 
       super
     end
@@ -27,9 +28,9 @@ module Fees
 
     private
 
-    attr_reader :customer, :fees, :currency
+    attr_reader :customer, :fees, :currency, :integration_customer
 
-    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity)
+    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity, :tax_integration_customer)
 
     # NOTE: Fees of a charge split by filters share one item_id when they are not persisted,
     #       since it falls back to the billable metric. item_key stays unique either way.
@@ -44,7 +45,8 @@ module Fees
         issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
         currency:,
         customer:,
-        billing_entity: customer.billing_entity
+        billing_entity: customer.billing_entity,
+        tax_integration_customer: integration_customer
       )
     end
   end

@@ -4089,6 +4089,72 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#tax_integration_customer" do
+    subject(:method_call) { invoice.tax_integration_customer }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, customer:, organization:) }
+
+    context "without tax connection" do
+      before { create(:netsuite_customer, customer:) }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "without a snapshot" do
+      context "when the customer has one tax connection" do
+        let(:anrok_customer) { create(:anrok_customer, customer:) }
+
+        before { anrok_customer }
+
+        it "returns it" do
+          expect(method_call).to eq(anrok_customer)
+        end
+      end
+
+      context "when the customer has several tax connections" do
+        let(:anrok_customer) { create(:anrok_customer, customer:) }
+
+        before do
+          anrok_customer
+          build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) }
+        end
+
+        it "returns the default one" do
+          expect(method_call).to eq(anrok_customer)
+        end
+      end
+    end
+
+    context "with a snapshot" do
+      let(:anrok_customer) { create(:anrok_customer, customer:) }
+      let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
+
+      before do
+        anrok_customer
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer:)
+      end
+
+      context "when the snapshot is a connection" do
+        let(:integration_customer) { avalara_customer }
+
+        it "returns the snapshotted connection rather than the customer default" do
+          expect(method_call).to eq(avalara_customer)
+        end
+      end
+
+      context "when the snapshot skipped the tax connection" do
+        let(:integration_customer) { nil }
+
+        it "returns nil" do
+          expect(method_call).to be_nil
+        end
+      end
+    end
+  end
+
   describe "#allow_manual_payment?" do
     subject { invoice.allow_manual_payment? }
 

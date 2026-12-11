@@ -200,6 +200,21 @@ RSpec.describe Integrations::Aggregator::Taxes::CreditNotes::CreateService do
       end
     end
 
+    context "when the invoice skipped the tax connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+        allow(lago_client).to receive(:post_with_response)
+      end
+
+      it "does not send it to the customer's live tax connection" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.fees).to be_nil
+        expect(lago_client).not_to have_received(:post_with_response)
+      end
+    end
+
     context "when service call is not successful" do
       let(:body) do
         path = Rails.root.join("spec/fixtures/integration_aggregator/error_response.json")

@@ -410,6 +410,46 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       end
     end
 
+    context "when the invoice skipped the tax connection" do
+      let(:body) { "" }
+
+      before do
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "does not send it to the customer's live tax connection" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.fees).to be_nil
+        expect(WebMock).not_to have_requested(:post, endpoint)
+      end
+    end
+
+    context "when the invoice snapshotted another tax connection" do
+      let(:integration_customer) { create(:avalara_customer, customer:) }
+      let(:body) do
+        path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")
+        File.read(path)
+      end
+      # Only one tax connection passes validation until several are allowed per customer.
+      let(:snapshotted_customer) do
+        build(:anrok_customer, integration:, customer:, external_customer_id: customer.external_id, is_default: false)
+          .tap { it.save!(validate: false) }
+      end
+
+      before do
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: snapshotted_customer)
+      end
+
+      it "reports the invoice to the snapshotted connection" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json, headers:)
+      end
+    end
+
     context "when service call is not successful" do
       context "when the error code is 502" do
         let(:response_status) { 502 }
