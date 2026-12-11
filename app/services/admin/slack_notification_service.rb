@@ -50,7 +50,10 @@ module Admin
     end
 
     def message_text
-      if audit_log.sandbox_linked?
+      if audit_log.deletion_requested?
+        purge_at = OrganizationDeletionRequest.find_by(id: audit_log.feature_key)&.purge_at&.to_date
+        "[🗑️ Deletion requested] *#{escape_mrkdwn(audit_log.organization.name)}*#{sandbox_text} by #{escape_mrkdwn(audit_log.actor_email)}, purge on #{purge_at}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
+      elsif audit_log.sandbox_linked?
         production = Organization.find_by(id: audit_log.feature_key)
         "[#{emoji} Sandbox linked] *#{escape_mrkdwn(audit_log.organization.name)}* is now the sandbox of *#{escape_mrkdwn(production&.name)}* by #{escape_mrkdwn(audit_log.actor_email)}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       elsif audit_log.feature_type == "organization" && audit_log.organization.sandbox?
@@ -60,6 +63,11 @@ module Admin
       else
         "[#{emoji} #{escape_mrkdwn(audit_log.feature_key)} #{action_text}] on *#{escape_mrkdwn(audit_log.organization.name)}*#{mirrored_text} by #{escape_mrkdwn(audit_log.actor_email)} — reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       end
+    end
+
+    def sandbox_text
+      sandbox = audit_log.organization.sandbox_organization
+      sandbox ? " and its sandbox *#{escape_mrkdwn(sandbox.name)}*" : ""
     end
 
     def mirrored_text

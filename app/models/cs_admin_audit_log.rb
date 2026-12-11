@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class CsAdminAuditLog < ApplicationRecord
-  ACTIONS = %i[toggle_on toggle_off org_created rollback sandbox_linked].freeze
+  ACTIONS = %i[toggle_on toggle_off org_created rollback sandbox_linked deletion_requested].freeze
   FEATURE_TYPES = %i[premium_integration feature_flag organization].freeze
   TOGGLEABLE_FEATURE_TYPES = %w[premium_integration feature_flag].freeze
 

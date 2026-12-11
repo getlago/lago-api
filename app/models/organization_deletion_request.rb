@@ -1,0 +1,49 @@
+# frozen_string_literal: true
+
+# The record of an organization's GDPR deletion, from the CS Admin request to the purge 90 days later.
+# It has no foreign key to organizations on purpose: it must outlive the organization row, so it keeps ids, dates,
+# counts and errors only, never the organization's name or customer data.
+class OrganizationDeletionRequest < ApplicationRecord
+  STATUSES = {pending: "pending", purging: "purging", purged: "purged", failed: "failed"}.freeze
+  PURGE_DELAY = 90.days
+
+  enum :status, STATUSES, validate: true
+
+  # Optional: the organization row is gone once the request is purged.
+  belongs_to :organization, optional: true, inverse_of: :deletion_request
+  belongs_to :requested_by_user, class_name: "User", optional: true
+
+  validates :purge_at, :reason, presence: true
+  validates :attempts, numericality: {only_integer: true, greater_than_or_equal_to: 0}
+end
+
+# == Schema Information
+#
+# Table name: organization_deletion_requests
+# Database name: primary
+#
+#  id                   :uuid             not null, primary key
+#  attempts             :integer          default(0), not null
+#  deleted_counts       :jsonb            not null
+#  failed_at            :datetime
+#  last_error           :jsonb
+#  purge_at             :datetime         not null
+#  purged_at            :datetime
+#  reason               :text             not null
+#  started_at           :datetime
+#  status               :enum             default("pending"), not null
+#  created_at           :datetime         not null
+#  updated_at           :datetime         not null
+#  organization_id      :uuid             not null
+#  requested_by_user_id :uuid
+#
+# Indexes
+#
+#  index_organization_deletion_requests_on_organization_id       (organization_id) UNIQUE
+#  index_organization_deletion_requests_on_requested_by_user_id  (requested_by_user_id)
+#  index_organization_deletion_requests_on_status_and_purge_at   (status,purge_at)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (requested_by_user_id => users.id)
+#

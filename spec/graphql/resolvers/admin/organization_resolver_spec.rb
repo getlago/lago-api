@@ -36,6 +36,56 @@ RSpec.describe Resolvers::Admin::OrganizationResolver do
     expect(result["data"]["adminOrganization"]).to be_nil
   end
 
+  describe "deletion request", :premium do
+    let(:query) do
+      <<~GQL
+        query($organizationId: ID!) {
+          adminOrganization(organizationId: $organizationId) {
+            deletionRequest { id status purgeAt requestedAt purgedAt failedAt lastError }
+          }
+        }
+      GQL
+    end
+
+    let(:requested_at) { Time.zone.parse("2026-12-01T10:00:00Z") }
+    let(:failed_at) { Time.zone.parse("2027-03-01T11:00:00Z") }
+    let(:deletion_request) do
+      create(:organization_deletion_request, organization_id: organization.id, status: :failed,
+        created_at: requested_at, purge_at: requested_at + 90.days, failed_at:,
+        last_error: {"class" => "ActiveRecord::InvalidForeignKey", "table" => "fees"})
+    end
+    let(:expected_request) do
+      {
+        "id" => deletion_request.id,
+        "status" => "failed",
+        "purgeAt" => "2027-03-01T10:00:00Z",
+        "requestedAt" => "2026-12-01T10:00:00Z",
+        "purgedAt" => nil,
+        "failedAt" => "2027-03-01T11:00:00Z",
+        "lastError" => {"class" => "ActiveRecord::InvalidForeignKey", "table" => "fees"}
+      }
+    end
+
+    it "returns the organization's request" do
+      deletion_request
+
+      expect(fetch["data"]["adminOrganization"]["deletionRequest"]).to eq(expected_request)
+    end
+
+    it "returns the production's request for its sandbox" do
+      deletion_request
+      sandbox = create(:organization, :sandbox, production_organization: organization)
+
+      expect(fetch(organization_id: sandbox.id)["data"]["adminOrganization"]["deletionRequest"]).to eq(expected_request)
+    end
+
+    it "returns nothing without a request" do
+      create(:organization_deletion_request)
+
+      expect(fetch["data"]["adminOrganization"]["deletionRequest"]).to be_nil
+    end
+  end
+
   it_behaves_like "a CS admin operation" do
     subject(:response) { fetch(current_user:) }
   end
