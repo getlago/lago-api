@@ -515,8 +515,10 @@ DROP INDEX IF EXISTS public.unique_default_payment_method_per_customer;
 DROP INDEX IF EXISTS public.index_x402_sign_in_nonces_on_organization_address_nonce;
 DROP INDEX IF EXISTS public.index_x402_sign_in_nonces_on_created_at;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_x402_connection_id;
+DROP INDEX IF EXISTS public.index_x402_settlements_on_wallet_transaction_id;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_unpaid_id;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_ungranted_id;
+DROP INDEX IF EXISTS public.index_x402_settlements_on_subscription_id;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_pending_reconcile_after;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_pending_invoice_id;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_pending_credit_purchase_payer;
@@ -529,6 +531,7 @@ DROP INDEX IF EXISTS public.index_x402_settlements_on_invoice_id;
 DROP INDEX IF EXISTS public.index_x402_settlements_on_customer_id;
 DROP INDEX IF EXISTS public.index_x402_enabled_wallets_on_customer_id;
 DROP INDEX IF EXISTS public.index_x402_connections_on_organization_id_and_code;
+DROP INDEX IF EXISTS public.index_x402_connections_on_organization_id;
 DROP INDEX IF EXISTS public.index_wt_invoice_custom_sections_unique;
 DROP INDEX IF EXISTS public.index_webhooks_on_webhook_endpoint_id;
 DROP INDEX IF EXISTS public.index_webhooks_on_updated_at_for_cleanup;
@@ -573,6 +576,7 @@ DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_wallet_id
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_triggered_at;
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_subscription_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_triggered_alerts_on_organization_id;
+DROP INDEX IF EXISTS public.index_usage_monitoring_contract_alerts_on_organization_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_wallet_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_subscription_external_id;
 DROP INDEX IF EXISTS public.index_usage_monitoring_alerts_on_organization_id;
@@ -787,6 +791,7 @@ DROP INDEX IF EXISTS public.index_payment_provider_customers_on_organization_id;
 DROP INDEX IF EXISTS public.index_payment_provider_customers_on_customer_id_default;
 DROP INDEX IF EXISTS public.index_payment_provider_customers_on_customer_id_and_type;
 DROP INDEX IF EXISTS public.index_payment_provider_customers_on_customer_id_and_code;
+DROP INDEX IF EXISTS public.index_payment_provider_customers_on_customer_id;
 DROP INDEX IF EXISTS public.index_payment_methods_on_provider_method_type;
 DROP INDEX IF EXISTS public.index_payment_methods_on_provider_customer_and_provider_method;
 DROP INDEX IF EXISTS public.index_payment_methods_on_payment_provider_id;
@@ -818,6 +823,7 @@ DROP INDEX IF EXISTS public.index_memberships_on_organization_id;
 DROP INDEX IF EXISTS public.index_memberships_by_id_and_organization;
 DROP INDEX IF EXISTS public.index_membership_roles_uniqueness;
 DROP INDEX IF EXISTS public.index_membership_roles_on_role_id;
+DROP INDEX IF EXISTS public.index_membership_roles_on_organization_id;
 DROP INDEX IF EXISTS public.index_membership_roles_by_membership_and_organization;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_subscription_id;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_invoiced_usage;
@@ -992,6 +998,7 @@ DROP INDEX IF EXISTS public.index_daily_usages_on_organization_id_and_external_c
 DROP INDEX IF EXISTS public.index_daily_usages_on_organization_id;
 DROP INDEX IF EXISTS public.index_daily_usages_on_customer_id;
 DROP INDEX IF EXISTS public.index_daily_usages_on_contract_rate_card_id_and_usage_date;
+DROP INDEX IF EXISTS public.index_daily_usages_on_contract_rate_card_id;
 DROP INDEX IF EXISTS public.index_daily_usages_on_contract_id_and_usage_date;
 DROP INDEX IF EXISTS public.index_customers_taxes_on_tax_id;
 DROP INDEX IF EXISTS public.index_customers_taxes_on_organization_id;
@@ -1107,6 +1114,7 @@ DROP INDEX IF EXISTS public.index_charge_filter_values_on_billable_metric_filter
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_organization_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_customer_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id_and_code;
+DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_by_cursor;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_one_pending_ongoing_balance;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_external_id;
@@ -11136,6 +11144,13 @@ CREATE INDEX index_catalog_wallets_by_cursor ON public.catalog_wallets USING btr
 
 
 --
+-- Name: index_catalog_wallets_on_contract_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_catalog_wallets_on_contract_id ON public.catalog_wallets USING btree (contract_id);
+
+
+--
 -- Name: index_catalog_wallets_on_contract_id_and_code; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11938,6 +11953,13 @@ CREATE INDEX index_customers_taxes_on_tax_id ON public.customers_taxes USING btr
 --
 
 CREATE INDEX index_daily_usages_on_contract_id_and_usage_date ON public.daily_usages USING btree (contract_id, usage_date) WHERE (contract_id IS NOT NULL);
+
+
+--
+-- Name: index_daily_usages_on_contract_rate_card_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_daily_usages_on_contract_rate_card_id ON public.daily_usages USING btree (contract_rate_card_id);
 
 
 --
@@ -13159,6 +13181,13 @@ CREATE INDEX index_membership_roles_by_membership_and_organization ON public.mem
 
 
 --
+-- Name: index_membership_roles_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_membership_roles_on_organization_id ON public.membership_roles USING btree (organization_id);
+
+
+--
 -- Name: index_membership_roles_on_role_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -13373,6 +13402,13 @@ CREATE UNIQUE INDEX index_payment_methods_on_provider_customer_and_provider_meth
 --
 
 CREATE INDEX index_payment_methods_on_provider_method_type ON public.payment_methods USING btree (provider_method_type);
+
+
+--
+-- Name: index_payment_provider_customers_on_customer_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_payment_provider_customers_on_customer_id ON public.payment_provider_customers USING btree (customer_id);
 
 
 --
@@ -14874,6 +14910,13 @@ CREATE INDEX index_usage_monitoring_alerts_on_wallet_id ON public.usage_monitori
 
 
 --
+-- Name: index_usage_monitoring_contract_alerts_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_usage_monitoring_contract_alerts_on_organization_id ON public.usage_monitoring_contract_alerts USING btree (organization_id);
+
+
+--
 -- Name: index_usage_monitoring_triggered_alerts_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15182,6 +15225,13 @@ CREATE UNIQUE INDEX index_wt_invoice_custom_sections_unique ON public.wallet_tra
 
 
 --
+-- Name: index_x402_connections_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_x402_connections_on_organization_id ON public.x402_connections USING btree (organization_id);
+
+
+--
 -- Name: index_x402_connections_on_organization_id_and_code; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15266,6 +15316,13 @@ CREATE INDEX index_x402_settlements_on_pending_reconcile_after ON public.x402_se
 
 
 --
+-- Name: index_x402_settlements_on_subscription_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_x402_settlements_on_subscription_id ON public.x402_settlements USING btree (subscription_id);
+
+
+--
 -- Name: index_x402_settlements_on_ungranted_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15277,6 +15334,13 @@ CREATE INDEX index_x402_settlements_on_ungranted_id ON public.x402_settlements U
 --
 
 CREATE INDEX index_x402_settlements_on_unpaid_id ON public.x402_settlements USING btree (id) WHERE ((kind = 'invoice_payment'::public.x402_settlement_kind) AND (status = 'settled'::public.x402_settlement_status) AND (payment_id IS NULL) AND ((error_reason)::text IS DISTINCT FROM 'payment_not_recorded'::text));
+
+
+--
+-- Name: index_x402_settlements_on_wallet_transaction_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_x402_settlements_on_wallet_transaction_id ON public.x402_settlements USING btree (wallet_transaction_id);
 
 
 --
@@ -19273,6 +19337,14 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211164521'),
+('20261211164520'),
+('20261211164519'),
+('20261211164517'),
+('20261211164515'),
+('20261211164513'),
+('20261211164512'),
+('20261211164510'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
