@@ -769,6 +769,20 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
         expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
       end
 
+      context "when the job runs after the cycle start that follows the rate change" do
+        let(:rate) do
+          travel_to(Time.utc(2026, 11, 30, 23, 59))
+          create(:rate_card_rate, organization:, rate_card:, effective_from:)
+        end
+
+        before { travel_to(Time.utc(2026, 12, 1, 0, 5)) }
+
+        it "dates the credit allocation from the rate change" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
+        end
+      end
+
       context "when the card was priced before the rate change" do
         let(:old_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 1)) }
 
@@ -868,7 +882,7 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
           expect(result).to be_success
           expect(filter_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
           expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
-            .to have_received(:call!).once.with(credit_allocation: filter_credit_allocation, floor: Time.current)
+            .to have_received(:call!).once.with(credit_allocation: filter_credit_allocation, floor: rate.updated_at)
           expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
             .not_to have_received(:call!).with(hash_including(credit_allocation:))
         end
@@ -901,7 +915,7 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
           expect(result).to be_success
           [earlier_credit_allocation, tied_credit_allocation, later_credit_allocation, credit_allocation].each do |expected|
             expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService)
-              .to have_received(:call!).with(credit_allocation: expected, floor: Time.current).ordered
+              .to have_received(:call!).with(credit_allocation: expected, floor: rate.updated_at).ordered
           end
         end
       end
