@@ -31,8 +31,11 @@ end
 #  id                   :uuid             not null, primary key
 #  ended_at             :datetime         not null
 #  position             :integer          not null
+#  prepaid_units        :decimal(, )
 #  proration_ratio      :decimal(30, 10)  not null
 #  started_at           :datetime         not null
+#  units                :decimal(, )
+#  units_intervals      :jsonb
 #  created_at           :datetime         not null
 #  updated_at           :datetime         not null
 #  billing_operation_id :uuid             not null

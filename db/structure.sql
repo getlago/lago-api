@@ -3262,6 +3262,9 @@ CREATE TABLE public.billing_operation_segments (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     proration_ratio numeric(30,10) NOT NULL,
+    units numeric,
+    prepaid_units numeric,
+    units_intervals jsonb,
     CONSTRAINT billing_operation_segments_positive_coverage CHECK ((ended_at > started_at)),
     CONSTRAINT billing_operation_segments_proration_ratio_bounds CHECK (((proration_ratio >= (0)::numeric) AND (proration_ratio <= (1)::numeric)))
 );
@@ -19285,6 +19288,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261127095418'),
 ('20261127095413'),
 ('20261126155955'),
+('20261126143529'),
 ('20261125113444'),
 ('20261125113441'),
 ('20261124113226'),

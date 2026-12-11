@@ -13,11 +13,18 @@ module BillingOperations
 
     def call
       result.billing_segments = operation.segments.map do |row|
-        BillingSegments::BuildService.call!(
+        segment = BillingSegments::BuildService.call!(
           contract_rate_card: operation.contract_rate_card, rate_card_rate: row.rate_card_rate, rate_override: row.rate_override,
           started_at: row.started_at, ended_at: row.ended_at, cycle_started_at: operation.target_cycle_started_at,
           billing_at: operation.billing_at, proration_ratio: row.proration_ratio, pricing_units_by_code:
         ).billing_segment
+        if operation.contract_rate_card.product.fixed?
+          # Operations created before units were saved used the card's first term.
+          segment.units = row.units || operation.contract_rate_card.initial_units
+          segment.prepaid_units = row.prepaid_units
+          segment.units_intervals = row.units_intervals
+        end
+        segment
       end
       result
     rescue BaseService::FailedResult => error

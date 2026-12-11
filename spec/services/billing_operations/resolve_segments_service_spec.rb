@@ -44,6 +44,20 @@ RSpec.describe BillingOperations::ResolveSegmentsService do
     )
   end
 
+  it "keeps a saved quantity of zero even when the card has units" do
+    operation.segments.sole.update!(units: 0)
+
+    expect(result.billing_segments.sole.units).to eq(0)
+  end
+
+  it "uses zero for a legacy fixed segment when the card has no terms" do
+    operation.segments.sole.update!(units: nil)
+    contract_rate_card.terms.destroy_all
+
+    expect(result).to be_success
+    expect(result.billing_segments.sole.units).to eq(0)
+  end
+
   context "with a saved phase override" do
     let(:override) { create(:rate_override, organization:, rate_properties: {"amount" => "17"}) }
     let(:override_phase) { create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override) }
@@ -92,8 +106,8 @@ RSpec.describe BillingOperations::ResolveSegmentsService do
       let(:end_at) { Time.utc(2026, 2, 1) }
 
       before do
-        operation.segments.create!(organization:, position: 1, rate_card_rate: rate, started_at: boundary, ended_at: end_at, proration_ratio: 17.to_d / 31)
-        operation.segments.create!(organization:, position: 0, rate_card_rate: rate, started_at: start_at, ended_at: boundary, proration_ratio: 14.to_d / 31)
+        operation.segments.create!(organization:, position: 1, units: 8, rate_card_rate: rate, started_at: boundary, ended_at: end_at, proration_ratio: 17.to_d / 31)
+        operation.segments.create!(organization:, position: 0, units: 8, rate_card_rate: rate, started_at: start_at, ended_at: boundary, proration_ratio: 14.to_d / 31)
       end
 
       it "returns both windows in position order and leaves the reconciliation pending" do

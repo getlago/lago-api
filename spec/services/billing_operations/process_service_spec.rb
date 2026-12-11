@@ -35,6 +35,13 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
+  it "reads due operations once when there are no units adjustments" do
+    queries = capture_sql { result }
+
+    expect(queries.grep(/DISTINCT ON \(billing_operations.contract_rate_card_id\)/).size).to eq(1)
+    expect(result.invoices.sole.total_amount_cents).to eq(3100)
+  end
+
   context "with a persisted segment window" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
     let(:operation) do
@@ -52,12 +59,20 @@ RSpec.describe BillingOperations::ProcessService do
         rate_properties: {"amount" => "62"})
     end
 
+    it "bills a pending segment created before units were saved" do
+      operation.segments.sole.update!(units: nil)
+
+      expect(result).to be_success
+      expect(result.invoices.sole.fees.sole).to have_attributes(units: 3, amount_cents: 30_000)
+      expect(operation.reload.processed_at).to eq(timestamp)
+    end
+
     it "bills and refreshes the original plan without changing its coverage or billing again" do
       invoice = result.invoices.sole
 
       expect(result).to be_success
       expect(invoice).to be_draft
-      expect(invoice.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -67,7 +82,7 @@ RSpec.describe BillingOperations::ProcessService do
         coverage_started_at: Time.utc(2026, 1, 1), coverage_ended_at: Time.utc(2026, 2, 1)
       )
       expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
-      expect(invoice.reload.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.reload.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
