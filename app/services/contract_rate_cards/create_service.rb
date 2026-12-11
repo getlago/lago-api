@@ -49,18 +49,17 @@ module ContractRateCards
         return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
       end
 
-      # Lock order of contract billing: the clock may activate the contract or bill its
-      # cards meanwhile, and a card added to an active contract sets its own clock.
-      Customers::LockService.call!(customer: contract.customer, scope: :billing_schedule) do
-        contract.lock!
-        # Re-checked under lock: the contract may have been canceled or terminated since.
-        unless accepts_cards?
+      @adding_to_active_contract = contract.active?
+      with_contract_lock do
+        # Re-checked under lock: the contract may have been canceled or terminated since, and
+        # a pending one activated since would bill this card from its start, not from today.
+        unless accepts_cards? && contract.active? == adding_to_active_contract
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
         end
 
         # A draft or pending contract's cards start with it until a dated start can be kept
         # through a change of the contract's start.
-        if params[:start_date].present? && !contract.active?
+        if params[:start_date].present? && !adding_to_active_contract
           return result.single_validation_failure!(field: :start_date, error_code: "contract_not_active")
         end
 
@@ -76,7 +75,7 @@ module ContractRateCards
           **params.slice(:billing_scope).compact,
           **lifecycle
         )
-        contract_rate_card.being_added = contract.active?
+        contract_rate_card.being_added = adding_to_active_contract
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
         # Phases can be authored atomically with the card: a provided sequence
@@ -98,7 +97,7 @@ module ContractRateCards
 
         # Due coverage of the cycle in progress (an advance card) is scheduled as the clock
         # would at its next pass, without waiting for it.
-        if contract.active? && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= Time.current
+        if adding_to_active_contract && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= Time.current
           BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id)
         end
 
@@ -118,7 +117,21 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract, :params, :accept_active_contract
+    attr_reader :contract, :params, :accept_active_contract, :adding_to_active_contract
+
+    # A card added to an active contract sets its own billing clock, so it follows the lock order
+    # of contract billing: the billing-schedule lock, then the contract row. A draft or pending
+    # contract's card has no clock running yet and only needs the row.
+    def with_contract_lock(&)
+      if adding_to_active_contract
+        Customers::LockService.call!(customer: contract.customer, scope: :billing_schedule) do
+          contract.lock!
+          yield
+        end
+      else
+        contract.with_lock(&)
+      end
+    end
 
     # Canceled and terminated contracts take no card; an active one takes new cards only.
     def accepts_cards?
@@ -127,7 +140,7 @@ module ContractRateCards
 
     def lifecycle
       lifecycle = contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
-      return lifecycle unless contract.active?
+      return lifecycle unless adding_to_active_contract
 
       # Saved once: the card joins the cycle in progress at this instant, and a start date
       # switches at midnight in the customer's timezone.

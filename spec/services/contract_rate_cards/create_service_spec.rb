@@ -320,6 +320,15 @@ RSpec.describe ContractRateCards::CreateService do
       end
     end
 
+    context "when the billing-schedule lock is held" do
+      before { allow(Customers::LockService).to receive(:call!).and_raise(BaseLockService::FailedToAcquireLock, "Failed to acquire lock") }
+
+      it "fails with a lock acquisition failure and saves nothing" do
+        expect { result }.not_to change(ContractRateCard, :count)
+        expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+      end
+    end
+
     context "with a fixed card billed in arrears" do
       let(:rate_card) { create(:rate_card, organization:, currency: "EUR", product: create(:product, :fixed, organization:)) }
 
@@ -329,6 +338,27 @@ RSpec.describe ContractRateCards::CreateService do
         expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
         expect(result.contract_rate_card.next_billing_at).to be > now
       end
+    end
+  end
+
+  it "takes no billing-schedule lock for a pending contract" do
+    allow(Customers::LockService).to receive(:call!).and_call_original
+
+    expect(result).to be_success
+    expect(Customers::LockService).not_to have_received(:call!)
+  end
+
+  context "when the pending contract is activated before the lock is taken" do
+    before do
+      allow(contract).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+        Contract.find(contract.id).update!(status: :active)
+        original.call(*args, &block)
+      end
+    end
+
+    it "fails with a contract_locked error rather than add the card from today" do
+      expect { result }.not_to change(ContractRateCard, :count)
+      expect(result.error.messages[:contract]).to eq(["contract_locked"])
     end
   end
 
