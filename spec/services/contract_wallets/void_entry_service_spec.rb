@@ -50,7 +50,7 @@ describe ContractWallets::VoidEntryService do
       )
       expect(result.wallet_transaction.fundings.map { [it.inbound_transaction_id, it.fee_id, it.credit_amount_cents] })
         .to eq([[entry.id, nil, 3_025]])
-      expect(entry.reload.remaining_credit_amount_cents).to eq(10_000 - 3_025)
+      expect(entry.reload).to have_attributes(status: "settled", remaining_credit_amount_cents: 10_000 - 3_025)
       expect(contract_wallet.reload.balance_cents).to eq(10_000 - 3_025)
     end
   end
@@ -220,10 +220,44 @@ describe ContractWallets::VoidEntryService do
       end
     end
 
+    context "with the same amount written with more decimals" do
+      subject(:result) { described_class.call(contract_wallet:, wallet_transaction: entry, params: {credit_amount: "30.250", external_id:}) }
+
+      it "returns the first void" do
+        expect { result }.not_to change(CatalogWalletTransaction, :count)
+        expect(result.replayed).to be(true)
+        expect(result.wallet_transaction.credit_amount_cents).to eq(3_025)
+      end
+    end
+
     context "with another amount under the same external id" do
       subject(:result) { described_class.call(contract_wallet:, wallet_transaction: entry, params: {credit_amount: "1", external_id:}) }
 
       it_behaves_like "an invalid void", :external_id, "value_already_exists"
+    end
+
+    context "with the amount a whole void came to" do
+      subject(:result) { described_class.call(contract_wallet:, wallet_transaction: entry, params: {credit_amount: "100", external_id:}) }
+
+      let(:params) { {external_id:} }
+
+      it_behaves_like "an invalid void", :external_id, "value_already_exists"
+    end
+  end
+
+  context "with an external id already used to void an entry of another wallet of the contract" do
+    let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 5_000) }
+
+    before do
+      other_entry = create(:catalog_wallet_transaction, organization:, catalog_wallet: other_wallet, credit_amount_cents: 5_000)
+      described_class.call!(contract_wallet: other_wallet, wallet_transaction: other_entry, params:)
+    end
+
+    it "voids it as a new request, since an external id is unique per wallet" do
+      expect { result }.to change(contract_wallet.transactions.outbound, :count).by(1)
+      expect(result.replayed).to be(false)
+      expect(result.wallet_transaction).to have_attributes(catalog_wallet_id: contract_wallet.id, credit_amount_cents: 3_025)
+      expect(entry.reload.remaining_credit_amount_cents).to eq(10_000 - 3_025)
     end
   end
 

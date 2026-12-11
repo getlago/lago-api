@@ -1020,6 +1020,35 @@ describe Api::V2::ContractWallets::TransactionsController do
         expect(json[:wallet_transaction]).to include(credit_amount_cents: 7_500)
         expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(0)
       end
+
+      context "when the entry has nothing left" do
+        let(:wallet_transaction) do
+          create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 10_000,
+            remaining_credit_amount_cents: 0)
+        end
+
+        it "refuses it" do
+          expect { subject }.not_to change(CatalogWalletTransaction, :count)
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json).to eq(code: "wallet_transaction_empty", details: [])
+        end
+      end
+    end
+
+    context "when the request is retried" do
+      before { post_with_token(organization, path, request_body) }
+
+      it "returns the first void and voids nothing more" do
+        first_void_id = json[:wallet_transaction][:lago_id]
+
+        expect { subject }.not_to change(CatalogWalletTransaction, :count)
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:wallet_transaction]).to include(lago_id: first_void_id, credit_amount_cents: 2_500)
+        expect(contract_wallet.transactions.outbound.count).to eq(1)
+        expect(wallet_transaction.reload.remaining_credit_amount_cents).to eq(7_500 - 2_500)
+      end
     end
 
     context "with more than the entry has left" do
