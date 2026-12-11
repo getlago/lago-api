@@ -18,14 +18,16 @@ RSpec.describe BillingOperations::ProcessPendingService do
     create(:contract_rate_card, organization:, contract:, rate_card:, units: 8, next_billing_at: cursor,
       effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
   end
+  let(:renewal_at) { cursor }
+  let(:cycle_start) { Time.utc(2026, 1, 1) }
   let(:periodic) do
     create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card, action_type: card.periodic_billing_action,
-      billing_at: cursor, target_cycle_started_at: Time.utc(2026, 1, 1))
+      billing_at: renewal_at, target_cycle_started_at: cycle_start)
   end
   let(:change_time) { Time.utc(2026, 1, 15, 0, 0, 0, 123456) }
   let(:change) do
     create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
-      reason: :contract_units_change, billing_at: change_time, target_cycle_started_at: Time.utc(2026, 1, 1),
+      reason: :contract_units_change, billing_at: change_time, target_cycle_started_at: cycle_start,
       units: 10)
   end
 
@@ -75,6 +77,27 @@ RSpec.describe BillingOperations::ProcessPendingService do
       invoice = result.invoices.sole
       expect(invoice.fees.pluck(:units)).to contain_exactly(8, 2)
       expect([periodic.reload.invoice_id, change.reload.invoice_id]).to eq([invoice.id, invoice.id])
+    end
+
+    context "with billing near midnight in New York" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:cycle_start) { Time.utc(2026, 1, 1, 5) }
+      let(:cursor) { cycle_start }
+      let(:renewal_at) { Time.utc(2026, 1, 1, 23) }
+      let(:change_time) { Time.utc(2026, 1, 2, 4, 59) }
+
+      it "shares one invoice across UTC dates on the same local day" do
+        expect(result.invoices.sole.fees.pluck(:units)).to contain_exactly(8, 2)
+      end
+
+      context "when the change is at local midnight" do
+        let(:renewal_at) { Time.utc(2026, 1, 2, 4, 59) }
+        let(:change_time) { Time.utc(2026, 1, 2, 5) }
+
+        it "separates the invoices even on the same UTC date" do
+          expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2])
+        end
+      end
     end
 
     context "with a renewal on another card" do
@@ -156,6 +179,43 @@ RSpec.describe BillingOperations::ProcessPendingService do
       expect(change.reload.processed_at).to eq(timestamp)
       expect(later_operation.reload.processed_at).to be_nil
       expect(card.reload.next_billing_at).to eq(Time.utc(2026, 2, 1))
+    end
+  end
+
+  context "when scheduling fails" do
+    let(:failure) { BillingOperations::ScheduleService::Result.new.single_validation_failure!(field: :operation, error_code: "value_is_invalid") }
+
+    it "bills saved operations and leaves an adjustment waiting for its missing renewal" do
+      other_contract = create(:contract, organization:, customer:, started_at: cursor)
+      other_card = create(:contract_rate_card, organization:, contract: other_contract, rate_card:, units: 8,
+        effective_date: cursor.to_date, billing_anchor_date: cursor.to_date, next_billing_at: cursor)
+      waiting = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: other_card,
+        action_type: "reconcile_advance_coverage", billing_at: change_time, units: 10, target_cycle_started_at: cursor)
+      allow(BillingOperations::ScheduleService).to receive(:call).and_return(failure)
+
+      expect(result.error).to eq(failure.error)
+      expect(result.invoices.map { [it.status, it.total_amount_cents] }).to eq([["finalized", 24_800], ["finalized", 3400]])
+      expect(waiting.reload.processed_at).to be_nil
+    end
+
+    context "with a saved renewal and an adjustment on the same local day" do
+      let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: true) }
+      let(:change_time) { cursor + 12.hours }
+
+      it "keeps both operations on the same invoice" do
+        allow(BillingOperations::ScheduleService).to receive(:call).and_return(failure)
+
+        expect(result.error).to eq(failure.error)
+        expect(result.invoices.sole.fees.pluck(:units)).to contain_exactly(8, 2)
+      end
+    end
+
+    it "finalizes invoices committed before a later scheduling failure" do
+      allow(BillingOperations::ScheduleService).to receive(:call).and_return(BillingOperations::ScheduleService::Result.new, failure)
+
+      expect(result.error).to eq(failure.error)
+      expect(periodic.reload.invoice).to be_finalized
+      expect(change.reload.invoice).to be_finalized
     end
   end
 

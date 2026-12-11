@@ -101,7 +101,7 @@ module BillingOperations
       @previous_operations ||= begin
         scope = contract_rate_card.billing_operations.where(organization_id: operation.organization_id,
           target_cycle_started_at: operation.target_cycle_started_at, cancelled_at: nil)
-        renewals = scope.periodic.where(action_type: "renew_fixed_advance", billing_at: ..operation.billing_at)
+        renewals = scope.fixed_advance_renewals.where(billing_at: ..operation.billing_at)
         changes = operation.reconciliations.units_changes.where(cancelled_at: nil, billing_at: ...operation.billing_at).unscope(:order)
         renewals.or(changes).includes(:segments).to_a
       end
