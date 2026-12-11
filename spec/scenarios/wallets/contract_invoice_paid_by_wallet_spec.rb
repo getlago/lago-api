@@ -1,0 +1,161 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+# A contract's arrears card bills September on Oct 1; the contract wallet pays the invoice after tax at finalization.
+describe "A contract invoice paid by its contract wallet", :premium do
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
+  let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
+  let(:wallet_path) { "/api/v2/contracts/wallet-contract/wallets/ai_credits" }
+  let(:started_at) { Time.zone.parse("2026-09-01 00:00:00") }
+  let(:top_up_credit) { "60" }
+  let(:voided_credit) { nil }
+  let(:grace_period) { 0 }
+
+  around do |example|
+    travel_to(started_at - 1.day)
+    example.run
+  ensure
+    travel_back
+  end
+
+  before do
+    stub_pdf_generation
+    create_or_update_customer({
+      external_id: "wallet-customer", timezone: "UTC", currency: "USD", billing_configuration: {invoice_grace_period: grace_period}
+    })
+
+    api_call do
+      post_with_token(organization, "/api/v2/products", {product: {name: "Platform", code: "platform", product_type: "fixed"}})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
+        name: "Platform", code: "platform-arrears", product_code: "platform", currency: "USD", billing_timing: "arrears",
+        rates: [{
+          code: "platform-rate", effective_from: started_at.iso8601, rate_model: "standard",
+          billing_interval_unit: "month", rate_properties: {amount: "100"}
+        }]
+      }})
+    end
+    api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Wallet plan", code: "wallet-plan", currency: "USD"}}) }
+    api_call do
+      post_with_token(organization, "/api/v2/plans/wallet-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "platform-arrears", units: 1}})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
+        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10
+      }})
+    end
+
+    travel_to(started_at + 5.minutes) do
+      api_call do
+        post_with_token(organization, "/api/v2/contracts", {contract: {
+          external_id: "wallet-contract", code: "default", external_customer_id: "wallet-customer", plan_code: "wallet-plan",
+          started_at: started_at.iso8601
+        }})
+      end
+    end
+
+    top_up = travel_to(started_at + 4.days) do
+      api_call do
+        post_with_token(organization, "#{wallet_path}/transactions", {wallet_transaction: {
+          credit_amount: top_up_credit, external_id: "free-top-up-0123456789"
+        }})
+      end[:wallet_transaction]
+    end
+
+    if voided_credit
+      travel_to(started_at + 10.days) do
+        api_call do
+          post_with_token(organization, "#{wallet_path}/transactions/#{top_up[:lago_id]}/void", {wallet_transaction: {
+            credit_amount: voided_credit, external_id: "void-before-invoice"
+          }})
+        end
+      end
+    end
+
+    travel_to(Time.zone.parse("2026-10-01 00:05:00")) do
+      clock_job { Clock::ScheduleBillingOperationsJob.perform_later }
+    end
+  end
+
+  def wallet
+    api_call { get_with_token(organization, wallet_path) }[:contract_wallet]
+  end
+
+  def wallet_transactions(reason)
+    api_call { get_with_token(organization, "#{wallet_path}/transactions", {reason:}) }[:wallet_transactions]
+  end
+
+  def wallet_consumptions
+    api_call { get_with_token(organization, "#{wallet_path}/consumptions") }[:wallet_consumptions]
+  end
+
+  it "pays the finalized invoice from the wallet and leaves the rest to pay" do
+    invoice = customer.invoices.sole
+
+    expect(invoice).to have_attributes(
+      status: "finalized", fees_amount_cents: 10_000, prepaid_credit_after_tax_amount_cents: 6_000,
+      total_amount_cents: 10_000 - 6_000, payment_status: "pending" # September's 100 USD, no tax, minus the 60 USD top-up
+    )
+    expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(6_000)
+    expect(wallet[:balance_cents]).to eq(0)
+  end
+
+  context "when the wallet holds more than the invoice" do
+    let(:top_up_credit) { "150" }
+
+    it "pays the whole invoice and keeps the rest" do
+      expect(customer.invoices.sole).to have_attributes(
+        status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000, total_amount_cents: 0, payment_status: "succeeded"
+      )
+      expect(wallet[:balance_cents]).to eq(15_000 - 10_000)
+    end
+  end
+
+  context "with a grace period" do
+    let(:grace_period) { 2 }
+
+    it "pays nothing on the draft and pays when the grace period ends" do
+      expect(customer.invoices.sole).to have_attributes(status: "draft", prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 10_000)
+      expect(wallet[:balance_cents]).to eq(6_000)
+
+      travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+      expect(customer.invoices.sole).to have_attributes(
+        status: "finalized", prepaid_credit_after_tax_amount_cents: 6_000, total_amount_cents: 10_000 - 6_000
+      )
+      expect(wallet[:balance_cents]).to eq(0)
+    end
+  end
+
+  context "when part of the top-up is voided before the invoice" do
+    let(:voided_credit) { "25" }
+
+    it "pays the invoice from what the void left and leaves the void as it was" do
+      invoice = customer.invoices.sole
+      top_up = wallet_transactions("top_up").sole
+      void = wallet_transactions("void").sole
+      payment = wallet_transactions("invoice_application").sole
+
+      expect(invoice).to have_attributes(
+        prepaid_credit_after_tax_amount_cents: 6_000 - 2_500, # the 60 USD top-up less the 25 USD void
+        total_amount_cents: 10_000 - 3_500, payment_status: "pending"
+      )
+      expect(payment).to include(lago_invoice_id: invoice.id, credit_amount_cents: 3_500)
+      expect(wallet_consumptions).to contain_exactly(
+        hash_including(
+          lago_inbound_wallet_transaction_id: top_up[:lago_id], lago_outbound_wallet_transaction_id: void[:lago_id],
+          lago_fee_id: nil, lago_invoice_id: nil, credit_amount_cents: 2_500,
+          created_at: "2026-09-11T00:00:00.000000Z", updated_at: "2026-09-11T00:00:00.000000Z" # the void, untouched at billing
+        ),
+        hash_including(
+          lago_inbound_wallet_transaction_id: top_up[:lago_id], lago_outbound_wallet_transaction_id: payment[:lago_id],
+          lago_fee_id: invoice.fees.sole.id, lago_invoice_id: invoice.id, credit_amount_cents: 3_500
+        )
+      )
+      expect(top_up[:remaining_credit_amount_cents]).to eq(6_000 - 2_500 - 3_500)
+      expect(wallet[:balance_cents]).to eq(6_000 - 2_500 - 3_500)
+    end
+  end
+end
