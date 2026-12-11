@@ -61,8 +61,8 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
     end
 
-    context "when the state holds a JSON object with the email" do
-      let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+    context "when the state holds a Hash with the email" do
+      let(:cached_state) { {"email" => "foo@bar.com", "integration_id" => entra_id_integration.id} }
 
       it "accepts the invite" do
         result = service.call
@@ -89,8 +89,8 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
         expect(result.error.messages).to eq({base: ["state_not_found"]})
       end
 
-      context "with the JSON object state" do
-        let(:cached_state) { {email: "foo@bar.com", integration_id: entra_id_integration.id}.to_json }
+      context "with the Hash state" do
+        let(:cached_state) { {"email" => "foo@bar.com", "integration_id" => entra_id_integration.id} }
 
         it "refuses a second acceptance" do
           expect(service.call).to be_success
@@ -104,14 +104,14 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
     end
 
-    context "when the state JSON object has no usable email" do
+    context "when the state Hash has no usable email" do
       [
-        ["no email", {integration_id: "x"}],
-        ["a blank email", {email: ""}],
-        ["a non-String email", {email: 1}]
+        ["no email", {"integration_id" => "x"}],
+        ["a blank email", {"email" => ""}],
+        ["a non-String email", {"email" => 1}]
       ].each do |description, payload|
         context "with #{description}" do
-          let(:cached_state) { payload.to_json }
+          let(:cached_state) { payload }
 
           it "returns state_not_found, consumes the state and keeps the invite pending" do
             result = service.call
@@ -125,8 +125,8 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
     end
 
-    context "when the cached state is not a String" do
-      let(:cached_state) { {"email" => "foo@bar.com"} }
+    context "when the cached state is neither a Hash nor a String" do
+      let(:cached_state) { ["foo@bar.com"] }
 
       it "returns state_not_found, consumes the state and keeps the invite pending" do
         result = service.call
@@ -138,8 +138,8 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
     end
 
-    context "when the state is JSON but not an object" do
-      ["[1]", "123", "\"foo@bar.com\""].each do |raw|
+    context "when the state is a JSON String" do
+      ["{\"email\":\"foo@bar.com\"}", "[1]", "123", "\"foo@bar.com\""].each do |raw|
         context "with #{raw}" do
           let(:cached_state) { raw }
 

@@ -32,57 +32,6 @@ RSpec.describe Auth::EntraId::AuthorizeService do
       end
     end
 
-    context "when the email would not read back from the state" do
-      let(:email) { {email: "victim@victimcorp.com", x: "@evil"}.to_json }
-
-      it "returns an invalid_email_format failure without a url" do
-        result = service.call
-
-        expect(result).not_to be_success
-        expect(result.error.messages.values.flatten).to include("invalid_email_format")
-        expect(result.url).to be_nil
-      end
-
-      context "with a value that is not JSON and not an email" do
-        let(:email) { "not-an-email" }
-
-        it "is not refused by this guard and still fails on the domain check" do
-          result = service.call
-
-          expect(result).not_to be_success
-          expect(result.error.messages.values.flatten).to include("domain_not_configured")
-          expect(result.error.messages.values.flatten).not_to include("invalid_email_format")
-        end
-      end
-
-      [["an empty email", ""], ["a whitespace-only email", "  "]].each do |description, blank_email|
-        context "with #{description}" do
-          let(:email) { blank_email }
-
-          it "is not refused by this guard and still fails on the domain check" do
-            result = service.call
-
-            expect(result).not_to be_success
-            expect(result.error.messages.values.flatten).to include("domain_not_configured")
-            expect(result.error.messages.values.flatten).not_to include("invalid_email_format")
-            expect(result.url).to be_nil
-          end
-        end
-      end
-
-      context "with an address that parses to a JSON object" do
-        let(:email) { "{}//@bar.com" }
-
-        it "returns an invalid_email_format failure without a url" do
-          result = service.call
-
-          expect(result).not_to be_success
-          expect(result.error.messages.values.flatten).to include("invalid_email_format")
-          expect(result.url).to be_nil
-        end
-      end
-    end
-
     context "when the email domain is an additional domain of the integration" do
       let(:entra_id_integration) { create(:entra_id_integration, domain: "bosch.com", additional_domains: ["de.bosch.com"]) }
       let(:email) { "Michael.Kolb3@DE.bosch.com" }

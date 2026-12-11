@@ -5,28 +5,11 @@ module Auth
   module SsoIntegrationChecks
     private
 
-    # The cached SSO state is either a bare email (old shape) or a JSON object with an "email" key (new shape).
+    # The cached SSO state is either a bare email String (old shape) or a Hash with an "email" key (new shape).
     # Returns nil when no usable email is found. Never logs or raises with the value, which holds the email.
     def sso_state_email(value)
-      return unless value.is_a?(String)
-
-      parsed = begin
-        JSON.parse(value)
-      rescue JSON::ParserError
-        nil
-      end
-
-      email = parsed.is_a?(Hash) ? parsed["email"] : value
-      if email.is_a?(String) && email.present?
-        email
-      end
-    end
-
-    # True when the bare email written to the state is read back unchanged, so a JSON-shaped value the dual read
-    # would misread is refused, and every other value accepted today still is. A blank email cannot be JSON-shaped
-    # and keeps failing on the later checks as before. Never raises.
-    def sso_state_round_trips?(email)
-      email.blank? || sso_state_email(email) == email
+      email = value.is_a?(Hash) ? value["email"] : value
+      email if email.is_a?(String) && email.present?
     end
 
     # Ties the session to the organization and identity provider that authenticated the user.
