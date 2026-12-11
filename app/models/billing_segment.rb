@@ -24,32 +24,18 @@ class BillingSegment
 
   def self.exclusive_end(instant) = instant + MICROSECOND
 
-  def self.from_attributes(attributes, associations: {})
+  def self.from_attributes(attributes)
     attributes = attributes.to_h.symbolize_keys
-    load = lambda do |name, &fetch|
-      record = associations[name]
-      (record && record.id == attributes.fetch(:"#{name}_id")) ? record : fetch.call
-    end
-    %i[started_at ended_at cycle_started_at billing_at].each do |name|
-      attributes[name] = Time.iso8601(attributes[name]) if attributes[name].is_a?(String)
-    end
-    organization = load.call(:organization) { Organization.find(attributes.fetch(:organization_id)) }
+    organization = Organization.find(attributes.fetch(:organization_id))
     attributes[:organization] = organization
-    attributes[:customer] = load.call(:customer) { organization.customers.with_discarded.find(attributes.fetch(:customer_id)) }
-    attributes[:contract] = load.call(:contract) { organization.contracts.find(attributes.fetch(:contract_id)) }
-    attributes[:contract_rate_card] = load.call(:contract_rate_card) do
-      ContractRateCard.with_discarded.where(organization:).find(attributes.fetch(:contract_rate_card_id))
-    end
+    attributes[:customer] = organization.customers.with_discarded.find(attributes.fetch(:customer_id))
+    attributes[:contract] = organization.contracts.find(attributes.fetch(:contract_id))
+    attributes[:contract_rate_card] = ContractRateCard.with_discarded.where(organization:)
+      .find(attributes.fetch(:contract_rate_card_id))
     attributes[:billable_metric_code] ||= attributes[:contract_rate_card].rate_card.product.billable_metric&.code
-    if attributes[:rate_card_rate_id]
-      attributes[:rate_card_rate] = load.call(:rate_card_rate) { organization.rate_card_rates.with_discarded.find(attributes[:rate_card_rate_id]) }
-    end
-    if attributes[:rate_override_id]
-      attributes[:rate_override] = load.call(:rate_override) { RateOverride.with_discarded.where(organization:).find(attributes[:rate_override_id]) }
-    end
-    if attributes[:pricing_unit_id]
-      attributes[:pricing_unit] = load.call(:pricing_unit) { organization.pricing_units.find(attributes[:pricing_unit_id]) }
-    end
+    attributes[:rate_card_rate] = organization.rate_card_rates.with_discarded.find(attributes[:rate_card_rate_id]) if attributes[:rate_card_rate_id]
+    attributes[:rate_override] = RateOverride.with_discarded.where(organization:).find(attributes[:rate_override_id]) if attributes[:rate_override_id]
+    attributes[:pricing_unit] = organization.pricing_units.find(attributes[:pricing_unit_id]) if attributes[:pricing_unit_id]
 
     new(attributes)
   end
@@ -78,12 +64,6 @@ class BillingSegment
 
   def attributes
     ATTRIBUTES.index_with { |name| public_send(name) }
-  end
-
-  def as_json(options = nil)
-    attributes.merge(%w[started_at ended_at cycle_started_at billing_at].index_with do |name|
-      public_send(name)&.iso8601(6)
-    end).as_json(options)
   end
 
   # The effective pricing rate, unlike a raw segment's base catalog rate.
