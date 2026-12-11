@@ -40,4 +40,13 @@ RSpec.describe PaymentProviders::WhopProvider do
       end
     end
   end
+
+  describe "#webhook_url" do
+    it "points at the Whop webhook route of the organization with the code" do
+      whop_provider.code = "whop 1"
+
+      expect(whop_provider.webhook_url)
+        .to eq("#{ENV["LAGO_API_URL"]}/webhooks/whop/#{whop_provider.organization_id}?code=whop+1")
+    end
+  end
 end

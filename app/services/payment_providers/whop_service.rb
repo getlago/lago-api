@@ -45,6 +45,10 @@ module PaymentProviders
             whop_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
           end
 
+          # Every save registers the webhook, which is idempotent: the URL carries the code, a key Whop refuses is
+          # reported, and a registration Whop refused is tried again once the key is fixed on Whop.
+          PaymentProviders::Whop::RegisterWebhookJob.perform_after_commit(whop_provider, SecureRandom.uuid)
+
           result.whop_provider = whop_provider
           result
         end
