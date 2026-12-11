@@ -5,6 +5,13 @@ module Auth
   module SsoIntegrationChecks
     private
 
+    # The cached SSO state is either a bare email String (old shape) or a Hash with an "email" key (new shape).
+    # Returns nil when no usable email is found. Never logs or raises with the value, which holds the email.
+    def sso_state_email(value)
+      email = value.is_a?(Hash) ? value["email"] : value
+      email if email.is_a?(String) && email.present?
+    end
+
     # Ties the session to the organization and identity provider that authenticated the user.
     def sso_token_claims
       {
