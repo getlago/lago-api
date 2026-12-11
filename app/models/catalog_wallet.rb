@@ -3,6 +3,10 @@
 class CatalogWallet < ApplicationRecord
   include CatalogWalletSettings
 
+  # Every refresh moves the sync time: versioned, it would push the wallet's edits out of
+  # PaperTrail's version limit. Edits still snapshot it.
+  self.paper_trail_options = paper_trail_options.merge(ignore: %w[last_ongoing_balance_sync_at])
+
   attr_readonly :currency, :tax_application
 
   belongs_to :contract
