@@ -2,7 +2,8 @@
 
 module Plans
   # Emits plan.updated (webhook, activity log, draft invoices refresh flag) for a charge-level write
-  # on a plan without a parent: like Plans::UpdateService, child plans emit nothing.
+  # on a plan without a parent. Child plans emit nothing here: their charges are written through the
+  # cascade and override services, which do not notify.
   # The including service provides a private `notify_plan_update` reader, false for internal callers
   # such as Plans::UpdateService, which emits these events itself.
   module NotifiesPlanUpdate
