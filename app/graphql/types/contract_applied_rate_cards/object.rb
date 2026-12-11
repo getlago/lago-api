@@ -53,7 +53,7 @@ module Types
           history = dataloader.with(Sources::ContractRateCardUnitsHistory).load(object)
           contract = object.contract
           timestamp = contract.editable? ? object.effective_date.in_time_zone(contract.customer.applicable_timezone) : Time.current
-          ::ContractRateCards::UnitsAtService.call!(contract_rate_card: object, timestamp:, history:)
+          history.at(timestamp)
         end
       end
     end
