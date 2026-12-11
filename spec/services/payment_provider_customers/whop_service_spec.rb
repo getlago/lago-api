@@ -8,9 +8,46 @@ RSpec.describe PaymentProviderCustomers::WhopService do
   let(:customer) { create(:customer, organization:, currency: "USD", payment_provider: "whop", payment_provider_code: whop_provider.code) }
   let(:whop_customer) { create(:whop_customer, customer:, payment_provider: whop_provider, provider_customer_id:) }
   let(:provider_customer_id) { nil }
+  let(:checkout_configurations_url) { "https://api.whop.com/api/v1/checkout_configurations" }
+
+  before do
+    create(:webhook_endpoint, organization:)
+    stub_request(:post, checkout_configurations_url).to_return(status: 200, body: File.read("spec/fixtures/whop/checkout_configuration.json"))
+  end
 
   describe "#create" do
     subject(:result) { described_class.call(:create, whop_customer) }
+
+    context "without a Whop member" do
+      it "creates a setup link where the customer saves a payment method" do
+        expect(result).to be_success
+        expect(result.checkout_url).to eq("https://whop.com/checkout/ch_Lago1234567890")
+
+        expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: {
+          account_id: "biz_Lago1234567890",
+          mode: "setup",
+          currency: "usd",
+          redirect_url: "https://example.com/done",
+          metadata: {lago_customer_id: customer.id, lago_organization_id: organization.id}
+        })
+        expect(SendWebhookJob).to have_been_enqueued
+          .with("customer.checkout_url_generated", customer, checkout_url: "https://whop.com/checkout/ch_Lago1234567890")
+        expect(whop_customer.reload.setup_checkout_configuration_id).to eq("ch_Lago1234567890")
+      end
+
+      context "when a setup link was sent before" do
+        before do
+          whop_customer.update!(setup_checkout_configuration_id: "ch_Old1234567890")
+          stub_request(:delete, "#{checkout_configurations_url}/ch_Old1234567890").to_return(status: 200, body: "{}")
+        end
+
+        it "deletes it on Whop and keeps only the new one" do
+          expect(result).to be_success
+          expect(WebMock).to have_requested(:delete, "#{checkout_configurations_url}/ch_Old1234567890")
+          expect(whop_customer.reload.setup_checkout_configuration_id).to eq("ch_Lago1234567890")
+        end
+      end
+    end
 
     context "with an existing Whop member" do
       let(:provider_customer_id) { "mber_Lago1234567890" }
@@ -31,6 +68,29 @@ RSpec.describe PaymentProviderCustomers::WhopService do
           is_default: true,
           details: {"type" => "card", "last4" => "4242", "brand" => "visa", "expiration_month" => 12, "expiration_year" => 2030}
         )
+        expect(WebMock).not_to have_requested(:post, checkout_configurations_url)
+      end
+
+      context "when Lago discarded that method, as when the customer moved to another member and back" do
+        before do
+          create(:payment_method, customer:, payment_provider_customer: whop_customer, provider_method_id: "payt_Lago1234567890").discard!
+        end
+
+        it "sends a setup link, as the customer has no method Lago can charge" do
+          expect(result).to be_success
+          expect(customer.payment_methods).to be_empty
+          expect(result.checkout_url).to eq("https://whop.com/checkout/ch_Lago1234567890")
+        end
+      end
+
+      context "when the member has no usable method" do
+        let(:payment_methods) { {data: [], page_info: {}}.to_json }
+
+        it "sends a setup link instead" do
+          expect(result).to be_success
+          expect(customer.payment_methods).to be_empty
+          expect(result.checkout_url).to eq("https://whop.com/checkout/ch_Lago1234567890")
+        end
       end
 
       context "when Whop refuses the lookup" do
@@ -40,8 +100,9 @@ RSpec.describe PaymentProviderCustomers::WhopService do
             .to_return(status: 403, body: "{}")
         end
 
-        it "returns a third party failure" do
+        it "returns a third party failure and sends no setup link" do
           expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(WebMock).not_to have_requested(:post, checkout_configurations_url)
           expect(SendWebhookJob).to have_been_enqueued.with("customer.payment_provider_error", customer, provider_error: hash_including(error_code: "403"))
         end
       end
@@ -49,10 +110,35 @@ RSpec.describe PaymentProviderCustomers::WhopService do
   end
 
   describe "#generate_checkout_url" do
-    it "is not offered yet" do
-      result = described_class.call(:generate_checkout_url, whop_customer)
+    subject(:result) { described_class.call(:generate_checkout_url, whop_customer, send_webhook:) }
 
-      expect(result.error.code).to eq("feature_not_supported")
+    let(:send_webhook) { false }
+
+    it "returns the setup link without a webhook" do
+      expect(result.checkout_url).to eq("https://whop.com/checkout/ch_Lago1234567890")
+      expect(SendWebhookJob).not_to have_been_enqueued
+    end
+
+    context "when the link would be sent but the organization has no webhook endpoint" do
+      let(:send_webhook) { true }
+
+      before { organization.webhook_endpoints.destroy_all }
+
+      it "creates nothing" do
+        expect(result).to be_success
+        expect(WebMock).not_to have_requested(:post, checkout_configurations_url)
+      end
+    end
+
+    context "when Whop refuses the request" do
+      before do
+        stub_request(:post, checkout_configurations_url).to_return(status: 403, body: {error: {type: "forbidden"}}.to_json)
+      end
+
+      it "returns a third party failure and sends an error webhook" do
+        expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(SendWebhookJob).to have_been_enqueued.with("customer.payment_provider_error", customer, provider_error: hash_including(error_code: "403"))
+      end
     end
   end
 
@@ -76,6 +162,19 @@ RSpec.describe PaymentProviderCustomers::WhopService do
         details: {"type" => "card", "last4" => "4242", "brand" => "visa", "expiration_month" => 12, "expiration_year" => 2030}
       )
       expect(SendWebhookJob).to have_been_enqueued.with("customer.payment_provider_created", customer)
+    end
+
+    %w[us_bank_account sepa_debit].each do |bank_debit|
+      context "when the buyer saved a #{bank_debit}" do
+        let(:payment_instrument) { {"payment_method_type" => bank_debit} }
+
+        it "saves it as the default method to charge" do
+          expect(result).to be_success
+          expect(result.payment_method).to have_attributes(
+            provider_method_id: "payt_New1234567890", provider_method_type: bank_debit, is_default: true
+          )
+        end
+      end
     end
 
     context "when the method was discarded" do
