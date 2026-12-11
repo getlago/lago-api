@@ -16,9 +16,8 @@ module Memberships
       return result.not_found_failure!(resource: "organization") unless organization
 
       ActiveRecord::Base.transaction do
-        Organizations::SandboxLockService.call!(organization:)
+        Organizations::SandboxLockService.call!(organization:, allow_sandbox: true)
         result.membership = Membership.create!(user:, organization:)
-        Memberships::SyncSandboxService.call!(organization:, user:)
       end
 
       result

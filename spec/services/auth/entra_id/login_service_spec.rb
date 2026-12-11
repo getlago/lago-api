@@ -73,11 +73,11 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
 
       before { sandbox }
 
-      it "adds the new member to the sandbox too" do
+      it "does not add the new member to the sandbox" do
         result = service.call
 
         expect(result).to be_success
-        expect(sandbox.memberships.active.where(user: result.user)).to exist
+        expect(sandbox.memberships).to be_empty
       end
     end
 
