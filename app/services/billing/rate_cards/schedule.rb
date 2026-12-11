@@ -6,13 +6,10 @@ module Billing
     class Schedule
       def initialize(
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
-        ends_at: nil, termination_billing_at: nil, added_to_active_contract_at: nil
+        ends_at: nil, termination_billing_at: nil
       )
         @terms = terms
         @ends_at = ends_at
-        # A card added to an active contract owes nothing whose coverage ended before it was added.
-        # Cycles still count from starts_at, so a phase keeps its position.
-        @added_to_active_contract_at = added_to_active_contract_at
         # When to bill the final outstanding obligation, separately from when coverage ends.
         # Example: contract coverage ends Nov 10; termination happens Nov 15.
         # When continuing after earlier billing, the final operation bills on Nov 15,
@@ -21,15 +18,23 @@ module Billing
         @walker = CycleWalker.new(rates:, phases:, starts_at:, anchor_date:, timezone:, ends_at:)
       end
 
+      # Select by coverage, not by the instant the obligation falls due.
       def obligation_at(timestamp)
-        obligation = covering_obligation(timestamp)
-        obligation if billable?(obligation)
+        cycle = walker.resume(timestamp)
+        return unless cycle && (cycle.started_at...cycle.ended_at).cover?(timestamp)
+
+        if terms.cycle_scope?
+          obligations_for(cycle).find do |obligation|
+            obligation.segments.any? { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
+          end
+        elsif (segment = segment_at(cycle, timestamp))
+          build_obligation(cycle:, window: segment, segments: [segment])
+        end
       end
 
       def next_obligation(from:)
         raise ArgumentError, "from must be present" if from.nil?
 
-        from = billable_from(from)
         if terms.cycle_scope?
           obligations(from:).find { it.starts_on_or_after?(from) }
         else
@@ -41,11 +46,10 @@ module Billing
         cycle = walker.resume(cycle_started_at)
         return [] unless cycle&.started_at == cycle_started_at
 
-        obligations_for(cycle).select { billable?(it) }
+        obligations_for(cycle)
       end
 
       def obligations_due_by(timestamp, from:, after: nil)
-        from = billable_from(from)
         Enumerator.new do |yielder|
           billing_at = after
           obligations(from:).each do |obligation|
@@ -62,40 +66,7 @@ module Billing
 
       private
 
-      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :added_to_active_contract_at
-
-      def billable?(obligation)
-        return false unless obligation
-
-        added_to_active_contract_at.nil? || obligation.coverage_ended_at > added_to_active_contract_at
-      end
-
-      def billable_from(from)
-        added_to_active_contract_at ? [from, billable_floor].max : from
-      end
-
-      # The coverage start of the first obligation still open when the card was added, so the
-      # cycle in progress is billed whole.
-      def billable_floor
-        @billable_floor ||= begin
-          first_open = obligations(from: added_to_active_contract_at).first
-          first_open ? [first_open.coverage_started_at, added_to_active_contract_at].min : added_to_active_contract_at
-        end
-      end
-
-      # Select by coverage, not by the instant the obligation falls due.
-      def covering_obligation(timestamp)
-        cycle = walker.resume(timestamp)
-        return unless cycle && (cycle.started_at...cycle.ended_at).cover?(timestamp)
-
-        if terms.cycle_scope?
-          obligations_for(cycle).find do |obligation|
-            obligation.segments.any? { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
-          end
-        elsif (segment = segment_at(cycle, timestamp))
-          build_obligation(cycle:, window: segment, segments: [segment])
-        end
-      end
+      attr_reader :terms, :walker, :ends_at, :termination_billing_at
 
       def first_priced_instant(from)
         [from, walker.ordered_rates.first.effective_from].compact.max
@@ -128,7 +99,7 @@ module Billing
           cycle = walker.resume(first_priced_instant(from))
 
           while cycle
-            obligations_for(cycle).each { yielder << it if billable?(it) }
+            obligations_for(cycle).each { yielder << it }
             cycle = walker.cycle_after(cycle)
           end
         end

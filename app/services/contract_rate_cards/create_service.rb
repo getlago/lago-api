@@ -2,9 +2,10 @@
 
 module ContractRateCards
   # Attaches a rate card to a contract, pricing it through its own rate
-  # phases. A card starts on its own date, or with the contract without one; a
-  # card added to an active contract joins the cycle in progress, while the cards
-  # already there stay signed. The card carries the billing lifecycle (day-grained
+  # phases. A card starts on its own date, never before the contract, or without
+  # one with the contract, or today on an active contract, where the cards already
+  # there stay signed. A past start bills the elapsed cycles, as a contract created
+  # with a past start does. The card carries the billing lifecycle (day-grained
   # window, anchor, clock); a plan-less contract prices entirely through direct cards.
   class CreateService < BaseService
     Result = BaseResult[:contract_rate_card]
@@ -95,8 +96,8 @@ module ContractRateCards
 
         contract_rate_card.being_added = false
 
-        # Due coverage of the cycle in progress (an advance card) is scheduled as the clock
-        # would at its next pass, without waiting for it.
+        # Elapsed cycles of a past start, and an advance card's current one, are already due:
+        # schedule them as the clock would at its next pass, without waiting for it.
         if adding_to_active_contract && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= Time.current
           BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id)
         end
@@ -142,18 +143,11 @@ module ContractRateCards
     # contract's start starts the card with the contract, as plan cards copied onto it do.
     def lifecycle
       lifecycle = contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
-      contract_start_date = lifecycle[:effective_date]
+      configured_date = start_date
+      configured_date ||= Time.current.in_time_zone(contract.customer.applicable_timezone).to_date if adding_to_active_contract
+      return lifecycle unless configured_date
 
-      if adding_to_active_contract
-        # Saved once: the card joins the cycle in progress at this instant.
-        added_at = Time.current
-        configured_date = start_date || added_at.in_time_zone(contract.customer.applicable_timezone).to_date
-        lifecycle.merge(effective_date: [configured_date, contract_start_date].max, added_to_active_contract_at: added_at)
-      elsif start_date
-        lifecycle.merge(effective_date: [start_date, contract_start_date].max)
-      else
-        lifecycle
-      end
+      lifecycle.merge(effective_date: [configured_date, lifecycle[:effective_date]].max)
     end
 
     # Date only (YYYY-MM-DD): a datetime would hide which midnight starts the card.

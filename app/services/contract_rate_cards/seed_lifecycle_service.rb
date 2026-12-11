@@ -3,10 +3,9 @@
 module ContractRateCards
   # Starts a card's billing lifecycle from its contract: a card on the contract's
   # previous start day follows the new one, any other keeps its own start, never
-  # before the contract's, and a card added to an active contract keeps the start
-  # it was added with. The card keeps an anchor of its own or inherits the
-  # contract's. The cursor starts at the first priced obligation, including overdue coverage when the contract
-  # starts in the past, but none that ended before the card was added.
+  # before the contract's. The card keeps an anchor of its own or inherits the
+  # contract's. The cursor starts at the first priced obligation, including
+  # overdue coverage when the card starts in the past.
   class SeedLifecycleService < BaseService
     Result = BaseResult[:contract_rate_card]
 
@@ -43,7 +42,6 @@ module ContractRateCards
     # start follows the contract from then on.
     def effective_date(contract_start_date)
       current = contract_rate_card.effective_date
-      return current if contract_rate_card.added_to_active_contract_at
       return contract_start_date if current.nil? || current == previous_contract_start_date
 
       [current, contract_start_date].max

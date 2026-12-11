@@ -192,13 +192,12 @@ RSpec.describe ContractRateCards::CreateService do
 
     before { sibling }
 
-    it "starts the card today in the customer's timezone and records when it was added" do
+    it "starts the card today in the customer's timezone" do
       expect { result }.not_to change { [contract.reload.attributes, sibling.reload.attributes] }
 
       expect(result).to be_success
       expect(result.contract_rate_card).to have_attributes(
         effective_date: Date.new(2026, 11, 11),
-        added_to_active_contract_at: now,
         billing_anchor_date: contract.effective_billing_anchor_date
       )
       expect(result.contract_rate_card.terms.sole).to have_attributes(units: 10, effective_date: Date.new(2026, 11, 11))
@@ -217,7 +216,7 @@ RSpec.describe ContractRateCards::CreateService do
       let(:params) { super().merge(start_date: "2026-10-15") }
 
       it "starts the card on it" do
-        expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2026, 10, 15), added_to_active_contract_at: now)
+        expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 10, 15))
       end
     end
 
@@ -228,7 +227,7 @@ RSpec.describe ContractRateCards::CreateService do
 
       it "starts the card on the contract's start day" do
         expect(result).to be_success
-        expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2026, 9, 1), added_to_active_contract_at: now)
+        expect(result.contract_rate_card.effective_date).to eq(Date.new(2026, 9, 1))
       end
 
       context "when the card starts on the contract's start day" do
@@ -357,6 +356,16 @@ RSpec.describe ContractRateCards::CreateService do
         expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
         expect(result.contract_rate_card.next_billing_at).to be > now
       end
+
+      context "with a past start_date" do
+        let(:params) { super().merge(start_date: "2026-09-15") }
+
+        it "starts the clock at the first elapsed cycle and schedules the catch-up after commit" do
+          expect { result }.to have_enqueued_job_after_commit(BillingOperations::ScheduleJob).with(customer.id)
+          # The Sep 15 cycle closes on the contract anchor, Oct 1, at Tokyo midnight.
+          expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 9, 30, 15))
+        end
+      end
     end
   end
 
@@ -391,7 +400,7 @@ RSpec.describe ContractRateCards::CreateService do
 
     it "starts the card on it, as a card of the contract rather than an addition" do
       expect(result).to be_success
-      expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 3, 15), added_to_active_contract_at: nil, next_billing_at: nil)
+      expect(result.contract_rate_card).to have_attributes(effective_date: Date.new(2027, 3, 15), next_billing_at: nil)
       expect(result.contract_rate_card.terms.sole.effective_date).to eq(Date.new(2027, 3, 15))
     end
 

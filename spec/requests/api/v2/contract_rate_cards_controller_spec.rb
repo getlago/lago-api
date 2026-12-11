@@ -126,7 +126,6 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
         expect(response).to have_http_status(:ok)
         expect(json[:applied_rate_card]).to include(effective_date: "2026-11-09", billing_anchor_date: "2026-09-01")
-        expect(contract.applied_rate_cards.sole.added_to_active_contract_at).to eq(Time.current)
         expect(contract.reload).to be_active
       end
 

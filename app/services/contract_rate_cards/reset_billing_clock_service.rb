@@ -12,7 +12,7 @@ module ContractRateCards
     end
 
     def call
-      # A card added with a start after its contract's end has no schedule to bill.
+      # A card starting on or after its contract's end has no schedule to bill.
       if contract_rate_card.periodic_billing_action && contract_rate_card.rate_card.rates.to_a.any? &&
           contract_rate_card.starts_before_contract_end?
         result.schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule

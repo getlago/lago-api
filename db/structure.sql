@@ -3655,8 +3655,7 @@ CREATE TABLE public.contract_rate_cards (
     deleted_at timestamp without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
-    added_to_active_contract_at timestamp(6) without time zone
+    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL
 );
 
 
@@ -19277,7 +19276,6 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
-('20261210092102'),
 ('20261208141150'),
 ('20261207113004'),
 ('20261207113001'),

@@ -7,7 +7,7 @@ describe "A rate card added to an active contract" do
   let(:customer) { organization.customers.find_by!(external_id: "join-customer") }
   let(:contract) { organization.contracts.find_by!(external_id: "join-contract") }
   let(:base_card) { contract.applied_rate_cards.joins(:rate_card).find_by!(rate_cards: {code: "base-card"}) }
-  let(:started_at) { Time.utc(2026, 9, 1) }
+  let(:started_at) { Time.utc(2026, 7, 1) }
   let(:added_at) { Time.utc(2026, 11, 10, 10) }
   let(:card_effective_date) { Date.new(2026, 9, 1) }
   let(:product_type) { "fixed" }
@@ -16,7 +16,7 @@ describe "A rate card added to an active contract" do
   let(:added_card) { contract.applied_rate_cards.joins(:rate_card).find_by!(rate_cards: {code: "added-card"}) }
 
   around do |example|
-    travel_to(Time.utc(2026, 8, 31))
+    travel_to(Time.utc(2026, 6, 30))
     example.run
   ensure
     travel_back
@@ -47,8 +47,7 @@ describe "A rate card added to an active contract" do
         }})
       end
     end
-    tick(Time.utc(2026, 10, 1, 0, 5))
-    tick(Time.utc(2026, 11, 1, 0, 5))
+    [8, 9, 10, 11].each { tick(Time.utc(2026, it, 1, 0, 5)) }
   end
 
   def create_product(code, product_type, **params)
@@ -69,12 +68,12 @@ describe "A rate card added to an active contract" do
     end
   end
 
-  def add_card
+  def add_card(**params)
     start_date = card_effective_date&.iso8601
     travel_to(added_at) do
       api_call do
         post_with_token(organization, "/api/v2/contracts/join-contract/applied_rate_cards", {
-          applied_rate_card: {rate_card_code: "added-card", units: 1, start_date:}.compact
+          applied_rate_card: {rate_card_code: "added-card", units: 1, start_date:, **params}.compact
         })
       end
     end
@@ -100,32 +99,56 @@ describe "A rate card added to an active contract" do
     end
   end
 
-  it "bills the cycle in progress at its end and none of the elapsed cycles" do
+  it "bills the elapsed cycles from its start at the next tick, then the cycle in progress at its end" do
     add_card
     base_clock = base_card.reload.next_billing_at
     tick(added_at + 1.hour)
 
-    expect(added_card_operations).to eq([])
-    expect(Invoice.where(customer:).where(created_at: added_at..).count).to eq(0)
+    expect(added_card_operations).to eq([
+      [Time.utc(2026, 9, 1), Time.utc(2026, 10, 1), true],
+      [Time.utc(2026, 10, 1), Time.utc(2026, 11, 1), true]
+    ])
+    expect(added_card_fees).to eq([[Time.utc(2026, 9, 1), 1, 1_000], [Time.utc(2026, 10, 1), 1, 1_000]]) # 1 unit * $10 each.
     expect(base_card.reload.next_billing_at).to eq(base_clock)
     expect(contract.reload.billing_anchor_date).to be_nil
 
     tick(Time.utc(2026, 12, 1, 0, 5))
 
-    expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 12, 1), true]])
-    expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, 1_000]]) # The whole November cycle: 1 unit * $10.
-    expect(base_card.fees.where(created_at: Time.utc(2026, 12, 1)..).count).to eq(1)
+    expect(added_card_operations.last).to eq([Time.utc(2026, 11, 1), Time.utc(2026, 12, 1), true])
+    expect(added_card_fees.last).to eq([Time.utc(2026, 11, 1), 1, 1_000])
   end
 
-  it "bills the cycle in progress up to a termination, still skipping the elapsed cycles" do
+  it "bills the elapsed cycles, then the cycle in progress up to a termination" do
     add_card
+    tick(added_at + 1.hour)
     travel_to(Time.utc(2026, 11, 20)) do
       api_call { delete_with_token(organization, "/api/v2/contracts/join-contract") }
     end
     tick(Time.utc(2026, 11, 20, 1))
 
-    expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 20), true]])
-    expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, (1_000 * 19.fdiv(30)).round]]) # Nov 1 to the Nov 20 termination: 19 of 30 days.
+    expect(added_card_operations.map(&:first)).to eq([Time.utc(2026, 9, 1), Time.utc(2026, 10, 1), Time.utc(2026, 11, 1)])
+    expect(added_card_fees.last).to eq([Time.utc(2026, 11, 1), 1, (1_000 * 19.fdiv(30)).round]) # Nov 1 to the Nov 20 termination: 19 of 30 days.
+  end
+
+  context "with a free phase covering the elapsed cycles" do
+    let(:rate_phases) do
+      [
+        {code: "free", position: 1, billing_interval_cycle_count: 2, rate_override: {rate_model: "standard", rate_properties: {amount: "0"}}},
+        {code: "standard", position: 2, billing_interval_cycle_count: nil}
+      ]
+    end
+
+    it "bills them at the free price, then the cycle in progress at the card's rate" do
+      add_card(rate_phases:)
+      tick(added_at + 1.hour)
+
+      expect(added_card_operations.map(&:first)).to eq([Time.utc(2026, 9, 1), Time.utc(2026, 10, 1)])
+      expect(added_card_fees.map(&:last)).to all(eq(0)) # The free phase counts from Sep 1 and covers Sep and Oct.
+
+      tick(Time.utc(2026, 12, 1, 0, 5))
+
+      expect(added_card_fees.last).to eq([Time.utc(2026, 11, 1), 1, 1_000])
+    end
   end
 
   context "when the card starts on the day it is added" do
@@ -145,15 +168,20 @@ describe "A rate card added to an active contract" do
   context "when the card bills in advance" do
     let(:billing_timing) { "advance" }
 
-    it "bills the cycle in progress when it is added, then renews" do
+    it "bills the elapsed cycles and the cycle in progress at the next tick, then renews" do
       add_card
+      tick(added_at + 1.hour)
 
-      expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 1), true]])
-      expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, 1_000]]) # Started Sept 1, so November is not prorated.
+      expect(added_card_operations.map(&:first)).to eq([Time.utc(2026, 9, 1), Time.utc(2026, 10, 1), Time.utc(2026, 11, 1)])
+      expect(added_card_fees).to eq([
+        [Time.utc(2026, 9, 1), 1, 1_000],
+        [Time.utc(2026, 10, 1), 1, 1_000],
+        [Time.utc(2026, 11, 1), 1, 1_000]
+      ])
 
       tick(Time.utc(2026, 12, 1, 0, 5))
 
-      expect(added_card_operations.map(&:first)).to eq([Time.utc(2026, 11, 1), Time.utc(2026, 12, 1)])
+      expect(added_card_operations.map(&:first).last).to eq(Time.utc(2026, 12, 1))
     end
   end
 
@@ -210,15 +238,19 @@ describe "A rate card added to an active contract" do
   context "with a metered card billed in arrears" do
     let(:product_type) { "metered" }
 
-    it "bills the usage of the cycle in progress only" do
-      send_event(Time.utc(2026, 10, 20), 7)
-      send_event(Time.utc(2026, 11, 3), 2)
+    it "bills the usage of each elapsed cycle from its start" do
+      send_event(Time.utc(2026, 8, 20), 4)
+      send_event(Time.utc(2026, 9, 20), 7)
+      send_event(Time.utc(2026, 10, 20), 2)
       add_card
       send_event(Time.utc(2026, 11, 15), 3)
+      tick(added_at + 1.hour)
+
+      expect(added_card_fees).to eq([[Time.utc(2026, 9, 1), 7, 7_000], [Time.utc(2026, 10, 1), 2, 2_000]]) # Sep and Oct events: 7 * $10, 2 * $10; Aug is before its start.
+
       tick(Time.utc(2026, 12, 1, 0, 5))
 
-      expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 12, 1), true]])
-      expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 5, 5_000]]) # Nov 3 and Nov 15 events: (2 + 3) * $10.
+      expect(added_card_fees.last).to eq([Time.utc(2026, 11, 1), 3, 3_000])
     end
   end
 
@@ -226,13 +258,18 @@ describe "A rate card added to an active contract" do
     let(:product_type) { "metered" }
     let(:billing_timing) { "advance" }
 
-    it "never bills the usage received before it was added, nor usage of an elapsed cycle" do
+    # Advance usage is billed when an event is received, as on a contract created with a past
+    # start: events received before the card existed are not replayed.
+    it "bills the events received once it is added, an elapsed cycle's included" do
+      send_event(Time.utc(2026, 9, 20), 7)
       send_event(Time.utc(2026, 11, 3), 2)
       add_card
-      send_event(Time.utc(2026, 10, 20), 7, sent_at: added_at + 1.hour)
+      send_event(Time.utc(2026, 10, 20), 5, sent_at: added_at + 1.hour)
       send_event(Time.utc(2026, 11, 12), 3)
+      tick(added_at + 2.hours)
 
-      expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 3, 3_000]]) # Only the Nov 12 event: 3 * $10.
+      expect(added_card_operations).to eq([])
+      expect(added_card_fees).to eq([[Time.utc(2026, 10, 1), 5, 5_000], [Time.utc(2026, 11, 1), 3, 3_000]]) # 5 * $10 and 3 * $10.
     end
   end
 end
