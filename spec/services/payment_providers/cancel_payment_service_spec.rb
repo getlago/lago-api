@@ -138,6 +138,23 @@ RSpec.describe PaymentProviders::CancelPaymentService do
     end
   end
 
+  context "when the provider is Whop" do
+    let(:payment_provider) { create(:whop_provider, organization:) }
+    let(:provider_customer) { create(:whop_customer, customer:, payment_provider:) }
+    let(:payment) do
+      create(:payment, payable: invoice, payment_provider:, payment_provider_customer: provider_customer,
+        organization:, customer:, provider_payment_id: "pay_1", payable_payment_status: :processing)
+    end
+
+    before { allow(PaymentProviders::Whop::Payments::CancelService).to receive(:call!) }
+
+    it "routes to the Whop cancel service with the payment" do
+      result
+
+      expect(PaymentProviders::Whop::Payments::CancelService).to have_received(:call!).with(payment:)
+    end
+  end
+
   context "when the provider has no dedicated cancel service (Cashfree, Flutterwave, MoneyHash)" do
     let(:payment_provider) { create(:cashfree_provider, organization:) }
     let(:payment) do

@@ -45,7 +45,7 @@ class Customer < ApplicationRecord
     email
   ].freeze
 
-  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash].freeze
+  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash whop].freeze
 
   BILLING_ADDRESS_FIELDS = %i[
     address_line1 address_line2 city zipcode state country
@@ -146,6 +146,7 @@ class Customer < ApplicationRecord
   has_one :cashfree_customer, class_name: "PaymentProviderCustomers::CashfreeCustomer"
   has_one :adyen_customer, class_name: "PaymentProviderCustomers::AdyenCustomer"
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
+  has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
   has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
@@ -337,6 +338,8 @@ class Customer < ApplicationRecord
       adyen_customer
     when :moneyhash
       moneyhash_customer
+    when :whop
+      whop_customer
     end
   end
 

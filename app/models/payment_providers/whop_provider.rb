@@ -15,12 +15,30 @@ module PaymentProviders
       setup_intent.succeeded
     ].freeze
 
+    PROCESSING_STATUSES = %w[draft open pending authorized].freeze
+    SUCCESS_STATUSES = %w[paid].freeze
+    FAILED_STATUSES = %w[failed canceled blocked price_too_low uncollectible unresolved void requires_action].freeze
+
+    # Whop leaves a declined payment `open` and says what happened in its substatus.
+    FAILED_SUBSTATUSES = %w[failed canceled blocked price_too_low uncollectible unresolved].freeze
+
     secrets_accessors :api_key, :webhook_secret
     settings_accessors :account_id, :sandbox, :webhook_id
 
     validates :api_key, presence: true
     validates :account_id, presence: true, format: {with: /\Abiz_\w+\z/}
     validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
+
+    # An off-session charge that asks the buyer for 3D Secure cannot complete without them: Lago fails it, like
+    # Stripe's authentication-required decline, and dunning or a payment link takes over.
+    def self.payment_status(whop_payment, event_type: nil)
+      status = whop_payment["status"]
+      return status if SUCCESS_STATUSES.include?(status)
+      return whop_payment["substatus"] if FAILED_SUBSTATUSES.include?(whop_payment["substatus"])
+      return "requires_action" if event_type == "payment.requires_action"
+
+      status
+    end
 
     def payment_type
       "whop"

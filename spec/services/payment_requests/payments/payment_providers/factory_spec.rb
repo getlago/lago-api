@@ -40,6 +40,14 @@ RSpec.describe PaymentRequests::Payments::PaymentProviders::Factory do
       end
     end
 
+    context "when whop" do
+      let(:payment_provider) { "whop" }
+
+      it "returns correct class" do
+        expect(factory_service).to eq(PaymentRequests::Payments::WhopService)
+      end
+    end
+
     context "when moneyhash" do
       let(:payment_provider) { "moneyhash" }
 

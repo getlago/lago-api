@@ -73,6 +73,20 @@ RSpec.describe PaymentProviders::WhopService do
         expect(PaymentProviders::Whop::RegisterWebhookJob).not_to have_been_enqueued
       end
 
+      context "when the code changes" do
+        let(:customer) { create(:customer, organization:, payment_provider: "whop", payment_provider_code: "whop_1") }
+
+        before { create(:whop_customer, customer:, payment_provider: existing_provider) }
+
+        it "moves the customers to the new code and registers a webhook for it" do
+          result = whop_service.create_or_update(**args, id: existing_provider.id, code: "whop_2")
+
+          expect(result).to be_success
+          expect(customer.reload.payment_provider_code).to eq("whop_2")
+          expect(PaymentProviders::Whop::RegisterWebhookJob).to have_been_enqueued.with(existing_provider, kind_of(String))
+        end
+      end
+
       context "when the id is unknown" do
         it "returns a not found failure" do
           result = whop_service.create_or_update(**args, id: SecureRandom.uuid)
