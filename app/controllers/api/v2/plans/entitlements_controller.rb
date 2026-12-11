@@ -6,7 +6,7 @@ module Api
       # Lists, shows, grants and removes the entitlements of a catalog plan, and sets or removes one of their
       # privilege values, with the v2 body, response and errors.
       class EntitlementsController < Api::V2::BaseController
-        serializable_with ::V2::PlanEntitlementSerializer, root: :entitlement, expand_on: []
+        serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!
@@ -15,14 +15,14 @@ module Api
         # Bounded by the entitlement limit of a catalog plan: returned whole, without pagination.
         # The join drops the entitlements of a discarded feature, as v1 does.
         def index
-          render_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
+          render_plan_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
         end
 
         def show
           entitlement = find_entitlement
 
           if entitlement
-            render_entitlement(entitlement)
+            render_plan_entitlement(entitlement)
           else
             not_found_error(resource: "feature")
           end
@@ -36,7 +36,7 @@ module Api
           result = ::Entitlement::PlanEntitlementDestroyService.call(entitlement:)
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_plan_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -59,7 +59,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_plan_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -78,7 +78,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_plan_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -95,7 +95,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_plan_entitlement(result.entitlement)
           else
             render_error_response(result)
           end

@@ -54,7 +54,7 @@ describe "Override the entitlements of a contract through API v2" do
   def plan_values
     json = api_call { get_with_token(organization, "/api/v2/plans/pro/entitlements") }
 
-    json[:entitlements].to_h do |entitlement|
+    json[:plan_entitlements].to_h do |entitlement|
       [entitlement[:feature_code], entitlement[:values].to_h { [it[:privilege_code], it[:value]] }]
     end
   end

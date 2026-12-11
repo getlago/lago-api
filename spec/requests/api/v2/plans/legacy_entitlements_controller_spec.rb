@@ -40,7 +40,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
 
       expect(response).to have_http_status(:success)
       expect(json).to eq(
-        entitlements: [
+        plan_entitlements: [
           plan_entitlement_json(catalog_plan.entitlements.find_by!(feature: sso), [{privilege_code: "provider", value: "okta"}]),
           plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}])
         ]
@@ -96,7 +96,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
         expect(response).to have_http_status(:success)
         # `match` rather than `eq`, so that the values compose with match_array: the whole body is still compared.
         expect(json).to match(
-          entitlements: [
+          plan_entitlements: [
             plan_entitlement_json(entitlement, match_array([{privilege_code: "max", value: 60}, {privilege_code: "storage", value: 10}]))
           ]
         )
@@ -132,7 +132,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
           .and not_change(Entitlement::EntitlementValue.with_discarded, :count)
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlements: [plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}])])
+        expect(json).to eq(plan_entitlements: [plan_entitlement_json(entitlement, [{privilege_code: "max", value: 50}])])
         expect(entitlement.reload).not_to be_discarded
         expect(value.reload).to have_attributes(value: "50", deleted_at: nil)
       end
@@ -462,7 +462,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(entitlement: plan_entitlement_json(entitlement, [{privilege_code: "min", value: 5}]))
+      expect(json).to eq(plan_entitlement: plan_entitlement_json(entitlement, [{privilege_code: "min", value: 5}]))
       expect(value.reload).to be_discarded
       expect(entitlement.reload).not_to be_discarded
       expect(kept_value.reload).to have_attributes(value: "5", deleted_at: nil)
@@ -522,7 +522,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(entitlement: plan_entitlement_json(entitlement, []))
+        expect(json).to eq(plan_entitlement: plan_entitlement_json(entitlement, []))
         expect(value.reload).to be_discarded
         expect(entitlement.reload).not_to be_discarded
       end
@@ -536,7 +536,7 @@ RSpec.describe Api::V2::Plans::LegacyEntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json[:entitlement]).to include(feature_code: "seats.v2", values: [{privilege_code: "min", value: 5}])
+        expect(json[:plan_entitlement]).to include(feature_code: "seats.v2", values: [{privilege_code: "min", value: 5}])
         expect(value.reload).to be_discarded
       end
     end

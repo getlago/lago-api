@@ -8,7 +8,7 @@ module Api
       class LegacyEntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
 
-        serializable_with ::V2::PlanEntitlementSerializer, root: :entitlement, expand_on: []
+        serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!
@@ -22,7 +22,7 @@ module Api
           result = ::Entitlement::PlanEntitlementPrivilegeDestroyService.call(entitlement:, privilege_code: params[:privilege_code])
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_plan_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -50,7 +50,7 @@ module Api
           )
 
           if result.success?
-            render_entitlements(result.entitlements)
+            render_plan_entitlements(result.entitlements)
           else
             render_entitlements_error(result)
           end
