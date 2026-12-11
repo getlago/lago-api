@@ -125,6 +125,31 @@ describe CatalogWallets::SettleDueGrantsService do
     end
   end
 
+  context "with a customer ahead of UTC" do
+    let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo") }
+    let(:rates) { [{effective_from: Time.utc(2025, 12, 31, 15)}] }
+    let(:next_grant_at) { Time.utc(2026, 2, 28, 15) }
+
+    context "with a timestamp at the local cycle start" do
+      let(:timestamp) { Time.utc(2026, 3, 31, 15) }
+
+      it "grants the cycle" do
+        expect(result.wallet_transactions.map(&:source_cycle_started_at))
+          .to eq([Time.utc(2026, 2, 28, 15), Time.utc(2026, 3, 31, 15)])
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 30, 15))
+      end
+    end
+
+    context "with a timestamp one second before the local cycle start" do
+      let(:timestamp) { Time.utc(2026, 3, 31, 14, 59, 59) }
+
+      it "does not grant the cycle" do
+        expect(result.wallet_transactions.map(&:source_cycle_started_at)).to eq([Time.utc(2026, 2, 28, 15)])
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 31, 15))
+      end
+    end
+  end
+
   context "with a short first cycle" do
     let(:effective_date) { Date.new(2026, 1, 15) }
     let(:billing_anchor_date) { Date.new(2026, 2, 1) }
