@@ -25,7 +25,11 @@ module BillingOperations
       load_invoice_fees
       totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
-        apply_credit_notes if context == :finalize && totals_result.success?
+        if context == :finalize && totals_result.success?
+          apply_credit_notes
+          pay_with_contract_wallets
+          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+        end
         invoice.save!
       end
 
@@ -154,7 +158,14 @@ module BillingOperations
     def apply_credit_notes
       credit_result = Credits::CreditNoteService.call!(invoice:)
       invoice.total_amount_cents -= Array(credit_result.credits).sum(&:amount_cents)
-      invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+    end
+
+    # After the credit notes, as v1 applies prepaid credit after them.
+    def pay_with_contract_wallets
+      paid = CatalogWallets::PayInvoiceService.call!(
+        invoice:, tax_application: CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption]
+      )
+      invoice.total_amount_cents -= paid.prepaid_credit_amount_cents
     end
 
     def customer_provider_taxation?
