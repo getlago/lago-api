@@ -4,7 +4,8 @@ module BillingOperations
   class CreateService < BaseService
     Result = BaseResult[:operation]
 
-    def initialize(contract_rate_card:, action_type:, reason:, planned_operation:, operation_id: nil, units: nil, units_history: nil)
+    def initialize(contract_rate_card:, action_type:, reason:, planned_operation:, operation_id: nil, units: nil, units_history: nil, skip_if_prepaid: false)
+      @skip_if_prepaid = skip_if_prepaid
       @operation_id = operation_id
       @contract_rate_card = contract_rate_card
       @action_type = action_type
@@ -19,8 +20,15 @@ module BillingOperations
       return result.not_found_failure!(resource: "contract_rate_card") unless contract_rate_card
 
       result.operation = ApplicationRecord.transaction(requires_new: true) do
-        operation = create_operation
-        SaveSegmentsService.call!(operation:, obligation: planned_operation.obligation, units_history:)
+        attributes = operation_attributes
+        obligation = planned_operation.obligation
+        if skip_if_prepaid
+          preview = BillingOperation.new(contract_rate_card:, **attributes)
+          inputs = ResolveReconciliationUnitsService.call!(operation: preview, obligation:).inputs
+          next if inputs.values.all? { |segment| segment.fetch(:units) <= segment.fetch(:prepaid_units) }
+        end
+        operation = contract_rate_card.billing_operations.create!(attributes)
+        SaveSegmentsService.call!(operation:, obligation:, units_history:, inputs:)
         operation
       end
       result
@@ -32,15 +40,15 @@ module BillingOperations
 
     private
 
-    def create_operation
-      contract_rate_card.billing_operations.create!(
+    def operation_attributes
+      {
         id: operation_id, organization: contract_rate_card.organization, customer: contract_rate_card.contract.customer,
         action_type:, reason:, billing_at: planned_operation.billing_at, units:,
         target_cycle_started_at: planned_operation.cycle_started_at,
         coverage_started_at: planned_operation.coverage_started_at, coverage_ended_at: planned_operation.coverage_ended_at
-      )
+      }
     end
 
-    attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id, :units, :units_history
+    attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id, :units, :units_history, :skip_if_prepaid
   end
 end

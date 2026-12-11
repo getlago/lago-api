@@ -35,7 +35,12 @@ module BillingOperations
       quantities = previous_operations.flat_map do |previous|
         previous.segments.filter_map { |row| row.units if (row.started_at...row.ended_at).cover?(segment.started_at) }
       end
-      {units: history.units_at(segment.started_at), prepaid_units: quantities.max || 0.to_d,
+      prepaid = quantities.max || 0.to_d
+      # A later scheduled increase buys its extra units when it takes effect.
+      # Keep any higher quantity already paid for this segment.
+      covered_or_requested = [prepaid, operation.units].max
+      units = history.units_at(segment.started_at)&.clamp(..covered_or_requested)
+      {units:, prepaid_units: prepaid,
        proration_ratio: obligation.terms.prorated ? adjustment_ratio(segment) : 1.to_d}
     end
 
