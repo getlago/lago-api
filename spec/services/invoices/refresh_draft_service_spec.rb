@@ -433,6 +433,15 @@ RSpec.describe Invoices::RefreshDraftService do
       end
 
       context "with saved fixed pricing inputs" do
+        it "refreshes and finalizes a draft created before units were saved" do
+          operation.segments.sole.update!(units: nil)
+
+          expect(refresh_service.call).to be_success
+          expect(invoice.reload.fees.sole).to have_attributes(units: 5, amount_cents: 7_500)
+          expect(Invoices::RefreshDraftAndFinalizeService.call!(invoice:).invoice).to be_finalized
+          expect(invoice.reload.fees.sole).to have_attributes(units: 5, amount_cents: 7_500)
+        end
+
         it "keeps the original units and reads the current referenced price" do
           contract_rate_card.terms.sole.update!(units: 9)
           rate_card_rate.update!(rate_properties: {"amount" => "25.00"})
