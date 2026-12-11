@@ -8,6 +8,7 @@ module Fees
       invoice:,
       metered_item:,
       billing_context:,
+      cycle_usage_tracker: BillingSegments::EMPTY_CYCLE_USAGE_TRACKER,
       cache_middleware: nil,
       filtered_aggregations: nil,
       provider: nil,
@@ -25,6 +26,7 @@ module Fees
 
       validate!
 
+      @cycle_usage_tracker = cycle_usage_tracker
       @cache_middleware = if metered_item.billing_segment
         nil
       else
@@ -46,6 +48,7 @@ module Fees
       init_metered_items_fees
       return result if options.current_usage?
       return result unless result.success?
+      return result if aggregate_only?(metered_item)
 
       if options.snapshot_backfill?
         persist_recurring_snapshots
@@ -106,7 +109,7 @@ module Fees
         return if fees.nil?
       end
 
-      if fees.empty? && skip_caching_of_non_persistable_fee?
+      if fees.empty? && skip_caching_of_non_persistable_fee? && !aggregate_only?(selected_metered_item)
         fees = hydrate_non_persistable_fees(selected_metered_item:)
       end
 
@@ -170,13 +173,15 @@ module Fees
     def compute_fees(selected_metered_item:)
       watermark = recurring_watermark(selected_metered_item)
       aggregation_result = aggregator(selected_metered_item:).aggregate(
-        options: selected_metered_item.aggregation_options(current_usage: options.current_usage?).merge(recurring_watermark: watermark)
+        options: selected_metered_item.aggregation_options(current_usage: options.current_usage?).merge(recurring_watermark: watermark),
+        cycle_usage_tracker: @cycle_usage_tracker
       )
 
       unless aggregation_result.success?
         result.fail_with_error!(aggregation_result.error)
         return
       end
+      return [] if aggregate_only?(selected_metered_item)
 
       charge_model_result = apply_charge_model(aggregation_result:, selected_metered_item:)
       unless charge_model_result.success?
@@ -209,8 +214,15 @@ module Fees
         breakdowns_by_group:
       )
 
-      filter_non_persistable_fees_for_caching(charge_fees)
+      # Rebuilding a zero fee would lose its opening debt and charge the zero-unit flat fee.
+      if selected_metered_item.billing_segment && (aggregation_result.aggregations || [aggregation_result]).any? { |group| group.carryover_units&.negative? }
+        charge_fees
+      else
+        filter_non_persistable_fees_for_caching(charge_fees)
+      end
     end
+
+    def aggregate_only?(item) = @cycle_usage_tracker.aggregate_only?(item.billing_segment)
 
     def skip_caching_of_non_persistable_fee?
       options.current_usage?

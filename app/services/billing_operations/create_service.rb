@@ -24,6 +24,7 @@ module BillingOperations
         reason:,
         billing_at: planned_operation.billing_at,
         target_cycle_started_at: planned_operation.cycle_started_at,
+        cycle_duration_in_days: planned_operation.obligation.cycle_duration_in_days,
         coverage_started_at: planned_operation.coverage_started_at,
         coverage_ended_at: planned_operation.coverage_ended_at
       ) do |operation|

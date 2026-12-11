@@ -19,11 +19,13 @@ RSpec.describe DailyUsages::ComputeContractService do
   end
   let(:timestamp) { Time.zone.parse("2027-02-11 00:05:00") }
   let(:event_timestamps) { [Time.zone.parse("2027-02-05 10:00:00"), Time.zone.parse("2027-02-10 10:00:00")] }
+  let(:opening_rate_model) { "standard" }
+  let(:opening_rate_properties) { {"amount" => "2"} }
 
   before do
     contract_rate_card
     create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"),
-      rate_properties: {"amount" => "2"})
+      rate_model: opening_rate_model, rate_properties: opening_rate_properties)
 
     event_timestamps.each { |event_timestamp| create_event(event_timestamp) }
   end
@@ -343,6 +345,58 @@ RSpec.describe DailyUsages::ComputeContractService do
         expect(started.usage["amount_cents"]).to eq(300) # the Feb 10 12:00 event at 3 EUR
         expect(started.usage_diff).to eq(started.usage)
       end
+    end
+  end
+
+  context "with a deferred Max run and an eventless closing segment", :premium do
+    let(:billable_metric) { create(:max_billable_metric, organization:, field_name: "value") }
+    let(:event_timestamps) { [] }
+    let(:opening_rate_model) { "percentage" }
+    let(:opening_rate_properties) { {"rate" => "10", "per_transaction_min_amount" => "1"} }
+    let(:opening_events) { [Time.zone.parse("2027-02-05")] }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-10"), rate_properties: {"amount" => "3"})
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-15"),
+        rate_model: "package", rate_properties: {"amount" => "3", "package_size" => 5, "free_units" => 0})
+      opening_events.each { |at| create_event(at, properties: {value: 0}) }
+    end
+
+    it "keeps the reached zero boundary but excludes the future rate from daily usage" do
+      charge_usage = result.daily_usages.sole.usage.fetch("charges_usage").sole
+
+      expect(charge_usage.fetch("rate_card").fetch("rate_model")).to eq("standard")
+      expect(charge_usage.slice("units", "events_count", "total_aggregated_units", "amount_cents"))
+        .to eq("units" => "0.0", "events_count" => 1, "total_aggregated_units" => "0.0", "amount_cents" => 100)
+    end
+
+    context "without observations anywhere in the cycle" do
+      let(:opening_events) { [] }
+
+      it "creates no daily row for empty segments" do
+        expect(result.daily_usages).to be_empty
+      end
+    end
+  end
+
+  context "when an eventless weighted slice rounds to zero" do
+    let(:billable_metric) do
+      create(:billable_metric, organization:, aggregation_type: :weighted_sum_agg, recurring: true, field_name: "quantity",
+        weighted_interval: :seconds, rounding_function: "floor", rounding_precision: 0)
+    end
+    let(:event_timestamps) { [] }
+
+    before do
+      create_event(Time.zone.parse("2027-02-05"), properties: {quantity: 1})
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-10"),
+        rate_properties: {"amount" => "3"})
+    end
+
+    it "retains its closing active units even though its weighted units and local count are zero" do
+      charge_usage = result.daily_usages.sole.usage.fetch("charges_usage").sole
+
+      expect(charge_usage.slice("units", "events_count", "total_aggregated_units", "amount_cents"))
+        .to eq("units" => "0.0", "events_count" => 1, "total_aggregated_units" => "1.0", "amount_cents" => 0)
     end
   end
 

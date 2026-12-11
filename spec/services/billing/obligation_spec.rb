@@ -39,6 +39,46 @@ RSpec.describe Billing::Obligation do
       expect(obligation.coverage_started_at).to eq(started_at)
       expect(obligation.coverage_ended_at).to eq(cycle_ended_at - 1.day)
     end
+
+    it "keeps the cycle's duration independent of its priced coverage" do
+      expect(obligation.cycle_duration_in_days).to eq(28)
+    end
+  end
+
+  describe "#segment_at" do
+    let(:started_at) { cycle_started_at + 1.day }
+    let(:ended_at) { Time.utc(2026, 2, 15) }
+    let(:last_started_at) { ended_at }
+    let(:last_segment) { segment.with(started_at: last_started_at, ended_at: cycle_ended_at - 1.day) }
+    let(:obligation) { super().with(segments: [segment, last_segment].freeze) }
+
+    it "selects the priced segment covering each queried instant, including the opening bound" do
+      expect(obligation.segment_at(ended_at)).to be(last_segment)
+      expect(obligation.segment_at(ended_at - Rational(1, 1_000_000))).to be(segment)
+      expect(obligation.segment_at(started_at)).to be(segment)
+    end
+
+    it "returns nothing outside priced coverage, including at the final end" do
+      expect(obligation.segment_at(started_at - 1.second)).to be_nil
+      expect(obligation.segment_at(last_segment.ended_at)).to be_nil
+      expect(obligation.segment_at(last_segment.ended_at + 1.second)).to be_nil
+    end
+
+    context "with a gap between priced segments" do
+      let(:last_started_at) { ended_at + 1.day }
+
+      it "returns nothing in the gap rather than falling back to an older segment" do
+        expect(obligation.segment_at(ended_at + 1.hour)).to be_nil
+      end
+    end
+
+    context "without segments" do
+      let(:obligation) { super().with(segments: []) }
+
+      it "returns nothing" do
+        expect(obligation.segment_at(started_at)).to be_nil
+      end
+    end
   end
 
   describe "#starts_on_or_after?" do

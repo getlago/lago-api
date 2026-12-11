@@ -377,8 +377,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     let(:billed) do
       {
         march_invoice: [{amount_cents: 1600, units: 16, events_count: 4}],
-        # The card's usage adds up the running totals of its slices: 28 at $1 + 32 at $2
-        april_usage: [{amount_cents: 2800 + 6400, units: 28 + 32, events_count: 6 + 7}],
+        # Report the active slice's balance (28 + 4) and event count, but sum both slices' amounts.
+        april_usage: [{amount_cents: 2800 + 6400, units: 32, events_count: 7}],
         # One close at the end of April bills both slices: 16 + 7 + 5 by 15 April, then + 4
         april_invoice: [
           {amount_cents: 2800, units: 28, events_count: 6},
@@ -419,7 +419,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       # 100 more units and 1 more event than the March snapshot holds, in both slices
       let(:edited_billed) do
         {
-          april_usage: [{amount_cents: 12800 + 26400, units: 128 + 132, events_count: 7 + 8}],
+          april_usage: [{amount_cents: 12800 + 26400, units: 132, events_count: 8}],
           april_invoice: [
             {amount_cents: 12800, units: 128, events_count: 7},
             {amount_cents: 26400, units: 132, events_count: 8}
@@ -444,16 +444,16 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         {code: "raise", effective_from: Time.utc(2026, 4, 15), amount: "2"}
       ]
     end
-    # Slice 1, 1 to 15 April at $1: (16 × 9 + 21 × 5) / 14 days = 17.79
-    # Slice 2, 15 April to 1 May at $2, from slice 1's closing level 21: (21 × 5 + 25 × 11) / 16 days = 23.75
+    # Both slices use April's full 30 days: (16 × 9 + 21 × 5) / 30 = 8.3 units at $1,
+    # then (21 × 5 + 25 × 11) / 30 = 12.6666666667 units at $2, from the closing level 21.
     let(:billed) do
       {
-        # Both slices on one card: 17.79 + 23.75 units, 1779 + 2 × 2375 cents.
+        # Both slices on one card: (249 + 380) / 30 units, 830 + 2533 cents.
         # Slice 2 starts from the unbilled 21, not the March 16.
-        april_usage: [{amount_cents: 1779 + 4750, units: BigDecimal("41.5357142857"), events_count: 2}],
+        april_usage: [{amount_cents: 830 + 2533, units: BigDecimal("20.9666666667"), events_count: 2}],
         april_invoice: [
-          {amount_cents: 1779, units: BigDecimal("17.7857142857"), events_count: 1},
-          {amount_cents: 4750, units: BigDecimal("23.75"), events_count: 1}
+          {amount_cents: 2533, units: BigDecimal("12.6666666667"), events_count: 1},
+          {amount_cents: 830, units: BigDecimal("8.3"), events_count: 1}
         ]
       }
     end

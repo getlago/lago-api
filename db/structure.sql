@@ -3287,7 +3287,8 @@ CREATE TABLE public.billing_operations (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
-    coverage_ended_at timestamp(6) without time zone
+    coverage_ended_at timestamp(6) without time zone,
+    cycle_duration_in_days integer
 );
 
 
@@ -19279,6 +19280,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261208141150'),
 ('20261207113004'),
 ('20261207113001'),
+('20261201165244'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),

@@ -12,9 +12,10 @@ module Contracts
 
     # The item a metered segment is priced with: its usage stops at the timestamp, or at the
     # segment's end when it closed before.
-    def self.metered_item(billing_segment, timestamp:, product_filter: nil)
+    def self.metered_item(billing_segment, timestamp:, product_filter: nil, obligation: nil)
       Fees::ChargeService::MeteredItem.from_billing_segment(
-        billing_segment:, product_filter:, max_timestamp: [timestamp, billing_segment.ended_at].min
+        billing_segment:, product_filter:, max_timestamp: [timestamp, billing_segment.ended_at].min,
+        cycle_coverage_window: obligation&.cycle_coverage_window, cycle_duration_in_days: obligation&.cycle_duration_in_days
       )
     end
 
@@ -84,7 +85,7 @@ module Contracts
     delegate :customer, to: :contract
 
     def past_contract_end?
-      ends_at = [contract.ended_at, contract.terminated_at].compact.min
+      ends_at = contract.billing_ends_at
       ends_at.present? && timestamp > ends_at
     end
 
@@ -92,17 +93,16 @@ module Contracts
       return if cards.empty?
 
       ActiveRecord::Associations::Preloader.new(records: cards, associations: [{rate_card: :rates}, {rate_phases: :rate_override}]).call
-      recurring_candidates = cards.select do |card|
+      metered_cards = cards.select do |card|
         rate_card = card.rate_card
-        rate_card.rates.any? && rate_card.advance? && rate_card.display_on_invoice? && rate_card.product.metered?
+        rate_card.rates.any? && rate_card.product.metered?
       end
-      if recurring_candidates.any?
-        ActiveRecord::Associations::Preloader.new(records: recurring_candidates, associations: {rate_card: {product: :billable_metric}}).call
+      if metered_cards.any?
+        ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {rate_card: {product: :billable_metric}}).call
       end
     end
 
-    def preload_pricing_inputs(obligations)
-      cards = obligations.map(&:first)
+    def preload_pricing_inputs(cards)
       if cards.any?
         ActiveRecord::Associations::Preloader.new(records: cards, associations: [:organization, {product: [:billable_metric, :product_category]}]).call
         metered_cards, fixed_cards = cards.partition { |card| card.product.metered? }
@@ -134,34 +134,30 @@ module Contracts
 
     def matches_filters?(card)
       rate_card = card.rate_card
-      return false if filters[:product_ids].present? && filters[:product_ids].exclude?(rate_card.product.id)
-      return false unless matches_category?(rate_card.product)
-      return false unless matches_product_filter?(rate_card)
+      product = rate_card.product
+      return false if filters[:product_ids].present? && filters[:product_ids].exclude?(product.id)
+      return false unless matches_optional_id?(product.product_category_id,
+        ids: filters[:product_category_ids], include_missing: filters[:without_product_category])
+      return false unless matches_optional_id?(rate_card.product_filter_id,
+        ids: filters[:product_filter_ids], include_missing: filters[:without_product_filter])
 
       values = {
         rate_card_code: rate_card.code,
-        product_code: rate_card.product.code,
+        product_code: product.code,
         product_filter_code: rate_card.product_filter&.code,
-        product_type: rate_card.product.product_type
+        product_type: product.product_type
       }
 
       values.all? { |name, value| filters[name].blank? || filters[name] == value }
     end
 
-    # OR within the dimension (a category match or the standalone flag both admit), no constraint
-    # across the whole dimension when neither key is set - mirrors rate_card_list_filtering.rb.
-    def matches_category?(product)
-      return true if filters[:product_category_ids].blank? && filters[:without_product_category].blank?
-
-      (filters[:without_product_category].present? && product.product_category_id.nil?) ||
-        Array(filters[:product_category_ids]).include?(product.product_category_id)
-    end
-
-    def matches_product_filter?(rate_card)
-      return true if filters[:product_filter_ids].blank? && filters[:without_product_filter].blank?
-
-      (filters[:without_product_filter].present? && rate_card.product_filter_id.nil?) ||
-        Array(filters[:product_filter_ids]).include?(rate_card.product_filter_id)
+    # Within each dimension, a listed ID or the missing-ID flag can admit a card.
+    def matches_optional_id?(id, ids:, include_missing:)
+      if ids.blank? && include_missing.blank?
+        true
+      else
+        (include_missing.present? && id.nil?) || Array(ids).include?(id)
+      end
     end
 
     def matches_search?(card)
@@ -174,15 +170,9 @@ module Contracts
     end
 
     def obligation_for(card)
-      return if card.rate_card.rates.empty?
-
-      schedule = Billing::RateCards::BuildScheduleService.call!(
-        contract_rate_card: card
-      ).schedule
-      obligation = schedule.obligation_at(timestamp)
-      return unless obligation
-
-      [card, obligation]
+      if card.rate_card.rates.any?
+        Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule.obligation_at(timestamp)
+      end
     end
 
     def billing_segments(card, obligation)
@@ -196,8 +186,8 @@ module Contracts
     def rate_card_usages
       cards = selected_cards
       preload_schedule_inputs(cards)
-      obligations = cards.filter_map { |card| obligation_for(card) }
-      preload_pricing_inputs(obligations)
+      obligations = cards.index_with { |card| obligation_for(card) }.compact
+      preload_pricing_inputs(obligations.keys)
 
       segmented = obligations.map { |card, obligation| [card, obligation, billing_segments(card, obligation)] }
       provider = usage_provider(segmented.flat_map(&:last))
@@ -226,11 +216,17 @@ module Contracts
     end
 
     def rate_card_usage(card, obligation, billing_segments, provider)
+      cycle_usage_tracker = BillingSegments::BuildCycleUsageTrackerService.call!(segments: billing_segments, obligation:, timestamp:).cycle_usage_tracker
+      segments = billing_segments.map do |billing_segment|
+        RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, cycle_usage_tracker, obligation, provider))
+      end
+
       RateCardUsage.new(
         contract_rate_card: card,
         obligation:,
         rate_phase: card.rate_phases.find { |phase| phase.code == obligation.cycle.phase.code },
-        segments: billing_segments.map { |billing_segment| RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, provider)) }
+        segments:,
+        timestamp:
       )
     end
 
@@ -263,13 +259,14 @@ module Contracts
       [usage.started_at, usage.ended_at, usage.contract_rate_card.rate_card.code]
     end
 
-    def compute_fees(billing_segment, provider)
+    def compute_fees(billing_segment, cycle_usage_tracker, obligation, provider)
       if billing_segment.contract_rate_card.rate_card.product.metered?
         return [] if billing_segment.started_at > timestamp
 
         Fees::ChargeService.call!(
           invoice: nil,
-          metered_item: self.class.metered_item(billing_segment, timestamp:),
+          cycle_usage_tracker:,
+          metered_item: self.class.metered_item(billing_segment, timestamp:, obligation:),
           billing_context:,
           provider:,
           options: Fees::ChargeService::Options.new(context: :current_usage)

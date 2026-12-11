@@ -598,10 +598,15 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
   end
 
   describe "#pricing_group_keys" do
-    let(:segment_rate_properties) { {"pricing_group_keys" => ["region"]} }
+    let(:segment_rate_properties) { {"pricing_group_keys" => %w[region country region]} }
 
-    it "returns the pricing group keys from the stored properties" do
-      expect(source.pricing_group_keys).to eq(["region"])
+    it "returns unique keys in their configured order without exposing the stored array" do
+      keys = source.pricing_group_keys
+
+      expect(keys).to eq(%w[region country])
+      keys.delete("region")
+      expect(source.pricing_group_keys).to eq(%w[region country])
+      expect(segment_rate_properties.fetch("pricing_group_keys")).to eq(%w[region country region])
     end
   end
 end

@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe BillingOperations::ComputeInvoiceService do
-  subject(:result) { described_class.call!(invoice:, billing_segments:, context:) }
+  subject(:result) { described_class.call!(invoice:, segments_by_operation: {operation => billing_segments}, context:) }
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
