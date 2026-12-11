@@ -35,7 +35,7 @@ RSpec.describe IntegrationCollectionMappings::XeroCollectionMapping do
   describe "#tax_nexus" do
     let(:tax_nexus) { "xero-nexus-1" }
 
-    it "assigns and retrieve a setting" do
+    it "assigns and retrieves a setting" do
       mapping.tax_nexus = tax_nexus
       expect(mapping.tax_nexus).to eq(tax_nexus)
       expect(mapping.settings["tax_nexus"]).to eq(tax_nexus)
@@ -45,7 +45,7 @@ RSpec.describe IntegrationCollectionMappings::XeroCollectionMapping do
   describe "#tax_type" do
     let(:tax_type) { "OUTPUT2" }
 
-    it "assigns and retrieve a setting" do
+    it "assigns and retrieves a setting" do
       mapping.tax_type = tax_type
       expect(mapping.tax_type).to eq(tax_type)
       expect(mapping.settings["tax_type"]).to eq(tax_type)
@@ -55,7 +55,7 @@ RSpec.describe IntegrationCollectionMappings::XeroCollectionMapping do
   describe "#tax_code" do
     let(:tax_code) { "xero-tax-code-1" }
 
-    it "assigns and retrieve a setting" do
+    it "assigns and retrieves a setting" do
       mapping.tax_code = tax_code
       expect(mapping.tax_code).to eq(tax_code)
       expect(mapping.settings["tax_code"]).to eq(tax_code)
