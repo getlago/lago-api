@@ -6,7 +6,6 @@ module Api
       # Shows the effective entitlement of one feature on a contract, grants or removes a feature, and sets or resets
       # one of its values, in the v2 contract entitlement shape.
       class EntitlementsController < Api::V2::BaseController
-        include Api::EntitlementsErrors
         include Api::V2::ContractLookup
 
         serializable_with ::V2::ContractEntitlementSerializer, root: :contract_entitlement, expand_on: []

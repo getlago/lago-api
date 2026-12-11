@@ -39,16 +39,21 @@ describe "Override the entitlements of a contract through API v2" do
     api_call { put_with_token(organization, "/api/v2/plans/pro/entitlements/#{code}/values/#{privilege_code}", {value:}) }
   end
 
-  def update_contract_entitlements(entitlements, **)
-    api_call(**) { patch_with_token(organization, "/api/v2/contracts/ctr/entitlements", {entitlements:}) }
+  def grant_contract_feature(code, values)
+    api_call { post_with_token(organization, "/api/v2/contracts/ctr/entitlements", entitlement_params(code, values)) }
+  end
+
+  # A null value removes the plan value for the contract.
+  def set_contract_value(code, privilege_code, value, **)
+    api_call(**) { put_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}/values/#{privilege_code}", {value:}) }
+  end
+
+  def reset_contract_value(code, privilege_code)
+    api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}/values/#{privilege_code}") }
   end
 
   def remove_contract_feature(code)
     api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}") }
-  end
-
-  def remove_contract_privilege(code, privilege_code)
-    api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}/privileges/#{privilege_code}") }
   end
 
   # Each effective entitlement of the contract: {feature => [feature source, {privilege => [value, plan value, source]}]}.
@@ -80,27 +85,28 @@ describe "Override the entitlements of a contract through API v2" do
     )
 
     # Override one privilege: the other keeps the plan value.
-    update_contract_entitlements({seats: {max: 50}})
+    set_contract_value("seats", "max", 50)
     expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [50, 10, "contract"], "admins" => [2, 2, "plan"]}])
 
-    # Set the override back to the plan value: the override is dropped.
-    update_contract_entitlements({seats: {max: 10}})
+    # Reset the override: the plan value applies again.
+    reset_contract_value("seats", "max")
     expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [2, 2, "plan"]}])
     expect(Entitlement::Entitlement.where(contract: Contract.find_by!(external_id: "ctr"))).to be_empty
 
-    # A null privilege value is refused and changes nothing.
-    update_contract_entitlements({seats: {max: nil}}, raise_on_error: false, perform_jobs: false)
+    # An invalid privilege value is refused and changes nothing.
+    set_contract_value("seats", "max", "many", raise_on_error: false, perform_jobs: false)
     expect(response).to have_http_status(:unprocessable_content)
     expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [2, 2, "plan"]}])
 
     # Remove one privilege of a plan feature, then the whole other feature.
-    remove_contract_privilege("seats", "admins")
+    set_contract_value("seats", "admins", nil)
     remove_contract_feature("sso")
     # The removed plan value stays listed with a null value; the removed feature leaves the list.
     expect(contract_entitlements).to eq("seats" => ["plan", {"max" => [10, 10, "plan"], "admins" => [nil, 2, "contract"]}])
 
-    # Writing a removed privilege or feature again brings it back.
-    update_contract_entitlements({seats: {admins: 5}, sso: {domains: "b.com"}})
+    # Setting a removed privilege, or granting a removed feature, brings it back.
+    set_contract_value("seats", "admins", 5)
+    grant_contract_feature("sso", {domains: "b.com"})
     expect(contract_entitlements).to eq(
       "seats" => ["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"]}],
       "sso" => ["plan", {"domains" => ["b.com", "a.com", "contract"]}]
@@ -110,13 +116,13 @@ describe "Override the entitlements of a contract through API v2" do
     api_call { post_with_token(organization, "/api/v2/features/seats/privileges", {privilege: {code: "viewers", value_type: "integer"}}) }
     expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"]}])
 
-    update_contract_entitlements({seats: {viewers: 3}})
+    set_contract_value("seats", "viewers", 3)
     expect(contract_entitlements["seats"]).to eq(
       ["plan", {"max" => [10, 10, "plan"], "admins" => [5, 2, "contract"], "viewers" => [3, nil, "contract"]}]
     )
 
     # A feature the plan does not grant is added to the contract only.
-    update_contract_entitlements({storage: {tier: "large"}})
+    grant_contract_feature("storage", {tier: "large"})
     expect(contract_entitlements["storage"]).to eq(["contract", {"tier" => ["large", nil, "contract"]}])
 
     # A later plan change reaches the values the contract does not override.

@@ -86,9 +86,9 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         )
       end
 
-      context "when a PATCH sets the value again" do
+      context "when a PUT sets the value again" do
         before do
-          patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlements: {seats: {admins: 5}}})
+          put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/admins", {value: 5})
         end
 
         it "lists the contract value" do
@@ -198,9 +198,9 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    context "with an override written with PATCH" do
+    context "with an override written with PUT" do
       before do
-        patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlements: {seats: {max: 60}}})
+        put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", {value: 60})
       end
 
       it "returns it" do
@@ -1020,6 +1020,21 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     end
   end
 
+  # The phase 1 merge is gone, and no other route takes a PATCH on the collection.
+  describe "PATCH /api/v2/contracts/:external_id/entitlements" do
+    subject(:request) { patch_with_token(organization, "/api/v2/contracts/#{contract.external_id}/entitlements", {entitlements: {seats: {max: 60}}}) }
+
+    before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+    it "answers 404 and changes no entitlement" do
+      request
+
+      expect(response).to be_not_found_error("resource")
+      expect(Entitlement::Entitlement.where(contract:)).to be_empty
+      expect(SendWebhookJob).not_to have_been_enqueued
+    end
+  end
+
   describe "DELETE /api/v2/contracts/:external_id/entitlements/:code" do
     subject(:request) { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/#{code}#{query}") }
 
@@ -1102,23 +1117,21 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    context "when a PATCH grants the feature again" do
-      it "lists it again" do
+    context "when a POST grants the feature again" do
+      it "applies it again" do
         request
-        patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlements: {seats: {max: 60}}})
+        post_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", {entitlement: {feature_code: "seats", values: [{privilege_code: "max", value: 60}]}})
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(
-          contract_entitlements: [
-            contract_entitlement_render(
-              feature_code: "seats",
-              source: "plan",
-              values: [
-                {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-                {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
-              ]
-            )
-          ]
+          contract_entitlement: contract_entitlement_render(
+            feature_code: "seats",
+            source: "plan",
+            values: [
+              {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+              {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+            ]
+          )
         )
         expect(contract.entitlement_removals.reload).to be_empty
       end
@@ -1149,7 +1162,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    # The privilege removal route matches a literal /privileges/, so an encoded code reaches the feature removal.
     context "with an encoded feature code containing /privileges/" do
       let(:code) { "storage%2Fprivileges%2Flimit" }
       let(:storage) { create(:feature, organization:, code: "storage/privileges/limit") }
@@ -1199,6 +1211,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
     context "with an unknown feature" do
       let(:code) { "unknown" }
+
+      include_examples "a refused removal", :not_found
+    end
+
+    # The phase 1 privilege removal is gone: the greedy feature code reads the whole path as an unknown feature.
+    context "with a phase 1 privilege removal path" do
+      let(:code) { "seats/privileges/sso" }
 
       include_examples "a refused removal", :not_found
     end
