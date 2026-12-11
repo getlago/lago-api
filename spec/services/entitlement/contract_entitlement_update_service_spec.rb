@@ -830,6 +830,108 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       end
     end
 
+    context "with require_unapplied_features: true" do
+      subject(:result) do
+        described_class.call(contract:, entitlements_params:, pinned: true, require_unapplied_features: true)
+      end
+
+      # The organization factory also creates a webhook endpoint.
+      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+
+      context "when the feature does not apply to the contract" do
+        let(:entitlements_params) { {"storage" => {"limit" => 20}} }
+
+        it "grants it with the contract as source" do
+          expect(result).to be_success
+
+          expect(contract.entitlements.sole.feature).to eq(storage)
+          granted = result.entitlements.find { it.code == "storage" }
+          expect([granted.plan_entitlement_id, granted.sub_entitlement_id]).to eq([nil, contract.entitlements.sole.id])
+          expect(effective_values("storage")).to eq("limit" => 20)
+        end
+      end
+
+      context "when a plan feature was removed for the contract" do
+        let(:entitlements_params) { {"seats" => {}} }
+
+        before { Entitlement::ContractFeatureRemoveService.call!(contract:, feature_code: "seats") }
+
+        it "grants it back with the plan values" do
+          expect(result).to be_success
+
+          expect(contract.entitlement_removals.reload).to be_empty
+          expect(contract.entitlements.reload).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "when a plan feature applies to the contract" do
+        let(:entitlements_params) { {"seats" => {"max" => 60}} }
+
+        it "fails with value_already_exist on feature, writes no value and sends no webhook" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(feature: ["value_already_exist"])
+          expect(contract.entitlements.reload).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "with a map of a feature that applies and one that does not" do
+        let(:entitlements_params) { {"storage" => {"limit" => 20}, "seats" => {"max" => 60}} }
+
+        it "fails with value_already_exist on feature and grants neither" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(feature: ["value_already_exist"])
+          expect(contract.entitlements.reload).to be_empty
+          expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
+        end
+      end
+
+      context "with require_applied_features: true too" do
+        subject(:result) do
+          described_class.call(contract:, entitlements_params:, require_applied_features: true, require_unapplied_features: true)
+        end
+
+        let(:entitlements_params) { {"storage" => {"limit" => 20}} }
+
+        it "raises an ArgumentError" do
+          expect { result }.to raise_error(ArgumentError, /exclude each other/)
+        end
+      end
+
+      context "when only a contract row grants the feature" do
+        let(:entitlements_params) { {"storage" => {"limit" => 20}} }
+
+        before do
+          storage_entitlement = create(:entitlement, :contract, organization:, contract:, feature: storage)
+          create(:entitlement_value, organization:, entitlement: storage_entitlement, privilege: storage_limit, value: "10")
+        end
+
+        it "fails with value_already_exist on feature and keeps the contract value" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(feature: ["value_already_exist"])
+          expect(effective_values("storage")).to eq("limit" => 10)
+        end
+      end
+
+      context "with an empty entitlements map" do
+        let(:entitlements_params) { {} }
+
+        it "checks nothing and writes nothing" do
+          expect(result).to be_success
+
+          expect(contract.entitlements.reload).to be_empty
+          expect(result.entitlements.map(&:code)).to eq(%w[seats])
+        end
+      end
+    end
+
     context "with an empty privilege map for a feature of the catalog plan" do
       let(:entitlements_params) { {"seats" => {}} }
 

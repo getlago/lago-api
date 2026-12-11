@@ -3,13 +3,13 @@
 module Api
   module V2
     module Contracts
-      # Shows the effective entitlement of one feature on a contract, and sets or resets one of its values, in the v2
-      # contract entitlement shape.
+      # Shows the effective entitlement of one feature on a contract, grants or removes a feature, and sets or resets
+      # one of its values, in the v2 contract entitlement shape.
       class EntitlementsController < Api::V2::BaseController
         include Api::EntitlementsErrors
         include Api::V2::ContractLookup
 
-        serializable_with ::V2::ContractEntitlementSerializer, root: :entitlement, expand_on: []
+        serializable_with ::V2::ContractEntitlementSerializer, root: :contract_entitlement, expand_on: []
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!
@@ -17,7 +17,7 @@ module Api
 
         # The list is returned whole.
         def index
-          render_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
+          render_contract_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
         end
 
         # A feature that does not apply to the contract (unknown, never granted or removed) is not found.
@@ -26,9 +26,33 @@ module Api
           entitlement = feature && ::Entitlement::SubscriptionEntitlement.for_contract_feature(contract, feature)
 
           if entitlement
-            render_entitlement(entitlement)
+            render_contract_entitlement(entitlement)
           else
             not_found_error(resource: "feature")
+          end
+        end
+
+        # The feature, the privileges, the values and whether the feature already applies are checked by the service
+        # under the contract and catalog plan locks. An unknown code of the body is a 404, as the plan grant answers.
+        def create
+          entitlement = params[:entitlement]
+          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
+
+          # permit drops a values that is not a list of objects, and a single object would fail on map.
+          values = entitlement[:values]
+          values_list = values.nil? || (values.is_a?(Array) && values.all?(ActionController::Parameters))
+          return validation_errors(errors: {values: ["value_is_invalid"]}) unless values_list
+
+          result = ::Entitlement::ContractEntitlementGrantService.call(
+            contract:,
+            feature_code: create_params[:feature_code],
+            values: create_params[:values].presence&.map(&:to_h)
+          )
+
+          if result.success?
+            render_contract_entitlement(result.entitlement)
+          else
+            render_error_response(result)
           end
         end
 
@@ -37,7 +61,7 @@ module Api
           result = ::Entitlement::ContractFeatureRemoveService.call(contract:, feature_code: params[:code])
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_contract_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -55,7 +79,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_contract_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -70,7 +94,7 @@ module Api
           )
 
           if result.success?
-            render_entitlement(result.entitlement)
+            render_contract_entitlement(result.entitlement)
           else
             render_error_response(result)
           end
@@ -79,6 +103,12 @@ module Api
         private
 
         attr_reader :contract
+
+        # Not params.expect, which raises on a root holding only a blank values. permit keeps an explicit null value,
+        # which the service refuses as value_is_mandatory.
+        def create_params
+          @create_params ||= params[:entitlement].permit(:feature_code, values: %i[privilege_code value])
+        end
 
         def load_contract
           @contract = find_contract(params[:external_id])

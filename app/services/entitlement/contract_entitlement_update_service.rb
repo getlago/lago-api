@@ -5,7 +5,9 @@ module Entitlement
   # plan value drops the override, as on v1 subscriptions; with `pinned: true` (REST), it is kept as a contract value.
   # With `partial: false` (GraphQL), each feature of the map takes exactly the values sent: a privilege left out no
   # longer applies to the contract. REST keeps merging. With `require_applied_features: true`, a feature of the map
-  # that does not apply to the contract is not found, checked under the locks rather than granted back.
+  # that does not apply to the contract is not found, checked under the locks rather than granted back. With
+  # `require_unapplied_features: true`, a feature of the map that already applies to the contract (a plan feature not
+  # removed, or a contract row) is refused with value_already_exist on feature, under the same locks.
   class ContractEntitlementUpdateService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
     include ::Entitlement::Concerns::OverrideOwnerConcern
@@ -16,12 +18,24 @@ module Entitlement
 
     Result = BaseResult[:entitlements, :failed_field]
 
-    def initialize(contract:, entitlements_params:, partial: true, pinned: false, require_applied_features: false)
+    def initialize(
+      contract:,
+      entitlements_params:,
+      partial: true,
+      pinned: false,
+      require_applied_features: false,
+      require_unapplied_features: false
+    )
+      if require_applied_features && require_unapplied_features
+        raise ArgumentError, "require_applied_features and require_unapplied_features exclude each other"
+      end
+
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
       @partial = partial
       @pinned = pinned
       @require_applied_features = require_applied_features
+      @require_unapplied_features = require_unapplied_features
       super
     end
 
@@ -37,6 +51,7 @@ module Entitlement
           lock_entry_features!
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
           refuse_unapplied_features!(entitlements_before) if require_applied_features
+          refuse_applied_features!(entitlements_before) if require_unapplied_features
         end
         # NOTE: Without entitlement_events, the write logs and sends nothing.
         events = entitlements_params.present? && render_contract_entitlement_events?(contract)
@@ -62,7 +77,8 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params, :partial, :pinned, :require_applied_features, :features_by_code
+    attr_reader :contract, :entitlements_params, :partial, :pinned, :require_applied_features,
+      :require_unapplied_features, :features_by_code
     delegate :organization, to: :contract
     alias_method :partial?, :partial
 
@@ -83,6 +99,15 @@ module Entitlement
       return if features_by_code.values.all? { applied_feature_ids.include?(it.id) }
 
       result.not_found_failure!(resource: "feature").raise_if_error!
+    end
+
+    # A plan entitlement write does not lock the contract: the check reads the entitlements under the catalog plan
+    # lock, so a feature that a plan grant made apply meanwhile is not granted twice.
+    def refuse_applied_features!(entitlements_before)
+      applied_feature_ids = entitlements_before.map(&:entitlement_feature_id)
+      return if features_by_code.values.none? { applied_feature_ids.include?(it.id) }
+
+      result.single_validation_failure!(field: :feature, error_code: "value_already_exist").raise_if_error!
     end
 
     def update_entitlements
