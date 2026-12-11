@@ -44,6 +44,12 @@ RSpec.describe UsageMonitoring::CatalogWalletAlert do
     end
   end
 
+  describe "#watches_wallet?" do
+    it "is true, since it is evaluated on its wallet's balance" do
+      expect(alert.watches_wallet?).to be(true)
+    end
+  end
+
   describe "direction" do
     it "watches a balance going down" do
       expect(alert).to be_decreasing
