@@ -624,11 +624,19 @@ class Invoice < ApplicationRecord
   end
 
   def should_sync_salesforce_invoice?
-    !self_billed && finalized? && customer.integration_customers.salesforce_kind.any?
+    !self_billed && finalized? && salesforce_integration_customer.present?
   end
 
   def should_update_hubspot_invoice?
-    !self_billed && customer.integration_customers.hubspot_kind.any? { |c| c.integration.sync_invoices }
+    !self_billed && hubspot_integration_customer&.integration&.sync_invoices == true
+  end
+
+  def hubspot_integration_customer
+    crm_integration_customer_of_kind(IntegrationCustomers::HubspotCustomer)
+  end
+
+  def salesforce_integration_customer
+    crm_integration_customer_of_kind(IntegrationCustomers::SalesforceCustomer)
   end
 
   def document_invoice_name
@@ -686,6 +694,25 @@ class Invoice < ApplicationRecord
   end
 
   private
+
+  # Without multi_connection, a customer can hold one Hubspot and one Salesforce connection at once,
+  # and each CRM syncs through its own connection, whatever the default.
+  def crm_integration_customer_of_kind(kind)
+    if organization.feature_flag_enabled?(:multi_connection)
+      integration_customer = crm_integration_customer
+      integration_customer if integration_customer.is_a?(kind)
+    else
+      customer&.integration_customers&.where(type: kind.name)&.first
+    end
+  end
+
+  def crm_integration_customer
+    if crm_connection
+      crm_connection.integration_customer
+    else
+      customer.integration_connection(:crm)
+    end
+  end
 
   def document_url_anchor_date
     payment_due_date || issuing_date
