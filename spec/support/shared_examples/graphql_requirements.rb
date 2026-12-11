@@ -38,6 +38,35 @@ RSpec.shared_examples "requires current organization" do
       }
     end
   end
+
+  context "with an organization pending deletion" do
+    # So that a self-serve entry point reaches the organization checks.
+    include_context "with self-serve enabled"
+
+    let(:closed_organization) do
+      # The class's own checks must pass first, so it gets the flag a catalog operation requires.
+      feature_flags = described_class.ancestors.include?(RequiresProductCatalog) ? ["product_catalog"] : []
+      create(:organization, deletion_requested_at: Time.current, feature_flags:)
+    end
+    let(:closed_membership) { create(:membership, organization: closed_organization) }
+    let(:closed_context) do
+      values = {
+        current_user: closed_membership.user,
+        current_organization: closed_organization,
+        current_membership: closed_membership,
+        permissions: Permission.permissions_hash(:admin)
+      }
+      GraphQL::Query.new(LagoApiSchema, "{ __typename }", context: values).context
+    end
+
+    it "refuses it with organization_pending_deletion" do
+      operation = described_class.new(object: nil, context: closed_context, field: nil)
+
+      expect { operation.send(:ready?) }.to raise_error(GraphQL::ExecutionError) { |error|
+        expect(error.extensions).to include(status: 403, code: "organization_pending_deletion")
+      }
+    end
+  end
 end
 
 RSpec.shared_examples "requires permission" do |permission|

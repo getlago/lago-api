@@ -154,4 +154,25 @@ RSpec.describe RequiredOrganization do
       end
     end
   end
+
+  context "with an organization pending deletion" do
+    let(:organization) { create(:organization, deletion_requested_at: Time.current) }
+    let(:membership) { create(:membership, organization:) }
+
+    let(:result) do
+      RequiredOrganizationSpec::TestApiSchema.execute(
+        mutation,
+        variables: {input: {newName: "new name"}},
+        context: {current_user: membership.user, current_organization: organization, current_membership: membership}
+      )
+    end
+
+    it "refuses the operation" do
+      expect(result["data"]["renameThing"]).to be_nil
+      expect(result["errors"]).to include hash_including(
+        "message" => "forbidden",
+        "extensions" => {"status" => 403, "code" => "organization_pending_deletion"}
+      )
+    end
+  end
 end

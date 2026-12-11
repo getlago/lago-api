@@ -48,6 +48,41 @@ RSpec.describe Admin::SlackNotificationService do
         }).to have_been_made.once
       end
 
+      context "when a deletion was requested" do
+        let(:deletion_request) do
+          create(:organization_deletion_request, organization_id: organization.id,
+            purge_at: Time.zone.parse("2027-03-11T10:00:00Z"))
+        end
+        let(:audit_log) do
+          create(:cs_admin_audit_log, organization:, action: :deletion_requested, feature_type: "organization",
+            feature_key: deletion_request.id, actor_email: "admin@lago.com",
+            reason: "The customer asked for the deletion of their data")
+        end
+
+        it "names the organization and its purge date" do
+          service.call
+
+          expect(a_request(:post, webhook_url).with { |req|
+            JSON.parse(req.body)["blocks"].first["text"]["text"] ==
+              "[🗑️ Deletion requested] *ACME Corp* by admin@lago.com, purge on 2027-03-11, " \
+              "reason: \"The customer asked for the deletion of their data\""
+          }).to have_been_made.once
+        end
+
+        context "with a sandbox" do
+          before { create(:organization, :sandbox, production_organization: organization, name: "ACME Sandbox") }
+
+          it "names the sandbox too" do
+            service.call
+
+            expect(a_request(:post, webhook_url).with { |req|
+              JSON.parse(req.body)["blocks"].first["text"]["text"]
+                .include?("Deletion requested] *ACME Corp* and its sandbox *ACME Sandbox* by")
+            }).to have_been_made.once
+          end
+        end
+      end
+
       context "when a sandbox was linked" do
         let(:audit_log) do
           sandbox = create(:organization, :sandbox, production_organization: organization, name: "Test Org")
