@@ -25,15 +25,14 @@ class ScimToken < ApplicationRecord
     OpenSSL::Digest::SHA256.hexdigest(secret)
   end
 
-  # A malformed token is refused before any query; a known id is checked in constant time against the digest.
-  def self.authenticate(token)
-    match = TOKEN_FORMAT.match(token.to_s)
-    return unless match
+  # [token id, secret] of a well-formed token, without any query; nil for a malformed or missing one.
+  def self.parse(token)
+    TOKEN_FORMAT.match(token.to_s)&.captures
+  end
 
-    record = find_by(id: match[1])
-    if record && ActiveSupport::SecurityUtils.secure_compare(record.token_digest, digest(match[2])) && !record.expired?
-      record
-    end
+  # The secret matches the stored digest, compared in constant time, and the token is neither revoked nor expired.
+  def authentic?(secret)
+    ActiveSupport::SecurityUtils.secure_compare(token_digest, self.class.digest(secret.to_s)) && kept? && !expired?
   end
 
   def expired?(now = Time.current)

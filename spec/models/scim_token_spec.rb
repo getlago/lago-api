@@ -63,82 +63,74 @@ RSpec.describe ScimToken do
     end
   end
 
-  describe ".authenticate" do
-    let(:scim_token) { create(:scim_token) }
+  describe ".parse" do
+    let(:id) { SecureRandom.uuid }
+    let(:secret) { SecureRandom.urlsafe_base64(32) }
 
-    before { scim_token }
-
-    def count_queries
-      queries = 0
-      counter = ->(*, payload) { queries += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
-      result = ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { yield }
-      [result, queries]
+    it "returns the id and the secret of a well-formed token" do
+      expect(described_class.parse("lago_scim_#{id}_#{secret}")).to eq([id, secret])
     end
 
-    it "returns the record for its token" do
-      expect(described_class.authenticate(scim_token.token)).to eq(scim_token)
+    it "returns the id and the secret of a token created by the model" do
+      scim_token = create(:scim_token)
+
+      expect(described_class.parse(scim_token.token)&.first).to eq(scim_token.id)
     end
 
-    it "returns nil for a wrong secret on a known id" do
-      token = "#{described_class::TOKEN_PREFIX}#{scim_token.id}_#{SecureRandom.urlsafe_base64(32)}"
-
-      expect(described_class.authenticate(token)).to be_nil
-    end
-
-    it "returns nil for an unknown id" do
-      token = scim_token.token.sub(scim_token.id, SecureRandom.uuid)
-
-      expect(described_class.authenticate(token)).to be_nil
-    end
-
-    it "returns nil for an expired token" do
-      freeze_time
-      scim_token.update!(expires_at: Time.current)
-
-      expect(described_class.authenticate(scim_token.token)).to be_nil
-    end
-
-    it "returns the record for a token expiring later" do
-      scim_token.update!(expires_at: 1.minute.from_now)
-
-      expect(described_class.authenticate(scim_token.token)).to eq(scim_token)
-    end
-
-    it "returns nil for a discarded token" do
-      scim_token.discard!
-
-      expect(described_class.authenticate(scim_token.token)).to be_nil
+    it "accepts an uppercase id" do
+      expect(described_class.parse("lago_scim_#{id.upcase}_#{secret}")).to eq([id.upcase, secret])
     end
 
     [
+      nil,
+      "",
       "lago_scim_abc",
       "Bearer foo",
-      "",
-      nil
+      "lago_scim_00000000-0000-4000-8000-000000000000_#{"a" * 42}",
+      "lago_scim_00000000-0000-4000-8000-000000000000_#{"a" * 44}",
+      "lago_scim_00000000-0000-4000-8000-000000000000_#{"a" * 42}!",
+      "xlago_scim_00000000-0000-4000-8000-000000000000_#{"a" * 43}"
     ].each do |token|
-      it "returns nil without any query for #{token.inspect}" do
-        result, queries = count_queries { described_class.authenticate(token) }
+      it "returns nil for #{token.inspect}" do
+        expect(described_class.parse(token)).to be_nil
+      end
+    end
+  end
 
-        expect(result).to be_nil
-        expect(queries).to eq(0)
+  describe "#authentic?" do
+    let(:scim_token) { create(:scim_token) }
+    let(:secret) { described_class.parse(scim_token.token).last }
+
+    it "accepts the secret of the token" do
+      expect(scim_token.authentic?(secret)).to be(true)
+    end
+
+    it "refuses a wrong secret" do
+      expect(scim_token.authentic?(SecureRandom.urlsafe_base64(32))).to be(false)
+    end
+
+    it "refuses a nil secret" do
+      expect(scim_token.authentic?(nil)).to be(false)
+    end
+
+    it "refuses the right secret of a token expiring now" do
+      freeze_time do
+        scim_token.update!(expires_at: Time.current)
+
+        expect(scim_token.authentic?(secret)).to be(false)
       end
     end
 
-    it "returns nil without any query for a secret one character short" do
-      token = scim_token.token.chop
+    it "accepts the right secret of a token expiring later" do
+      scim_token.update!(expires_at: 1.minute.from_now)
 
-      result, queries = count_queries { described_class.authenticate(token) }
-
-      expect(result).to be_nil
-      expect(queries).to eq(0)
+      expect(scim_token.authentic?(secret)).to be(true)
     end
 
-    it "looks up a well-formed token with a query" do
-      token = scim_token.token
+    it "refuses the right secret of a revoked token" do
+      scim_token.discard!
 
-      _result, queries = count_queries { described_class.authenticate(token) }
-
-      expect(queries).to eq(1)
+      expect(scim_token.authentic?(secret)).to be(false)
     end
   end
 
