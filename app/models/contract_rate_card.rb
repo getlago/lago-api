@@ -76,6 +76,10 @@ class ContractRateCard < ApplicationRecord
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
     if: :validate_rate_card_uniqueness?
 
+  # Set by ContractRateCards::CreateService on the card it adds to an active contract, so
+  # the phases sent with it can be created; the card is locked to any later edit.
+  attr_accessor :being_added
+
   def effective_date_in_customer_timezone
     effective_date.in_time_zone(contract.customer.applicable_timezone)
   end
@@ -128,7 +132,7 @@ class ContractRateCard < ApplicationRecord
   end
 
   def edit_error_code
-    "contract_locked" unless contract.editable?
+    "contract_locked" unless contract.editable? || being_added
   end
 
   private

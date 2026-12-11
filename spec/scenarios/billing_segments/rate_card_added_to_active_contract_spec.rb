@@ -69,16 +69,14 @@ describe "A rate card added to an active contract" do
     end
   end
 
-  # Stands in for adding a card to an active contract, which the API does not allow yet.
   def add_card
+    start_date = card_effective_date&.iso8601
     travel_to(added_at) do
-      card = create(
-        :contract_rate_card, organization:, contract:, rate_card: organization.rate_cards.find_by!(code: "added-card"),
-        effective_date: card_effective_date, billing_anchor_date: contract.effective_billing_anchor_date,
-        next_billing_at: contract.started_at, added_to_active_contract_at: Time.current, units: 1
-      )
-      create(:rate_phase, :contract_level, organization:, contract_rate_card: card)
-      ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card)
+      api_call do
+        post_with_token(organization, "/api/v2/contracts/join-contract/applied_rate_cards", {
+          applied_rate_card: {rate_card_code: "added-card", units: 1, start_date:}.compact
+        })
+      end
     end
   end
 
@@ -130,12 +128,25 @@ describe "A rate card added to an active contract" do
     expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, (1_000 * 19.fdiv(30)).round]]) # Nov 1 to the Nov 20 termination: 19 of 30 days.
   end
 
+  context "when the card starts on the day it is added" do
+    let(:card_effective_date) { nil }
+
+    it "prorates its first cycle from that day" do
+      add_card
+
+      expect(added_card.effective_date).to eq(Date.new(2026, 11, 10))
+
+      tick(Time.utc(2026, 12, 1, 0, 5))
+
+      expect(added_card_fees).to eq([[Time.utc(2026, 11, 10), 1, (1_000 * 21.fdiv(30)).round]]) # Nov 10 to Dec 1: 21 of 30 days.
+    end
+  end
+
   context "when the card bills in advance" do
     let(:billing_timing) { "advance" }
 
-    it "bills the cycle in progress right away, then renews" do
+    it "bills the cycle in progress when it is added, then renews" do
       add_card
-      tick(added_at + 1.hour)
 
       expect(added_card_operations).to eq([[Time.utc(2026, 11, 1), Time.utc(2026, 11, 1), true]])
       expect(added_card_fees).to eq([[Time.utc(2026, 11, 1), 1, 1_000]]) # Started Sept 1, so November is not prorated.

@@ -18,7 +18,8 @@ module Mutations
       def resolve(contract_id:, **args)
         contract = current_organization.contracts.find_by(id: contract_id)
 
-        result = ::ContractRateCards::CreateService.call(contract:, params: args)
+        # The dashboard cannot pick a start date yet, so it adds cards to draft and pending contracts only.
+        result = ::ContractRateCards::CreateService.call(contract:, params: args, accept_active_contract: false)
 
         result.success? ? result.contract_rate_card : result_error(result)
       end
