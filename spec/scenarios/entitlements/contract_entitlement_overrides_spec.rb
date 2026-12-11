@@ -13,9 +13,8 @@ describe "Override the entitlements of a contract through API v2" do
     create_feature("storage", [{code: "tier", value_type: "select", config: {select_options: %w[small large]}}])
 
     api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Pro", code: "pro", currency: "USD"}}) }
-    api_call do
-      patch_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 10, admins: 2}, sso: {domains: "a.com"}}})
-    end
+    grant_plan_feature("seats", {max: 10, admins: 2})
+    grant_plan_feature("sso", {domains: "a.com"})
 
     api_call do
       post_with_token(organization, "/api/v2/contracts", {contract: {
@@ -26,6 +25,18 @@ describe "Override the entitlements of a contract through API v2" do
 
   def create_feature(code, privileges)
     api_call { post_with_token(organization, "/api/v1/features", {feature: {code:, name: code.titleize, privileges:}}) }
+  end
+
+  def entitlement_params(feature_code, values)
+    {entitlement: {feature_code:, values: values.map { |privilege_code, value| {privilege_code:, value:} }}}
+  end
+
+  def grant_plan_feature(code, values)
+    api_call { post_with_token(organization, "/api/v2/plans/pro/entitlements", entitlement_params(code, values)) }
+  end
+
+  def set_plan_value(code, privilege_code, value)
+    api_call { put_with_token(organization, "/api/v2/plans/pro/entitlements/#{code}/values/#{privilege_code}", {value:}) }
   end
 
   def update_contract_entitlements(entitlements, **)
@@ -109,7 +120,8 @@ describe "Override the entitlements of a contract through API v2" do
     expect(contract_entitlements["storage"]).to eq(["contract", {"tier" => ["large", nil, "contract"]}])
 
     # A later plan change reaches the values the contract does not override.
-    api_call { patch_with_token(organization, "/api/v2/plans/pro/entitlements", {entitlements: {seats: {max: 20, admins: 4}}}) }
+    set_plan_value("seats", "max", 20)
+    set_plan_value("seats", "admins", 4)
     expect(contract_entitlements["seats"]).to eq(
       ["plan", {"max" => [20, 20, "plan"], "admins" => [5, 4, "contract"], "viewers" => [3, nil, "contract"]}]
     )
