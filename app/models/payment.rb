@@ -85,7 +85,7 @@ class Payment < ApplicationRecord
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
-      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_payments } &&
+      payable.accounting_integration&.sync_payments == true &&
       !payable.product_catalog?
   end
 

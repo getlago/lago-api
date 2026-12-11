@@ -1085,6 +1085,20 @@ RSpec.describe Invoice do
           expect(method_call).to eq(false)
         end
       end
+
+      context "when the invoice skipped the accounting connection" do
+        let(:customer) { create(:customer, organization:) }
+        let(:integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
+
+        before do
+          create(:netsuite_customer, integration:, customer:)
+          create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
     end
 
     context "when the invoice is finalized for a customer with an accounting integration" do
@@ -1114,6 +1128,77 @@ RSpec.describe Invoice do
       context "when the invoice has no contract fee" do
         it "returns true" do
           expect(method_call).to eq(true)
+        end
+      end
+    end
+  end
+
+  describe "#accounting_integration_customer" do
+    subject(:method_call) { invoice.accounting_integration_customer }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, customer:, organization:) }
+    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
+
+    context "without accounting connection" do
+      before { create(:hubspot_customer, customer:) }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "without a snapshot" do
+      context "when the customer has one accounting connection" do
+        before { netsuite_customer }
+
+        it "returns it" do
+          expect(method_call).to eq(netsuite_customer)
+        end
+      end
+
+      context "when the customer has several accounting connections" do
+        before do
+          netsuite_customer
+          xero_customer
+        end
+
+        it "returns the default one" do
+          expect(method_call).to eq(netsuite_customer)
+        end
+      end
+
+      context "when the customer has several accounting connections and no default" do
+        before do
+          netsuite_customer.update(is_default: false)
+          xero_customer
+        end
+
+        it "returns nil" do
+          expect(method_call).to be_nil
+        end
+      end
+    end
+
+    context "with a snapshot" do
+      before do
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+      end
+
+      context "when the snapshot is a connection" do
+        let(:integration_customer) { xero_customer }
+
+        it "returns the snapshotted connection rather than the customer default" do
+          expect(method_call).to eq(xero_customer)
+        end
+      end
+
+      context "when the snapshot skipped the accounting connection" do
+        let(:integration_customer) { nil }
+
+        it "returns nil" do
+          expect(method_call).to be_nil
         end
       end
     end

@@ -414,7 +414,7 @@ RSpec.describe CreditNote do
   describe "#should_sync_credit_note?" do
     subject(:method_call) { credit_note.should_sync_credit_note? }
 
-    let(:credit_note) { create(:credit_note, customer:, organization:, status:) }
+    let(:credit_note) { create(:credit_note, customer:, organization:, status:, invoice: create(:invoice, customer:, organization:)) }
 
     let_it_be(:organization) { create_default(:organization) }
 
@@ -519,7 +519,21 @@ RSpec.describe CreditNote do
 
         before do
           create(:quickbooks_integration, organization:, sync_credit_notes: true)
-          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:, is_default: true)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+
+      context "when the invoice skipped the accounting connection" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          integration = create(:netsuite_integration, organization:, sync_credit_notes: true)
+          create(:netsuite_customer, integration:, customer:)
+          create(:invoice_connection, invoice: credit_note.invoice, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
         it "returns false" do

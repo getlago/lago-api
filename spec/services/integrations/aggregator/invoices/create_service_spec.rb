@@ -393,6 +393,18 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       end
     end
 
+    context "when the invoice skipped the accounting connection" do
+      before do
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+        allow(lago_client).to receive(:post_with_response)
+      end
+
+      it "does not send it to the customer's accounting connection" do
+        expect(service_call).to be_success
+        expect(lago_client).not_to have_received(:post_with_response)
+      end
+    end
+
     context "when integration_invoice exists" do
       let(:integration_invoice) { create(:integration_resource, integration:, syncable: invoice) }
       let(:response) { instance_double(Net::HTTPOK) }

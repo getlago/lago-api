@@ -603,6 +603,41 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
   end
 
+  context "with accounting integrations" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          invoice(id: $id) {
+            externalIntegrationId
+          }
+        }
+      GQL
+    end
+    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
+
+    before do
+      create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
+      create(:integration_resource, integration: xero_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "xero-id")
+    end
+
+    it "returns the external id of the customer's default connection" do
+      response = execute_query(query:, variables: {id: invoice.id})
+
+      expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "netsuite-id")
+    end
+
+    context "when the invoice snapshotted the xero connection" do
+      before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer) }
+
+      it "returns the external id of the snapshotted connection" do
+        response = execute_query(query:, variables: {id: invoice.id})
+
+        expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "xero-id")
+      end
+    end
+  end
+
   context "with contract fees" do
     let(:query) do
       <<~GQL

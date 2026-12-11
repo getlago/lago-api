@@ -10,7 +10,7 @@ RSpec.describe Mutations::IntegrationCustomers::SetAsDefault do
   let(:user) { membership.user }
 
   let(:netsuite_customer) do
-    create(:netsuite_customer, customer:, organization:, category: "accounting", code: "netsuite_eu", is_default: true)
+    create(:netsuite_customer, customer:, organization:, category: "accounting", code: "netsuite_eu")
   end
   let(:xero_customer) do
     create(:xero_customer, customer:, organization:, category: "accounting", code: "xero_eu", is_default: false)

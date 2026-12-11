@@ -731,7 +731,21 @@ RSpec.describe Payment do
 
         before do
           create(:quickbooks_integration, organization:, sync_payments: true)
-          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:, is_default: true)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+
+      context "when the invoice skipped the accounting connection" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          integration = create(:netsuite_integration, organization:, sync_payments: true)
+          create(:netsuite_customer, integration:, customer:)
+          create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
         it "returns false" do
