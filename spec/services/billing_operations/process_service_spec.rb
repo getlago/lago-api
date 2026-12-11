@@ -1856,6 +1856,23 @@ RSpec.describe BillingOperations::ProcessService do
       end
     end
 
+    context "when the settle and an invoice batch both fail" do
+      let(:settle_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "wallet locked") }
+      let(:batch_failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_bill") }
+      let(:batch_error) { BaseService::FailedResult.new(batch_failure, "cannot bill") }
+
+      before do
+        allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+          .with(catalog_wallet:, timestamp:).and_return(settle_failure)
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_raise(batch_error)
+      end
+
+      it "fails with the batch error" do
+        expect(result).not_to be_success
+        expect(result.error).to be(batch_error)
+      end
+    end
+
     context "when the customer's wallet lock is held" do
       before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
 
