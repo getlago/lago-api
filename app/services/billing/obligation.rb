@@ -10,6 +10,15 @@ module Billing
 
     def coverage_ended_at = segments.last.ended_at
 
+    def adjustment_from(timestamp, until_time: coverage_ended_at)
+      remaining = segments.filter_map do |segment|
+        from = [segment.started_at, timestamp].max
+        to = [segment.ended_at, until_time].min
+        segment.with(started_at: from, ended_at: to) if from < to
+      end
+      with(segments: remaining, billing_at: timestamp) if remaining.any?
+    end
+
     def operation_billing_at(after: nil)
       if after && billing_at > after
         termination_billing_at || billing_at

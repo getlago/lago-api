@@ -983,6 +983,7 @@ DROP INDEX IF EXISTS public.index_dunning_campaigns_on_deleted_at;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_organization_id;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_dunning_campaign_id;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_deleted_at;
+DROP INDEX IF EXISTS public.index_due_units_terms;
 DROP INDEX IF EXISTS public.index_data_exports_on_organization_id;
 DROP INDEX IF EXISTS public.index_data_exports_on_membership_id;
 DROP INDEX IF EXISTS public.index_data_export_parts_on_organization_id;
@@ -3678,7 +3679,8 @@ CREATE TABLE public.contract_rate_cards_terms (
     effective_date date NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    application_timing public.contract_rate_cards_terms_application_timing DEFAULT 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing NOT NULL
+    application_timing public.contract_rate_cards_terms_application_timing DEFAULT 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing NOT NULL,
+    reconcile_at timestamp(6) without time zone
 );
 
 
@@ -12032,6 +12034,13 @@ CREATE INDEX index_data_exports_on_organization_id ON public.data_exports USING 
 
 
 --
+-- Name: index_due_units_terms; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_due_units_terms ON public.contract_rate_cards_terms USING btree (reconcile_at) WHERE (reconcile_at IS NOT NULL);
+
+
+--
 -- Name: index_dunning_campaign_thresholds_on_deleted_at; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19301,6 +19310,8 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211082250'),
+('20261211082247'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
