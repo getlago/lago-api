@@ -360,6 +360,7 @@ module Types
 
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization
+    field :admin_request_organization_deletion, mutation: Mutations::Admin::RequestOrganizationDeletion
     field :admin_rollback_change, mutation: Mutations::Admin::RollbackChange
     field :admin_toggle_feature, mutation: Mutations::Admin::ToggleFeature
   end

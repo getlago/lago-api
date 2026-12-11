@@ -1221,6 +1221,17 @@ RSpec.describe Api::V2::CustomersController do
       end
     end
 
+    context "with an organization pending deletion" do
+      let(:organization) { create(:organization, deletion_requested_at: Time.current) }
+
+      it "refuses the request" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "organization_pending_deletion", details: [])
+      end
+    end
+
     it_behaves_like "a cursor paginated v2 endpoint", collection: :customers, model: Customer do
       let(:paginated_path) { "/api/v2/customers" }
       let(:create_paginated_record) { ->(created_at) { create(:customer, organization:, created_at:) } }

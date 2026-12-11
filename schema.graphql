@@ -802,6 +802,11 @@ enum AdjustedFeeTypeEnum {
 
 enum AdminActionEnum {
   """
+  Organization deletion was requested
+  """
+  deletion_requested
+
+  """
   Feature set during org creation
   """
   org_created
@@ -930,6 +935,11 @@ type AdminLinkSandboxOrganizationPayload {
 type AdminOrganization {
   activationStatus: OrganizationActivationStatusEnum!
   createdAt: ISO8601DateTime!
+
+  """
+  The deletion request of the organization, or of its production for a sandbox
+  """
+  deletionRequest: AdminOrganizationDeletionRequest
   email: String
   environment: OrganizationEnvironmentEnum!
   featureFlags: [String!]!
@@ -954,6 +964,43 @@ type AdminOrganizationCollection {
   Pagination Metadata for navigating the Pagination
   """
   metadata: CollectionMetadata!
+}
+
+"""
+The deletion request of an organization, from the CS admin request to the purge
+"""
+type AdminOrganizationDeletionRequest {
+  failedAt: ISO8601DateTime
+  id: ID!
+  lastError: JSON
+  purgeAt: ISO8601DateTime!
+  purgedAt: ISO8601DateTime
+  requestedAt: ISO8601DateTime!
+  status: AdminOrganizationDeletionRequestStatusEnum!
+}
+
+enum AdminOrganizationDeletionRequestStatusEnum {
+  failed
+  pending
+  purged
+  purging
+}
+
+"""
+Request organization deletion input arguments
+"""
+input AdminRequestOrganizationDeletionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  organizationId: ID!
+
+  """
+  Retyped to confirm the organization
+  """
+  organizationName: String!
+  reason: String!
 }
 
 """
@@ -9509,6 +9556,16 @@ type Mutation {
     """
     input: AdminLinkSandboxOrganizationInput!
   ): AdminLinkSandboxOrganizationPayload
+
+  """
+  Requests the deletion of an organization and its sandbox, purged 90 days later
+  """
+  adminRequestOrganizationDeletion(
+    """
+    Parameters for AdminRequestOrganizationDeletion
+    """
+    input: AdminRequestOrganizationDeletionInput!
+  ): AdminOrganization
 
   """
   Rollback a single admin audit log entry

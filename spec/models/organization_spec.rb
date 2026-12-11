@@ -49,6 +49,7 @@ RSpec.describe Organization do
         .inverse_of(:sandbox_organization)
       expect(subject).to have_one(:sandbox_organization).class_name("Organization")
         .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
+      expect(subject).to have_one(:deletion_request).class_name("OrganizationDeletionRequest").inverse_of(:organization)
       expect(subject).to have_many(:stripe_payment_providers)
       expect(subject).to have_many(:gocardless_payment_providers)
       expect(subject).to have_many(:adyen_payment_providers)
@@ -1044,6 +1045,24 @@ RSpec.describe Organization do
 
       it "is false for a pending organization" do
         expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+  end
+
+  describe "#pending_deletion?" do
+    subject(:organization) { build(:organization, deletion_requested_at:) }
+
+    let(:deletion_requested_at) { Time.current }
+
+    it "is true once a deletion was requested" do
+      expect(organization.pending_deletion?).to be(true)
+    end
+
+    context "without a deletion request" do
+      let(:deletion_requested_at) { nil }
+
+      it "is false" do
+        expect(organization.pending_deletion?).to be(false)
       end
     end
   end

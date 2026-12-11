@@ -99,6 +99,12 @@ RSpec.describe GraphqlChannel, :premium, type: :channel do
         end
       end
 
+      it "ends the subscription with an error once a deletion of the organization is requested" do
+        organization.update!(deletion_requested_at: Time.current)
+
+        expect_ended_with_error(stream_chunk, code: "organization_pending_deletion", status: 403)
+      end
+
       it "ends the subscription with an error once the membership is revoked" do
         revoke_membership
 
