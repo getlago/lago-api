@@ -37,6 +37,8 @@ module ContractRateCards
     attr_reader :scheduled_terms
 
     def resolve_scheduled_terms(terms, schedule)
+      return [] unless schedule
+
       resolved_terms = terms.filter_map do |term|
         next unless term.next_billing_cycle?
 
