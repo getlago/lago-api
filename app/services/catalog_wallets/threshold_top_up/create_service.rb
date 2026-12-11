@@ -5,6 +5,9 @@ module CatalogWallets
     class CreateService < BaseService
       Result = BaseResult[:wallet_transaction]
 
+      BURST_TOP_UPS = 3
+      BURST_WINDOW = 10.minutes
+
       class RefreshPendingError < StandardError; end
 
       def initialize(wallet:)
@@ -23,6 +26,7 @@ module CatalogWallets
             raise RefreshPendingError if settled_since_refresh?
             next unless eligibility.due?
 
+            report_burst if eligibility.credit_allocation.purchase_amount_cents.positive?
             wallet_transaction = create_wallet_transaction(eligibility.credit_allocation)
 
             if wallet_transaction.purchase_amount_cents.zero?
@@ -67,6 +71,15 @@ module CatalogWallets
           .settled
           .where(CatalogWalletTransaction.arel_table[:settled_at].gt(wallet.last_ongoing_balance_sync_at))
           .exists?
+      end
+
+      def report_burst
+        count = wallet.transactions.automatic_paid.where(created_at: BURST_WINDOW.ago..).count
+        return if count < BURST_TOP_UPS
+
+        context = {wallet_id: wallet.id, organization_id: wallet.organization_id, top_ups: count}
+        Rails.logger.warn("Automatic contract wallet top-up burst #{context.map { |k, v| "#{k}=#{v}" }.join(" ")}")
+        Sentry.capture_message("Automatic contract wallet top-up burst", level: :warning, extra: context)
       end
 
       def create_wallet_transaction(credit_allocation)
