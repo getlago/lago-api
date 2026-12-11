@@ -9,7 +9,6 @@ module CatalogWallets
         booked_tax = Hash.new { |taxes, invoice| taxes[invoice] = invoice.booked_tax_by_fee }
         ranked = fee_inputs
           .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax)) }
-          .select { |input| input.ranking_amount.positive? }
 
         round_per_invoice(FeeOrder.sort(ranked))
       end
@@ -39,6 +38,8 @@ module CatalogWallets
           rounded_amounts[input] = (running[invoice] + input.ranking_amount).round - running[invoice].round
           running[invoice] += input.ranking_amount
         end
+        # Dropped only after the rounding: FeeOrder ranks by amount first, so a fee left at 0 or below
+        # comes after every fee of its invoice that owes something and never shifts their rounding.
         amounts.delete_if { |_input, amount| amount <= 0 }
       end
 

@@ -219,8 +219,8 @@ describe CatalogWallets::SpendingRules::StageAmount do
       }
     end
 
-    it "leaves the fee out of the running total" do
-      # Support's 100 + 20 - 120.4 is below 0; Data exports' 61 - 0.5 = 60.5 rounds to 61
+    it "pays nothing of it without changing the next fee's rounding" do
+      # Support's 100 + 20 - 120.4 = -0.4 ranks last; Data exports' 61 - 0.5 = 60.5 rounds to 61
       expect(labelled_amounts).to eq([["Data exports", 61]])
     end
   end
