@@ -21,7 +21,7 @@ RSpec.describe Mutations::ScimTokens::Revoke do
     GQL
   end
   let(:required_permission) { "scim:update" }
-  let(:membership) { create(:membership) }
+  let(:membership) { create(:membership, roles: %i[admin]) }
   let(:scim_token) { create(:scim_token, organization: membership.organization, expires_at: 1.month.from_now) }
 
   include_context "with mocked security logger"
@@ -29,6 +29,16 @@ RSpec.describe Mutations::ScimTokens::Revoke do
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "scim:update"
+
+  context "with a member who is not an admin" do
+    let(:membership) { create(:membership, roles: %i[manager]) }
+
+    it "returns admin_required even with the scim:update permission and keeps the token" do
+      expect_forbidden_error(result)
+      expect(result["errors"].first.dig("extensions", "code")).to eq("admin_required")
+      expect(scim_token.reload).to be_kept
+    end
+  end
 
   context "when the token belongs to the current organization" do
     it "discards the token" do

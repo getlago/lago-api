@@ -4,6 +4,7 @@ module Resolvers
   class ScimTokensResolver < Resolvers::BaseResolver
     include AuthenticableApiUser
     include RequiredOrganization
+    include RequiresAdminMembership
 
     REQUIRED_PERMISSION = "scim:view"
 

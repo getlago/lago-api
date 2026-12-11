@@ -13,6 +13,8 @@ module ScimTokens
 
     def call
       return result.forbidden_failure!(code: "premium_integration_missing") unless organization.scim_enabled?
+      # Production manages a sandbox's members, so a sandbox gets no credential that provisions them.
+      return result.forbidden_failure!(code: "sandbox_managed_by_production") if organization.sandbox?
 
       if expires_at.present? && expires_at <= Time.current
         return result.single_validation_failure!(field: :expires_at, error_code: "value_is_invalid")

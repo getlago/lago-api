@@ -25,13 +25,23 @@ RSpec.describe Mutations::ScimTokens::Create do
   let(:expires_at) { nil }
   let(:organization) { create(:organization, premium_integrations:) }
   let(:premium_integrations) { ["scim"] }
-  let(:membership) { create(:membership, organization:) }
+  let(:membership) { create(:membership, organization:, roles: %i[admin]) }
 
   include_context "with mocked security logger"
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "scim:update"
+
+  context "with a member who is not an admin", :premium do
+    let(:membership) { create(:membership, organization:, roles: %i[manager]) }
+
+    it "returns admin_required even with the scim:update permission" do
+      expect_forbidden_error(result)
+      expect(result["errors"].first.dig("extensions", "code")).to eq("admin_required")
+      expect(ScimToken.count).to eq(0)
+    end
+  end
 
   context "with the scim premium integration", :premium do
     let(:expires_at) { 1.month.from_now.change(usec: 0) }
@@ -83,11 +93,10 @@ RSpec.describe Mutations::ScimTokens::Create do
     context "with a sandbox organization" do
       let(:organization) { create(:organization, :sandbox, premium_integrations:) }
 
-      it "creates a token of the sandbox organization" do
-        scim_token_response = result["data"]["createScimToken"]
-
-        expect(scim_token_response["token"]).to match(ScimToken::TOKEN_FORMAT)
-        expect(organization.scim_tokens.sole.id).to eq(scim_token_response["id"])
+      it "returns sandbox_managed_by_production" do
+        expect_forbidden_error(result)
+        expect(result["errors"].first.dig("extensions", "code")).to eq("sandbox_managed_by_production")
+        expect(ScimToken.count).to eq(0)
       end
     end
   end

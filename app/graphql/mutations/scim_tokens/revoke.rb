@@ -5,6 +5,7 @@ module Mutations
     class Revoke < BaseMutation
       include AuthenticableApiUser
       include RequiredOrganization
+      include RequiresAdminMembership
 
       REQUIRED_PERMISSION = "scim:update"
 
