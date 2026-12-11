@@ -67,6 +67,52 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
   end
 
+  context "when a renewal and an adjustment share an invoice date" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: true) }
+    let(:change_time) { cursor + 12.hours }
+
+    it "consolidates the fees and links both operations to the same invoice" do
+      invoice = result.invoices.sole
+      expect(invoice.fees.pluck(:units)).to contain_exactly(8, 2)
+      expect([periodic.reload.invoice_id, change.reload.invoice_id]).to eq([invoice.id, invoice.id])
+    end
+
+    context "with a renewal on another card" do
+      let(:other_rate_card) { create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:), currency: rate_card.currency) }
+      let(:other_card) do
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: cursor, rate_properties: {"amount" => "31"})
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card, units: 3, next_billing_at: cursor,
+          effective_date: cursor.to_date, billing_anchor_date: cursor.to_date)
+      end
+      let(:other_renewal) do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: other_card,
+          action_type: "renew_fixed_advance", billing_at: cursor, target_cycle_started_at: cursor)
+      end
+
+      it "includes the compatible fees from both cards" do
+        other_renewal
+        expect(result.invoices.sole.fees.pluck(:units)).to contain_exactly(8, 2, 3)
+        expect(other_renewal.reload.invoice_id).to eq(change.reload.invoice_id)
+      end
+    end
+
+    context "when the adjustment is missing its prepaid units" do
+      before { change.segments.sole.update!(prepaid_units: nil) }
+
+      it "bills the renewal alone and retries the adjustment on its own invoice" do
+        expect(result).to be_failure
+        expect(result.invoices.sole.fees.sole.units).to eq(8)
+        expect(change.reload.processed_at).to be_nil
+        change.segments.sole.update!(prepaid_units: 8)
+
+        retry_result = described_class.call!(customer:, timestamp:)
+        expect(retry_result.invoices.sole.fees.sole.units).to eq(2)
+        expect(change.reload.invoice_id).not_to eq(periodic.reload.invoice_id)
+        expect(customer.invoices.count).to eq(2)
+      end
+    end
+  end
+
   context "with arrears billing" do
     let(:billing_timing) { "arrears" }
     let(:cursor) { Time.utc(2026, 2, 1) }
@@ -134,6 +180,7 @@ RSpec.describe BillingOperations::ProcessPendingService do
         reason: :contract_units_change, billing_at: later_change_time, target_cycle_started_at: later_cycle, units: 11)
     end
     let(:other_periodic) { nil }
+    let(:previous_ratio) { 1 }
     let(:previous_renewal) do
       create(:billing_operation, organization:, customer:, contract_rate_card: other_card, action_type: "renew_fixed_advance",
         billing_at: Time.utc(2026, 1, 1), target_cycle_started_at: Time.utc(2026, 1, 1), processed_at: Time.utc(2026, 1, 1))
@@ -147,7 +194,7 @@ RSpec.describe BillingOperations::ProcessPendingService do
 
     before do
       previous_renewal.segments.create!(organization:, rate_card_rate: rate, position: 0,
-        started_at: Time.utc(2026, 1, 1), ended_at: other_cursor, proration_ratio: 1, units: 8)
+        started_at: Time.utc(2026, 1, 1), ended_at: other_cursor, proration_ratio: previous_ratio, units: 8)
       other_change
       other_periodic
       later_change
@@ -175,6 +222,7 @@ RSpec.describe BillingOperations::ProcessPendingService do
     context "when another card needs reconciliation before its renewal" do
       let(:other_cursor) { Time.utc(2026, 1, 10) }
       let(:other_anchor) { Date.new(2026, 1, 10) }
+      let(:previous_ratio) { 9.to_d / 31 } # The saved renewal covers January 1 through January 9.
       let(:other_change_time) { Time.utc(2026, 1, 5) }
       let(:later_change_time) { Time.utc(2026, 1, 15) }
       let(:later_cycle) { Time.utc(2026, 1, 10) }
