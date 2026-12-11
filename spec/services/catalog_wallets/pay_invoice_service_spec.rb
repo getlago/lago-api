@@ -59,6 +59,14 @@ describe CatalogWallets::PayInvoiceService do
       expect(result.prepaid_credit_amount_cents).to eq(160)
       expect(wallet.reload.balance_cents).to eq(0)
     end
+
+    context "when the wallet that paid was terminated and deleted since" do
+      before { wallet.update!(terminated_at: Time.current, deleted_at: Time.current) }
+
+      it "still returns the first payment" do
+        expect(result.prepaid_credit_amount_cents).to eq(160)
+      end
+    end
   end
 
   context "with a second wallet of the contract" do
@@ -134,6 +142,17 @@ describe CatalogWallets::PayInvoiceService do
       expect(result.prepaid_credit_amount_cents).to eq(160)
       expect(CatalogWalletConsumption.where(outbound_transaction: wallet.transactions.outbound).pluck(:fee_id))
         .to match_array([api_calls_fee.id, support_fee.id])
+    end
+  end
+
+  context "without a contract wallet" do
+    let(:entry) { nil }
+
+    before { allow(Customers::LockService).to receive(:call).and_call_original }
+
+    it "pays nothing and takes no lock" do
+      expect(result.prepaid_credit_amount_cents).to eq(0)
+      expect(Customers::LockService).not_to have_received(:call)
     end
   end
 

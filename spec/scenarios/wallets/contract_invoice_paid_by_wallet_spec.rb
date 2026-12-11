@@ -11,6 +11,9 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:top_up_credit) { "60" }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
+  let(:billing_timing) { "arrears" }
+  let(:rate_change_at) { nil }
+  let(:terminated_at) { nil }
 
   around do |example|
     travel_to(started_at - 1.day)
@@ -30,16 +33,24 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
     api_call do
       post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
-        name: "Platform", code: "platform-arrears", product_code: "platform", currency: "USD", billing_timing: "arrears",
+        name: "Platform", code: "platform-card", product_code: "platform", currency: "USD", billing_timing:,
         rates: [{
           code: "platform-rate", effective_from: started_at.iso8601, rate_model: "standard",
           billing_interval_unit: "month", rate_properties: {amount: "100"}
         }]
       }})
     end
+    if rate_change_at
+      api_call do
+        post_with_token(organization, "/api/v2/rate_cards/platform-card/rates", {rate: {
+          code: "platform-rate-2", effective_from: rate_change_at.iso8601, rate_model: "standard",
+          billing_interval_unit: "month", rate_properties: {amount: "200"}
+        }})
+      end
+    end
     api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Wallet plan", code: "wallet-plan", currency: "USD"}}) }
     api_call do
-      post_with_token(organization, "/api/v2/plans/wallet-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "platform-arrears", units: 1}})
+      post_with_token(organization, "/api/v2/plans/wallet-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "platform-card", units: 1}})
     end
     api_call do
       post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
@@ -72,6 +83,10 @@ describe "A contract invoice paid by its contract wallet", :premium do
           }})
         end
       end
+    end
+
+    if terminated_at
+      travel_to(terminated_at) { api_call { delete_with_token(organization, "/api/v2/contracts/wallet-contract") } }
     end
 
     travel_to(Time.zone.parse("2026-10-01 00:05:00")) do
@@ -126,6 +141,29 @@ describe "A contract invoice paid by its contract wallet", :premium do
         status: "finalized", prepaid_credit_after_tax_amount_cents: 6_000, total_amount_cents: 10_000 - 6_000
       )
       expect(wallet[:balance_cents]).to eq(0)
+    end
+  end
+
+  context "when the contract ends inside an advance window that a rate change splits" do
+    let(:billing_timing) { "advance" }
+    let(:rate_change_at) { Time.zone.parse("2026-09-16 00:00:00") }
+    let(:grace_period) { 10 }
+    let(:terminated_at) { Time.zone.parse("2026-09-08 00:00:00") }
+    let(:top_up_credit) { "500" }
+
+    it "pays the fee that starts after the termination once the draft is finalized, as its window started before" do
+      invoice = customer.invoices.sole
+      expect(invoice.fees.map { [it.properties["from_datetime"], it.amount_cents] }).to match_array([
+        ["2026-09-01T00:00:00.000000Z", 10_000], ["2026-09-16T00:00:00.000000Z", 20_000] # one window, split by the Sep 16 rate
+      ])
+      expect(invoice).to have_attributes(status: "draft", prepaid_credit_after_tax_amount_cents: 0)
+
+      travel_to(Time.zone.parse("2026-10-01 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+      expect(invoice.reload).to have_attributes(
+        status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000 + 20_000, total_amount_cents: 0
+      )
+      expect(wallet[:balance_cents]).to eq(50_000 - 30_000)
     end
   end
 

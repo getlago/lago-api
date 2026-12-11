@@ -27,6 +27,7 @@ module CatalogWallets
       return result unless invoice.organization.catalog_wallets_enabled?
       return result unless invoice.total_amount_cents.positive?
       return result if fee_inputs.empty?
+      return result unless contract_wallets?
 
       ActiveRecord::Base.transaction do
         # Entries are picked by what they have left, so the pick and the debits share the ledger's lock.
@@ -52,12 +53,24 @@ module CatalogWallets
     end
 
     # The termination rule reads the billing window the invoice pays, which a rate change splits into several
-    # fees. An instant invoice has no billing operation, so its fee's own start stands.
+    # fees. Without a linked operation (an instant invoice, or one finalized as it is billed), the fee's own start
+    # stands: termination already ends every segment billed then at the contract's end.
     def window_started_at(fee, started_at)
       operation = billing_operations.fetch(fee.contract_rate_card_id, []).find do
         it.coverage_started_at <= started_at && started_at < it.coverage_ended_at
       end
       operation&.coverage_started_at || started_at
+    end
+
+    # Checked before the lock, as v1 does, since most contract customers have none. A terminated or deleted wallet
+    # counts, so a retry still finds what it paid.
+    def contract_wallets?
+      CatalogWallet.with_discarded.where(
+        organization_id: invoice.organization_id,
+        customer_id: invoice.customer_id,
+        contract_id: fee_inputs.filter_map { it.fee.contract_id },
+        tax_application:
+      ).exists?
     end
 
     def billing_operations
