@@ -142,55 +142,69 @@ RSpec.describe Auth::AttemptsThrottle do
       expect(described_class.hit!(:signup_email_per_hour, Signups::ValidateEmailService.mailbox_key("j.ane@acme.com"))).to be(false)
       expect(described_class.hit!(:signup_email_per_hour, mailbox_key)).to be(true)
     end
+
+    context "with the SCIM rules" do
+      it "allows 600 requests per minute per token" do
+        results = Array.new(601) { described_class.hit!(:scim_requests_per_token, "token-id") }
+
+        expect(results.first(600)).to all(be(false))
+        expect(results.last).to be(true)
+        expect(described_class.hit!(:scim_requests_per_token, "other-token-id")).to be(false)
+      end
+
+      it "allows 30 failed authentications per 10 minutes per IP" do
+        results = Array.new(31) { described_class.hit!(:scim_failed_auth_per_ip, "203.0.113.10") }
+
+        expect(results.first(30)).to all(be(false))
+        expect(results.last).to be(true)
+
+        travel_to(11.minutes.from_now) do
+          expect(described_class.hit!(:scim_failed_auth_per_ip, "203.0.113.10")).to be(false)
+        end
+      end
+
+      it "allows 30 failed authentications per 10 minutes per IP and token id" do
+        results = Array.new(31) { described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "token-id") }
+
+        expect(results.first(30)).to all(be(false))
+        expect(results.last).to be(true)
+        expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "other-token-id")).to be(false)
+        expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.11", "token-id")).to be(false)
+
+        travel_to(11.minutes.from_now) do
+          expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "token-id")).to be(false)
+        end
+      end
+
+      it "counts the failed authentications of one IPv6 /64 together" do
+        30.times { described_class.hit!(:scim_failed_auth_per_ip, "2001:db8::1") }
+        30.times { described_class.hit!(:scim_failed_auth_per_token, "2001:db8::1", "token-id") }
+
+        expect(described_class.hit!(:scim_failed_auth_per_ip, "2001:db8::2")).to be(true)
+        expect(described_class.hit!(:scim_failed_auth_per_token, "2001:db8::2", "token-id")).to be(true)
+        expect(described_class.hit!(:scim_failed_auth_per_ip, "2001:db8:0:1::1")).to be(false)
+      end
+
+      it "allows 300 failed authentications per 10 minutes per IPv6 /48, whatever the /64" do
+        results = Array.new(301) { described_class.hit!(:scim_failed_auth_per_ip_block, "2001:db8:1:#{it.to_s(16)}::1") }
+
+        expect(results.first(300)).to all(be(false))
+        expect(results.last).to be(true)
+        expect(described_class.hit!(:scim_failed_auth_per_ip_block, "2001:db8:2::1")).to be(false)
+      end
+    end
+
+    it "records no window end for a rule without retry_after" do
+      described_class.hit!(:login_per_email, "user@example.com")
+
+      expect(cache.read("#{described_class.cache_key(:login_per_email, "user@example.com")}:reset_at")).to be_nil
+    end
   end
 
   it "keys every signup rule on a client network, a client block or an email, never on a raw IP" do
     signup_rules = described_class::RULES.select { |name, _| name.start_with?("signup_") }
 
     expect(signup_rules.values.map(&:identifier).uniq).to match_array(%i[ip_network ip_block email])
-  end
-
-  describe "SCIM rules" do
-    it "allows 600 requests per minute per token" do
-      results = Array.new(601) { described_class.hit!(:scim_requests_per_token, "token-id") }
-
-      expect(results.first(600)).to all(be(false))
-      expect(results.last).to be(true)
-      expect(described_class.hit!(:scim_requests_per_token, "other-token-id")).to be(false)
-    end
-
-    it "allows 30 failed authentications per 10 minutes per IP" do
-      results = Array.new(31) { described_class.hit!(:scim_failed_auth_per_ip, "203.0.113.10") }
-
-      expect(results.first(30)).to all(be(false))
-      expect(results.last).to be(true)
-
-      travel_to(11.minutes.from_now) do
-        expect(described_class.hit!(:scim_failed_auth_per_ip, "203.0.113.10")).to be(false)
-      end
-    end
-
-    it "allows 30 failed authentications per 10 minutes per IP and token id" do
-      results = Array.new(31) { described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "token-id") }
-
-      expect(results.first(30)).to all(be(false))
-      expect(results.last).to be(true)
-      expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "other-token-id")).to be(false)
-      expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.11", "token-id")).to be(false)
-
-      travel_to(11.minutes.from_now) do
-        expect(described_class.hit!(:scim_failed_auth_per_token, "203.0.113.10", "token-id")).to be(false)
-      end
-    end
-
-    it "counts the failed authentications of one IPv6 /64 together" do
-      30.times { described_class.hit!(:scim_failed_auth_per_ip, "2001:db8::1") }
-      30.times { described_class.hit!(:scim_failed_auth_per_token, "2001:db8::1", "token-id") }
-
-      expect(described_class.hit!(:scim_failed_auth_per_ip, "2001:db8::2")).to be(true)
-      expect(described_class.hit!(:scim_failed_auth_per_token, "2001:db8::2", "token-id")).to be(true)
-      expect(described_class.hit!(:scim_failed_auth_per_ip, "2001:db8:0:1::1")).to be(false)
-    end
   end
 
   describe ".retry_after" do
@@ -248,6 +262,26 @@ RSpec.describe Auth::AttemptsThrottle do
           expect(described_class.retry_after(:scim_requests_per_token, "token-id")).to eq(1)
         end
       end
+    end
+
+    context "when the recorded window end is further than the rule period" do
+      before do
+        allow(cache).to receive(:read).and_call_original
+        # Written by a process whose clock runs 5 seconds ahead.
+        allow(cache).to receive(:read).with(/:reset_at\z/).and_return((opened_at + 65.seconds).to_f)
+      end
+
+      it "answers at most the rule period" do
+        travel_to(opened_at) do
+          described_class.hit!(:scim_requests_per_token, "token-id")
+
+          expect(described_class.retry_after(:scim_requests_per_token, "token-id")).to eq(60)
+        end
+      end
+    end
+
+    it "refuses a rule that records no window end" do
+      expect { described_class.retry_after(:login_per_email, "user@example.com") }.to raise_error(ArgumentError)
     end
 
     it "answers the rule period when no window is open" do

@@ -6,9 +6,14 @@ module Auth
   # mutations. Identifiers (client IP or network, email, or both for a rule keyed on the pair) are hashed before
   # being used in cache keys.
   # When Redis is unavailable, attempts are not counted and nothing is blocked.
-  # retry_after reads the window end recorded on the first hit, since the store cannot read a key's TTL.
+  # retry_after reads the window end recorded on the first hit, since the store cannot read a key's TTL. Only rules
+  # declared with retry_after: true record it, so the others keep one round trip per hit.
   module AttemptsThrottle
-    Rule = Data.define(:limit, :period, :identifier)
+    Rule = Data.define(:limit, :period, :identifier, :retry_after) do
+      def initialize(limit:, period:, identifier:, retry_after: false)
+        super
+      end
+    end
 
     RULES = {
       login_per_ip: Rule.new(limit: 30, period: 1.minute, identifier: :ip),
@@ -58,14 +63,18 @@ module Auth
       agent_claim_mail_per_email: Rule.new(limit: 3, period: 1.hour, identifier: :email),
       agent_claim_verify_per_code: Rule.new(limit: 5, period: 10.minutes, identifier: :code),
       # Every authenticated SCIM request, keyed on the token id (never the secret).
-      scim_requests_per_token: Rule.new(limit: 600, period: 1.minute, identifier: :scim_token),
-      # Failed SCIM authentications only; a token with the right secret is never refused by either counter. Identity
+      scim_requests_per_token: Rule.new(limit: 600, period: 1.minute, identifier: :scim_token, retry_after: true),
+      # Failed SCIM authentications only; a token with the right secret is never refused by these counters. Identity
       # providers share egress IPs between their tenants, so a wrong secret on a known token id is counted per
-      # (network, token id) and a dead token only blocks itself from that network.
-      scim_failed_auth_per_token: Rule.new(limit: 30, period: 10.minutes, identifier: %i[ip_network scim_token]),
-      # A malformed or missing token, or an unknown token id, is counted and refused per network, so random ids
-      # cannot get past the per-network bound.
-      scim_failed_auth_per_ip: Rule.new(limit: 30, period: 10.minutes, identifier: :ip_network)
+      # (network, token id) and a dead token only blocks itself from that network. It has no bound across networks:
+      # the 256-bit secret is what stops guessing.
+      scim_failed_auth_per_token: Rule.new(
+        limit: 30, period: 10.minutes, identifier: %i[ip_network scim_token], retry_after: true
+      ),
+      # A malformed or missing token, or an unknown token id, is counted per network, then per block, so random ids
+      # or rotating IPv6 /64s within a /48 cannot get past the bound. 10 networks at their own limit fill a block.
+      scim_failed_auth_per_ip: Rule.new(limit: 30, period: 10.minutes, identifier: :ip_network, retry_after: true),
+      scim_failed_auth_per_ip_block: Rule.new(limit: 300, period: 10.minutes, identifier: :ip_block, retry_after: true)
     }.freeze
 
     # Built on first use only, and once per process.
@@ -92,7 +101,7 @@ module Auth
       rule = RULES.fetch(rule_name)
       key = cache_key(rule_name, *identifiers)
       count = store.increment(key, 1, expires_in: rule.period)
-      if count.to_i == 1
+      if rule.retry_after && count.to_i == 1
         store.write(reset_key(key), (Time.current + rule.period).to_f, expires_in: rule.period)
       end
 
@@ -101,16 +110,19 @@ module Auth
 
     # Seconds until the window of the rule resets, rounded up and at least 1, so a client that waits that long is not
     # refused once more. The rule period when no window end is recorded (a blank identifier, no hit yet, or a store
-    # error).
+    # error), and never more: the window end comes from the clock of another process.
     def retry_after(rule_name, *identifiers)
-      period = RULES.fetch(rule_name).period.to_i
+      rule = RULES.fetch(rule_name)
+      raise ArgumentError, "#{rule_name} does not record its window end" unless rule.retry_after
+
+      period = rule.period.to_i
       return period if identifiers.any?(&:blank?)
 
       reset_at = store.read(reset_key(cache_key(rule_name, *identifiers)))
       if reset_at.nil?
         period
       else
-        [(reset_at.to_f - Time.current.to_f).ceil, 1].max
+        (reset_at.to_f - Time.current.to_f).ceil.clamp(1, period)
       end
     end
 
@@ -131,8 +143,7 @@ module Auth
       return if identifiers.any?(&:blank?)
 
       key = cache_key(rule_name, *identifiers)
-      store.delete(key)
-      store.delete(reset_key(key))
+      store.delete_multi([key, reset_key(key)])
     end
 
     def cache_key(rule_name, *identifiers)
