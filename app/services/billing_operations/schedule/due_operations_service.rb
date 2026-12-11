@@ -6,8 +6,9 @@ module BillingOperations
     class DueOperationsService < BaseService
       Result = BaseResult[:billing_operations]
 
-      def initialize(contract_rate_card:, schedule:, timestamp:, previous_operation:)
+      def initialize(contract_rate_card:, schedule:, timestamp:, previous_operation:, units_history: nil)
         @contract_rate_card = contract_rate_card
+        @units_history = units_history
         @schedule = schedule
         @timestamp = timestamp
         @previous_operation = previous_operation
@@ -36,11 +37,18 @@ module BillingOperations
         @action_type ||= contract_rate_card.periodic_billing_action
       end
 
+      def units_history
+        return unless contract_rate_card.rate_card.product.fixed?
+
+        @units_history ||= ContractRateCardUnitsHistoryQuery.call!(organization: contract_rate_card.organization,
+          contract_rate_cards: [contract_rate_card]).histories.fetch(contract_rate_card.id)
+      end
+
       def create_due_operations
         from = previous_operation&.coverage_ended_at || contract_rate_card.effective_date_in_customer_timezone
         schedule.obligations_due_by(timestamp, from:, after: previous_operation&.billing_at).map do |obligation, billing_at|
           BillingOperations::CreateService.call!(
-            contract_rate_card:, action_type:, reason: "periodic_continuation",
+            contract_rate_card:, action_type:, reason: "periodic_continuation", units_history:,
             planned_operation: PlannedOperation.new(obligation:, billing_at:)
           ).operation
         end

@@ -15,7 +15,7 @@ module Clock
       timestamp = Time.current
       due_cards = ContractRateCard.due_for_billing(timestamp).distinct
         .order("contracts.customer_id").pluck("contracts.customer_id")
-      due_cards | Customer.with_due_periodic_operations(timestamp).order(:id).ids
+      (due_cards | Customer.with_due_billing_operations(timestamp).order(:id).ids).sort
     end
   end
 end

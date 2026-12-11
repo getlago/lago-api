@@ -73,13 +73,14 @@ module Contracts
       created_operation = false
       cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
         reseed_stale_rate_card(card) if card.effective_date != start_day
-        planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
+        clock = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:)
+        planned_operation = clock.planned_operation
         if planned_operation && planned_operation.billing_at <= timestamp
           BillingOperations::CreateService.call!(
             contract_rate_card: card,
             action_type: card.periodic_billing_action,
             reason: BillingOperation::REASONS.fetch(:contract_activation),
-            planned_operation:
+            planned_operation:, units_history: initial_units_history(card, clock.schedule)
           )
           created_operation = true
         end
@@ -89,6 +90,13 @@ module Contracts
       # The request saves one operation per card; the schedule job saves the later
       # due cycles, the current one included, then queues processing.
       BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id) if created_operation
+    end
+
+    def initial_units_history(card, schedule)
+      return unless card.rate_card.product.fixed?
+
+      # Units changes require an active contract. Its first operation only needs the preloaded terms.
+      ContractRateCards::UnitsHistory.new(terms: card.terms, changes: [], schedule:)
     end
 
     def cards_for_activation

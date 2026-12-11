@@ -980,6 +980,69 @@ RSpec.describe Contracts::CurrentUsageService do
       expect(usage.fees.sole).to have_attributes(fee_type: "product", units: 3, amount_cents: 3000)
     end
 
+    context "with mid-cycle seat changes" do
+      let(:units) { 8 }
+      let(:timestamp) { Time.utc(2027, 2, 20) }
+      let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "EUR", proration: true) }
+
+      def record_change(quantity, day)
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, units: quantity,
+          action_type: "reconcile_advance_coverage", billing_at: Time.utc(2027, 2, day), target_cycle_started_at: Time.utc(2027, 2, 1))
+      end
+
+      it "shows the active arrears seats and prices the window using time-weighted units" do
+        record_change(4, 15)
+        usage = result.rate_card_usages.sole
+        expect(usage).to have_attributes(units: 4, amount_cents: 6_000)
+        expect(usage.fees.sole.units).to eq(6) # Half of February at 8, half at 4.
+      end
+
+      context "when the seats are paid in advance" do
+        let(:billing_timing) { :advance }
+
+        before do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "renew_fixed_advance",
+            billing_at: Time.utc(2027, 2, 1), target_cycle_started_at: Time.utc(2027, 2, 1))
+        end
+
+        it "excludes late-payment renewals from prepaid coverage and current usage" do
+          late_payment = create(:billing_operation, organization:, customer:, contract_rate_card:, reason: :late_payment,
+            billing_at: Time.utc(2027, 1, 31), target_cycle_started_at: Time.utc(2027, 2, 1))
+          late_payment.segments.create!(organization:, position: 0, rate_card_rate: rate,
+            started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1), proration_ratio: 1, units: 50)
+
+          change = record_change(10, 15)
+          expect(change.segments.sole.prepaid_units).to eq(8)
+          expect(result.rate_card_usages.sole).to have_attributes(units: 10, amount_cents: 9_000)
+        end
+
+        context "with a price change before the increase" do
+          let(:rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2027, 2, 15), rate_properties: {"amount" => "20"})
+            super()
+          end
+
+          it "adds the extra seats only to the segment with the new price" do
+            record_change(10, 18)
+            usage = result.rate_card_usages.sole
+            first, second = usage.segments
+            expect(first.fees.map { [it.units, it.amount_cents] }).to eq([[8, 4_000]])
+            expect(second.fees.map { [it.units, it.amount_cents] }).to eq([[8, 8_000], [2, 1_571]])
+            expect(usage).to have_attributes(units: 10, amount_cents: 13_571)
+          end
+        end
+
+        it "shows the active seats and prices only the additional coverage" do
+          record_change(10, 15)
+          record_change(5, 17)
+          record_change(10, 22)
+          usage = result.rate_card_usages.sole
+          expect(usage).to have_attributes(units: 5, amount_cents: 9_000) # 8 × €10 plus 2 × €10 for half the month.
+          expect(usage.segments.sole.units).to eq(5)
+        end
+      end
+    end
+
     context "with a mid-cycle price change and proration" do
       let(:timestamp) { Time.zone.parse("2027-02-20") }
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", proration: true) }
@@ -992,6 +1055,7 @@ RSpec.describe Contracts::CurrentUsageService do
       it "prices both slices without changing their coverage or proration" do
         usage = result.rate_card_usages.sole
 
+        expect(usage.units).to eq(3)
         expect(usage.fees.map(&:amount_cents)).to eq([1500, 3000]) # 3 units * €10 or €20 * 14 / 28 days.
         expect(usage.fees.map { it.properties.values_at("from_datetime", "to_datetime") }).to eq([
           [Time.zone.parse("2027-02-01").iso8601(6), BillingSegment.inclusive_end(Time.zone.parse("2027-02-15")).iso8601(6)],
@@ -1051,6 +1115,7 @@ RSpec.describe Contracts::CurrentUsageService do
           units: 4, effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
         create(:rate_card_rate, organization:, rate_card: second_rate_card,
           effective_from: Time.zone.parse("2027-01-01"), rate_properties: {"amount" => "10"})
+        allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
       end
 
       it "loads all card units in one query" do
@@ -1061,6 +1126,11 @@ RSpec.describe Contracts::CurrentUsageService do
 
         expect(result.rate_card_usages.size).to eq(2)
         expect(statements.grep(/FROM "contract_rate_cards_terms"/i).size).to eq(1)
+      end
+
+      it "builds each card's schedule once" do
+        expect(result.rate_card_usages.size).to eq(2)
+        expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).twice
       end
     end
   end

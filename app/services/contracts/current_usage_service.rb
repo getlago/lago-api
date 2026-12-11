@@ -79,7 +79,7 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
-      :latency_caller, :report_bucket_served_segments
+      :latency_caller, :report_bucket_served_segments, :units_histories
 
     delegate :customer, to: :contract
 
@@ -109,10 +109,23 @@ module Contracts
         if metered_cards.any?
           ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {product: {filters: {values: :billable_metric_filter}}}).call
         end
-        ActiveRecord::Associations::Preloader.new(records: fixed_cards, associations: :terms).call if fixed_cards.any?
+        @advance_operations = advance_operations(fixed_cards, obligations)
+        @units_histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization, contract_rate_cards: fixed_cards).histories
       end
       codes = cards.filter_map { |card| card.rate_card.applied_pricing_unit_code.presence }.uniq
       @pricing_units_by_code = codes.any? ? contract.organization.pricing_units.where(code: codes).index_by(&:code) : {}
+    end
+
+    def advance_operations(fixed_cards, obligations)
+      cards = fixed_cards.select { it.rate_card.advance? }
+      return {} if cards.empty?
+
+      arrivals = BillingOperation.fixed_advance_renewals.or(BillingOperation.units_changes)
+      arrivals.where(organization: contract.organization, customer:, contract_rate_card: cards,
+        target_cycle_started_at: obligations.map { |_, obligation| obligation.cycle.started_at },
+        billing_at: ..timestamp, cancelled_at: nil)
+        .includes(segments: [:rate_card_rate, :rate_override]).order(:billing_at, :created_at, :id)
+        .group_by { |operation| [operation.contract_rate_card_id, operation.target_cycle_started_at] }
     end
 
     # Filtered after the version selection, so that a superseded version never stands in for
@@ -186,9 +199,14 @@ module Contracts
     end
 
     def billing_segments(card, obligation)
+      quantities = if card.product.fixed?
+        BillingOperations::ResolveFixedUnitsService.call!(contract_rate_card: card, obligation:, history: units_histories.fetch(card.id)).inputs
+      else
+        {}
+      end
       obligation.segments.map do |segment|
         BillingSegments::BuildService.call!(
-          contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: @pricing_units_by_code
+          contract_rate_card: card, **obligation.pricing_inputs_for(segment).merge(quantities.fetch(segment, {})), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
       end
     end
@@ -226,12 +244,37 @@ module Contracts
     end
 
     def rate_card_usage(card, obligation, billing_segments, provider)
-      RateCardUsage.new(
-        contract_rate_card: card,
-        obligation:,
-        rate_phase: card.rate_phases.find { |phase| phase.code == obligation.cycle.phase.code },
-        segments: billing_segments.map { |billing_segment| RateCardUsageSegment.new(billing_segment:, fees: compute_fees(billing_segment, provider)) }
-      )
+      history = units_histories.fetch(card.id) if card.product.fixed?
+      segments = if history && card.rate_card.advance?
+        advance_usage_segments(card, obligation, billing_segments, history)
+      else
+        billing_segments.map { |segment| RateCardUsageSegment.new(billing_segment: segment, fees: compute_fees(segment, provider)) }
+      end
+
+      RateCardUsage.new(contract_rate_card: card, obligation:, segments:, active_units: history && (history.units_at(timestamp) || 0.to_d),
+        rate_phase: card.rate_phases.find { it.code == obligation.cycle.phase.code })
+    end
+
+    # Advance amounts include the base purchase and extra coverage bought in this window.
+    def advance_usage_segments(card, obligation, billing_segments, history)
+      operations = @advance_operations.fetch([card.id, obligation.cycle.started_at], [])
+      base_rows = operations.reject(&:units_change?).flat_map(&:segments)
+      adjustments = operations.select(&:units_change?).flat_map do |operation|
+        operation.contract_rate_card = card
+        BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: @pricing_units_by_code).billing_segments
+      end
+      billing_segments.map do |segment|
+        base = base_rows.find { |row| (row.started_at...row.ended_at).cover?(segment.started_at) }
+        segment.units = base.units if base
+        fees = [BillingOperations::Fees::ComputeService.call!(billing_segment: segment).fee]
+        adjustments.each do |adjustment|
+          next unless adjustment.started_at.between?(segment.started_at, segment.ended_at)
+
+          fees << BillingOperations::Fees::ComputeService.call!(billing_segment: adjustment).fee
+        end
+        at = timestamp.clamp(segment.started_at, segment.ended_at)
+        RateCardUsageSegment.new(billing_segment: segment, fees:, active_units: history.units_at(at) || 0.to_d)
+      end
     end
 
     # One provider for every segment, so that the metered ones share a single read of the buckets.

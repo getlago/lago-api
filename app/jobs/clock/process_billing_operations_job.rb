@@ -11,7 +11,7 @@ module Clock
     private
 
     def due_customer_ids
-      Customer.with_due_periodic_operations(Time.current).order(:id).ids
+      Customer.with_due_billing_operations(Time.current).order(:id).ids
     end
   end
 end

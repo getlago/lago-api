@@ -18,12 +18,21 @@ describe Clock::ProcessBillingOperationsJob, job: true do
     let(:customer) { create(:customer, organization:) }
     let(:contract) { create(:contract, organization:, customer:, started_at: 1.month.ago) }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+    let(:reason) { :rate_change }
     let(:reconciliation) do
-      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage", reason:,
         billing_at: 1.minute.ago, target_cycle_started_at: 1.month.ago)
     end
 
     before { reconciliation }
+
+    context "with an eligible units change" do
+      let(:reason) { :contract_units_change }
+
+      it "dispatches the customer" do
+        expect { perform_job }.to have_enqueued_job(BillingOperations::ProcessJob).with(customer.id).once
+      end
+    end
 
     it "leaves it pending without repeatedly dispatching the customer" do
       perform_job

@@ -45,8 +45,9 @@ class BillingOperation < ApplicationRecord
   scope :pending, -> { where(processed_at: nil, cancelled_at: nil) }
   scope :completed, -> { where.not(processed_at: nil) }
   scope :periodic, -> { where(action_type: PERIODIC_ACTIONS.keys).where.not(reason: :late_payment) }
+  scope :fixed_advance_renewals, -> { periodic.where(action_type: "renew_fixed_advance") }
   scope :reconciliation_sources, ->(at:) {
-    periodic.where(action_type: "renew_fixed_advance", cancelled_at: nil, created_at: ..at)
+    fixed_advance_renewals.where(cancelled_at: nil, created_at: ..at)
       .where("processed_at IS NULL OR processed_at >= ?", at)
       .order(:target_cycle_started_at, :billing_at, :id)
   }
@@ -66,6 +67,7 @@ class BillingOperation < ApplicationRecord
   }
   scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
   scope :units_changes, -> { where(action_type: "reconcile_advance_coverage", reason: "contract_units_change") }
+  scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_changes) }
   scope :earliest_per_contract_rate_card, -> {
     select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
       .reorder(:contract_rate_card_id, :billing_at,

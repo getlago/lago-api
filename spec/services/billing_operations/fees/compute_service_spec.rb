@@ -66,6 +66,31 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.true_up_fee).to be_nil
       end
 
+      context "with an adjustment above a prepaid minimum" do
+        let(:rate_properties) { {"amount" => "10"} }
+        let(:min_amount_cents) { 10_000 }
+        let(:prepaid_units) { 10 }
+
+        before do
+          billing_segment.units = 12
+          billing_segment.prepaid_units = prepaid_units
+        end
+
+        it "charges only the two extra units" do
+          expect(result.fee).to have_attributes(units: 2, amount_cents: 2_000)
+          expect(result.true_up_fee).to be_nil
+        end
+
+        context "when the renewal needed a minimum top-up" do
+          let(:prepaid_units) { 8 }
+
+          it "deducts the full minimum already billed" do
+            expect(result.fee).to have_attributes(units: 4, amount_cents: 2_000) # $120 less the $100 minimum.
+            expect(result.true_up_fee).to be_nil
+          end
+        end
+      end
+
       context "with four configured term units" do
         let(:units) { 4 }
 
@@ -129,10 +154,10 @@ RSpec.describe BillingOperations::Fees::ComputeService do
           )
         end
 
-        it "uses the first effective units row" do
+        it "uses the units effective during the billed period" do
           expect(result).to be_success
-          expect(result.fee.units).to eq(7)
-          expect(result.fee.amount_cents).to eq(21_000)
+          expect(result.fee.units).to eq(15)
+          expect(result.fee.amount_cents).to eq(45_000)
         end
       end
 
@@ -331,6 +356,35 @@ RSpec.describe BillingOperations::Fees::ComputeService do
           expect(result.fee.amount_details["graduated_ranges"]).not_to eq([])
         end
 
+        context "when increasing from 8 prepaid seats to 10" do
+          let(:rate_card) { create(:rate_card, :advance, organization:, product: fixed_product, currency: "USD", proration: false) }
+          let(:rate_properties) do
+            {"graduated_ranges" => [
+              {"from_value" => 0, "to_value" => 5, "per_unit_amount" => "10", "flat_amount" => "4"},
+              {"from_value" => 5, "to_value" => 9, "per_unit_amount" => "6", "flat_amount" => "3"},
+              {"from_value" => 9, "to_value" => nil, "per_unit_amount" => "2", "flat_amount" => "1"}
+            ]}
+          end
+
+          before do
+            billing_segment.units = 10
+            billing_segment.prepaid_units = 8
+          end
+
+          it "shows the two extra seats in their tiers and only the newly reached flat fee" do
+            expect(result.fee.units).to eq(2)
+            expect(result.fee.amount_cents).to eq(900) # Seat 9 costs $6. Seat 10 costs $2 plus the $1 flat fee.
+            expect(result.fee.amount_details).to eq(
+              "graduated_ranges" => [
+                {"from_value" => 5, "to_value" => 9, "units" => "1.0", "per_unit_amount" => "6.0",
+                 "flat_unit_amount" => "0.0", "per_unit_total_amount" => "6.0", "total_with_flat_amount" => "6.0"},
+                {"from_value" => 9, "to_value" => nil, "units" => "1.0", "per_unit_amount" => "2.0",
+                 "flat_unit_amount" => "1.0", "per_unit_total_amount" => "2.0", "total_with_flat_amount" => "3.0"}
+              ]
+            )
+          end
+        end
+
         context "when prorated over a partial period" do
           let(:rate_card) { create(:rate_card, organization:, product: fixed_product, currency: "USD", proration: true) }
           let(:proration_ratio) { BigDecimal("30") / 31 }
@@ -393,6 +447,12 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.fee.amount_details["per_unit_total_amount"]).to eq("75.0")
       end
 
+      it "never credits a volume adjustment that crosses into a cheaper tier" do
+        billing_segment.prepaid_units = 10
+        billing_segment.units = 11
+        expect(result.fee).to have_attributes(units: 1, amount_cents: 0, amount_details: {}) # $58 after the increase, $102 prepaid.
+      end
+
       context "with a fixed product" do
         let(:rate_card) { create(:rate_card, organization:, product: fixed_product, currency: "USD") }
         let(:units) { 5 }
@@ -424,6 +484,12 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.fee.unit_amount_cents).to eq(266)
         expect(result.fee.precise_unit_amount).to be_within(0.000000000000001).of(BigDecimal(40) / 15)
         expect(result.fee.amount_details["per_package_size"]).to eq(10)
+      end
+
+      it "omits full-quantity package details from an adjustment" do
+        billing_segment.prepaid_units = 8
+        billing_segment.units = 12
+        expect(result.fee).to have_attributes(units: 4, amount_cents: 2_000, amount_details: {}) # One additional package at $20.
       end
 
       context "when decimal proration is just above a package boundary" do

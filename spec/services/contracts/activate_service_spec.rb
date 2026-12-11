@@ -63,7 +63,7 @@ RSpec.describe Contracts::ActivateService do
     let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
     let(:contract_rate_card) do
       create(
-        :contract_rate_card, organization:, contract:, rate_card:,
+        :contract_rate_card, organization:, contract:, rate_card:, units: 8,
         effective_date: started_at.to_date, billing_anchor_date: started_at.to_date
       )
     end
@@ -76,6 +76,7 @@ RSpec.describe Contracts::ActivateService do
     it "resets the clock and creates the initial operation" do
       expect { result }.to change(BillingOperation, :count).by(1)
       expect(contract_rate_card.reload.next_billing_at).to eq(started_at)
+      expect(contract_rate_card.billing_operations.sole.segments.map(&:units)).to eq([8])
       expect(contract_rate_card.billing_operations.sole).to have_attributes(
         action_type: "renew_fixed_advance", reason: "contract_activation",
         billing_at: started_at, target_cycle_started_at: started_at

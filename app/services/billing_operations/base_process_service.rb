@@ -13,23 +13,16 @@ module BillingOperations
     def call
       result.invoices = []
       result.has_more_operations = false
+      @attempted_operations = []
+      @made_progress = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
-        operations = due_operations.to_a
-        made_progress = false
-        operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
-          invoice = process_invoice_batch(batch)
-          # Skipped operations are removed from the batch; empty billing still counts as progress.
-          made_progress ||= batch.any?
-          result.invoices << invoice if invoice
-        rescue BaseService::FailedResult => error
-          @first_error ||= error
-        end
+        process_due_operations
         finalized_invoices = finalize_generating_invoices
-        delete_terminated_contract_snapshots(operations, finalized_invoices)
+        delete_terminated_contract_snapshots(attempted_operations, finalized_invoices)
         result.invoices.each(&:reload)
-        result.has_more_operations = made_progress && processable_operations.exists?
+        result.has_more_operations = @made_progress && processable_operations.exists?
       end
-      raise @first_error if @first_error
+      raise @processing_error if @processing_error
 
       result
     rescue BaseService::FailedResult => error
@@ -38,12 +31,35 @@ module BillingOperations
 
     private
 
-    attr_reader :customer, :timestamp
+    attr_reader :customer, :timestamp, :attempted_operations
+
+    def process_due_operations
+      process_invoice_groups(due_operations.to_a)
+    end
+
+    def process_invoice_groups(operations)
+      attempted_operations.concat(operations)
+      operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
+        process_group(batch)
+      end
+    end
+
+    def process_group(batch)
+      invoice = process_invoice_batch(batch)
+      @made_progress ||= batch.any?
+      result.invoices << invoice if invoice
+    rescue BaseService::FailedResult => error
+      handle_batch_failure(batch, error)
+    end
+
+    def handle_batch_failure(_batch, error)
+      @processing_error ||= error
+    end
 
     def due_operations
       operations = processable_operations.earliest_per_contract_rate_card
 
-      BillingOperation.from(operations, :billing_operations)
+      BillingOperation.from(operations, :billing_operations).where(action_type: action_types)
         .includes(contract_rate_card: {contract: :customer, rate_card: {product: :billable_metric}})
         .order(:billing_at, :contract_rate_card_id, :created_at, :id)
     end
@@ -51,7 +67,8 @@ module BillingOperations
     def processable_operations
       customer_contracts = customer.contracts.where(organization_id: customer.organization_id).eligible_for_billing(timestamp)
       customer.billing_operations.due_for_processing(timestamp)
-        .where(organization_id: customer.organization_id, action_type: action_types)
+        .where(organization_id: customer.organization_id)
+        .processable
         .joins(:customer, :contract_rate_card).where(customers: {deleted_at: nil, organization_id: customer.organization_id})
         .merge(ContractRateCard.kept.where(organization_id: customer.organization_id, contract_id: customer_contracts.select(:id)))
     end
@@ -235,7 +252,7 @@ module BillingOperations
         # Validating the invoice link reads the customer, which would otherwise load once per operation.
         operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
-        reset_billing_clock(operation)
+        reset_billing_clock(operation) if BillingOperation::PERIODIC_ACTIONS.key?(operation.action_type)
       end
     end
 

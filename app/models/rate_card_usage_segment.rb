@@ -1,13 +1,17 @@
 # frozen_string_literal: true
 
 # One priced segment of a rate card's obligation, with the rate that prices it.
-RateCardUsageSegment = Data.define(:billing_segment, :fees) do
+RateCardUsageSegment = Data.define(:billing_segment, :fees, :active_units) do
+  def initialize(active_units: nil, **attributes)
+    super(**attributes, active_units:)
+  end
+
   delegate :started_at, :ended_at, :rate_properties, to: :billing_segment
 
   def rate_model = billing_segment.rate.rate_model
 
   def units
-    fees.sum(BigDecimal(0), &:units)
+    active_units || fees.sum(BigDecimal(0), &:units)
   end
 
   def events_count
