@@ -9,7 +9,7 @@ RSpec.describe IntegrationCustomers::SetAsDefaultService do
   let_it_be(:customer) { create(:customer, organization:) }
 
   # accounting category
-  let(:netsuite_customer) { create(:netsuite_customer, customer:, organization:, category: "accounting", is_default: true) }
+  let(:netsuite_customer) { create(:netsuite_customer, customer:, organization:, category: "accounting") }
   let(:xero_customer) { create(:xero_customer, customer:, organization:, category: "accounting", is_default: false) }
   # tax category (different category, must stay untouched)
   let(:anrok_customer) { create(:anrok_customer, customer:, organization:, category: "tax", is_default: true) }
