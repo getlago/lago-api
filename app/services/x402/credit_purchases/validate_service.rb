@@ -30,6 +30,7 @@ module X402
         return refuse("subscription_not_active") if active_subscription.nil? && subscriptions.any?
         return refuse("subscription_external_id_taken") if subscription_external_id_taken?
         return refuse("wallet_limit_reached") if wallet_limit_reached?
+        return refuse("value_already_exist", field: :wallet_code) if stamped_code_without_wallet?
         return result.validation_failure!(errors: {wallet: shape_errors}) if wallet.nil? && shape_errors.any?
 
         if above_maximum?
@@ -111,6 +112,11 @@ module X402
 
         maximum = organization.maximum_wallets_per_customer || ::Wallets::ValidateService::MAXIMUM_WALLETS_PER_CUSTOMER
         customer.wallets.active.count >= maximum
+      end
+
+      # Creating the wallet is refused after settlement for a code that was stamped, so the buyer is refused up front.
+      def stamped_code_without_wallet?
+        customer.present? && wallet.nil? && WalletStamp.exists?(customer_id: customer.id, wallet_code: params[:wallet_code])
       end
 
       def above_maximum?

@@ -432,6 +432,33 @@ describe X402::CreditPurchases::ValidateService do
         end
       end
 
+      context "with a stamped wallet code and no active wallet holding it" do
+        before do
+          create(:wallet, customer:, code: "agent_credits", currency: "USD", status: :terminated)
+          create(:wallet_stamp, customer:, wallet_code: "agent_credits")
+        end
+
+        it "refuses the code before settlement" do
+          expect(result.error.messages).to eq(wallet_code: ["value_already_exist"])
+        end
+
+        context "with another wallet code" do
+          let(:params) { super().merge(wallet_code: "other_credits") }
+
+          it "passes" do
+            expect(result).to be_success
+          end
+        end
+
+        context "when an active wallet holds the code" do
+          before { create(:wallet, customer:, code: "agent_credits", currency: "USD", x402_enabled: true) }
+
+          it "passes" do
+            expect(result).to be_success
+          end
+        end
+      end
+
       context "with the requested wallet among the capped ones" do
         before do
           5.times { |index| create(:wallet, customer:, code: "other_credits_#{index}", currency: "USD") }
