@@ -106,6 +106,11 @@ RSpec.describe Organization do
       expect(subject).to have_many(:x402_connections).class_name("X402::Connection")
       expect(subject).to have_many(:x402_settlements).class_name("X402::Settlement")
       expect(subject).to have_many(:x402_sign_in_nonces).class_name("X402::SignInNonce")
+      expect(subject).to have_many(:scim_tokens)
+      expect(subject).to have_many(:scim_identities)
+      expect(subject).to have_many(:scim_groups)
+      expect(subject).to have_many(:scim_group_members)
+      expect(subject).to have_many(:scim_group_roles)
 
       expect(subject).to have_one(:applied_dunning_campaign).conditions(applied_to_organization: true)
       expect(subject).to have_many(:pending_vies_checks)

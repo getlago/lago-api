@@ -121,6 +121,33 @@ RSpec.describe Roles::DestroyService do
       end
     end
 
+    context "when role is mapped to a SCIM group" do
+      before { create(:scim_group_role, organization:, role:) }
+
+      it "does not delete the role" do
+        expect { result }.not_to change { role.reload.deleted_at }
+      end
+
+      it "returns forbidden error" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("role_assigned_to_scim_groups")
+      end
+
+      it_behaves_like "does not produce a security log" do
+        before { result }
+      end
+    end
+
+    context "when role was mapped to a SCIM group that removed it" do
+      before { create(:scim_group_role, organization:, role:).discard! }
+
+      it "soft-deletes the role" do
+        expect(result).to be_success
+        expect(role.reload.deleted_at).to be_present
+      end
+    end
+
     context "when role is assigned only to revoked memberships" do
       let(:membership) { create(:membership, :revoked, organization:) }
 
