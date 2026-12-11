@@ -209,20 +209,36 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateJob do
       end
     end
 
-    context "when the invoice snapshotted a NetSuite connection and the customer default is Xero" do
+    context "when the invoice snapshotted a NetSuite connection and the customer's first and default link is Xero" do
+      let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+
       before do
-        create(:xero_customer, integration: create(:xero_integration, organization:), customer:)
-        netsuite_customer = create(:netsuite_customer, integration: create(:netsuite_integration, organization:), customer:, is_default: false)
+        create(:xero_customer, id: link_ids.first, integration: create(:xero_integration, organization:), customer:)
+        netsuite_customer = create(:netsuite_customer, id: link_ids.last, integration: create(:netsuite_integration, organization:), customer:, is_default: false)
         create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
       end
 
-      it "schedules the next attempt with the delay of the snapshotted provider" do
+      it "schedules the next attempt with the delay of the customer's first provider" do
         freeze_time do
           described_class.perform_now(invoice:)
 
           retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
-          # NOTE: ActiveJob applies up to 15% positive jitter on top of the configured wait.
-          expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+          # NOTE: First polynomial retry is ~3s (1**4 + 2) plus up to 15% jitter; well under a minute.
+          expect(retry_at).to be < 1.minute.from_now.to_f
+        end
+      end
+
+      context "with multi_connection" do
+        before { invoice.organization.enable_feature_flag!(:multi_connection) }
+
+        it "schedules the next attempt with the delay of the snapshotted provider" do
+          freeze_time do
+            described_class.perform_now(invoice:)
+
+            retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
+            # NOTE: ActiveJob applies up to 15% positive jitter on top of the configured wait.
+            expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+          end
         end
       end
     end

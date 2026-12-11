@@ -536,8 +536,16 @@ RSpec.describe CreditNote do
           create(:invoice_connection, invoice: credit_note.invoice, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
         end
 
-        it "returns false" do
-          expect(method_call).to eq(false)
+        it "returns true" do
+          expect(method_call).to eq(true)
+        end
+
+        context "with multi_connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+          it "returns false" do
+            expect(method_call).to eq(false)
+          end
         end
       end
     end

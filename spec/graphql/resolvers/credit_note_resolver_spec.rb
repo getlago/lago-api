@@ -82,8 +82,9 @@ RSpec.describe Resolvers::CreditNoteResolver do
         }
       GQL
     end
-    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
-    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
+    let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
 
     before do
       create(:integration_resource, integration: netsuite_customer.integration, syncable: credit_note, resource_type: :credit_note, external_id: "netsuite-id")
@@ -100,15 +101,23 @@ RSpec.describe Resolvers::CreditNoteResolver do
       )
     end
 
-    it "returns the external id of the customer's default connection" do
-      expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "netsuite-id")
+    it "returns the external id of the customer's first connection" do
+      expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "xero-id")
     end
 
-    context "when the invoice snapshotted the xero connection" do
-      before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer) }
+    context "with multi_connection" do
+      before { membership.organization.enable_feature_flag!(:multi_connection) }
 
-      it "returns the external id of the credit note in the snapshotted connection" do
-        expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "xero-id")
+      it "returns the external id of the customer's default connection" do
+        expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "netsuite-id")
+      end
+
+      context "when the invoice snapshotted the xero connection" do
+        before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer) }
+
+        it "returns the external id of the credit note in the snapshotted connection" do
+          expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "xero-id")
+        end
       end
     end
   end

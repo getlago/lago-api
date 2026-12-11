@@ -111,11 +111,12 @@ RSpec.describe IntegrationThrottleKey do
 
       context "when the customer is also linked to a NetSuite integration" do
         let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+        let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
 
-        context "when the NetSuite link is the default, so the record jobs sync to NetSuite" do
-          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
+        context "when the NetSuite link comes first, so the record jobs sync to NetSuite" do
+          let(:integration_customer) { create(:quickbooks_customer, id: link_ids.last, integration:, customer:) }
 
-          before { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+          before { create(:netsuite_customer, id: link_ids.first, integration: netsuite_integration, customer:, is_default: false) }
 
           it "returns no limit for the jobs of a record" do
             record_shapes.each do |shape|
@@ -124,64 +125,99 @@ RSpec.describe IntegrationThrottleKey do
           end
         end
 
-        context "when the QuickBooks link is the default, so the record jobs sync to QuickBooks" do
-          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+        context "when the QuickBooks link comes first, so the record jobs sync to QuickBooks" do
+          let(:integration_customer) { create(:quickbooks_customer, id: link_ids.first, integration:, customer:, is_default: false) }
 
-          before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
+          before do
+            netsuite_customer = create(:netsuite_customer, id: link_ids.last, integration: netsuite_integration, customer:)
+            create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
+          end
 
-          it "returns the limit and the QuickBooks company digest" do
+          it "returns the limit and the QuickBooks company digest, ignoring the default and the snapshot" do
             record_shapes.each do |shape|
               expect(resolve(public_send(shape))).to eq([3, quickbooks_suffix]), shape.to_s
-            end
-          end
-        end
-
-        context "when neither link is the default, so the record jobs do not sync" do
-          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
-
-          before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
-
-          it "returns no limit for the jobs of a record" do
-            record_shapes.each do |shape|
-              expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
             end
           end
         end
       end
 
-      context "when the invoice snapshotted its accounting connection" do
-        let(:netsuite_integration) { create(:netsuite_integration, organization:) }
-        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
+      context "with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
 
-        context "when the snapshot is the QuickBooks link" do
-          before do
-            netsuite_customer
-            create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+        context "when the customer is also linked to a NetSuite integration" do
+          let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+
+          context "when the NetSuite link is the default, so the record jobs sync to NetSuite" do
+            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
+
+            before { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+
+            it "returns no limit for the jobs of a record" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+              end
+            end
           end
 
-          it "returns the limit and the QuickBooks company digest" do
-            record_shapes.each do |shape|
-              expect(resolve(public_send(shape))).to eq([3, quickbooks_suffix]), shape.to_s
+          context "when the QuickBooks link is the default, so the record jobs sync to QuickBooks" do
+            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+
+            before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
+
+            it "returns the limit and the QuickBooks company digest" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([3, quickbooks_suffix]), shape.to_s
+              end
+            end
+          end
+
+          context "when neither link is the default, so the record jobs do not sync" do
+            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
+
+            before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
+
+            it "returns no limit for the jobs of a record" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+              end
             end
           end
         end
 
-        context "when the snapshot is the NetSuite link" do
-          before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer) }
+        context "when the invoice snapshotted its accounting connection" do
+          let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+          let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
 
-          it "returns no limit for the jobs of a record" do
-            record_shapes.each do |shape|
-              expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+          context "when the snapshot is the QuickBooks link" do
+            before do
+              netsuite_customer
+              create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+            end
+
+            it "returns the limit and the QuickBooks company digest" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([3, quickbooks_suffix]), shape.to_s
+              end
             end
           end
-        end
 
-        context "when the snapshot skipped the accounting connection" do
-          before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil) }
+          context "when the snapshot is the NetSuite link" do
+            before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer) }
 
-          it "returns no limit for the jobs of a record" do
-            record_shapes.each do |shape|
-              expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+            it "returns no limit for the jobs of a record" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+              end
+            end
+          end
+
+          context "when the snapshot skipped the accounting connection" do
+            before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil) }
+
+            it "returns no limit for the jobs of a record" do
+              record_shapes.each do |shape|
+                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
+              end
             end
           end
         end

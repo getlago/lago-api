@@ -427,6 +427,15 @@ class Customer < ApplicationRecord
     payment_provider_customers.find_by(is_default: true)
   end
 
+  # Without multi_connection, the customer's first accounting link, as before default connections.
+  def accounting_integration_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      integration_connection(:accounting)
+    else
+      integration_customers.accounting_kind.first
+    end
+  end
+
   def integration_connection(category, code = nil)
     if code.present?
       integration_customers.find_by(category:, code:)

@@ -614,16 +614,26 @@ class Invoice < ApplicationRecord
   end
 
   def should_sync_invoice?
-    !self_billed && finalized? &&
-      accounting_integration&.sync_invoices == true &&
-      !product_catalog?
+    !self_billed && finalized? && syncs_to_accounting?(:sync_invoices) && !product_catalog?
   end
 
+  # Without multi_connection, the customer's first accounting link, as before the invoice snapshots.
   def accounting_integration_customer
-    if accounting_connection
+    if !organization.feature_flag_enabled?(:multi_connection)
+      customer.integration_customers.accounting_kind.first
+    elsif accounting_connection
       accounting_connection.integration_customer
     else
       customer.integration_connection(:accounting)
+    end
+  end
+
+  # Without multi_connection, any accounting link of the customer with the setting turned on.
+  def syncs_to_accounting?(setting)
+    if organization.feature_flag_enabled?(:multi_connection)
+      accounting_integration&.public_send(setting) == true
+    else
+      customer.integration_customers.accounting_kind.any? { it.integration.public_send(setting) }
     end
   end
 
