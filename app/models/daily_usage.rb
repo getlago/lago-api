@@ -45,6 +45,7 @@ end
 #
 #  idx_on_organization_id_external_subscription_id_df3a30d96d      (organization_id,external_subscription_id)
 #  index_daily_usages_on_contract_id_and_usage_date                (contract_id,usage_date) WHERE (contract_id IS NOT NULL)
+#  index_daily_usages_on_contract_rate_card_id                     (contract_rate_card_id)
 #  index_daily_usages_on_contract_rate_card_id_and_usage_date      (contract_rate_card_id,usage_date) WHERE (contract_id IS NOT NULL)
 #  index_daily_usages_on_customer_id                               (customer_id)
 #  index_daily_usages_on_organization_id                           (organization_id)
