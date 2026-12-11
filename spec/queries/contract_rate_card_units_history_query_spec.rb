@@ -89,6 +89,18 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
       end
     end
 
+    it "keeps the current units when the last price is removed and resolves the term when a price returns" do
+      first_card.rate_card.rates.sole.discard!
+      history = described_class.call!(organization:, contract_rate_cards: [first_card.reload]).histories.fetch(first_card.id)
+
+      expect(history.units_at(timestamp)).to eq(5)
+      expect(history.scheduled_term_at(timestamp)).to be_nil
+
+      create(:rate_card_rate, organization:, rate_card: first_card.rate_card, effective_from: Time.utc(2026, 9, 20))
+      history = described_class.call!(organization:, contract_rate_cards: [first_card.reload]).histories.fetch(first_card.id)
+      expect(history.scheduled_term_at(timestamp).starts_at).to eq(Time.utc(2026, 9, 20))
+    end
+
     it "loads rate timelines together and resolves each scheduled boundary" do
       queries = capture_sql { result }
 

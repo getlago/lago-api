@@ -49,7 +49,7 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
   end
 
   def schedule_for(card)
-    return unless card.terms.any?(&:next_billing_cycle?)
+    return unless card.terms.any?(&:next_billing_cycle?) && card.rate_card.rates.any?
 
     Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
   end
