@@ -18,7 +18,7 @@ module AdjustedFees
     def call
       return result.forbidden_failure! if forbidden?
 
-      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount])
+      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount], currency: invoice.currency, units: params[:units])
         return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
       end
 

@@ -41,23 +41,36 @@ RSpec.describe AdjustedFee do
   end
 
   describe ".unit_precise_amount_out_of_range?" do
-    it "accepts a value of 15 integer digits" do
-      expect(described_class.unit_precise_amount_out_of_range?("#{"9" * 15}.99")).to be(false)
+    it "accepts a value of 15 integer digits in EUR" do
+      expect(described_class.unit_precise_amount_out_of_range?("#{"9" * 15}.99", currency: "EUR")).to be(false)
     end
 
     it "refuses a value of 16 integer digits" do
-      expect(described_class.unit_precise_amount_out_of_range?("1#{"0" * 15}")).to be(true)
-      expect(described_class.unit_precise_amount_out_of_range?("-1e15")).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("1#{"0" * 15}", currency: "JPY")).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("-1e15", currency: "JPY")).to be(true)
     end
 
     it "refuses a huge exponent" do
-      expect(described_class.unit_precise_amount_out_of_range?("1e200000000")).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("1e200000000", currency: "EUR")).to be(true)
+    end
+
+    it "refuses a value whose cents exceed the bigint maximum in a currency with a subunit of 10000" do
+      # 999_999_999_999_999 * 10_000 (CLF subunit) = 9.99e18 > 2**63 - 1 (about 9.22e18)
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 15, currency: "CLF")).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 14, currency: "CLF")).to be(false)
+    end
+
+    it "refuses a value whose fee amount, units times the unit amount, exceeds the bigint maximum" do
+      # 100 units * 999_999_999_999_999 * 100 (EUR subunit) = 9.99e18 > 2**63 - 1
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 15, currency: "EUR", units: 100)).to be(true)
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 15, currency: "EUR", units: 0.5)).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?("9" * 15, currency: "EUR", units: 9)).to be(false)
     end
 
     it "accepts unparsable input, parsed as zero" do
-      expect(described_class.unit_precise_amount_out_of_range?("abc")).to be(false)
-      expect(described_class.unit_precise_amount_out_of_range?("Infinity")).to be(false)
-      expect(described_class.unit_precise_amount_out_of_range?(nil)).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?("abc", currency: "EUR")).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?("Infinity", currency: "EUR")).to be(false)
+      expect(described_class.unit_precise_amount_out_of_range?(nil, currency: "EUR", units: 100)).to be(false)
     end
   end
 end
