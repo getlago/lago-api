@@ -243,7 +243,9 @@ RSpec.describe Scim::BaseController do
     context "when the per-token limit is 0" do
       before do
         rules = Auth::AttemptsThrottle::RULES.merge(
-          scim_requests_per_token: Auth::AttemptsThrottle::Rule.new(limit: 0, period: 1.minute, identifier: :scim_token)
+          scim_requests_per_token: Auth::AttemptsThrottle::Rule.new(
+            limit: 0, period: 1.minute, identifier: :scim_token, retry_after: true
+          )
         )
         stub_const("Auth::AttemptsThrottle::RULES", rules)
       end
@@ -261,7 +263,9 @@ RSpec.describe Scim::BaseController do
 
       before do
         rules = Auth::AttemptsThrottle::RULES.merge(
-          scim_requests_per_token: Auth::AttemptsThrottle::Rule.new(limit: 2, period: 1.minute, identifier: :scim_token)
+          scim_requests_per_token: Auth::AttemptsThrottle::Rule.new(
+            limit: 2, period: 1.minute, identifier: :scim_token, retry_after: true
+          )
         )
         stub_const("Auth::AttemptsThrottle::RULES", rules)
       end
@@ -367,6 +371,12 @@ RSpec.describe Scim::BaseController do
         expect(queries).to eq(0)
       end
 
+      it "still answers 401 to a wrong secret on a known id from that IP" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer lago_scim_#{scim_token.id}_#{"a" * 43}"})
+
+        expect_unauthorized
+      end
+
       it "still answers a valid token from that IP" do
         get("/scim/v2/Users", headers:)
 
@@ -401,6 +411,40 @@ RSpec.describe Scim::BaseController do
 
       it "still answers a valid token from that IP" do
         get("/scim/v2/Users", headers:)
+
+        expect_scim_error(404, "Resource not found")
+      end
+    end
+
+    context "when the networks of one IPv6 /48 have sent malformed tokens" do
+      before do
+        rules = Auth::AttemptsThrottle::RULES.merge(
+          scim_failed_auth_per_ip_block: Auth::AttemptsThrottle::Rule.new(
+            limit: 4, period: 10.minutes, identifier: :ip_block, retry_after: true
+          )
+        )
+        stub_const("Auth::AttemptsThrottle::RULES", rules)
+        headers
+        4.times do |n|
+          get("/scim/v2/Users",
+            headers: {"Authorization" => "Bearer foo"}, env: {"REMOTE_ADDR" => "2001:db8:1:#{n}::1"})
+        end
+      end
+
+      it "answers 429 to another /64 of the same /48" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}, env: {"REMOTE_ADDR" => "2001:db8:1:9::1"})
+
+        expect_scim_error(429, "Too many requests")
+      end
+
+      it "still answers 401 to a /64 of another /48" do
+        get("/scim/v2/Users", headers: {"Authorization" => "Bearer foo"}, env: {"REMOTE_ADDR" => "2001:db8:2::1"})
+
+        expect_unauthorized
+      end
+
+      it "still answers a valid token from that /48" do
+        get("/scim/v2/Users", headers:, env: {"REMOTE_ADDR" => "2001:db8:1:9::1"})
 
         expect_scim_error(404, "Resource not found")
       end

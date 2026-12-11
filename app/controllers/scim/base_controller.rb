@@ -35,22 +35,30 @@ module Scim
     # The right secret always authenticates, whatever the failure counters say (see AttemptsThrottle::RULES).
     def authenticate
       token_id, secret = ScimToken.parse(bearer_token)
-      return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless token_id
+      return fail_authentication(*network_counters) unless token_id
 
       # Revoked tokens included, so a dead token left in an identity provider is counted on its own id.
       candidate = ScimToken.with_discarded.find_by(id: token_id)
-      return fail_authentication(:scim_failed_auth_per_ip, request.remote_ip) unless candidate
+      return fail_authentication(*network_counters) unless candidate
 
       if candidate.authentic?(secret)
         @scim_token = candidate
       else
-        fail_authentication(:scim_failed_auth_per_token, request.remote_ip, token_id)
+        fail_authentication([:scim_failed_auth_per_token, request.remote_ip, token_id])
       end
     end
 
-    def fail_authentication(rule, *identifiers)
-      if ::Auth::AttemptsThrottle.hit!(rule, *identifiers)
-        render_too_many_requests(rule, *identifiers)
+    # A malformed or missing token, or an unknown id: counted per network and per block of networks.
+    def network_counters
+      [[:scim_failed_auth_per_ip, request.remote_ip], [:scim_failed_auth_per_ip_block, request.remote_ip]]
+    end
+
+    # Each counter is [rule, *identifiers]. Every one is hit; the first that goes over its limit answers the 429.
+    def fail_authentication(*counters)
+      over_limit = counters.map { |rule, *identifiers| ::Auth::AttemptsThrottle.hit!(rule, *identifiers) }
+      refused = counters.zip(over_limit).find { |_counter, over| over }&.first
+      if refused
+        render_too_many_requests(*refused)
       else
         response.set_header("WWW-Authenticate", "Bearer")
         render_scim_error(status: 401, detail: "Unauthorized")
