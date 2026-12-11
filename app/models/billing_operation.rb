@@ -137,8 +137,8 @@ end
 #  billing_at              :datetime         not null
 #  cancellation_reason     :enum
 #  cancelled_at            :datetime
-#  coverage_ended_at       :datetime
-#  coverage_started_at     :datetime
+#  coverage_ended_at       :datetime         not null
+#  coverage_started_at     :datetime         not null
 #  processed_at            :datetime
 #  reason                  :enum             not null
 #  target_cycle_started_at :datetime         not null
