@@ -406,6 +406,81 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "with a total count already computed", cache: :memory do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before { create(:event, organization:) }
+
+      it "reuses the cached count for the same filters" do
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+
+        create(:event, organization:)
+
+        get_with_token(organization, "/api/v1/events", params)
+        expect(json[:meta][:total_count]).to eq(2)
+
+        get_with_token(organization, "/api/v1/events", params.merge(code: event.code))
+        expect(json[:meta][:total_count]).to eq(1)
+      end
+    end
+
+    context "with a cached count above the events left", cache: :memory do
+      let(:params) { {page: 1, per_page: 2} }
+
+      before do
+        create_list(:event, 2, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        Event.where(organization_id: organization.id).where.not(id: event.id).update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      it "counts again on a short page" do
+        subject
+        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+      end
+    end
+
+    context "with an external_subscription_id filter", cache: :memory do
+      let(:params) { {page: 1, per_page: 1, external_subscription_id: event.external_subscription_id} }
+
+      before do
+        create(:event, organization:, external_subscription_id: event.external_subscription_id)
+        get_with_token(organization, "/api/v1/events", params)
+        create(:event, organization:, external_subscription_id: event.external_subscription_id)
+      end
+
+      it "counts the subscription's events on every request" do
+        subject
+        expect(json[:meta][:total_count]).to eq(3)
+      end
+    end
+
+    context "when the organization moves its events to ClickHouse", cache: :memory, clickhouse: true do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before do
+        create_list(:event, 2, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        organization.update!(clickhouse_events_store: true)
+
+        2.times do
+          Clickhouse::EventsRaw.create!(
+            transaction_id: SecureRandom.uuid,
+            organization_id: organization.id,
+            external_subscription_id: subscription.external_id,
+            code: metric.code,
+            timestamp: 5.days.ago.to_date,
+            properties: {}
+          )
+        end
+      end
+
+      it "counts the ClickHouse events apart from the PostgreSQL ones" do
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+      end
+    end
+
     context "with per_page equal to the maximum page size" do
       let(:params) { {per_page: 5} }
 
@@ -641,6 +716,42 @@ RSpec.describe Api::V1::EventsController do
           expect(json_event[:transaction_id]).to eq event.transaction_id
           expect(json_event).not_to have_key(:lago_subscription_id)
           expect(json_event).not_to have_key(:lago_customer_id)
+        end
+      end
+
+      context "when the raw count of the same filters is cached", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        before do
+          3.times do
+            Clickhouse::EventsRaw.create!(
+              transaction_id: SecureRandom.uuid,
+              organization_id: organization.id,
+              external_subscription_id: subscription.external_id,
+              code: metric.code,
+              timestamp: 5.days.ago.to_date,
+              properties: {}
+            )
+          end
+
+          2.times do
+            Clickhouse::EventsEnriched.create!(
+              transaction_id: SecureRandom.uuid,
+              organization_id: organization.id,
+              external_subscription_id: subscription.external_id,
+              code: metric.code,
+              timestamp: 5.days.ago.to_date,
+              properties: {},
+              enriched_at: DateTime.new(2025, 1, 1)
+            )
+          end
+
+          get_with_token(organization, "/api/v1/events", params)
+        end
+
+        it "counts the enriched events apart" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
         end
       end
     end
