@@ -38826,12 +38826,6 @@
               "deprecationReason": null
             },
             {
-              "name": "entitlement_events",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
               "name": "omit_large_invoice_webhook_fees",
               "description": null,
               "isDeprecated": false,

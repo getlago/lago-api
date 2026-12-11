@@ -3,7 +3,7 @@
 module Entitlement
   module Concerns
     # The contract_entitlement.* activity logs and webhooks of the services that write contract entitlements, so that
-    # every write sends the same render. Only sent with the entitlement_events feature flag.
+    # every write sends the same render.
     module ContractEntitlementEventsConcern
       extend ActiveSupport::Concern
 
@@ -12,8 +12,7 @@ module Entitlement
       # The events need the contract entitlements rendered before the write, so the render is only built when one of
       # them can be sent.
       def render_contract_entitlement_events?(contract)
-        contract.organization.feature_flag_enabled?(:entitlement_events) &&
-          (Utils::ActivityLog.available? || send_contract_entitlement_webhooks?(contract))
+        Utils::ActivityLog.available? || send_contract_entitlement_webhooks?(contract)
       end
 
       # The jobs are enqueued in one bulk push, which skips the endpoint check of SendWebhookJob.perform_later.

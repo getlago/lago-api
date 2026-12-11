@@ -6,7 +6,7 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
   subject(:result) { described_class.call(contract:, feature_code:, privilege_code:, value:) }
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
   let_it_be(:seats) { create(:feature, organization:, code: "seats") }

@@ -63,9 +63,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   it_behaves_like "requires permission", "plans:update"
 
   context "when the plan does not grant the feature" do
-    it "grants it with its values, keeps the other entitlements and sends no event" do
-      expect { execution }.not_to have_enqueued_job(SendWebhookJob)
-
+    it "grants it with its values and keeps the other entitlements" do
       # Newest privilege first: max_admins was created after max.
       expect(execution["data"]["createOrUpdateCatalogPlanEntitlement"]).to eq(
         "code" => "seats",
@@ -79,26 +77,21 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
       expect(entitlement.values.map { [it.privilege.code, it.value] }).to match_array([%w[max 50], %w[max_admins 3]])
       expect(other_entitlement.reload).not_to be_discarded
       expect(other_value.reload.value).to eq("okta")
-      expect(Utils::ActivityLog).not_to have_received(:produce)
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    it "sends one plan_entitlement.created webhook and activity log, and no plan.updated" do
+      expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
 
-      it "sends one plan_entitlement.created webhook and activity log, and no plan.updated" do
-        expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
-
-        entitlement = catalog_plan.entitlements.find_by!(feature:)
-        expect(sent_webhooks).to eq(["plan_entitlement.created"])
-        expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
-        values = [{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.created", after_commit: true,
-          changes: {"values" => [nil, values]},
-          activity_object: hash_including(lago_id: entitlement.id, feature_code: "seats", values:)
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
-      end
+      entitlement = catalog_plan.entitlements.find_by!(feature:)
+      expect(sent_webhooks).to eq(["plan_entitlement.created"])
+      expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
+      values = [{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}]
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        entitlement, "plan_entitlement.created", after_commit: true,
+        changes: {"values" => [nil, values]},
+        activity_object: hash_including(lago_id: entitlement.id, feature_code: "seats", values:)
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).once
     end
   end
 
@@ -107,7 +100,6 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     let(:max_value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: "50") }
     let(:max_admins_value) { create(:entitlement_value, organization:, entitlement:, privilege: privilege2, value: "3") }
     let(:privileges) { [{privilegeCode: "max", value: "60"}] }
-    let(:feature_flags) { %w[product_catalog entitlement_events] }
 
     before do
       max_value

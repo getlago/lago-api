@@ -476,27 +476,11 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
       end
 
       before do
-        # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-        organization.enable_feature_flag!(:entitlement_events)
         string_privilege
         boolean_privilege
         select_privilege
         old_value
         other_value
-      end
-
-      context "without the entitlement_events flag" do
-        before { organization.disable_feature_flag!(:entitlement_events) }
-
-        it "logs nothing, sends no webhook and renders no entitlement" do
-          allow(::V2::PlanEntitlementSerializer).to receive(:new).and_call_original
-
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(::V2::PlanEntitlementSerializer).not_to have_received(:new)
-        end
       end
 
       context "when activity logs cannot be sent" do
@@ -526,9 +510,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
         before { old_entitlement.update_columns(updated_at: 1.day.ago) } # rubocop:disable Rails/SkipsModelValidations
 
-        it "touches it, with or without the entitlement_events flag" do
-          organization.disable_feature_flag!(:entitlement_events)
-
+        it "touches it" do
           freeze_time do
             result
             expect(old_entitlement.reload.updated_at).to eq(Time.current)

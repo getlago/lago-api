@@ -398,9 +398,8 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
       end
     end
 
-    context "with the entitlement_events flag and a webhook endpoint" do
+    context "with a webhook endpoint" do
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         create(:webhook_endpoint, organization:)
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
       end
@@ -436,20 +435,6 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
           expect(result).not_to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
         end
-      end
-    end
-
-    context "without the entitlement_events flag" do
-      before do
-        create(:webhook_endpoint, organization:)
-        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      end
-
-      it "grants the feature, logs nothing and sends no webhook" do
-        expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-        expect(result).to be_success
-        expect(Utils::ActivityLog).not_to have_received(:produce)
       end
     end
   end

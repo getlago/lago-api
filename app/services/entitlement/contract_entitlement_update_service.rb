@@ -53,7 +53,6 @@ module Entitlement
           refuse_unapplied_features!(entitlements_before) if require_applied_features
           refuse_applied_features!(entitlements_before) if require_unapplied_features
         end
-        # NOTE: Without entitlement_events, the write logs and sends nothing.
         events = entitlements_params.present? && render_contract_entitlement_events?(contract)
         update_entitlements
         entitlements_after = SubscriptionEntitlement.for_contract(contract)

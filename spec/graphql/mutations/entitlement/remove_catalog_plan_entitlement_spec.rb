@@ -54,47 +54,40 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "plans:update"
 
-  it "discards the entitlement and its values, keeps the other entitlements and sends no event" do
-    expect { execution }.not_to have_enqueued_job(SendWebhookJob)
-
+  it "discards the entitlement and its values and keeps the other entitlements" do
     expect(execution["data"]["removeCatalogPlanEntitlement"]).to eq("featureCode" => "seats")
     expect(entitlement.reload).to be_discarded
     expect(entitlement_value.reload).to be_discarded
     expect(other_entitlement.reload).not_to be_discarded
     expect(catalog_plan.entitlements.reload).to eq([other_entitlement])
-    expect(Utils::ActivityLog).not_to have_received(:produce)
   end
 
-  context "with the entitlement_events flag" do
-    let(:feature_flags) { %w[product_catalog entitlement_events] }
+  it "sends one plan_entitlement.deleted webhook after commit, with the values it held" do
+    expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
+      .with("plan_entitlement.deleted", entitlement, {values: [{privilege_code: "max", value: 50}]})
 
-    it "sends one plan_entitlement.deleted webhook after commit, with the values it held" do
-      expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
-        .with("plan_entitlement.deleted", entitlement, {values: [{privilege_code: "max", value: 50}]})
+    expect(sent_webhooks).to eq(["plan_entitlement.deleted"])
+  end
 
-      expect(sent_webhooks).to eq(["plan_entitlement.deleted"])
-    end
+  it "produces one plan_entitlement.deleted activity log" do
+    execution
 
-    it "produces one plan_entitlement.deleted activity log" do
-      execution
-
-      values = [{privilege_code: "max", value: 50}]
-      deleted = Entitlement::Entitlement.with_discarded.find(entitlement.id)
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        entitlement, "plan_entitlement.deleted", after_commit: true,
-        changes: {"values" => [values, nil]},
-        activity_object: {
-          lago_id: entitlement.id,
-          plan_code: catalog_plan.code,
-          feature_code: "seats",
-          values:,
-          created_at: deleted.created_at.iso8601,
-          updated_at: deleted.updated_at.iso8601,
-          deleted_at: deleted.deleted_at.iso8601
-        }
-      ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
-    end
+    values = [{privilege_code: "max", value: 50}]
+    deleted = Entitlement::Entitlement.with_discarded.find(entitlement.id)
+    expect(Utils::ActivityLog).to have_received(:produce).with(
+      entitlement, "plan_entitlement.deleted", after_commit: true,
+      changes: {"values" => [values, nil]},
+      activity_object: {
+        lago_id: entitlement.id,
+        plan_code: catalog_plan.code,
+        feature_code: "seats",
+        values:,
+        created_at: deleted.created_at.iso8601,
+        updated_at: deleted.updated_at.iso8601,
+        deleted_at: deleted.deleted_at.iso8601
+      }
+    ).once
+    expect(Utils::ActivityLog).to have_received(:produce).once
   end
 
   context "when the plan does not grant the feature" do
@@ -109,8 +102,6 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
   end
 
   context "when a concurrent request removes the entitlement after it was looked up" do
-    let(:feature_flags) { %w[product_catalog entitlement_events] }
-
     before do
       allow(Entitlement::PlanEntitlementDestroyService).to receive(:call).and_wrap_original do |original, entitlement:|
         Entitlement::Entitlement.find(entitlement.id).discard!
@@ -134,8 +125,6 @@ RSpec.describe Mutations::Entitlement::RemoveCatalogPlanEntitlement do
   end
 
   context "when the feature is discarded" do
-    let(:feature_flags) { %w[product_catalog entitlement_events] }
-
     before { feature.discard! }
 
     it "returns a not found error on the feature, discards nothing and sends no event" do

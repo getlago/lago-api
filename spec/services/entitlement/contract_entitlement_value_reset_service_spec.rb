@@ -6,7 +6,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
   subject(:result) { described_class.call(contract:, feature_code:, privilege_code:) }
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
   let_it_be(:seats) { create(:feature, organization:, code: "seats") }
@@ -160,17 +160,6 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
             activity_object: plan_render,
             changes: {"values" => [before_render[:values], plan_render[:values]]}
           ).once
-        end
-      end
-
-      context "without the entitlement_events feature flag" do
-        before { organization.update!(feature_flags: []) }
-
-        it "resets the value and sends nothing" do
-          expect(result).to be_success
-          expect(render(result.entitlement)).to eq(plan_render)
-          expect(contract_value.reload).to be_discarded
-          expect_no_event
         end
       end
     end

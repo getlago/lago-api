@@ -50,142 +50,125 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       expect([max.plan_value, max.subscription_value]).to eq(%w[50 60])
     end
 
-    it "logs nothing without the entitlement_events feature flag" do
+    it "logs the changed entitlement under the contract, with its values before and after" do
       result
 
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      values_before = [
+        {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+        {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+      ]
+      values_after = [
+        {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+        {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+      ]
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        contract, "contract_entitlement.updated", after_commit: true,
+        activity_object: {
+          lago_contract_id: contract.id,
+          feature_code: "seats",
+          source: "plan",
+          values: values_after
+        },
+        changes: {"values" => [values_before, values_after]}
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).once
     end
 
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+    it "locks the catalog plan so that its writes wait for the logs" do
+      allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+      allow(Utils::KafkaProducer).to receive(:produce_async)
+      queries = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { queries << it.payload[:sql] }
 
-      it "logs the changed entitlement under the contract, with its values before and after" do
-        result
+      result
 
-        values_before = [
-          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-          {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
-        ]
-        values_after = [
-          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-          {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
-        ]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
-          activity_object: {
-            lago_contract_id: contract.id,
-            feature_code: "seats",
-            source: "plan",
-            values: values_after
-          },
-          changes: {"values" => [values_before, values_after]}
-        ).once
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+      expect(queries).to include(a_string_matching(/FROM "catalog_plans".*FOR SHARE/m))
+    end
+
+    context "when activity logs cannot be sent" do
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(false)
+        # Without an endpoint, no webhook needs the entitlements before the write either.
+        organization.webhook_endpoints.destroy_all
+      end
+
+      it "logs nothing and reads the contract entitlements only before and after the write, for the limits" do
+        allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
+
+        expect(result).to be_success
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).twice
+      end
+    end
+
+    context "when the write changes nothing on a feature with a removed plan value" do
+      let(:entitlements_params) { {"seats" => {"max" => 50}} }
+
+      before { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_sso) }
+
+      it "logs nothing and sends no webhook" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(result).to be_success
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "when the same write runs again" do
+      before { described_class.call(contract:, entitlements_params:) }
+
+      it "logs nothing" do
+        expect { result }.not_to change(Entitlement::EntitlementValue, :count)
+
         expect(Utils::ActivityLog).to have_received(:produce).once
       end
+    end
 
-      it "locks the catalog plan so that its writes wait for the logs" do
-        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-        allow(Utils::KafkaProducer).to receive(:produce_async)
-        queries = []
-        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { queries << it.payload[:sql] }
+    context "with several changed features" do
+      let(:entitlements_params) { {"seats" => {"max" => 60}, "storage" => {"limit" => 10}} }
 
+      it "logs each one, newest first as the contract read lists them" do
         result
 
-        ActiveSupport::Notifications.unsubscribe(subscriber)
-        expect(queries).to include(a_string_matching(/FROM "catalog_plans".*FOR SHARE/m))
-      end
-
-      context "when activity logs cannot be sent" do
-        before do
-          allow(Utils::ActivityLog).to receive(:available?).and_return(false)
-          # Without an endpoint, no webhook needs the entitlements before the write either.
-          organization.webhook_endpoints.destroy_all
-        end
-
-        it "logs nothing and reads the contract entitlements only before and after the write, for the limits" do
-          allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
-
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).twice
-        end
-      end
-
-      context "when the write changes nothing on a feature with a removed plan value" do
-        let(:entitlements_params) { {"seats" => {"max" => 50}} }
-
-        before { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_sso) }
-
-        it "logs nothing and sends no webhook" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
-      end
-
-      context "when the same write runs again" do
-        before { described_class.call(contract:, entitlements_params:) }
-
-        it "logs nothing" do
-          expect { result }.not_to change(Entitlement::EntitlementValue, :count)
-
-          expect(Utils::ActivityLog).to have_received(:produce).once
-        end
-      end
-
-      context "with several changed features" do
-        let(:entitlements_params) { {"seats" => {"max" => 60}, "storage" => {"limit" => 10}} }
-
-        it "logs each one, newest first as the contract read lists them" do
-          result
-
-          expect(Utils::ActivityLog).to have_received(:produce)
-            .with(contract, "contract_entitlement.created", hash_including(activity_object: hash_including(feature_code: "storage")))
-            .ordered
-          expect(Utils::ActivityLog).to have_received(:produce)
-            .with(contract, "contract_entitlement.updated", hash_including(activity_object: hash_including(feature_code: "seats")))
-            .ordered
-          expect(Utils::ActivityLog).to have_received(:produce).twice
-        end
-      end
-
-      context "with an empty body" do
-        let(:entitlements_params) { {} }
-
-        it "reads the contract entitlements once and logs nothing" do
-          allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
-
-          expect(result).to be_success
-          expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).once
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
-      end
-
-      context "when the write fails after the logs are built" do
-        before do
-          allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-          allow(Utils::KafkaProducer).to receive(:produce_async)
-          allow(Utils::ActivityLog).to receive(:produce_after_commit).and_wrap_original do |original, *args, **kwargs|
-            original.call(*args, **kwargs)
-            raise ActiveRecord::RecordInvalid, contract
-          end
-        end
-
-        it "rolls back and sends no log" do
-          expect(result).not_to be_success
-          expect(contract.entitlements.reload).to be_empty
-          expect(Utils::ActivityLog).to have_received(:produce).once
-          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
-        end
+        expect(Utils::ActivityLog).to have_received(:produce)
+          .with(contract, "contract_entitlement.created", hash_including(activity_object: hash_including(feature_code: "storage")))
+          .ordered
+        expect(Utils::ActivityLog).to have_received(:produce)
+          .with(contract, "contract_entitlement.updated", hash_including(activity_object: hash_including(feature_code: "seats")))
+          .ordered
+        expect(Utils::ActivityLog).to have_received(:produce).twice
       end
     end
 
-    it "sends no webhook without the entitlement_events feature flag" do
-      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+    context "with an empty body" do
+      let(:entitlements_params) { {} }
 
-      expect(organization.webhook_endpoints).to exist
-      expect(effective_values("seats")).to eq("max" => 60, "sso" => true)
+      it "reads the contract entitlements once and logs nothing" do
+        allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
+
+        expect(result).to be_success
+        expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).once
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "when the write fails after the logs are built" do
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+        allow(Utils::KafkaProducer).to receive(:produce_async)
+        allow(Utils::ActivityLog).to receive(:produce_after_commit).and_wrap_original do |original, *args, **kwargs|
+          original.call(*args, **kwargs)
+          raise ActiveRecord::RecordInvalid, contract
+        end
+      end
+
+      it "rolls back and sends no log" do
+        expect(result).not_to be_success
+        expect(contract.entitlements.reload).to be_empty
+        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+      end
     end
 
     context "with the contract_entitlement webhooks" do
@@ -195,7 +178,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       let(:api_calls) { create(:privilege, organization:, feature: api, code: "calls", value_type: "integer") }
 
       # The organization factory also creates a webhook endpoint.
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
       # The SQL of the call that locks the catalog plan row, and its bulk pushes of jobs.
       def call_and_watch
@@ -561,11 +543,9 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
       end
 
-      context "with the entitlement_events feature flag" do
+      context "with one feature over the limit" do
         let(:plan_feature_count) { 198 }
         let(:body_feature_count) { 2 } # 198 + seats + 2
-
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
         it "sends no webhook and no activity log for a refused write" do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
@@ -599,26 +579,22 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
         end
 
-        context "with the entitlement_events feature flag" do
-          before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+        it "logs it as updated, back to the catalog plan value" do
+          result
 
-          it "logs it as updated, back to the catalog plan value" do
-            result
-
-            values_before = [
-              {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-              {privilege_code: "max", value: 70, plan_value: 50, source: "contract"}
-            ]
-            values_after = [
-              {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-              {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
-            ]
-            expect(Utils::ActivityLog).to have_received(:produce).with(
-              contract, "contract_entitlement.updated", after_commit: true,
-              activity_object: hash_including(feature_code: "seats", values: values_after),
-              changes: {"values" => [values_before, values_after]}
-            ).once
-          end
+          values_before = [
+            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+            {privilege_code: "max", value: 70, plan_value: 50, source: "contract"}
+          ]
+          values_after = [
+            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+            {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+          ]
+          expect(Utils::ActivityLog).to have_received(:produce).with(
+            contract, "contract_entitlement.updated", after_commit: true,
+            activity_object: hash_including(feature_code: "seats", values: values_after),
+            changes: {"values" => [values_before, values_after]}
+          ).once
         end
 
         context "when the override has another value" do
@@ -668,13 +644,9 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect(effective_values("seats")).to eq("max" => 50, "sso" => true)
       end
 
-      context "with the entitlement_events feature flag" do
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
-
-        it "logs nothing" do
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
+      it "logs nothing" do
+        expect(result).to be_success
+        expect(Utils::ActivityLog).not_to have_received(:produce)
       end
     end
 
@@ -729,42 +701,37 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
       end
 
-      context "with the entitlement_events feature flag" do
-        # The organization factory also creates a webhook endpoint.
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+      it "sends one contract_entitlement.updated and one activity log, as the source moves to the contract" do
+        values_before = [
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+          {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
+        ]
+        values_after = [
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+          {privilege_code: "max", value: 50, plan_value: 50, source: "contract"}
+        ]
+        contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: values_after}
 
-        it "sends one contract_entitlement.updated and one activity log, as the source moves to the contract" do
-          values_before = [
-            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-            {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
-          ]
-          values_after = [
-            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-            {privilege_code: "max", value: 50, plan_value: 50, source: "contract"}
-          ]
-          contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values: values_after}
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+          .with("contract_entitlement.updated", contract, {contract_entitlement:})
+        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract, "contract_entitlement.updated", after_commit: true,
+          activity_object: contract_entitlement,
+          changes: {"values" => [values_before, values_after]}
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).once
+      end
 
-          expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
-            .with("contract_entitlement.updated", contract, {contract_entitlement:})
-          expect(SendWebhookJob).to have_been_enqueued.once
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
-            activity_object: contract_entitlement,
-            changes: {"values" => [values_before, values_after]}
-          ).once
+      context "when the same pin runs again" do
+        before { described_class.call(contract:, entitlements_params:, pinned: true) }
+
+        it "writes nothing and sends nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Entitlement::EntitlementValue.where(entitlement: contract.entitlements).count).to eq(1)
           expect(Utils::ActivityLog).to have_received(:produce).once
-        end
-
-        context "when the same pin runs again" do
-          before { described_class.call(contract:, entitlements_params:, pinned: true) }
-
-          it "writes nothing and sends nothing" do
-            expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-            expect(result).to be_success
-            expect(Entitlement::EntitlementValue.where(entitlement: contract.entitlements).count).to eq(1)
-            expect(Utils::ActivityLog).to have_received(:produce).once
-          end
         end
       end
 
@@ -786,7 +753,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       let(:entitlements_params) { {"seats" => {"max" => 60}, "storage" => {"limit" => 20}} }
 
       # The organization factory also creates a webhook endpoint.
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
       context "when every feature applies to the contract" do
         before do
@@ -836,7 +802,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       end
 
       # The organization factory also creates a webhook endpoint.
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
       context "when the feature does not apply to the contract" do
         let(:entitlements_params) { {"storage" => {"limit" => 20}} }
@@ -965,19 +930,15 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect(result.entitlements.map(&:code)).to eq(%w[storage seats])
       end
 
-      context "with the entitlement_events feature flag" do
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+      it "logs it as created" do
+        result
 
-        it "logs it as created" do
-          result
-
-          values = [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.created", after_commit: true,
-            activity_object: hash_including(feature_code: "storage", source: "contract", values:),
-            changes: {"values" => [nil, values]}
-          ).once
-        end
+        values = [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract, "contract_entitlement.created", after_commit: true,
+          activity_object: hash_including(feature_code: "storage", source: "contract", values:),
+          changes: {"values" => [nil, values]}
+        ).once
       end
     end
 
@@ -991,23 +952,19 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect(effective_values("seats")).to eq("max" => 60, "sso" => true)
       end
 
-      context "with the entitlement_events feature flag" do
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+      # The removed feature was not in the contract read, so granting it back creates it there, from the plan.
+      it "logs it as created" do
+        result
 
-        # The removed feature was not in the contract read, so granting it back creates it there, from the plan.
-        it "logs it as created" do
-          result
-
-          values = [
-            {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
-            {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
-          ]
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.created", after_commit: true,
-            activity_object: hash_including(feature_code: "seats", source: "plan", values:),
-            changes: {"values" => [nil, values]}
-          ).once
-        end
+        values = [
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+          {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+        ]
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract, "contract_entitlement.created", after_commit: true,
+          activity_object: hash_including(feature_code: "seats", source: "plan", values:),
+          changes: {"values" => [nil, values]}
+        ).once
       end
     end
 
@@ -1270,8 +1227,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       context "with a feature that the catalog plan does not grant" do
         let(:entitlements_params) { {"storage" => {"limit" => 10}} }
 
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
-
         it "creates it with the values sent and sends one created event" do
           values = [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
           contract_entitlement = {lago_contract_id: contract.id, feature_code: "storage", source: "contract", values:}
@@ -1292,7 +1247,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       context "with a feature removed from the contract" do
         before do
           create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats)
-          organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"])
         end
 
         # sso (created after max) is the plan value left out, so it shows removed, newest first.
@@ -1315,10 +1269,8 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         end
       end
 
-      context "with the entitlement_events feature flag" do
+      context "with only the max value sent" do
         let(:entitlements_params) { {"seats" => {"max" => 50}} }
-
-        before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
         it "sends one updated event for the removal of the left-out privilege" do
           values_before = [

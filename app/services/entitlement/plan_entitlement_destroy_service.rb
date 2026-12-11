@@ -11,8 +11,7 @@ module Entitlement
       super
     end
 
-    # A catalog plan gets no plan.updated event: with the entitlement_events flag, it gets a plan_entitlement.deleted
-    # activity log and webhook, and without it nothing is sent.
+    # A catalog plan gets no plan.updated event: it gets a plan_entitlement.deleted activity log and webhook instead.
     activity_loggable(
       action: "plan.updated",
       record: -> { entitlement && owner },
@@ -26,7 +25,7 @@ module Entitlement
         lock_plan!(owner)
         if catalog_plan?
           reload_under_lock!
-          values_before = ::V2::PlanEntitlementSerializer.new(entitlement).serialize[:values] if entitlement_events?
+          values_before = ::V2::PlanEntitlementSerializer.new(entitlement).serialize[:values]
         else
           # The entitlement was loaded before the lock: a concurrent delete may have discarded it since.
           # No reload: the caller serializes the values already loaded on the entitlement.
@@ -39,7 +38,7 @@ module Entitlement
         entitlement.discard!
 
         if catalog_plan?
-          send_deleted_events(values_before) if entitlement_events?
+          send_deleted_events(values_before)
         else
           SendWebhookJob.perform_after_commit("plan.updated", owner)
         end
@@ -62,10 +61,6 @@ module Entitlement
     # Read on the column: a discarded catalog plan is hidden by its default scope.
     def catalog_plan?
       entitlement.catalog_plan_id.present?
-    end
-
-    def entitlement_events?
-      entitlement.organization.feature_flag_enabled?(:entitlement_events)
     end
 
     # Re-read under the plan lock, so that the second of two concurrent deletes finds it discarded and answers

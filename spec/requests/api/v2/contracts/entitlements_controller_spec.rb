@@ -717,7 +717,10 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
     end
 
     context "with a feature already granted" do
-      before { post_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", request_params) }
+      before do
+        post_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements", request_params)
+        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+      end
 
       include_examples "a refused grant", :unprocessable_content,
         {code: "validation_errors", details: [{code: "value_already_exist", field: "feature_code", meta: {}}]}
@@ -990,29 +993,17 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         {code: "expand_not_supported", details: [{code: "not_expandable", field: "expands", meta: {invalid_values: ["contract"]}}]}
     end
 
-    it "sends no event without the entitlement_events feature flag" do
-      request
+    it "sends one contract_entitlement.created webhook and activity log" do
+      expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_entitlement.created", contract, {contract_entitlement: granted_render})
 
-      expect(response).to have_http_status(:success)
-      expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-    end
-
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
-
-      it "sends one contract_entitlement.created webhook and activity log" do
-        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.created", contract, {contract_entitlement: granted_render})
-
-        expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.created", after_commit: true,
-          activity_object: granted_render,
-          changes: {"values" => [nil, granted_render[:values]]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-      end
+      expect(SendWebhookJob).to have_been_enqueued.once
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        contract, "contract_entitlement.created", after_commit: true,
+        activity_object: granted_render,
+        changes: {"values" => [nil, granted_render[:values]]}
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
     end
 
     context "without the product catalog", product_catalog: false do
@@ -1023,8 +1014,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
   # The phase 1 merge is gone, and no other route takes a PATCH on the collection.
   describe "PATCH /api/v2/contracts/:external_id/entitlements" do
     subject(:request) { patch_with_token(organization, "/api/v2/contracts/#{contract.external_id}/entitlements", {entitlements: {seats: {max: 60}}}) }
-
-    before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
 
     it "answers 404 and changes no entitlement" do
       request
@@ -1090,31 +1079,19 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       expect(Entitlement::SubscriptionEntitlement.for_contract(contract)).to be_empty
     end
 
-    it "sends no event without the entitlement_events feature flag" do
-      request
+    it "sends one contract_entitlement.deleted webhook and activity log with the entitlement before the removal" do
+      render = seats_before_removal
 
-      expect(response).to have_http_status(:success)
-      expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-    end
+      expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
 
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
-
-      it "sends one contract_entitlement.deleted webhook and activity log with the entitlement before the removal" do
-        render = seats_before_removal
-
-        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
-
-        expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.deleted", after_commit: true,
-          activity_object: render,
-          changes: {"values" => [render[:values], nil]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-      end
+      expect(SendWebhookJob).to have_been_enqueued.once
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        contract, "contract_entitlement.deleted", after_commit: true,
+        activity_object: render,
+        changes: {"values" => [render[:values], nil]}
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
     end
 
     context "when a POST grants the feature again" do
@@ -1404,14 +1381,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       expect(json).to eq(contract_entitlement: seats([{privilege_code: "max", value: 50, plan_value: 70, source: "contract"}]))
     end
 
-    it "sends no event without the entitlement_events feature flag" do
-      request
-
-      expect(response).to have_http_status(:success)
-      expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-    end
-
     context "with PATCH" do
       subject(:request) do
         patch_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params)
@@ -1437,62 +1406,30 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+    it "sends one contract_entitlement.updated webhook and activity log, as the source moves to the contract" do
+      pinned = seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}])
 
-      it "sends one contract_entitlement.updated webhook and activity log, as the source moves to the contract" do
-        pinned = seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}])
+      expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_entitlement.updated", contract, {contract_entitlement: pinned})
 
-        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.updated", contract, {contract_entitlement: pinned})
+      expect(SendWebhookJob).to have_been_enqueued.once
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        contract, "contract_entitlement.updated", after_commit: true,
+        activity_object: pinned,
+        changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], pinned[:values]]}
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+    end
 
-        expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
-          activity_object: pinned,
-          changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], pinned[:values]]}
-        ).once
+    context "when the same value was already pinned" do
+      before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
+
+      it "sends nothing" do
+        expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(contract_entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
         expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-      end
-
-      context "when the same value was already pinned" do
-        before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
-
-        it "sends nothing" do
-          expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(response).to have_http_status(:success)
-          expect(json).to eq(contract_entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        end
-      end
-
-      context "with a null value" do
-        let(:request_params) { {value: nil} }
-
-        it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
-          expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-            .with("contract_entitlement.updated", contract, {contract_entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}])})
-
-          expect(SendWebhookJob).to have_been_enqueued.once
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
-            activity_object: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]),
-            changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], [{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]]}
-          ).once
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        end
-
-        context "when the plan value was already removed" do
-          before { put_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max", request_params) }
-
-          it "sends nothing" do
-            expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-            expect(response).to be_v2_not_found_error("privilege")
-            expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-          end
-        end
       end
     end
 
@@ -1517,6 +1454,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
           expect(response).to be_v2_not_found_error("privilege")
           expect(contract.entitlement_removals.reload.map(&:entitlement_privilege_id)).to eq([privilege.id])
+        end
+
+        it "sends nothing" do
+          expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(response).to be_v2_not_found_error("privilege")
+          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
         end
       end
 
@@ -1548,6 +1492,19 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
         include_examples "a refused value write", :unprocessable_content,
           {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
+      end
+
+      it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the removal" do
+        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+          .with("contract_entitlement.updated", contract, {contract_entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}])})
+
+        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(Utils::ActivityLog).to have_received(:produce).with(
+          contract, "contract_entitlement.updated", after_commit: true,
+          activity_object: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]),
+          changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], [{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]]}
+        ).once
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
       end
     end
 
@@ -1806,14 +1763,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       expect(plan_entitlement.values.reload.map(&:value)).to eq(["50"])
     end
 
-    it "sends no event without the entitlement_events feature flag" do
-      request
-
-      expect(response).to have_http_status(:success)
-      expect(SendWebhookJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-    end
-
     context "when the value was already reset" do
       before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max") }
 
@@ -1826,6 +1775,13 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           details: [{code: "resource_not_found", field: "base", meta: {resource: "entitlement_value"}}]
         )
         expect(contract_value.reload).to be_discarded
+      end
+
+      it "sends nothing more" do
+        expect { request }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(response).to be_v2_not_found_error("entitlement_value")
+        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
       end
     end
 
@@ -1862,39 +1818,17 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    context "with the entitlement_events feature flag" do
-      before { organization.update!(feature_flags: organization.feature_flags | ["entitlement_events"]) }
+    it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the reset" do
+      expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_entitlement.updated", contract, {contract_entitlement: seats([plan_value])})
 
-      it "sends one contract_entitlement.updated webhook and activity log with the entitlement after the reset" do
-        expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.updated", contract, {contract_entitlement: seats([plan_value])})
-
-        expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
-          activity_object: seats([plan_value]),
-          changes: {"values" => [[pinned_value], [plan_value]]}
-        ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-      end
-
-      context "when the value was already reset" do
-        before { delete_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements/seats/values/max") }
-
-        it "sends nothing more" do
-          expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(response).to be_v2_not_found_error("entitlement_value")
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        end
-      end
-
-      context "with a terminated contract" do
-        let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:, external_id: "contract-1") }
-
-        include_examples "a refused value reset", :unprocessable_content,
-          {code: "validation_errors", details: [{code: "contract_not_editable", field: "base", meta: {}}]}
-      end
+      expect(SendWebhookJob).to have_been_enqueued.once
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        contract, "contract_entitlement.updated", after_commit: true,
+        activity_object: seats([plan_value]),
+        changes: {"values" => [[pinned_value], [plan_value]]}
+      ).once
+      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
     end
 
     context "with a feature that only the contract grants, whose feature and privilege codes contain a dot" do
