@@ -12,6 +12,8 @@ module CatalogPlans
   # being created on the plan is waited for before any wallet or card lock; it
   # also serializes with the entitlement writers.
   class DestroyService < BaseService
+    include ::Entitlement::Concerns::OwnerLockConcern
+
     Result = BaseResult[:catalog_plan]
 
     def initialize(catalog_plan:)
@@ -28,8 +30,7 @@ module CatalogPlans
       return result.not_found_failure!(resource: "plan") unless catalog_plan
 
       ActiveRecord::Base.transaction do
-        catalog_plan.lock!("FOR UPDATE")
-        result.not_found_failure!(resource: "plan").raise_if_error! if catalog_plan.discarded?
+        lock_plan!(catalog_plan, lock: "FOR UPDATE")
         result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error! if catalog_plan.attached_to_contracts?
 
         discard_entitlements
