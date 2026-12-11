@@ -1005,6 +1005,7 @@ DROP INDEX IF EXISTS public.index_customers_on_organization_id_kept;
 DROP INDEX IF EXISTS public.index_customers_on_organization_id_firstname_gin_trgm_ops;
 DROP INDEX IF EXISTS public.index_customers_on_organization_id_external_id_gin_trgm_ops;
 DROP INDEX IF EXISTS public.index_customers_on_organization_id_email_gin_trgm_ops;
+DROP INDEX IF EXISTS public.index_customers_on_organization_id_discarded;
 DROP INDEX IF EXISTS public.index_customers_on_organization_id_and_x402_agent_address;
 DROP INDEX IF EXISTS public.index_customers_on_org_id_and_sequential_id_unique;
 DROP INDEX IF EXISTS public.index_customers_on_external_id_and_organization_id;
@@ -11850,6 +11851,13 @@ CREATE UNIQUE INDEX index_customers_on_organization_id_and_x402_agent_address ON
 
 
 --
+-- Name: index_customers_on_organization_id_discarded; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_customers_on_organization_id_discarded ON public.customers USING btree (organization_id) WHERE (deleted_at IS NOT NULL);
+
+
+--
 -- Name: index_customers_on_organization_id_email_gin_trgm_ops; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19273,6 +19281,7 @@ ALTER TABLE ONLY public.membership_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211103958'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),

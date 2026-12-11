@@ -52,8 +52,35 @@ class Tax < ApplicationRecord
     %w[name code]
   end
 
+  # Counts, per tax, the kept customers of the organization linked directly to it, plus the kept customers
+  # without any own tax of the billing entities it applies to. Taxes without customers are left out.
+  # Links are counted on customers_taxes alone, then the links of discarded customers are subtracted,
+  # so neither side scans the organization's customers whatever the join plan.
+  # Must match `applicable_customers`, which the update and destroy services keep using.
+  def self.customers_counts(organization_id:, tax_ids:)
+    links = Customer::AppliedTax.where(organization_id:, tax_id: tax_ids).reorder(nil)
+    direct_counts = links.group(:tax_id).count
+    discarded_counts = links
+      .joins("INNER JOIN customers ON customers.id = customers_taxes.customer_id")
+      .where("customers.organization_id = ? AND customers.deleted_at IS NOT NULL", organization_id)
+      .group(:tax_id)
+      .count
+    billing_entity_counts = Customer.where(organization_id:)
+      .joins("INNER JOIN billing_entities ON billing_entities.id = customers.billing_entity_id AND billing_entities.deleted_at IS NULL")
+      .joins("INNER JOIN billing_entities_taxes ON billing_entities_taxes.billing_entity_id = customers.billing_entity_id")
+      .where(billing_entities_taxes: {tax_id: tax_ids})
+      .where.not(Customer::AppliedTax.where("customers_taxes.customer_id = customers.id").arel.exists)
+      .reorder(nil)
+      .group("billing_entities_taxes.tax_id")
+      .count
+
+    counts = direct_counts.merge(billing_entity_counts) { |_tax_id, direct, billing_entity| direct + billing_entity }
+    discarded_counts.each { |tax_id, discarded| counts[tax_id] -= discarded }
+    counts.select { |_tax_id, count| count.positive? }
+  end
+
   def customers_count
-    applicable_customers.count
+    self.class.customers_counts(organization_id:, tax_ids: [id]).fetch(id, 0)
   end
 
   def applicable_customers
