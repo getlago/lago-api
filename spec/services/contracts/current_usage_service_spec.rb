@@ -502,6 +502,18 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages).to eq([])
       end
     end
+
+    context "when the newer version is billed in advance" do
+      let(:new_rate_card) { create(:rate_card, :advance, organization:, product:, currency: "EUR") }
+
+      context "when only arrears cards are asked for" do
+        subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, arrears_only: true) }
+
+        it "does not fall back to the superseded arrears version" do
+          expect(result.rate_card_usages).to eq([])
+        end
+      end
+    end
   end
 
   context "with an intro phase" do
@@ -704,6 +716,44 @@ RSpec.describe Contracts::CurrentUsageService do
     end
   end
 
+  context "with cards billed in advance" do
+    let(:fixed_advance_rate_card) do
+      create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:), currency: "EUR")
+    end
+    let(:hidden_advance_rate_card) do
+      create(:rate_card, :advance, organization:, product: create(:product, :metered, organization:, billable_metric:),
+        display_on_invoice: false, currency: "EUR")
+    end
+    let(:recurring_advance_rate_card) do
+      recurring_metric = create(:sum_billable_metric, :recurring, organization:)
+      create(:rate_card, :advance, organization:, product: create(:product, :metered, organization:, billable_metric: recurring_metric),
+        currency: "EUR")
+    end
+    let(:priced_cards) { result.rate_card_usages.map { |usage| usage.contract_rate_card.rate_card } }
+
+    before do
+      [fixed_advance_rate_card, hidden_advance_rate_card, recurring_advance_rate_card].each do |advance_rate_card|
+        create(:contract_rate_card, organization:, contract:, rate_card: advance_rate_card, units: 1,
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+        create(:rate_card_rate, organization:, rate_card: advance_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "10"})
+      end
+    end
+
+    it "prices every card" do
+      expect(priced_cards).to match_array([rate_card, fixed_advance_rate_card, hidden_advance_rate_card, recurring_advance_rate_card])
+    end
+
+    context "when only arrears cards are asked for" do
+      subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, arrears_only: true) }
+
+      it "prices the arrears card alone" do
+        expect(priced_cards).to eq([rate_card])
+        expect(result).to have_attributes(amount_cents: 200, total_amount_cents: 200)
+      end
+    end
+  end
+
   context "without a rate" do
     let(:rate) { nil }
 
@@ -781,6 +831,29 @@ RSpec.describe Contracts::CurrentUsageService do
     it "takes the taxes from the provider instead of the local ones" do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(taxes_amount_cents: 17)
       expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217, taxes_unavailable: false)
+    end
+
+    context "when spying on the provider draft call" do
+      before do
+        allow(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to receive(:call).and_call_original
+      end
+
+      it "asks the provider for an exact answer" do
+        result
+
+        expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
+          .with(hash_including(reuse_tax_rates: false))
+      end
+
+      context "when cached tax rates may be reused" do
+        subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, reuse_tax_rates: true) }
+
+        it "passes the reuse to the provider draft call" do
+          expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217)
+          expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
+            .with(hash_including(reuse_tax_rates: true))
+        end
+      end
     end
 
     context "with multiple pricing slices" do

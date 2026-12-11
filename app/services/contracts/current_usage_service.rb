@@ -29,7 +29,7 @@ module Contracts
     # `report_bucket_served_segments` lists the segments it served, which only the parity
     # comparison reads: finding them may cost a bucket read no fee needed.
     def initialize(contract:, timestamp: Time.current, apply_taxes: true, untaxed_on_provider_failure: false, filters: {}, search_term: nil,
-      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false)
+      use_usage_buckets: false, latency_caller: nil, report_bucket_served_segments: false, reuse_tax_rates: false, arrears_only: false)
       @contract = contract
       @timestamp = timestamp
       @apply_taxes = apply_taxes
@@ -39,6 +39,8 @@ module Contracts
       @use_usage_buckets = use_usage_buckets
       @latency_caller = latency_caller
       @report_bucket_served_segments = report_bucket_served_segments
+      @reuse_tax_rates = reuse_tax_rates
+      @arrears_only = arrears_only
       super
     end
 
@@ -79,7 +81,7 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp, :apply_taxes, :untaxed_on_provider_failure, :filters, :search_term, :use_usage_buckets,
-      :latency_caller, :report_bucket_served_segments
+      :latency_caller, :report_bucket_served_segments, :reuse_tax_rates, :arrears_only
 
     delegate :customer, to: :contract
 
@@ -118,7 +120,9 @@ module Contracts
     # Filtered after the version selection, so that a superseded version never stands in for
     # the card that replaced it.
     def selected_cards
-      effective_cards.select { |card| matches_filters?(card) && matches_search?(card) }
+      cards = effective_cards
+      cards = cards.reject { |card| card.rate_card.advance? } if arrears_only
+      cards.select { |card| matches_filters?(card) && matches_search?(card) }
     end
 
     def effective_cards
@@ -280,16 +284,11 @@ module Contracts
     end
 
     def apply_taxes_to(fees)
-      if customer_provider_taxation?
-        taxes_result = apply_provider_taxes(fees.select(&:taxable?))
-        return if taxes_result.success?
+      taxes_result = Contracts::ApplyUsageTaxesService.call(
+        contract:, fees:, issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date, reuse_tax_rates:
+      )
 
-        # The taxes failed upstream (a provider refusal, or an error of the integration relaying it), which the
-        # request cannot fix. Its code may be the provider's, the integration's or a Lago fallback, so it is not sent.
-        tax_provider_failure { result.third_party_failure!(third_party: tax_provider, error_code: nil, error_message: taxes_result.error.message) }
-      else
-        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:) }
-      end
+      tax_provider_failure { result.fail_with_error!(taxes_result.error) } if taxes_result.failure?
     rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error
       tax_provider_failure { Integrations::Aggregator::Taxes::ProviderFailures.fail!(result:, error:, provider: tax_provider) }
     end
@@ -303,39 +302,8 @@ module Contracts
       end
     end
 
-    def customer_provider_taxation?
-      return @customer_provider_taxation if defined?(@customer_provider_taxation)
-
-      @customer_provider_taxation = customer.tax_customer.present?
-    end
-
-    # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
-    def apply_provider_taxes(taxable_fees)
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees)
-      return taxes_result if taxes_result.failure? || taxable_fees.empty?
-
-      taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(taxes_result.fees, key: :item_key)
-
-      taxable_fees.each do |fee|
-        Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: taxes_by_key[fee.item_key])
-      end
-
-      taxes_result
-    end
-
     def tax_provider
       customer.tax_customer.integration.provider_key
-    end
-
-    # Never saved: it only carries what the provider prices a draft with.
-    def draft_invoice
-      Invoice.new(
-        organization: contract.organization,
-        billing_entity: contract.applicable_billing_entity,
-        customer:,
-        currency: contract.currency,
-        issuing_date: timestamp.in_time_zone(customer.applicable_timezone).to_date
-      )
     end
 
     def billing_context
