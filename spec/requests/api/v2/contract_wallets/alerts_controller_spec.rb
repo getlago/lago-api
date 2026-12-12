@@ -255,6 +255,17 @@ RSpec.describe Api::V2::ContractWallets::AlertsController do
       end
     end
 
+    context "when its code is the last segment of the credit allocations route" do
+      let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: contract_wallet, code: "credit_allocations") }
+
+      it "returns the alert, not the wallet's credit allocations" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:alert][:code]).to eq("credit_allocations")
+      end
+    end
+
     context "when its code is the one of another wallet's alert" do
       let(:code) { "other_alert" }
 
