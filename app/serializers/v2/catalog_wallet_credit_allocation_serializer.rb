@@ -2,6 +2,8 @@
 
 module V2
   class CatalogWalletCreditAllocationSerializer < ModelSerializer
+    include WalletCredits
+
     timestamps :created_at, :updated_at, :deleted_at
 
     PRELOADS = [:product, {product_filter: :product}, {catalog_wallet: %i[contract customer]}].freeze
@@ -20,7 +22,7 @@ module V2
         trigger: model.trigger,
         product_code: model.product_code,
         product_filter_code: model.product_filter_code,
-        credit_amount: decimal(model.credit_amount_cents),
+        credit_amount: credits(model.credit_amount_cents, wallet.currency),
         threshold_credits:,
         purchase_amount_cents: model.purchase_amount_cents,
         invoice_requires_successful_payment: model.invoice_requires_successful_payment,
@@ -39,7 +41,7 @@ module V2
       if model.threshold_amount_cents.nil?
         nil
       else
-        decimal(model.threshold_amount_cents)
+        credits(model.threshold_amount_cents, wallet.currency)
       end
     end
 
@@ -58,17 +60,6 @@ module V2
         nil
       else
         [model.billing_cycles - granted_billing_cycles, 0].max
-      end
-    end
-
-    def decimal(cents)
-      currency = Money::Currency.new(wallet.currency)
-      whole, fraction = (BigDecimal(cents) / currency.subunit_to_unit).to_s("F").split(".")
-
-      if currency.exponent.zero?
-        whole
-      else
-        "#{whole}.#{fraction.ljust(currency.exponent, "0")}"
       end
     end
   end
