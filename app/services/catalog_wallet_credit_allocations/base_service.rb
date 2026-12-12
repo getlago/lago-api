@@ -2,7 +2,7 @@
 
 module CatalogWalletCreditAllocations
   class BaseService < ::BaseService
-    include CatalogWallets::ContractWalletLock
+    include CatalogWallets::WalletLock
 
     REQUEST_FIELDS = {
       credit_amount_cents: :credit_amount,

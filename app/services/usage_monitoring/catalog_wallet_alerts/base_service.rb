@@ -3,7 +3,7 @@
 module UsageMonitoring
   module CatalogWalletAlerts
     class BaseService < UsageMonitoring::BaseService
-      include CatalogWallets::ContractWalletLock
+      include CatalogWallets::WalletLock
 
       TYPE_UNIQUE_INDEXES = %w[idx_plan_wallet_alerts_alert_type_unique idx_catalog_wallet_alerts_alert_type_unique].freeze
       CODE_UNIQUE_INDEXES = {"idx_plan_wallet_alerts_code_unique" => :code, "idx_catalog_wallet_alerts_code_unique" => :code}.freeze
