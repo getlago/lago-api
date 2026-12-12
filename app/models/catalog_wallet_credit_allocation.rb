@@ -10,6 +10,8 @@ class CatalogWalletCreditAllocation < ApplicationRecord
 
   has_many :transactions, class_name: "CatalogWalletTransaction", foreign_key: :credit_allocation_id, inverse_of: :credit_allocation
 
+  scope :due_for_grant, ->(timestamp) { billing_cycle.where(next_grant_at: ..timestamp) }
+
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
 end
 

@@ -46,6 +46,38 @@ describe CatalogWalletCreditAllocation do
     end
   end
 
+  describe "Scopes" do
+    describe ".due_for_grant" do
+      let(:timestamp) { Time.utc(2027, 3, 15, 0, 12) }
+
+      let(:due_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp) }
+      let(:overdue_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp - 1.month) }
+      let(:later_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp + 1.minute) }
+      let(:unscheduled_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: nil) }
+      let(:ongoing_balance_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, :ongoing_balance, next_grant_at: timestamp - 1.day)
+      end
+      let(:discarded_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, next_grant_at: timestamp - 1.day, deleted_at: 1.day.ago)
+      end
+
+      before do
+        [
+          due_credit_allocation,
+          overdue_credit_allocation,
+          later_credit_allocation,
+          unscheduled_credit_allocation,
+          ongoing_balance_credit_allocation,
+          discarded_credit_allocation
+        ]
+      end
+
+      it "returns the kept billing cycle credit allocations due at or before the timestamp" do
+        expect(described_class.due_for_grant(timestamp)).to match_array([due_credit_allocation, overdue_credit_allocation])
+      end
+    end
+  end
+
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)

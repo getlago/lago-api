@@ -40,7 +40,7 @@ module CatalogWallets
     delegate :contract, :organization, to: :catalog_wallet
 
     def due_credit_allocations
-      catalog_wallet.credit_allocations.billing_cycle.where(next_grant_at: ..timestamp).order(:next_grant_at, :id).to_a
+      catalog_wallet.credit_allocations.due_for_grant(timestamp).order(:next_grant_at, :id).to_a
     end
 
     def settle_credit_allocation(credit_allocation)

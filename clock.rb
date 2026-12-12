@@ -100,6 +100,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:grant_credit_allocations", at: "*:12") do
+    Clock::GrantCreditAllocationsJob
+      .set(sentry: {"slug" => "lago_grant_credit_allocations", "cron" => "12 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:api_keys_track_usage", at: "*:15") do
     Clock::ApiKeys::TrackUsageJob
       .set(sentry: {"slug" => "lago_api_keys_track_usage", "cron" => "15 */1 * * *"})
