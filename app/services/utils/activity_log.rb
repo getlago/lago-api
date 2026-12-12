@@ -3,7 +3,7 @@
 module Utils
   class ActivityLog
     IGNORED_FIELDS = %i[updated_at].freeze
-    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet].freeze
+    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet PlanWalletCreditAllocation].freeze
     MAX_SERIALIZED_FEES = 25
     MAX_SERIALIZED_CHARGES = 50
     MAX_SERIALIZED_CHARGE_FILTERS = 100
@@ -157,6 +157,7 @@ module Utils
       when ::Entitlement::Entitlement then V2::PlanEntitlementSerializer
       when ContractRateCard then V2::ContractAppliedRateCardSerializer
       when CatalogWallet then V2::ContractWalletSerializer
+      when PlanWalletCreditAllocation then V2::CatalogWalletCreditAllocationSerializer
       # A catalog invoice logs the body its webhooks send.
       when Invoice then object.product_catalog? ? V2::InvoiceSerializer : V1::InvoiceSerializer
       else

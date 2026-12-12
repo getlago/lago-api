@@ -20,4 +20,20 @@ RSpec.describe Types::ActivityLogs::Object do
     expect(subject).to have_field(:resource).of_type("ActivityLogResourceObject")
     expect(subject).to have_field(:user_email).of_type("String")
   end
+
+  describe "#resource", clickhouse: true do
+    subject(:resource) { described_class.authorized_new(activity_log, context).resource }
+
+    let(:context) { GraphQL::Query.new(LagoApiSchema, "{ __typename }").context }
+    let(:membership) { create(:membership) }
+    let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization: membership.organization) }
+    let(:activity_log) do
+      build(:clickhouse_activity_log, membership:, resource: credit_allocation, activity_type: "plan_wallet_credit_allocation.created")
+    end
+
+    it "resolves a plan credit allocation, which has no GraphQL type, to nil" do
+      expect(activity_log.resource).to eq(credit_allocation)
+      expect(resource).to be_nil
+    end
+  end
 end

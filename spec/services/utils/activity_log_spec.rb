@@ -346,6 +346,47 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             it_behaves_like "a credit allocation filed under its wallet customer"
           end
         end
+
+        context "with a plan credit allocation" do
+          let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:) }
+          let(:activity_type) { "plan_wallet_credit_allocation.created" }
+          let(:activity_object) { {"credit_amount" => "100.00", "deleted_at" => nil} }
+
+          shared_examples "a credit allocation filed without a customer" do
+            it "serializes it in the plan shape, without a customer" do
+              activity_log.produce(credit_allocation, activity_type)
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                payload = JSON.parse(args[:payload])
+                expect(payload).to include(
+                  "activity_type" => activity_type,
+                  "resource_type" => "PlanWalletCreditAllocation",
+                  "resource_id" => credit_allocation.id,
+                  "external_customer_id" => nil
+                )
+                expect(payload.fetch("activity_object")).to include(
+                  "lago_id" => credit_allocation.id,
+                  "lago_wallet_id" => plan_wallet.id,
+                  "plan_code" => plan_wallet.catalog_plan.code,
+                  **activity_object
+                )
+                expect(payload.fetch("activity_object")).not_to have_key("granted_billing_cycles")
+              end
+            end
+          end
+
+          it_behaves_like "a credit allocation filed without a customer"
+
+          context "when the credit allocation is deleted" do
+            let(:credit_allocation) do
+              create(:plan_wallet_credit_allocation, organization:, plan_wallet:, deleted_at: Time.current)
+            end
+            let(:activity_type) { "plan_wallet_credit_allocation.deleted" }
+            let(:activity_object) { {"deleted_at" => be_present} }
+
+            it_behaves_like "a credit allocation filed without a customer"
+          end
+        end
       end
 
       # The charge-level endpoints log plan.updated around a fixed charge write: the diff must show it.

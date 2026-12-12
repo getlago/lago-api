@@ -478,6 +478,21 @@ enum ActivityTypeEnum {
   plan_wallet_created
 
   """
+  plan_wallet_credit_allocation.created
+  """
+  plan_wallet_credit_allocation_created
+
+  """
+  plan_wallet_credit_allocation.deleted
+  """
+  plan_wallet_credit_allocation_deleted
+
+  """
+  plan_wallet_credit_allocation.updated
+  """
+  plan_wallet_credit_allocation_updated
+
+  """
   plan_wallet.deleted
   """
   plan_wallet_deleted
@@ -15789,6 +15804,11 @@ enum ResourceTypeEnum {
   PlanWallet
   """
   plan_wallet
+
+  """
+  PlanWalletCreditAllocation
+  """
+  plan_wallet_credit_allocation
 
   """
   Product

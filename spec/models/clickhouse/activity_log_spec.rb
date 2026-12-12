@@ -53,6 +53,8 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
         :contract_wallet_created, :contract_wallet_updated, :contract_wallet_deleted,
         :contract_wallet_credit_allocation_created, :contract_wallet_credit_allocation_updated,
         :contract_wallet_credit_allocation_deleted,
+        :plan_wallet_credit_allocation_created, :plan_wallet_credit_allocation_updated,
+        :plan_wallet_credit_allocation_deleted,
         :contract_created, :contract_updated, :contract_published, :contract_started, :contract_terminated, :contract_canceled
       )).to eq(
         rate_card_rate_created: "rate_card_rate.created",
@@ -73,6 +75,9 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
         contract_wallet_credit_allocation_created: "contract_wallet_credit_allocation.created",
         contract_wallet_credit_allocation_updated: "contract_wallet_credit_allocation.updated",
         contract_wallet_credit_allocation_deleted: "contract_wallet_credit_allocation.deleted",
+        plan_wallet_credit_allocation_created: "plan_wallet_credit_allocation.created",
+        plan_wallet_credit_allocation_updated: "plan_wallet_credit_allocation.updated",
+        plan_wallet_credit_allocation_deleted: "plan_wallet_credit_allocation.deleted",
         contract_created: "contract.created",
         contract_updated: "contract.updated",
         contract_published: "contract.published",
@@ -83,7 +88,7 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
 
       expect(described_class::RESOURCE_TYPES.slice(
         :rate_card_rate, :plan_rate_card, :plan_wallet, :contract_rate_card, :contract_wallet,
-        :contract_wallet_credit_allocation, :contract
+        :contract_wallet_credit_allocation, :plan_wallet_credit_allocation, :contract
       )).to eq(
         rate_card_rate: "RateCardRate",
         plan_rate_card: "PlanRateCard",
@@ -91,10 +96,12 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
         contract_rate_card: "ContractRateCard",
         contract_wallet: "CatalogWallet",
         contract_wallet_credit_allocation: "CatalogWalletCreditAllocation",
+        plan_wallet_credit_allocation: "PlanWalletCreditAllocation",
         contract: "Contract"
       )
       expect(described_class::RESOURCE_TYPES_WITH_DISCARDED).to include(
-        "RateCardRate", "PlanRateCard", "ContractRateCard", "PlanWallet", "CatalogWallet", "CatalogWalletCreditAllocation"
+        "RateCardRate", "PlanRateCard", "ContractRateCard", "PlanWallet", "CatalogWallet", "CatalogWalletCreditAllocation",
+        "PlanWalletCreditAllocation"
       )
     end
 
@@ -152,6 +159,23 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
       end
 
       let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, deleted_at: Time.current) }
+
+      it "finds the deleted credit allocation" do
+        expect(activity_log.resource).to eq(credit_allocation)
+      end
+    end
+
+    context "with a deleted plan credit allocation" do
+      subject(:activity_log) do
+        build(
+          :clickhouse_activity_log,
+          organization:,
+          resource_type: "PlanWalletCreditAllocation",
+          resource_id: credit_allocation.id
+        )
+      end
+
+      let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, deleted_at: Time.current) }
 
       it "finds the deleted credit allocation" do
         expect(activity_log.resource).to eq(credit_allocation)
