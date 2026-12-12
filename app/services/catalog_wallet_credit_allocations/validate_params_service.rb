@@ -10,8 +10,8 @@ module CatalogWalletCreditAllocations
     MAX_INTEGER = 2_147_483_647
     BOOLEANS = {true => true, false => false, "true" => true, "false" => false}.freeze
 
-    def initialize(catalog_wallet:, params:, credit_allocation: nil)
-      @catalog_wallet = catalog_wallet
+    def initialize(wallet:, params:, credit_allocation: nil)
+      @wallet = wallet
       @params = params.to_h.with_indifferent_access
       @credit_allocation = credit_allocation
       super
@@ -32,9 +32,9 @@ module CatalogWalletCreditAllocations
 
     private
 
-    attr_reader :catalog_wallet, :params, :credit_allocation
+    attr_reader :wallet, :params, :credit_allocation
 
-    delegate :organization, to: :catalog_wallet
+    delegate :organization, to: :wallet
 
     def create?
       credit_allocation.nil?
@@ -167,7 +167,7 @@ module CatalogWalletCreditAllocations
     end
 
     def parse_amount!(field, allow_zero:)
-      parse_result = CatalogWallets::ParseAmountService.call(amount: params[field], currency: catalog_wallet.currency, field:, allow_zero:)
+      parse_result = CatalogWallets::ParseAmountService.call(amount: params[field], currency: wallet.currency, field:, allow_zero:)
       if parse_result.success?
         parse_result.amount_cents
       else
@@ -196,7 +196,12 @@ module CatalogWalletCreditAllocations
     end
 
     def slice_priced?(product, product_filter)
-      catalog_wallet.contract.applied_rate_cards.for_slice(product.id, product_filter&.id).exists?
+      if wallet.is_a?(PlanWallet)
+        # Serializes with PlanRateCards::DestroyService, which locks the card it removes
+        wallet.catalog_plan.applied_rate_cards.for_slice(product.id, product_filter&.id).lock("FOR SHARE OF plan_rate_cards").exists?
+      else
+        wallet.contract.applied_rate_cards.for_slice(product.id, product_filter&.id).exists?
+      end
     end
 
     def identity_attributes

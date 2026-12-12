@@ -83,12 +83,7 @@ module PlanRateCards
     end
 
     def slice_already_priced?(rate_card)
-      catalog_plan.applied_rate_cards.joins(:rate_card).exists?(
-        rate_cards: {
-          product_id: rate_card.product_id,
-          product_filter_id: rate_card.product_filter_id
-        }
-      )
+      catalog_plan.applied_rate_cards.for_slice(rate_card.product_id, rate_card.product_filter_id).exists?
     end
 
     def organization

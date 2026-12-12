@@ -3,7 +3,7 @@
 require "rails_helper"
 
 describe CatalogWalletCreditAllocations::ValidateParamsService do
-  subject(:result) { described_class.call(catalog_wallet:, params:) }
+  subject(:result) { described_class.call(wallet: catalog_wallet, params:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:product) { create(:product, organization:, code: "api_calls") }
@@ -409,8 +409,103 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
     end
   end
 
+  context "with a plan wallet" do
+    subject(:result) { described_class.call(wallet: plan_wallet, params:) }
+
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency:) }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+
+    before { plan_rate_card }
+
+    it "returns the columns of a billing_cycle product credit allocation" do
+      expect(result).to be_success
+      expect(result.attributes).to eq(
+        code: "monthly_credits",
+        trigger: "billing_cycle",
+        product_id: product.id,
+        product_filter_id: nil,
+        credit_amount_cents: 10_000,
+        billing_cycles: nil,
+        priority: 10
+      )
+    end
+
+    context "with a product filter credit allocation" do
+      let(:params) { billing_cycle_params.merge(product_filter_code: "premium_model") }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+
+      it "returns the filter as its only source" do
+        expect(result).to be_success
+        expect(result.attributes).to include(product_id: nil, product_filter_id: product_filter.id)
+      end
+    end
+
+    context "with an ongoing_balance credit allocation" do
+      let(:params) { ongoing_balance_params }
+
+      it "accepts a zero threshold" do
+        expect(result).to be_success
+        expect(result.attributes).to include(threshold_amount_cents: 0)
+      end
+    end
+
+    context "with a product priced only through a filter" do
+      let(:rate_card) { create(:rate_card, :with_filter, organization:, product:) }
+
+      it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+    end
+
+    context "with a product filter not priced on the plan" do
+      let(:params) { billing_cycle_params.merge(product_filter_code: "premium_model") }
+
+      it_behaves_like "a refused request", {product_filter_code: ["product_filter_not_priced"]}
+    end
+
+    context "with a product priced only on another plan" do
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, rate_card:) }
+
+      it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+    end
+
+    context "with a product priced on a contract only" do
+      let(:plan_rate_card) { nil }
+
+      it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+    end
+
+    context "with a removed plan card" do
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, rate_card:, deleted_at: Time.current) }
+
+      it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+    end
+
+    context "with a JPY plan wallet" do
+      let(:currency) { "JPY" }
+      let(:params) { billing_cycle_params.merge(credit_amount: "1.5") }
+
+      it_behaves_like "a refused request", {credit_amount: ["value_is_invalid"]}
+    end
+
+    context "with a KWD plan wallet" do
+      let(:currency) { "KWD" }
+      let(:params) { billing_cycle_params.merge(credit_amount: "1.005") }
+
+      it "keeps the three decimals" do
+        expect(result).to be_success
+        expect(result.attributes).to include(credit_amount_cents: 1005)
+      end
+    end
+
+    context "with a USD plan wallet" do
+      let(:params) { billing_cycle_params.merge(credit_amount: "100.005") }
+
+      it_behaves_like "a refused request", {credit_amount: ["value_is_invalid"]}
+    end
+  end
+
   context "with a credit allocation to update" do
-    subject(:result) { described_class.call(catalog_wallet:, params:, credit_allocation:) }
+    subject(:result) { described_class.call(wallet: catalog_wallet, params:, credit_allocation:) }
 
     let(:credit_allocation) do
       create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, billing_cycles: 6, priority: 5)
