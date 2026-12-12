@@ -1,0 +1,30 @@
+{
+  "id": "msg_Lago0987654321",
+  "api_version": "v1",
+  "api_version_date": "2026-11-25",
+  "timestamp": "2026-12-10T12:00:00.000Z",
+  "type": "setup_intent.succeeded",
+  "account_id": "biz_Lago1234567890",
+  "data": {
+    "id": "sint_Lago1234567890",
+    "status": "succeeded",
+    "member_id": "mber_Lago1234567890",
+    "payment_method_id": "payt_Lago1234567890",
+    "payment_method_type": "card",
+    "payment_instrument": {
+      "payment_method_type": "card",
+      "display_name": "Visa •••• 4242",
+      "card": {
+        "brand": "visa",
+        "last4": "4242",
+        "exp_month": 12,
+        "exp_year": 2030
+      }
+    },
+    "metadata": {
+      "lago_customer_id": "LAGO_CUSTOMER_ID",
+      "lago_organization_id": "LAGO_ORGANIZATION_ID"
+    },
+    "checkout_configuration_id": "ch_Setup1234567890"
+  }
+}

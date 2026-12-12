@@ -1,0 +1,32 @@
+{
+  "id": "pay_Lago1234567890",
+  "account_id": "biz_Lago1234567890",
+  "status": "paid",
+  "substatus": "succeeded",
+  "currency": "usd",
+  "total": {
+    "amount": "100.00",
+    "currency": "usd",
+    "decimals": 2,
+    "display_decimals": 2
+  },
+  "member_id": "mber_Lago1234567890",
+  "payment_method_id": "payt_Lago1234567890",
+  "failure_message": null,
+  "metadata": {
+    "lago_payment_id": "LAGO_PAYMENT_ID",
+    "lago_payable_id": "LAGO_PAYABLE_ID",
+    "lago_payable_type": "Invoice",
+    "lago_organization_id": "LAGO_ORGANIZATION_ID"
+  },
+  "voidable": false,
+  "tax": {
+    "amount": {
+      "amount": "0.00",
+      "currency": "usd",
+      "decimals": 2,
+      "display_decimals": 2
+    },
+    "behavior": null
+  }
+}

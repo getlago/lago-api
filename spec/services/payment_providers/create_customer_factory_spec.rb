@@ -56,5 +56,14 @@ RSpec.describe PaymentProviders::CreateCustomerFactory do
         expect(new_instance).to be_instance_of(PaymentProviders::Flutterwave::Customers::CreateService)
       end
     end
+
+    context "when provider is whop" do
+      let(:provider) { "whop" }
+      let(:payment_provider_id) { create(:whop_provider, organization: customer.organization).id }
+
+      it "creates an instance of the whop service" do
+        expect(new_instance).to be_instance_of(PaymentProviders::Whop::Customers::CreateService)
+      end
+    end
   end
 end
