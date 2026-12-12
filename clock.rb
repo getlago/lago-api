@@ -237,6 +237,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:refresh_whop_payments", at: "*:42") do
+    Clock::RefreshWhopPaymentsJob
+      .set(sentry: {"slug" => "lago_refresh_whop_payments", "cron" => "42 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:expire_pending_top_ups", at: "*:50") do
     Clock::ExpirePendingTopUpsJob
       .set(sentry: {"slug" => "lago_expire_pending_top_ups", "cron" => "50 */1 * * *"})
