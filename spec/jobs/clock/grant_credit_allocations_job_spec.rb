@@ -68,6 +68,14 @@ describe Clock::GrantCreditAllocationsJob, job: true do
     end
   end
 
+  context "with a deleted customer" do
+    let(:customer) { create(:customer, organization:, deleted_at: 1.day.ago) }
+
+    it "enqueues no settle job" do
+      expect { perform_job }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+    end
+  end
+
   context "with a terminated contract" do
     let(:contract) { create(:contract, :terminated, organization:, customer:) }
 
