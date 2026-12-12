@@ -10,6 +10,9 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
   let(:invoice_type) { :contract }
   let(:invoice_status) { :generating }
   let(:total_amount_cents) { 600 }
+  let(:issuing_date) { Date.new(2026, 12, 7) }
+  let(:expected_finalization_date) { Date.new(2026, 12, 7) }
+  let(:payment_due_date) { Date.new(2027, 1, 6) } # 2026-12-07 + 30 days
   let(:invoice) do
     create(
       :invoice,
@@ -19,7 +22,12 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
       status: invoice_status,
       payment_status: :pending,
       total_amount_cents:,
-      fees_amount_cents: total_amount_cents
+      fees_amount_cents: total_amount_cents,
+      issuing_date:,
+      expected_finalization_date:,
+      payment_due_date:,
+      payment_term: {term_type: "net", days: 30},
+      net_payment_term: 30
     )
   end
 
@@ -91,8 +99,12 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     let(:invoice_status) { :draft }
 
     it "leaves it to the draft finalization flow" do
+      travel_to(Time.zone.parse("2026-12-08T10:00:00Z")) { result }
+
       expect(result).to be_success
       expect(invoice.reload).to be_draft
+      expect(invoice.issuing_date).to eq(Date.new(2026, 12, 7))
+      expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6))
       expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
@@ -140,11 +152,117 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     let(:invoice_type) { :subscription }
 
     it "does not finalize or publish it" do
+      travel_to(Time.zone.parse("2026-12-08T10:00:00Z")) { result }
+
       expect(result).to be_success
       expect(invoice.reload).to be_generating
+      expect(invoice.issuing_date).to eq(Date.new(2026, 12, 7))
+      expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6))
       expect(SendWebhookJob).not_to have_been_enqueued
       expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
       expect(Utils::ActivityLog).not_to have_received(:produce_after_commit)
+    end
+  end
+
+  describe "issuing date" do
+    context "when the invoice is finalized on its billing day" do
+      it "keeps its issuing and payment due dates" do
+        travel_to(Time.zone.parse("2026-12-07T10:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 7))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6))
+      end
+    end
+
+    context "when the invoice is finalized after its billing day" do
+      it "issues it on the finalization day and recomputes the payment due date" do
+        travel_to(Time.zone.parse("2026-12-08T10:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 8))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 7)) # 2026-12-08 + net 30 days
+      end
+    end
+
+    context "when the customer is in a timezone behind UTC" do
+      let(:customer) { create(:customer, organization:, timezone: "America/Los_Angeles") }
+
+      it "keeps the dates while the customer's day is still the billing day" do
+        # 2026-12-08T05:00Z is 2026-12-07T21:00 in Los Angeles (UTC-8)
+        travel_to(Time.zone.parse("2026-12-08T05:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 7))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6))
+      end
+
+      it "uses the customer's day once it is after the billing day" do
+        # 2026-12-08T09:00Z is 2026-12-08T01:00 in Los Angeles (UTC-8)
+        travel_to(Time.zone.parse("2026-12-08T09:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 8))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 7)) # 2026-12-08 + net 30 days
+      end
+    end
+
+    context "when the customer keeps the anchor date" do
+      let(:customer) do
+        create(:customer, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+
+      it "issues a backdated invoice on the finalization day" do
+        travel_to(Time.zone.parse("2026-12-08T10:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 8))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 7)) # 2026-12-08 + net 30 days
+      end
+
+      context "when the invoice is finalized on time" do
+        let(:issuing_date) { Date.new(2026, 12, 1) }
+        let(:expected_finalization_date) { Date.new(2026, 12, 1) }
+        let(:payment_due_date) { Date.new(2026, 12, 31) } # 2026-12-01 + 30 days
+
+        it "keeps the created issuing date" do
+          travel_to(Time.zone.parse("2026-12-01T10:00:00Z")) { result }
+
+          expect(invoice.reload).to be_finalized
+          expect(invoice.issuing_date).to eq(Date.new(2026, 12, 1))
+          expect(invoice.payment_due_date).to eq(Date.new(2026, 12, 31))
+        end
+      end
+    end
+
+    context "when the customer anchors the issuing date on the period end" do
+      let(:customer) do
+        create(
+          :customer,
+          organization:,
+          subscription_invoice_issuing_date_anchor: "current_period_end",
+          subscription_invoice_issuing_date_adjustment: "align_with_finalization_date"
+        )
+      end
+      let(:issuing_date) { Date.new(2026, 11, 30) } # billing day 2026-12-01 - 1 day
+      let(:expected_finalization_date) { Date.new(2026, 12, 1) }
+      let(:payment_due_date) { Date.new(2026, 12, 30) } # 2026-11-30 + 30 days
+
+      it "keeps the day before the billing day when finalized on time" do
+        travel_to(Time.zone.parse("2026-12-01T10:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 11, 30))
+        expect(invoice.payment_due_date).to eq(Date.new(2026, 12, 30))
+      end
+
+      it "issues a backdated invoice on the finalization day" do
+        travel_to(Time.zone.parse("2026-12-07T10:00:00Z")) { result }
+
+        expect(invoice.reload).to be_finalized
+        expect(invoice.issuing_date).to eq(Date.new(2026, 12, 7))
+        expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 6)) # 2026-12-07 + net 30 days
+      end
     end
   end
 end
