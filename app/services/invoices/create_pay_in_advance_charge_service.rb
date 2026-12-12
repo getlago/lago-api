@@ -13,6 +13,7 @@ module Invoices
     end
 
     def call
+      settle_due_grants if billing_context.contract? && billing_context.organization.catalog_wallets_enabled?
       with_advance_state_lock { create_invoice }
       result
     end
@@ -101,6 +102,25 @@ module Invoices
         product_filter: metered_item.contract_rate_card.rate_card.product_filter,
         &
       )
+    end
+
+    def settle_due_grants
+      now = Time.current
+      contract = billing_context.contract
+      catalog_wallets = CatalogWallet.where(
+        organization_id: contract.organization_id,
+        id: contract.billing_cycle_credit_allocations.due_for_grant(now).select(:catalog_wallet_id)
+      ).order(:id)
+
+      catalog_wallets.each do |catalog_wallet|
+        settle_result = CatalogWallets::SettleDueGrantsService.call(catalog_wallet:, timestamp: now)
+        next unless settle_result.failure?
+
+        Sentry.capture_exception(
+          settle_result.error,
+          extra: {organization_id: contract.organization_id, contract_id: contract.id, catalog_wallet_id: catalog_wallet.id}
+        )
+      end
     end
 
     def create_generating_invoice

@@ -294,6 +294,200 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.error.messages).to eq(pay_in_advance_event_transaction_id: ["pay_in_advance_fee_already_exists"])
         expect(Fee.where(pay_in_advance_event_transaction_id: event.transaction_id).count).to eq(1)
       end
+
+      context "with a due contract wallet credit allocation" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:contract) do
+          create(:contract, organization:, customer:, billing_entity:, started_at: Time.utc(2026, 3, 1))
+        end
+        let(:contract_rate_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 3, 1),
+            billing_anchor_date: Date.new(2026, 3, 1))
+        end
+        let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+        let(:next_grant_at) { Time.utc(2026, 3, 1) }
+        let(:credit_allocation) do
+          create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+            next_grant_at:)
+        end
+
+        around { |example| travel_to(Time.utc(2026, 3, 1, 0, 5)) { example.run } }
+
+        before do
+          credit_allocation
+          allow(CatalogWallets::SettleDueGrantsService).to receive(:call).and_call_original
+          allow(Contracts::AdvanceStateLockService).to receive(:call).and_call_original
+          allow(Invoices::CreateGeneratingService).to receive(:call).and_call_original
+          allow(Sentry).to receive(:capture_exception)
+        end
+
+        it "settles the due grant before creating the invoice" do
+          result = nil
+
+          expect { result = invoice_service.call }.to change { catalog_wallet.reload.balance_cents }.by(10_000)
+          expect(result).to be_success
+          expect(result.invoice.invoice_type).to eq("contract")
+          expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
+            status: "settled",
+            allocation_type: "billing_cycle",
+            credit_allocation:,
+            credit_amount_cents: 10_000,
+            source_cycle_started_at: Time.utc(2026, 3, 1)
+          )
+          expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+            .with(catalog_wallet:, timestamp: Time.current).ordered
+          expect(Contracts::AdvanceStateLockService).to have_received(:call).ordered
+          expect(Invoices::CreateGeneratingService).to have_received(:call).ordered
+          expect(Sentry).not_to have_received(:capture_exception)
+        end
+
+        context "with another contract of the same customer" do
+          let(:other_contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 3, 1)) }
+          let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract: other_contract) }
+          let(:other_credit_allocation) do
+            create(:catalog_wallet_credit_allocation, catalog_wallet: other_wallet, organization:, product:,
+              credit_amount_cents: 10_000, next_grant_at: Time.utc(2026, 3, 1))
+          end
+
+          before do
+            create(:contract_rate_card, organization:, contract: other_contract, rate_card:,
+              effective_date: Date.new(2026, 3, 1), billing_anchor_date: Date.new(2026, 3, 1))
+            other_credit_allocation
+          end
+
+          it "does not settle another contract's wallet of the same customer" do
+            expect(invoice_service.call).to be_success
+            expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
+              status: "settled", allocation_type: "billing_cycle", source_cycle_started_at: Time.utc(2026, 3, 1)
+            )
+            expect(CatalogWalletTransaction.where(catalog_wallet: other_wallet)).to be_empty
+            expect(other_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+              .with(catalog_wallet: other_wallet, timestamp: anything)
+          end
+        end
+
+        context "with two due wallets of the contract, the first one failing" do
+          let(:catalog_wallet) do
+            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000002", organization:, customer:, contract:)
+          end
+          let(:failing_wallet) do
+            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000001", organization:, customer:, contract:)
+          end
+          let(:failing_credit_allocation) do
+            create(:catalog_wallet_credit_allocation, catalog_wallet: failing_wallet, organization:, product:,
+              credit_amount_cents: 5_000, next_grant_at: Time.utc(2026, 3, 1))
+          end
+          let(:first_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "first wallet locked") }
+
+          before do
+            failing_credit_allocation
+            allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+              .with(catalog_wallet: failing_wallet, timestamp: anything).and_return(first_failure)
+          end
+
+          it "settles the wallets in id order and reports the failing one" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWalletTransaction.where(catalog_wallet: failing_wallet)).to be_empty
+            expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
+              status: "settled", allocation_type: "billing_cycle", credit_amount_cents: 10_000,
+              source_cycle_started_at: Time.utc(2026, 3, 1)
+            )
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet: failing_wallet, timestamp: Time.current).ordered
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet:, timestamp: Time.current).ordered
+            expect(Sentry).to have_received(:capture_exception).once
+            expect(Sentry).to have_received(:capture_exception).with(
+              first_failure.error,
+              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: failing_wallet.id}
+            )
+          end
+        end
+
+        context "when the credit allocation is not due yet" do
+          let(:next_grant_at) { Time.utc(2026, 3, 1, 0, 5, 1) }
+
+          it "creates the invoice without settling the wallet" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1, 0, 5, 1))
+          end
+        end
+
+        context "when the customer's wallet lock is held" do
+          before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
+
+          around do |test|
+            with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+              test.run
+            end
+          end
+
+          it "reports the failed settle and still creates the invoice" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice).to have_attributes(invoice_type: "contract", customer:)
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(Sentry).to have_received(:capture_exception).with(
+              an_instance_of(BaseService::LockAcquisitionFailure),
+              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: catalog_wallet.id}
+            )
+          end
+        end
+
+        context "without the catalog_wallets flag" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+          it "creates the invoice without settling the grant" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+          end
+        end
+      end
+    end
+
+    context "with a due contract wallet credit allocation of the customer" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 3, 1)) }
+      let(:product) { create(:product, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+          next_grant_at: Time.utc(2026, 3, 1))
+      end
+
+      around { |example| travel_to(Time.utc(2026, 3, 1, 0, 5)) { example.run } }
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1))
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 3, 1))
+        credit_allocation
+      end
+
+      it "creates the subscription invoice without settling the grant" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_type).to eq("subscription")
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+      end
     end
 
     context "when two events of the same contract product are priced at once", transaction: false do
