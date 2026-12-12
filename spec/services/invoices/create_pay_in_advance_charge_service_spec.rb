@@ -369,43 +369,47 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
 
         context "with two due wallets of the contract, the first one failing" do
           let(:catalog_wallet) do
-            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000001", organization:, customer:, contract:)
-          end
-          let(:second_wallet) do
             create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000002", organization:, customer:, contract:)
           end
-          let(:second_credit_allocation) do
-            create(:catalog_wallet_credit_allocation, catalog_wallet: second_wallet, organization:, product:,
+          let(:failing_wallet) do
+            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000001", organization:, customer:, contract:)
+          end
+          let(:failing_credit_allocation) do
+            create(:catalog_wallet_credit_allocation, catalog_wallet: failing_wallet, organization:, product:,
               credit_amount_cents: 5_000, next_grant_at: Time.utc(2026, 3, 1))
           end
           let(:first_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "first wallet locked") }
 
           before do
-            second_credit_allocation
+            failing_credit_allocation
             allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
-              .with(catalog_wallet:, timestamp: anything).and_return(first_failure)
+              .with(catalog_wallet: failing_wallet, timestamp: anything).and_return(first_failure)
           end
 
-          it "settles the second wallet and reports the first one" do
+          it "settles the wallets in id order and reports the failing one" do
             result = invoice_service.call
 
             expect(result).to be_success
             expect(result.invoice.invoice_type).to eq("contract")
-            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
-            expect(CatalogWalletTransaction.where(catalog_wallet: second_wallet).sole).to have_attributes(
-              status: "settled", allocation_type: "billing_cycle", credit_amount_cents: 5_000,
+            expect(CatalogWalletTransaction.where(catalog_wallet: failing_wallet)).to be_empty
+            expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
+              status: "settled", allocation_type: "billing_cycle", credit_amount_cents: 10_000,
               source_cycle_started_at: Time.utc(2026, 3, 1)
             )
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet: failing_wallet, timestamp: Time.current).ordered
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet:, timestamp: Time.current).ordered
             expect(Sentry).to have_received(:capture_exception).once
             expect(Sentry).to have_received(:capture_exception).with(
               first_failure.error,
-              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: catalog_wallet.id}
+              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: failing_wallet.id}
             )
           end
         end
 
         context "when the credit allocation is not due yet" do
-          let(:next_grant_at) { Time.utc(2026, 4, 1) }
+          let(:next_grant_at) { Time.utc(2026, 3, 1, 0, 5, 1) }
 
           it "creates the invoice without settling the wallet" do
             result = invoice_service.call
@@ -414,6 +418,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
             expect(result.invoice.invoice_type).to eq("contract")
             expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
             expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1, 0, 5, 1))
           end
         end
 
