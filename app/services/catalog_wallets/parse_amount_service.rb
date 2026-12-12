@@ -9,10 +9,11 @@ module CatalogWallets
     # Far above the longest valid amount, so an oversized string is refused before any scan.
     MAX_LENGTH = 64
 
-    def initialize(amount:, currency:, field:)
+    def initialize(amount:, currency:, field:, allow_zero: false)
       @amount = amount
       @currency = currency
       @field = field
+      @allow_zero = allow_zero
       super
     end
 
@@ -22,7 +23,7 @@ module CatalogWallets
 
       cents = BigDecimal(amount) * Money::Currency.new(currency).subunit_to_unit
 
-      if cents.frac.zero? && cents.positive? && cents <= BIGINT_MAX
+      if cents.frac.zero? && (cents.positive? || allow_zero) && cents <= BIGINT_MAX
         result.amount_cents = cents.to_i
         result
       else
@@ -32,7 +33,7 @@ module CatalogWallets
 
     private
 
-    attr_reader :amount, :currency, :field
+    attr_reader :amount, :currency, :field, :allow_zero
 
     def well_formed?
       amount.is_a?(String) && amount.bytesize <= MAX_LENGTH && DECIMAL.match?(amount)

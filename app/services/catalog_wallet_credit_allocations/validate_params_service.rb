@@ -96,7 +96,7 @@ module CatalogWalletCreditAllocations
     def ongoing_balance_errors
       errors = not_supported_errors(BILLING_CYCLE_FIELDS)
       errors[:threshold_credits] = presence_error(:threshold_credits)
-      errors[:purchase_amount_cents] = integer_error(:purchase_amount_cents, required: true, max: ParseAmountService::MAX_AMOUNT_CENTS)
+      errors[:purchase_amount_cents] = integer_error(:purchase_amount_cents, required: true, max: CatalogWallets::ParseAmountService::BIGINT_MAX)
       errors[:invoice_requires_successful_payment] = boolean_error(:invoice_requires_successful_payment)
       errors
     end
@@ -167,7 +167,7 @@ module CatalogWalletCreditAllocations
     end
 
     def parse_amount!(field, allow_zero:)
-      parse_result = ParseAmountService.call(amount: params[field], currency: catalog_wallet.currency, field:, allow_zero:)
+      parse_result = CatalogWallets::ParseAmountService.call(amount: params[field], currency: catalog_wallet.currency, field:, allow_zero:)
       if parse_result.success?
         parse_result.amount_cents
       else
