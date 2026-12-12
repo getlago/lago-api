@@ -345,6 +345,30 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#billing_cycle_credit_allocations" do
+    subject(:contract) { create(:contract, organization:, customer:) }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:discarded_wallet) { create(:catalog_wallet, organization:, customer:, contract:, deleted_at: Time.current) }
+    let(:other_contract_wallet) { create(:catalog_wallet, organization:, customer:) }
+    let(:kept_credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:) }
+
+    before do
+      kept_credit_allocation
+      create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, deleted_at: Time.current)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: discarded_wallet)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: other_contract_wallet)
+      create(:catalog_wallet_credit_allocation, organization: create(:organization), catalog_wallet:)
+    end
+
+    it "returns the kept billing_cycle credit allocations of the contract's kept wallets" do
+      expect(contract.billing_cycle_credit_allocations).to contain_exactly(kept_credit_allocation)
+    end
+  end
+
   describe "#editable?" do
     it "is true only while the contract is draft or pending" do
       expect(build(:contract, :draft).editable?).to be(true)

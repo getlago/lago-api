@@ -38,6 +38,17 @@ module CreditAllocationRule
       error: :exactly_one_source_required,
       if: :billing_cycle?
 
+    # The billing_cycle credit allocations on the slice a rate card prices. One on a filter stores only its filter.
+    scope :naming_slice_of, ->(rate_card) {
+      slice = if rate_card.product_filter_id
+        {product_filter_id: rate_card.product_filter_id}
+      else
+        {product_id: rate_card.product_id, product_filter_id: nil}
+      end
+
+      billing_cycle.where(slice)
+    }
+
     default_scope -> { kept }
   end
 end
