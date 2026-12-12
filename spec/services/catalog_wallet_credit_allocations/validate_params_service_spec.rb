@@ -265,6 +265,15 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
       expect(result).to be_success
       expect(result.attributes).to include(priority: 5, purchase_amount_cents: 100, invoice_requires_successful_payment: true)
     end
+
+    context "with false sent as a string" do
+      let(:params) { ongoing_balance_params.merge(invoice_requires_successful_payment: "false") }
+
+      it "casts it" do
+        expect(result).to be_success
+        expect(result.attributes).to include(invoice_requires_successful_payment: false)
+      end
+    end
   end
 
   context "with billing_cycles above the integer column" do
