@@ -419,6 +419,14 @@ describe CatalogWalletCreditAllocations::UpdateService do
           expect(result.error.messages).to eq({code: ["plan_locked"]})
           expect(credit_allocation.reload.code).to eq("monthly_credits")
         end
+
+        it "checks the contracts under the plan wallet lock" do
+          statements = capture_sql { result }
+
+          wallet_lock = statements.index { it.match?(/FROM "plan_wallets".*FOR UPDATE/) }
+          contracts_check = statements.index { it.match?(/FROM "contracts"/) }
+          expect(wallet_lock).to be < contracts_check
+        end
       end
 
       context "with a canceled contract on the plan" do
