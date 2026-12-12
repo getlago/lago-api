@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module CatalogWallets
-  module ContractWalletLock
+  module WalletLock
     private
 
     # Templates lock the plan wallet, so a copy sees one version of them
