@@ -276,7 +276,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           end
         end
 
-        it "serializes a contract wallet with its taxes and metadata, and its customer" do
+        it "serializes a contract wallet with its taxes, metadata and credit allocations, and its customer" do
           activity_log.produce(contract_wallet, "contract_wallet.created")
 
           expect(karafka_producer).to have_received(:produce_async) do |args|
@@ -290,7 +290,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               "credits_ongoing_balance" => "415.00",
               "scope" => [],
               "taxes" => [],
-              "metadata" => nil
+              "metadata" => nil,
+              "credit_allocations" => []
             )
           end
         end
@@ -318,6 +319,22 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           end
 
           it_behaves_like "a credit allocation filed under its wallet customer"
+
+          context "when its wallet is logged" do
+            before do
+              credit_allocation
+              create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, code: "removed", deleted_at: Time.current)
+            end
+
+            it "lists the kept credit allocations in the wallet" do
+              activity_log.produce(contract_wallet, "contract_wallet.created")
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                credit_allocations = JSON.parse(args[:payload]).fetch("activity_object").fetch("credit_allocations")
+                expect(credit_allocations.map { it["lago_id"] }).to eq([credit_allocation.id])
+              end
+            end
+          end
 
           context "when the credit allocation is deleted" do
             let(:credit_allocation) do
