@@ -27,7 +27,9 @@ module Invoices
     def call
       return result.forbidden_failure! if customer.partner_account? && !organization.revenue_share_enabled?
 
-      ActiveRecord::Base.transaction do
+      # requires_new so a failure in the block (e.g. duplicated_invoices) rolls this
+      # invoice back even when the caller already holds an open lock transaction.
+      ActiveRecord::Base.transaction(requires_new: true) do
         invoice = Invoice.create!(
           id: invoice_id || SecureRandom.uuid,
           organization:,
