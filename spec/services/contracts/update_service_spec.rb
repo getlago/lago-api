@@ -486,6 +486,25 @@ RSpec.describe Contracts::UpdateService do
           expect(wallet).to have_attributes(code: "ai_credits", customer:)
           expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
         end
+
+        context "when an old credit allocation names an old card's slice" do
+          let(:old_allocation) do
+            create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: old_wallet, product: old_card.rate_card.product)
+          end
+
+          it "discards the old wallet before replacing the cards" do
+            expect(result).to be_success
+
+            expect(old_allocation.reload).to be_discarded
+            expect(old_wallet.reload).to be_discarded
+            expect(old_card.reload).to be_discarded
+            expect(old_wallet.deleted_at).to be < old_card.deleted_at
+            expect(contract.reload.applied_rate_cards.sole.rate_card).to eq(new_rate_card)
+            wallet = contract.wallets.sole
+            expect(wallet).not_to eq(old_wallet)
+            expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
+          end
+        end
       end
 
       context "when the wallets have alerts" do
