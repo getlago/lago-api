@@ -42,6 +42,31 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
       expect(Utils::ActivityLog).not_to have_received(:produce).with(plan_wallet, "plan_wallet.deleted", anything)
     end
+
+    context "when a credit allocation names the slice of a plan rate card" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:credit_allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+      end
+
+      it "removes the wallet and its credit allocation before the card, without logging the credit allocation" do
+        expect(result).to be_success
+        expect(catalog_plan.reload).to be_discarded
+        expect(plan_wallet.reload).to be_discarded
+        expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
+        expect(plan_rate_card.reload).to be_discarded
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(an_instance_of(PlanWalletCreditAllocation), any_args)
+      end
+
+      it "destroys the wallets before the rate cards" do
+        allow(PlanWallets::DestroyService).to receive(:call!).and_call_original
+        allow(PlanRateCards::DestroyService).to receive(:call!).and_call_original
+
+        expect(result).to be_success
+        expect(PlanWallets::DestroyService).to have_received(:call!).with(plan_wallet:, emit_events: false).ordered
+        expect(PlanRateCards::DestroyService).to have_received(:call!).with(plan_rate_card:, emit_events: false).ordered
+      end
+    end
   end
 
   it "publishes the shared plan.deleted event and legacy activity arguments" do
@@ -171,6 +196,19 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       end
     end
 
+    # Inserts a contract on the plan in another connection and keeps its transaction open until `release` receives a block.
+    def hold_contract_insert(catalog_plan_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            create(:contract, organization:, catalog_plan: CatalogPlan.find(catalog_plan_id))
+            locked << true
+            release.pop.call(nil)
+          end
+        end
+      end
+    end
+
     it "answers not found to a destroy that waited on a lock held by a destroy" do
       holder = hold_plan_lock(catalog_plan.id)
       locked.pop
@@ -184,6 +222,20 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       expect(destroyer_result).not_to be_success
       expect(destroyer_result.error).to be_a(BaseService::NotFoundFailure)
       expect(destroyer_result.error.resource).to eq("plan")
+    end
+
+    it "waits for a contract being created on the plan, then blocks the deletion" do
+      holder = hold_contract_insert(catalog_plan.id)
+      locked.pop
+
+      destroyer = destroy(catalog_plan.id)
+      expect(destroyer.join(0.5)).to be_nil
+
+      release << ->(_) {}
+      holder.join
+      destroyer_result = destroyer.value
+      expect(destroyer_result.error.messages[:plan]).to eq(["plan_locked"])
+      expect(catalog_plan.reload).not_to be_discarded
     end
   end
 

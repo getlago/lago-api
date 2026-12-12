@@ -128,6 +128,112 @@ RSpec.describe PlanRateCards::DestroyService, :capture_kafka_messages do
     end
   end
 
+  context "when a plan credit allocation names the card's slice" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:phase) { create(:rate_phase, organization:, plan_rate_card:, position: 1) }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+    let(:allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+    end
+
+    before do
+      allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+      phase
+      allocation
+    end
+
+    it "fails with an attached_to_credit_allocations error and keeps the card" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(rate_card: ["attached_to_credit_allocations"])
+      expect(plan_rate_card.reload).not_to be_discarded
+      expect(phase.reload).not_to be_discarded
+      expect(kafka_messages).to be_empty
+    end
+
+    context "with a contract on the plan" do
+      before { create(:contract, catalog_plan:, organization:) }
+
+      it "forbids the deletion on the plan" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({plan: ["plan_locked"]})
+        expect(plan_rate_card.reload).not_to be_discarded
+        expect(kafka_messages).to be_empty
+      end
+    end
+
+    context "when the credit allocation is deleted" do
+      let(:allocation) do
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product,
+          deleted_at: Time.current)
+      end
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the wallet is deleted" do
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, deleted_at: Time.current) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the wallet belongs to another plan" do
+      let(:plan_wallet) { create(:plan_wallet, organization:) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the credit allocation is an ongoing_balance credit allocation" do
+      let(:allocation) { create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when catalog_wallets is off" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+    end
+
+    context "when the card prices a filter of that product" do
+      let(:product_filter) { create(:product_filter, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product: product_filter.product, product_filter:) }
+      let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+
+      it "discards the card" do
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+      end
+
+      context "when the credit allocation names that filter" do
+        let(:allocation) do
+          create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: nil, product_filter:)
+        end
+
+        it "fails with an attached_to_credit_allocations error and keeps the card" do
+          expect(result.error.messages).to eq(rate_card: ["attached_to_credit_allocations"])
+          expect(plan_rate_card.reload).not_to be_discarded
+        end
+      end
+    end
+  end
+
   context "when the entry is missing" do
     let(:plan_rate_card) { nil }
 

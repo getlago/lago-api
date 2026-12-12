@@ -36,10 +36,11 @@ module Entitlement
 
       # Locks a plan or a catalog plan. FOR NO KEY UPDATE does not conflict with the key-share locks that the inserts
       # of entitlements and values take on the plan through their foreign keys. lock! reloads unscoped, hence the discarded? check.
-      def lock_plan!(plan)
+      # A caller that must wait for those inserts passes lock: "FOR UPDATE".
+      def lock_plan!(plan, lock: "FOR NO KEY UPDATE")
         result.not_found_failure!(resource: "plan").raise_if_error! if plan.nil?
 
-        plan.lock!("FOR NO KEY UPDATE")
+        plan.lock!(lock)
         result.not_found_failure!(resource: "plan").raise_if_error! if plan.discarded?
       end
 

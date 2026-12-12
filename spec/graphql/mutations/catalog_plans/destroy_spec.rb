@@ -55,6 +55,35 @@ RSpec.describe Mutations::CatalogPlans::Destroy do
     end
   end
 
+  context "when a plan wallet credit allocation names the slice of a plan rate card" do
+    let(:membership) { create(:membership, organization: create(:organization, feature_flags: %w[catalog_wallets])) }
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:) }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+    let(:credit_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+    end
+
+    before { credit_allocation }
+
+    it "discards the plan with its wallets, credit allocations and rate cards" do
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["destroyCatalogPlan"]["id"]).to eq(catalog_plan.id)
+      expect(catalog_plan.reload).to be_discarded
+      expect(plan_wallet.reload).to be_discarded
+      expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
+      expect(plan_rate_card.reload).to be_discarded
+    end
+
+    it "destroys the wallets before the rate cards" do
+      allow(PlanWallets::DestroyService).to receive(:call!).and_call_original
+      allow(PlanRateCards::DestroyService).to receive(:call!).and_call_original
+
+      expect(result["errors"]).to be_nil
+      expect(PlanWallets::DestroyService).to have_received(:call!).with(plan_wallet:, emit_events: false).ordered
+      expect(PlanRateCards::DestroyService).to have_received(:call!).with(plan_rate_card:, emit_events: false).ordered
+    end
+  end
+
   context "when the plan is attached to contracts" do
     before { create(:contract, organization:, catalog_plan:) }
 

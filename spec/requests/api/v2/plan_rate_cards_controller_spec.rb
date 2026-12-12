@@ -298,5 +298,20 @@ RSpec.describe Api::V2::PlanRateCardsController do
         expect(response).to have_http_status(:unprocessable_entity)
       end
     end
+
+    context "when a plan credit allocation names the rate card's product" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+
+      before { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product) }
+
+      it "refuses the removal and keeps the applied rate card" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "attached_to_credit_allocations", field: "rate_card", meta: {}}])
+        expect(plan_rate_card.reload).not_to be_discarded
+      end
+    end
   end
 end
