@@ -6,6 +6,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:billing_cycles) { nil }
+  let(:customer) { organization.customers.find_by!(external_id: "grants-customer") }
 
   around do |example|
     travel_to(Time.zone.parse("2026-12-31 12:00:00"))
@@ -80,6 +81,13 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
     json[:wallet_transactions]
   end
 
+  def granted_cycles
+    CatalogWalletTransaction
+      .where(catalog_wallet: CatalogWallet.where(organization:).sole)
+      .order(:source_cycle_started_at)
+      .pluck(:source_cycle_started_at)
+  end
+
   def grant_entry
     {
       direction: "inbound", status: "settled", reason: "credit_allocation", allocation_type: "billing_cycle",
@@ -134,6 +142,30 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
 
       expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 4)
       expect(wallet_json[:balance_cents]).to eq(4 * 10_000)
+    end
+  end
+
+  context "with the billing run on the first of February" do
+    it "settles the February grant before the arrears invoice" do
+      travel_to(Time.zone.parse("2027-01-15 12:00")) do
+        create_event({
+          code: "grants-usage", transaction_id: SecureRandom.uuid, external_contract_id: "grants-contract",
+          properties: {quantity: 5}
+        })
+      end
+
+      travel_to(Time.zone.parse("2027-02-01 00:05")) do
+        perform_enqueued_jobs { Clock::ScheduleBillingOperationsJob.perform_now }
+      end
+
+      expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 2)
+      expect(granted_cycles).to eq([january, Time.zone.parse("2027-02-01")])
+      expect(wallet_json[:balance_cents]).to eq(2 * 10_000)
+      expect(Invoice.where(customer:).sole).to have_attributes(
+        invoice_type: "contract",
+        issuing_date: Date.new(2027, 2, 1),
+        fees_amount_cents: 5 * 100
+      )
     end
   end
 end
