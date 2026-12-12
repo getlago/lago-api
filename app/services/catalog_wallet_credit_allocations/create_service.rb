@@ -1,0 +1,49 @@
+# frozen_string_literal: true
+
+module CatalogWalletCreditAllocations
+  class CreateService < BaseService
+    Result = BaseResult[:credit_allocation]
+
+    activity_loggable(
+      action: "contract_wallet_credit_allocation.created",
+      record: -> { result.credit_allocation }
+    )
+
+    def initialize(catalog_wallet:, params:)
+      @catalog_wallet = catalog_wallet
+      @params = params
+      super
+    end
+
+    def call
+      return result.not_found_failure!(resource: "contract_wallet") unless catalog_wallet
+
+      validation = ValidateParamsService.call(catalog_wallet:, params:)
+      return result.fail_with_error!(validation.error) unless validation.success?
+
+      ActiveRecord::Base.transaction do
+        lock_wallet(catalog_wallet)
+        return result unless result.success?
+
+        result.credit_allocation = catalog_wallet.credit_allocations.create!(
+          organization: catalog_wallet.organization,
+          **validation.attributes
+        )
+      end
+
+      result
+    rescue ActiveRecord::RecordInvalid => e
+      record_failure!(e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(
+        e,
+        "index_catalog_wallet_credit_allocations_on_wallet_and_code" => :code,
+        "index_catalog_wallet_credit_allocations_one_ongoing_balance" => :trigger
+      )
+    end
+
+    private
+
+    attr_reader :catalog_wallet, :params
+  end
+end
