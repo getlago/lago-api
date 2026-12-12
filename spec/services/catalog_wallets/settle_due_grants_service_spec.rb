@@ -81,7 +81,7 @@ describe CatalogWallets::SettleDueGrantsService do
     expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
   end
 
-  it "creates no version of the credit allocation" do
+  it "creates no version of the credit allocation", versioning: true do
     expect { result }.not_to change { credit_allocation.versions.count }
   end
 
