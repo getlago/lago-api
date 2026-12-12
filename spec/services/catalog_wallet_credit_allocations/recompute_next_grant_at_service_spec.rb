@@ -491,4 +491,18 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
       expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
     end
   end
+
+  context "with a credit allocation that no longer validates" do
+    let(:credit_allocation) do
+      build(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, priority: 0)
+        .tap { it.save!(validate: false) }
+    end
+
+    it "fails without storing a date" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(priority: ["value_is_invalid"])
+      expect(credit_allocation.reload.next_grant_at).to be_nil
+    end
+  end
 end
