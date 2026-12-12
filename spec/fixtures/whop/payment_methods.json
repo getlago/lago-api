@@ -1,0 +1,6 @@
+{
+  "data": [
+    {"id": "payt_Lago1234567890", "payment_method_type": "card", "created_at": "2026-12-01T00:00:00.000Z"}
+  ],
+  "page_info": {"has_next_page": false, "end_cursor": null}
+}

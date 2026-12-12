@@ -94,6 +94,27 @@ class WebhooksController < ApplicationController
     params["notificationItems"]&.first&.dig("NotificationRequestItem")&.permit!
   end
 
+  def whop
+    result = PaymentProviders::Whop::HandleIncomingWebhookService.call(
+      organization_id: params[:organization_id],
+      code: params[:code].presence,
+      body: request.body.read,
+      webhook_id: request.headers["webhook-id"],
+      timestamp: request.headers["webhook-timestamp"],
+      signature: request.headers["webhook-signature"]
+    )
+
+    unless result.success?
+      if result.error.is_a?(BaseService::ServiceFailure) && result.error.code == "webhook_error"
+        return head(:bad_request)
+      end
+
+      result.raise_if_error!
+    end
+
+    head(:ok)
+  end
+
   def moneyhash
     result = InboundWebhooks::CreateService.call(
       organization_id: params[:organization_id],

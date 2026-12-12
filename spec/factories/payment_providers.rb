@@ -101,6 +101,29 @@ FactoryBot.define do
       flow_id { SecureRandom.uuid[0..19] }
     end
   end
+  factory :whop_provider, class: "PaymentProviders::WhopProvider" do
+    organization
+    type { "PaymentProviders::WhopProvider" }
+    name { "Whop" }
+    code { "whop_#{SecureRandom.uuid}" }
+    secrets do
+      {api_key:, webhook_secret:}.to_json
+    end
+
+    settings do
+      {account_id:, sandbox:, webhook_id:, success_redirect_url:}
+    end
+
+    transient do
+      api_key { "apik_#{SecureRandom.hex(16)}" }
+      account_id { "biz_#{SecureRandom.alphanumeric(14)}" }
+      sandbox { false }
+      webhook_id { "hook_#{SecureRandom.alphanumeric(14)}" }
+      webhook_secret { "ws_#{SecureRandom.hex(32)}" }
+      success_redirect_url { Faker::Internet.url }
+    end
+  end
+
   factory :flutterwave_provider, class: "PaymentProviders::FlutterwaveProvider" do
     organization
     type { "PaymentProviders::FlutterwaveProvider" }
