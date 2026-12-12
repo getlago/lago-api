@@ -176,6 +176,82 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
     end
   end
 
+  context "with keep_after_partial_cycle" do
+    subject(:result) { described_class.call(contract_rate_card:, keep_after_partial_cycle:) }
+
+    let(:keep_after_partial_cycle) { true }
+    # An open-ended monthly fixed advance card whose schedule ran out at a former end: its clock stopped.
+    let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.utc(2026, 9, 1)) }
+    let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:), billing_timing: "advance") }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, next_billing_at: Time.utc(2026, 9, 1),
+        effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1)).tap { it.update!(next_billing_at: nil) }
+    end
+    let(:coverage_started_at) { Time.utc(2026, 12, 1) }
+    let(:coverage_ended_at) { Time.utc(2026, 12, 15) }
+
+    before do
+      RateCardRate.where(rate_card:).delete_all
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 1))
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "renew_fixed_advance",
+        billing_at: coverage_started_at, target_cycle_started_at: coverage_started_at,
+        coverage_started_at:, coverage_ended_at:, processed_at: coverage_started_at)
+    end
+
+    it "keeps the cursor when the last completed coverage ended inside a cycle" do
+      expect(result).to be_success
+      expect(result.contract_rate_card).to eq(contract_rate_card)
+      expect(result.schedule).to be_present
+      expect(result.planned_operation).to be_nil
+      # The Dec 1-15 stub ends inside the Dec 1 - Jan 1 cycle.
+      expect(contract_rate_card.reload.next_billing_at).to be_nil
+    end
+
+    context "when the last completed coverage was a full cycle" do
+      let(:coverage_started_at) { Time.utc(2026, 11, 1) }
+      let(:coverage_ended_at) { Time.utc(2026, 12, 1) }
+
+      it "moves the clock to the next cycle" do
+        expect(result).to be_success
+        # The next cycle after the Nov 1 - Dec 1 coverage starts Dec 1.
+        expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 12, 1))
+      end
+    end
+
+    context "when the card has no completed operation" do
+      before { BillingOperation.where(contract_rate_card:).delete_all }
+
+      it "plans the first renewal from the card start" do
+        expect(result).to be_success
+        expect(result.planned_operation.billing_at).to eq(Time.utc(2026, 9, 1))
+        expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 9, 1))
+      end
+    end
+
+    context "when the card has no rates" do
+      before do
+        contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1))
+        RateCardRate.where(rate_card:).delete_all
+      end
+
+      it "clears the clock without a schedule" do
+        expect(result).to be_success
+        expect(result.schedule).to be_nil
+        expect(contract_rate_card.reload.next_billing_at).to be_nil
+      end
+    end
+
+    context "when the keyword is false" do
+      let(:keep_after_partial_cycle) { false }
+
+      it "replans past the stub's cycle" do
+        expect(result).to be_success
+        # next_obligation skips the Dec 1 - Jan 1 cycle holding the stub's end.
+        expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2027, 1, 1))
+      end
+    end
+  end
+
   context "when the schedule has run out" do
     let(:contract) do
       create(:contract, :pending, organization:, customer:, started_at: Time.zone.parse("2026-09-30"),
