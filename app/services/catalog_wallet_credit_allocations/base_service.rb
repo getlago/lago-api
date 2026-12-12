@@ -17,6 +17,10 @@ module CatalogWalletCreditAllocations
       lock_catalog_wallet(wallet, terminated_code: "wallet_terminated")
     end
 
+    def wallet_of(credit_allocation)
+      credit_allocation.is_a?(PlanWalletCreditAllocation) ? credit_allocation.plan_wallet : credit_allocation.catalog_wallet
+    end
+
     def activity_type(owner, event)
       if owner.is_a?(PlanWallet) || owner.is_a?(PlanWalletCreditAllocation)
         "plan_wallet_credit_allocation.#{event}"
