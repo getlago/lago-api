@@ -125,6 +125,59 @@ describe V2::PlanWalletSerializer do
     end
   end
 
+  context "with the credit_allocations expansion" do
+    let(:options) { {includes: %i[credit_allocations]} }
+    let(:product) { create(:product, organization:, code: "gpu") }
+    let(:monthly_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_gpu",
+        credit_amount_cents: 10_000, priority: 10, billing_cycles: 3, created_at: 2.days.ago)
+    end
+    let(:refill_allocation) do
+      create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "refill",
+        credit_amount_cents: 5_000, priority: 20, threshold_amount_cents: 0, purchase_amount_cents: 0,
+        invoice_requires_successful_payment: false, created_at: 1.day.ago)
+    end
+    let(:deleted_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "old_gpu", deleted_at: Time.current)
+    end
+    let(:allocations) { [monthly_allocation, refill_allocation, deleted_allocation] }
+
+    before { allocations }
+
+    it "embeds the kept credit allocations in the plan shape, newest first" do
+      expect(payload.except(:credit_allocations)).to eq(flat_payload)
+      expect(payload[:credit_allocations].map { it[:code] }).to eq(%w[refill monthly_gpu])
+      expect(payload[:credit_allocations].last).to eq(
+        lago_id: monthly_allocation.id,
+        lago_wallet_id: plan_wallet.id,
+        wallet_code: "ai_credits",
+        currency: "USD",
+        plan_code: "pro",
+        code: "monthly_gpu",
+        trigger: "billing_cycle",
+        product_code: "gpu",
+        product_filter_code: nil,
+        credit_amount: "100.00",
+        threshold_credits: nil,
+        purchase_amount_cents: nil,
+        invoice_requires_successful_payment: nil,
+        billing_cycles: 3,
+        priority: 10,
+        created_at: monthly_allocation.created_at.iso8601,
+        updated_at: monthly_allocation.updated_at.iso8601,
+        deleted_at: nil
+      )
+    end
+
+    context "when the wallet has no credit allocations" do
+      let(:allocations) { [] }
+
+      it "embeds an empty list" do
+        expect(payload).to eq(flat_payload.merge(credit_allocations: []))
+      end
+    end
+  end
+
   context "with the metadata expansion" do
     let(:options) { {includes: %i[metadata]} }
 

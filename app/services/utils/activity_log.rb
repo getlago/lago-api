@@ -20,7 +20,7 @@ module Utils
       invoice: %i[customer integration_customers billing_periods subscriptions fees credits metadata applied_taxes error_details applied_invoice_custom_sections],
       plan: %i[charges fixed_charges usage_thresholds taxes minimum_commitment],
       plan_rate_card: %i[rate_phases],
-      plan_wallet: %i[taxes metadata],
+      plan_wallet: %i[taxes metadata credit_allocations],
       quote: %i[owners],
       # content is an unbounded rich-text document and produce serializes the record three times
       # per log, so only the billing state is auditable here.
