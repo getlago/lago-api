@@ -43,23 +43,9 @@ module CatalogWallets
 
     attr_reader :invoice, :tax_application
 
+    # No window, as v1 pays what is on the invoice: billing already stops at the contract's end.
     def fee_inputs
-      @fee_inputs ||= invoice.fees.filter_map do |fee|
-        started_at = Time.zone.parse(fee.properties["from_datetime"].to_s)
-        next unless started_at
-
-        SpendingRules::FeeInput.new(fee:, window_started_at: window_started_at(fee, started_at))
-      end
-    end
-
-    # The termination rule reads the billing window the invoice pays, which a rate change splits into several
-    # fees. Without a linked operation (an instant invoice, or one finalized as it is billed), the fee's own start
-    # stands: termination already ends every segment billed then at the contract's end.
-    def window_started_at(fee, started_at)
-      operation = billing_operations.fetch(fee.contract_rate_card_id, []).find do
-        it.coverage_started_at <= started_at && started_at < it.coverage_ended_at
-      end
-      operation&.coverage_started_at || started_at
+      @fee_inputs ||= invoice.fees.map { SpendingRules::FeeInput.new(fee: it) }
     end
 
     # Checked before the lock, as v1 does, since most contract customers have none. A terminated or deleted wallet
@@ -71,10 +57,6 @@ module CatalogWallets
         contract_id: fee_inputs.filter_map { it.fee.contract_id },
         tax_application:
       ).exists?
-    end
-
-    def billing_operations
-      @billing_operations ||= invoice.billing_operations.group_by(&:contract_rate_card_id)
     end
 
     # A retried finalization finds its first debits, since the entries they spent have nothing left to pick again.

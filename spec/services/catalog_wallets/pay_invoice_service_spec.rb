@@ -103,32 +103,14 @@ describe CatalogWallets::PayInvoiceService do
     end
   end
 
-  context "when the contract ends inside a billing window that a rate change splits" do
+  context "when the contract ended before a fee on the invoice starts" do
     let(:api_calls_fee) { create_fee("api_calls", amount: 120, tax: 30, from: "2026-03-15T00:00:00Z") }
-    let(:operation) do
-      create(:billing_operation, organization:, customer:, contract_rate_card: cards.fetch("api_calls"), invoice:,
-        target_cycle_started_at: Time.zone.parse("2026-03-01"), coverage_ended_at: Time.zone.parse("2026-04-01"))
-    end
 
-    before do
-      operation
-      contract.update!(status: :terminated, terminated_at: Time.zone.parse("2026-03-02"))
-    end
+    before { contract.update!(status: :terminated, terminated_at: Time.zone.parse("2026-03-02")) }
 
-    it "pays the fee from the rate change, as its window started before the termination" do
+    it "pays it, as the invoice holds only what the contract owes" do
       expect(result.prepaid_credit_amount_cents).to eq(160)
-      expect(api_calls_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(120 + 30) # Mar 15 fee of the Mar 1 window
-      expect(support_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(160 - 150)
-    end
-
-    context "without a billing operation, as an instant invoice" do
-      let(:operation) { nil }
-
-      it "reads the fee's own start, after the termination" do
-        expect(result.prepaid_credit_amount_cents).to eq(30 + 6)
-        expect(api_calls_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(0)
-        expect(support_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(30 + 6)
-      end
+      expect(api_calls_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(120 + 30) # Mar 15 fee, after the Mar 2 termination
     end
   end
 
