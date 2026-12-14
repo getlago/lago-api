@@ -112,10 +112,16 @@ RSpec.describe IntegrationThrottleKey do
         let(:netsuite_integration) { create(:netsuite_integration, organization:) }
         let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
 
-        context "when the NetSuite link comes first, so the record jobs sync to NetSuite" do
-          let(:integration_customer) { create(:quickbooks_customer, id: link_ids.last, integration:, customer:) }
+        # The ids run against the creation order: the oldest link wins, not the lowest id.
+        context "when the NetSuite link is the oldest, so the record jobs sync to NetSuite" do
+          let(:integration_customer) do
+            create(:quickbooks_customer, id: link_ids.first, integration:, customer:, created_at: 1.day.ago)
+          end
 
-          before { create(:netsuite_customer, id: link_ids.first, integration: netsuite_integration, customer:, is_default: false) }
+          before do
+            create(:netsuite_customer, id: link_ids.last, integration: netsuite_integration, customer:,
+              is_default: false, created_at: 2.days.ago)
+          end
 
           it "returns no limit for the jobs of a record" do
             record_shapes.each do |shape|
@@ -124,11 +130,14 @@ RSpec.describe IntegrationThrottleKey do
           end
         end
 
-        context "when the QuickBooks link comes first, so the record jobs sync to QuickBooks" do
-          let(:integration_customer) { create(:quickbooks_customer, id: link_ids.first, integration:, customer:, is_default: false) }
+        context "when the QuickBooks link is the oldest, so the record jobs sync to QuickBooks" do
+          let(:integration_customer) do
+            create(:quickbooks_customer, id: link_ids.last, integration:, customer:, is_default: false, created_at: 2.days.ago)
+          end
 
           before do
-            netsuite_customer = create(:netsuite_customer, id: link_ids.last, integration: netsuite_integration, customer:)
+            netsuite_customer = create(:netsuite_customer, id: link_ids.first, integration: netsuite_integration, customer:,
+              created_at: 1.day.ago)
             create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
           end
 
