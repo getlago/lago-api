@@ -290,6 +290,38 @@ RSpec.describe Integrations::Fonoa::Client do
         end
       end
 
+      context "with the demo host answer to too many line items" do
+        let(:body) do
+          '{"errors":[{"message":"Your calculation request contains too many line items. ' \
+            'Please contact support if you believe this limit should be increased",' \
+            '"field":"Transaction.items","type":"validation"}]}'
+        end
+
+        it "returns the field and the message" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq(
+            "Transaction.items: Your calculation request contains too many line items. " \
+            "Please contact support if you believe this limit should be increased"
+          )
+        end
+      end
+
+      context "with the demo host answer to a US customer without zip code" do
+        let(:body) do
+          '{"errors":[{"message":"Error: customer_zip_code: Missing parameter | ' \
+            "Label: lookup if customer zip is an army base | " \
+            'Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]","code":"001","type":"validation"}]}'
+        end
+
+        it "returns the code and the message" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq(
+            "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
+            "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
+          )
+        end
+      end
+
       context "with an error without field" do
         let(:body) { '{"errors": [{"code": "001", "message": "Missing parameter"}]}' }
 
