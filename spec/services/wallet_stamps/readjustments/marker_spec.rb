@@ -36,7 +36,12 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
       expect(change?({key => 500}, {key => 501})).to be(false)
     end
 
-    it "is true for a move of a currency unit either way" do
+    it "is false for a move of 99 subunits, the largest the 100 subunit rule keeps quiet" do
+      expect(change?({key => 500}, {key => 599})).to be(false)
+      expect(change?({key => 599}, {key => 500})).to be(false)
+    end
+
+    it "is true for a move of 100 subunits either way" do
       expect(change?({key => 500}, {key => 600})).to be(true)
       expect(change?({key => 600}, {key => 500})).to be(true)
     end

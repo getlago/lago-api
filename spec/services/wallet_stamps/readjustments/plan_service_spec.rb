@@ -32,6 +32,37 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     create(:wallet, customer:, organization:, code:, priority:, ongoing_billable_metric_amounts: amounts)
   end
 
+  def allocate(fees, wallets)
+    Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
+      customer:,
+      wallets:,
+      current_usage_fees: fees,
+      draft_invoices_fees: [],
+      progressive_billing_fees: [],
+      pay_in_advance_fees: [],
+      with_billable_metric_amounts: true
+    ).billable_metric_amounts
+  end
+
+  def usage_fee(fee_charge, cents, taxes_cents: 0)
+    create(
+      :charge_fee,
+      charge: fee_charge,
+      subscription:,
+      organization:,
+      invoice: create(:invoice, customer:, organization:),
+      amount_cents: cents,
+      taxes_amount_cents: taxes_cents,
+      amount_currency: "USD",
+      grouped_by: {"target_wallet_code" => "wallet_a"},
+      properties: {"charges_from_datetime" => period_dates.charges_from_datetime.iso8601, "charges_to_datetime" => period_dates.charges_to_datetime.iso8601}
+    )
+  end
+
+  def real_wallet(code, priority, balance_cents)
+    create(:wallet, customer:, organization:, code:, priority:, currency: "USD", balance_cents:, ongoing_balance_cents: balance_cents, credits_balance: balance_cents / 100.0, credits_ongoing_balance: balance_cents / 100.0)
+  end
+
   def move_split_to_period(period)
     Wallet.find_each do |wallet|
       wallet.update!(ongoing_billable_metric_amounts: {subscription.id => {period => wallet.ongoing_billable_metric_amounts.dig(subscription.id, period_start)}})
@@ -81,7 +112,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
 
     it "does not read the marker, which only says what a run planned against" do
-      WalletStamps::Readjustments::Marker.write(customer, overflow: {}, watermark: base_time)
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {})
 
       described_class.call!(customer:)
 
@@ -385,30 +416,33 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
   end
 
-  context "with two metrics stamped wallet_a" do
+  context "with two metrics stamped wallet_a, split as the allocator splits them" do
     let(:second_metric) { create(:sum_billable_metric, organization:, code: "images", field_name: "images") }
+    let(:second_charge) { create(:standard_charge, organization:, plan:, billable_metric: second_metric, accepts_target_wallet: true, properties: {amount: "1"}) }
     let(:rows) { events("e", 12) }
-    let(:second_rows) { (1..12).map { row("i-#{it}", it, code: "wallet_a") } }
+    let(:second_rows) { (1..11).map { row("i-#{it}", it) } }
+    let(:amounts) do
+      wallets = [real_wallet("wallet_a", 1, 1000), real_wallet("wallet_b", 2, 100_000)]
+
+      allocate([usage_fee(charge, 1200), usage_fee(second_charge, 1100)], wallets)
+    end
 
     before do
-      create(:standard_charge, organization:, plan:, billable_metric: second_metric, accepts_target_wallet: true, properties: {amount: "1"})
-      Wallet.destroy_all
-      create(
-        :wallet, customer:, organization:, code: "wallet_a", priority: 1,
-        ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => 1000, "#{second_metric.id}/wallet_a" => 1100}}}
-      )
-      create(
-        :wallet, customer:, organization:, code: "wallet_b", priority: 2,
-        ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => 200, "#{second_metric.id}/wallet_a" => 100}}}
-      )
+      second_charge
       allow(WalletStamps::Readjustments::EventsReader).to receive(:call!) do |code:, **|
         WalletStamps::Readjustments::EventsReader::Result.new.tap { it.rows = (code == "tokens") ? rows : second_rows }
       end
     end
 
     it "walks each metric with its own events and its own share" do
+      expect(amounts.values.map { it.dig(subscription.id, period_start)&.transform_values(&:to_i) }).to eq(
+        [
+          {"#{billable_metric.id}/wallet_a" => 1000},
+          {"#{billable_metric.id}/wallet_a" => 200, "#{second_metric.id}/wallet_a" => 1100}
+        ]
+      )
       expect(result.moves.map { [it.billable_metric_id == billable_metric.id, it.transaction_id] }).to match_array(
-        [[true, "e-11"], [true, "e-12"], [false, "i-12"]]
+        [[true, "e-11"], [true, "e-12"]] + (1..11).map { [false, "i-#{it}"] }
       )
     end
 
@@ -416,6 +450,16 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       result
 
       expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).twice
+    end
+  end
+
+  context "with a usage taxed at 20 percent, as the allocator splits it without the tax" do
+    let(:rows) { events("e", 15) }
+    let(:amounts) { allocate([usage_fee(charge, 1500, taxes_cents: 300)], [real_wallet("wallet_a", 1, 1000), real_wallet("wallet_b", 2, 100_000)]) }
+
+    it "walks the pre-tax cost against the tax-exclusive share, so events 10 to 15 move" do
+      expect(amounts.values.map { it.dig(subscription.id, period_start)&.values&.map(&:to_i) }).to eq([[833], [667]])
+      expect(moves).to eq((10..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
     end
   end
 
