@@ -268,19 +268,40 @@ describe CatalogWallets::SpendingRules::StageAmount do
   end
 
   context "with a credit note spread over each fee's own rounded tax" do
-    let(:invoice_taxes) { 401 } # 20% of 2,006, rounded once, while each fee's own 200.6 rounds to 201
+    let(:invoice_total) { (2 * 1_003) + 401 }
+    let(:invoice_taxes) { 401 } # 20% of 2,006, rounded once, while each fee's own tax rounds to 201
     let(:invoice_credit_notes) { 2_000 }
     let(:rows) do
       # As Credits::CreditNoteService spreads it: 2,000 over each fee with its own tax, divided by the invoice's 2,407
       share = BigDecimal(2_000 * (1_003 + 201)) / 2_407
       {
-        "Support" => {code: "support", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.6"), credit_notes: share},
-        "Data exports" => {code: "data_exports", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.6"), credit_notes: share}
+        "Support" => {code: "support", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.65"), credit_notes: share},
+        "Data exports" => {code: "data_exports", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.55"), credit_notes: share}
       }
     end
 
     it "scales the shares to the invoice's credit notes, so the fees owe what the invoice does" do
-      expect(amounts.values.sum).to eq((2 * 1_003) + 401 - 2_000)
+      # Each fee: its amount, plus the part of the invoice's 401 booked for it, less half of the 2,000 credited
+      expect(labelled_amounts).to eq([["Support", 1_003 + 201 - 1_000], ["Data exports", 1_003 + 200 - 1_000]])
+    end
+  end
+
+  context "with a credit note that leaves a fee half a cent" do
+    let(:invoice_total) { (2 * 1_002) + 401 }
+    let(:invoice_taxes) { 401 } # 20% of 2,004, rounded once, while each fee's own tax rounds to 200
+    let(:invoice_credit_notes) { 2_001 }
+    let(:rows) do
+      # As Credits::CreditNoteService spreads it: 2,001 over each fee with its own tax, divided by the invoice's 2,405
+      share = BigDecimal(2_001 * (1_002 + 200)) / 2_405
+      {
+        "Support" => {code: "support", amount: 1_002, tax: 200, exact_tax: BigDecimal("200.45"), credit_notes: share},
+        "Data exports" => {code: "data_exports", amount: 1_002, tax: 200, exact_tax: BigDecimal("200.35"), credit_notes: share}
+      }
+    end
+
+    it "keeps the half cent exact, so the first fee rounds it up" do
+      # Support owes 1,002 + 201 - 1,000.5 = 202.5 and Data exports 1,002 + 200 - 1,000.5 = 201.5, on a running total of 404
+      expect(labelled_amounts).to eq([["Support", 203], ["Data exports", 201]])
     end
   end
 
