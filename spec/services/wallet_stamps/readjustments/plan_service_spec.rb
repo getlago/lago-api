@@ -599,10 +599,10 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     context "when the period is not open and has no draft invoice" do
       before { move_split_to_period("2026-10-01T00:00:00Z") }
 
-      it "plans nothing" do
+      it "skips it with a line naming the period" do
         subscription
 
-        expect(result.moves).to eq([])
+        expect_skipped(:period_not_open, period_start: "2026-10-01T00:00:00Z", charge_id: charge.id)
       end
     end
 

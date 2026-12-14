@@ -2,13 +2,14 @@
 
 module WalletStamps
   module Readjustments
-    # Whether a run could plan anything for an overflow, before one is armed: the plan skips a customer
-    # with several active subscriptions and a metric or charge it cannot price, so arming for those would
-    # cost a refresh and a walk to read nothing. Logs each skip once per call.
+    # Whether a run could plan anything for an overflow, before one is armed: it asks the plan's own Guard
+    # of every (subscription, period, metric) of the overflow, so arming for a customer the plan skips
+    # would not cost a refresh and a walk to read nothing. Logs each skip once per call.
     class Eligibility < BaseService
       Result = BaseResult[:plannable, :skips]
 
       # overflow: as the detection reports it, per (subscription id, period start, metric id, code).
+      # subscriptions: the customer's active ones.
       def initialize(customer:, overflow:, subscriptions:)
         @customer = customer
         @overflow = overflow
@@ -18,16 +19,10 @@ module WalletStamps
       end
 
       def call
-        result.skips = []
-        result.plannable = false
+        verdicts = overflow.keys.map { |subscription_id, period_start, metric_id, _| [subscription_id, period_start, metric_id] }.uniq.map { plannable?(*it) }
 
-        if subscriptions.size > 1
-          result.skips << Skip.log(customer, :several_subscriptions, subscription_ids: subscriptions.map(&:id).join(","))
-        else
-          verdicts = overflow.keys.map { |subscription_id, _, metric_id, _| [subscription_id, metric_id] }.uniq.map { plannable?(*it) }
-          result.plannable = verdicts.any?
-        end
-
+        result.plannable = verdicts.any?
+        result.skips = skips
         result
       end
 
@@ -35,14 +30,16 @@ module WalletStamps
 
       attr_reader :customer, :overflow, :subscriptions
 
-      def plannable?(subscription_id, metric_id)
-        subscription = subscriptions.find { it.id == subscription_id } || customer.subscriptions.find_by(id: subscription_id)
-        billable_metric = customer.organization.billable_metrics.find_by(id: metric_id)
-        return false unless subscription && billable_metric
+      def skips
+        @skips ||= []
+      end
 
-        skip = ChargeCheck.call!(subscription:, billable_metric:).skip
-        result.skips << Skip.log(customer, skip[:reason], subscription_id:, **skip.except(:reason)) if skip
-        skip.nil?
+      def plannable?(subscription_id, period_start, billable_metric_id)
+        guard = Guard.call!(customer:, subscription_id:, period_start:, billable_metric_id:, several_active: subscriptions.size > 1)
+        return true unless guard.skip
+
+        skips << Skip.log(customer, guard.skip[:reason], **guard.skip.except(:reason))
+        false
       end
     end
   end

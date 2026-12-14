@@ -84,24 +84,10 @@ module WalletStamps
       end
 
       def plan_metric(subscription_id, period_start, billable_metric_id, group, several_active:)
-        subscription = customer.subscriptions.find_by(id: subscription_id)
-        return skip(:subscription_not_found, subscription_id:) unless subscription
+        guard = Guard.call!(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:)
+        return skip(guard.skip[:reason], **guard.skip.except(:reason)) if guard.skip
 
-        billable_metric = customer.organization.billable_metrics.find_by(id: billable_metric_id)
-        return unless billable_metric
-
-        check = ChargeCheck.call!(subscription:, billable_metric:)
-        charge_id = check.charge&.id || check.skip[:charge_id]
-        return skip(:several_subscriptions, subscription_id:, billable_metric_id:, charge_id:) if several_active
-        return skip(check.skip[:reason], subscription_id:, **check.skip.except(:reason)) if check.skip
-
-        charge = check.charge
-        bounds = period_bounds(subscription, period_start, charge)
-        return unless bounds
-
-        progressive = progressive_invoice(subscription, bounds.first)
-        return skip(:progressive_invoice_in_period, subscription_id:, billable_metric_id:, charge_id:, invoice_id: progressive.id) if progressive
-
+        subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
         scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts])
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
@@ -125,40 +111,6 @@ module WalletStamps
         end
 
         {conditions:, amounts: [charge.properties["amount"], *filters.map { it.properties["amount"].presence || charge.properties["amount"] }]}
-      end
-
-      def period_bounds(subscription, period_start, charge)
-        started = Time.zone.parse(period_start)
-        dates = Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
-        from = dates.charges_from_datetime
-        to = dates.charges_to_datetime
-
-        return [from, to] if from && (from.to_i == started.to_i)
-
-        draft = InvoiceSubscription
-          .joins(:invoice)
-          .merge(Invoice.draft)
-          .where(subscription:, charges_from_datetime: started...(started + 1.second))
-          .first
-        return unless draft
-
-        if draft.invoice.coupons_amount_cents.positive?
-          skip(:draft_with_coupons, subscription_id: subscription.id, billable_metric_id: charge.billable_metric_id, charge_id: charge.id, invoice_id: draft.invoice_id)
-          return
-        end
-
-        [draft.charges_from_datetime, draft.charges_to_datetime]
-      end
-
-      # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries
-      # of the whole open period, so the events it billed cannot be told apart by time, and the split after
-      # it is not proved to hold the share of the code. Failed ones count: the allocator nets them too.
-      def progressive_invoice(subscription, from)
-        InvoiceSubscription
-          .joins(:invoice)
-          .merge(Invoice.where(status: %i[finalized failed]).progressive_billing)
-          .where(subscription:, charges_from_datetime: from...(from + 1.second))
-          .first&.invoice
       end
 
       def read(subscription, billable_metric, (from, to), prices, wallet_codes)

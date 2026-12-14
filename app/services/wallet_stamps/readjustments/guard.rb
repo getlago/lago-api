@@ -1,0 +1,86 @@
+# frozen_string_literal: true
+
+module WalletStamps
+  module Readjustments
+    # The one question both the arming refresh and the plan ask of a (subscription, period, metric): can a
+    # run plan it? Answers with what the plan needs (the subscription, the metric, the charge and the bounds
+    # of the period), or the first reason it cannot, so a refresh never arms a run that the plan skips.
+    class Guard < BaseService
+      Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :skip]
+
+      def initialize(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:)
+        @customer = customer
+        @subscription_id = subscription_id
+        @period_start = period_start
+        @billable_metric_id = billable_metric_id
+        @several_active = several_active
+
+        super
+      end
+
+      def call
+        result.subscription = customer.subscriptions.find_by(id: subscription_id)
+        return refuse(:subscription_not_found, {}) unless result.subscription
+
+        result.billable_metric = customer.organization.billable_metrics.find_by(id: billable_metric_id)
+        return refuse(:billable_metric_not_found, {}) unless result.billable_metric
+
+        check = ChargeCheck.call!(subscription: result.subscription, billable_metric: result.billable_metric)
+        result.charge = check.charge
+        charge_id = check.charge&.id || check.skip[:charge_id]
+
+        return refuse(:several_subscriptions, {charge_id:}) if several_active
+        return refuse(check.skip[:reason], check.skip.except(:reason)) if check.skip
+
+        check_period(charge_id)
+        result
+      end
+
+      private
+
+      attr_reader :customer, :subscription_id, :period_start, :billable_metric_id, :several_active
+
+      def check_period(charge_id)
+        started = Time.zone.parse(period_start)
+        subscription = result.subscription
+        dates = Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
+
+        if dates.charges_from_datetime && dates.charges_from_datetime.to_i == started.to_i
+          result.bounds = [dates.charges_from_datetime, dates.charges_to_datetime]
+        else
+          draft = InvoiceSubscription
+            .joins(:invoice)
+            .merge(Invoice.draft)
+            .where(subscription:, charges_from_datetime: started...(started + 1.second))
+            .first
+
+          return refuse(:period_not_open, {charge_id:, period_start:}) unless draft
+          return refuse(:draft_with_coupons, {charge_id:, invoice_id: draft.invoice_id}) if draft.invoice.coupons_amount_cents.positive?
+
+          result.bounds = [draft.charges_from_datetime, draft.charges_to_datetime]
+        end
+
+        progressive = progressive_invoice
+        refuse(:progressive_invoice_in_period, {charge_id:, invoice_id: progressive.id}) if progressive
+      end
+
+      # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries of
+      # the whole open period, so the events it billed cannot be told apart by time, and the split after
+      # it is not proved to hold the share of the code. Failed ones count: the allocator nets them too.
+      def progressive_invoice
+        from = result.bounds.first
+
+        InvoiceSubscription
+          .joins(:invoice)
+          .merge(Invoice.where(status: %i[finalized failed]).progressive_billing)
+          .where(subscription: result.subscription, charges_from_datetime: from...(from + 1.second))
+          .first&.invoice
+      end
+
+      def refuse(reason, context)
+        result.skip = {reason:, subscription_id:, billable_metric_id:, **context}
+        result
+      end
+    end
+  end
+end

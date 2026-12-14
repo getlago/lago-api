@@ -13,7 +13,8 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
   let(:wallet_b) { create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, balance_cents: 10_000, ongoing_balance_cents: 10_000, credits_balance: 100, credits_ongoing_balance: 100) }
   let(:billable_metric) { create(:sum_billable_metric, organization:) }
   let(:plan) { create(:plan, organization:) }
-  let(:subscription) { create(:subscription, customer:, organization:, plan:) }
+  let(:subscription) { create(:subscription, customer:, organization:, plan:, started_at: Time.zone.parse("2026-11-01")) }
+  let(:charge) { create(:standard_charge, organization:, plan:, billable_metric:, properties: {amount: "1"}) }
   let(:overflow) { 500 }
   let(:split) do
     {
@@ -21,16 +22,18 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => overflow}}}
     }
   end
-  let(:period) { "2026-12-01T00:00:00Z" }
+  let(:period) { Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true).charges_from_datetime.iso8601 }
   let(:marker) { WalletStamps::Readjustments::Marker.read(customer) }
   let(:key) { [subscription.id, period, billable_metric.id, "wallet_a"] }
   let(:usage_result) { Invoices::CustomerUsageService::Result.new.tap { it.invoice = instance_double(Invoice, fees: []) } }
+
+  around { |example| travel_to(Time.zone.parse("2026-12-14 12:00:00")) { example.run } }
 
   before do
     wallet_a
     wallet_b
     subscription
-    create(:standard_charge, organization:, plan:, billable_metric:, properties: {amount: "1"})
+    charge
 
     allow(Invoices::CustomerUsageService).to receive(:call!).and_return(usage_result)
 
@@ -81,8 +84,6 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
   end
 
   context "when wallet B covers part of a fee stamped wallet_a" do
-    around { |example| travel_to(Time.zone.parse("2026-12-14 12:00:00")) { example.run } }
-
     it "enqueues one job, delayed by the stamp delay plus 30 seconds" do
       result
 
@@ -222,9 +223,95 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
 
       before { allow(Rails.logger).to receive(:info) }
 
-      it "enqueues nothing and logs the skip with the charge" do
+      it "enqueues nothing and logs the skip with the metric and the charge" do
         expect { result }.not_to change { enqueued_count }
-        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=metric_not_supported", "billable_metric_id=#{billable_metric.id}", "charge_id=")).once
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=metric_not_supported", "billable_metric_id=#{billable_metric.id}", "charge_id=#{charge.id}")).once
+      end
+    end
+
+    context "when one metric can be planned and another cannot" do
+      let(:max_metric) { create(:max_billable_metric, organization:, field_name: "tokens") }
+      let(:max_charge) { create(:standard_charge, organization:, plan:, billable_metric: max_metric, properties: {amount: "1"}) }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000, "#{max_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => overflow, "#{max_metric.id}/wallet_a" => overflow}}}
+        }
+      end
+
+      before do
+        max_charge
+        allow(Rails.logger).to receive(:info)
+      end
+
+      it "arms once for the one that can, and logs the skip of the other with its charge" do
+        expect { result }.to change { enqueued_count }.by(1)
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=metric_not_supported", "billable_metric_id=#{max_metric.id}", "charge_id=#{max_charge.id}")).once
+      end
+    end
+
+    context "when the charge of the metric was discarded" do
+      before do
+        charge.discard!
+        allow(Rails.logger).to receive(:info)
+      end
+
+      it "skips it as having no charge, not as having several" do
+        expect { result }.not_to change { enqueued_count }
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=no_charge_on_metric", "billable_metric_id=#{billable_metric.id}")).once
+      end
+    end
+
+    context "when a progressive billing invoice of the period exists" do
+      let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing) }
+
+      before do
+        Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
+        allow(Rails.logger).to receive(:info)
+      end
+
+      it "arms nothing, logs the skip once and records the overflow, so a move of it does not run a refresh to skip again" do
+        expect { result }.not_to change { enqueued_count }
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=progressive_invoice_in_period", "invoice_id=#{invoice.id}", "charge_id=#{charge.id}")).once
+        expect(marker[:overflow]).to eq({key => 500})
+      end
+    end
+
+    context "when the period is a draft whose invoice has coupons" do
+      let(:period) { "2026-10-01T00:00:00Z" }
+      let(:draft) { create(:invoice, :draft, customer:, organization:, coupons_amount_cents: 100) }
+
+      before do
+        create(:invoice_subscription, invoice: draft, subscription:, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59"))
+        allow(Rails.logger).to receive(:info)
+      end
+
+      it "arms nothing and logs the skip" do
+        expect { result }.not_to change { enqueued_count }
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=draft_with_coupons", "invoice_id=#{draft.id}")).once
+      end
+    end
+
+    context "when the period is a draft without coupons" do
+      let(:period) { "2026-10-01T00:00:00Z" }
+
+      before do
+        create(:invoice_subscription, invoice: create(:invoice, :draft, customer:, organization:), subscription:, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59"))
+      end
+
+      it "arms" do
+        expect { result }.to change { enqueued_count }.by(1)
+      end
+    end
+
+    context "when the period is neither the open one nor a draft" do
+      let(:period) { "2026-10-01T00:00:00Z" }
+
+      before { allow(Rails.logger).to receive(:info) }
+
+      it "arms nothing and logs the skip" do
+        expect { result }.not_to change { enqueued_count }
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=period_not_open", "period_start=#{period}")).once
       end
     end
   end
