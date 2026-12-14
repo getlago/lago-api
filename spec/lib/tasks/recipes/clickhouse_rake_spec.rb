@@ -199,7 +199,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
       context "when the organization's flags change while the task runs" do
         let(:second_deletion_answer) { "y" }
-        let(:flag_set_before_switch) { "persisted_recurring_values" }
+        let(:flag_set_before_switch) { "charge_filters_single_scan" }
 
         before do
           answers = [organization.id, "y", ""]
@@ -208,7 +208,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
             next "#{answers.shift}\n" if answers.any?
 
             if Organization.find(organization.id).clickhouse_events_store?
-              Organization.find(organization.id).enable_feature_flag!(:recurring_aggregation_snapshots)
+              Organization.find(organization.id).enable_feature_flag!(:incremental_charge_cache)
               next "#{second_deletion_answer}\n"
             end
 
@@ -220,7 +220,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
         it "keeps the flags set by others" do
           task.invoke
 
-          expect(organization.reload.feature_flags).to match_array(%w[persisted_recurring_values recurring_aggregation_snapshots])
+          expect(organization.reload.feature_flags).to match_array(%w[charge_filters_single_scan incremental_charge_cache])
         end
 
         context "when the opt-out is set before the switch" do
@@ -229,7 +229,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
           it "keeps it opted out" do
             task.invoke
 
-            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots])
+            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots incremental_charge_cache])
           end
         end
       end
