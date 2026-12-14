@@ -16,10 +16,12 @@ module Integrations
       TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S%:z"
       CONNECTION_ERRORS = [
         *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
-        *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
+        *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS,
+        Net::WriteTimeout,
+        Errno::EPIPE
       ].uniq.freeze
 
-      # BigDecimal#to_json writes a string, and Fonoa expects a number. Integer cents give an exact Float.
+      # BigDecimal#to_json writes a string, and Fonoa expects a number. Integer cents give the shortest Float, which serializes as the decimal value.
       def self.unit_price(amount_cents, currency)
         amount_cents.fdiv(Money::Currency.new(currency).subunit_to_unit)
       end
@@ -38,7 +40,8 @@ module Integrations
           :post,
           "#{calculation_path(calculation_id)}/commit",
           body: {timestamp: timestamp.strftime(TIMESTAMP_FORMAT)},
-          calculation_lookup: true
+          calculation_lookup: true,
+          accepted_without_body: true
         )
       end
 
@@ -50,10 +53,11 @@ module Integrations
 
       attr_reader :integration
 
-      def request(method, path, body: nil, calculation_lookup: false)
+      def request(method, path, body: nil, calculation_lookup: false, accepted_without_body: false)
         result = Result.new
         response = send_request(method, path, body)
-        return result if response.code.to_i == 202
+        return result if accepted_without_body && response.code.to_i == 202
+        return unexpected_body(result, response.code) if response.body.blank?
 
         calculation = parse(response.body)
         return unexpected_body(result, response.code) unless calculation.is_a?(Hash)
@@ -61,11 +65,11 @@ module Integrations
         result.calculation = calculation
         result
       rescue LagoHttpClient::HttpError => e
-        handle_error(result, e.error_code.to_i, e.error_body, method, path, calculation_lookup)
+        handle_error(result, status: e.error_code.to_i, body: e.error_body, method:, path:, calculation_lookup:)
       rescue JSON::ParserError
         unexpected_body(result, response.code)
       rescue *CONNECTION_ERRORS => e
-        raise TransientError, "Fonoa did not answer #{method.upcase} #{path}: #{e.class.name}"
+        raise TransientError, "Fonoa did not answer #{method.upcase} #{path}: #{e.class.name}", cause: nil
       end
 
       def send_request(method, path, body)
@@ -84,10 +88,10 @@ module Integrations
       end
 
       def headers
-        {"Ocp-Apim-Subscription-Key" => integration.api_key}
+        {"Content-Type" => "application/json", "Ocp-Apim-Subscription-Key" => integration.api_key}
       end
 
-      def handle_error(result, status, body, method, path, calculation_lookup)
+      def handle_error(result, status:, body:, method:, path:, calculation_lookup:)
         case status
         when 400
           result.service_failure!(code: "validation", message: validation_message(body))
@@ -100,9 +104,10 @@ module Integrations
             unexpected_status(result, status)
           end
         when 420, 429
-          raise BaseService::ThrottlingError.new(provider_name: PROVIDER_NAME)
+          # cause: nil keeps the HttpError, whose message holds the response body, out of error trackers.
+          raise BaseService::ThrottlingError.new(provider_name: PROVIDER_NAME), cause: nil
         when 408, 409, 423, 500..599
-          raise TransientError.new("Fonoa answered HTTP #{status} on #{method.upcase} #{path}", http_status: status)
+          raise TransientError.new("Fonoa answered HTTP #{status} on #{method.upcase} #{path}", http_status: status), cause: nil
         else
           unexpected_status(result, status)
         end
@@ -110,9 +115,9 @@ module Integrations
 
       def validation_message(body)
         parsed = parse(body)
-        errors = parsed["errors"] if parsed.is_a?(Hash)
+        errors = Array(parsed["errors"]).grep(Hash) if parsed.is_a?(Hash)
 
-        if errors.is_a?(Array) && errors.any?
+        if errors.present?
           errors.map { |error| field_message(error) }.join("; ")
         elsif parsed.is_a?(Hash) && parsed["message"].present?
           parsed["message"].to_s
@@ -124,8 +129,6 @@ module Integrations
       end
 
       def field_message(error)
-        return error.to_s unless error.is_a?(Hash)
-
         field = error["field"].presence || error["code"].presence
         [field, error["message"]].compact_blank.join(": ")
       end
@@ -146,6 +149,8 @@ module Integrations
       end
 
       def calculation_path(calculation_id)
+        raise ArgumentError, "calculation_id is blank" if calculation_id.blank?
+
         "#{CALCULATIONS_PATH}/#{ERB::Util.url_encode(calculation_id)}"
       end
     end
