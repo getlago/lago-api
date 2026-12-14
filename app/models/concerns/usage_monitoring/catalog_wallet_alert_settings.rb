@@ -21,8 +21,7 @@ module UsageMonitoring
     end
 
     # ProcessAlertService skips discarded alerts. These alerts are deleted for good, so one that could be loaded
-    # is never discarded; one deleted after it was loaded raises RecordNotFound in with_lock, which the evaluation
-    # job skips itself.
+    # is never discarded: ProcessCatalogWalletAlertsService locks each alert again and skips one deleted since.
     def discarded?
       false
     end
