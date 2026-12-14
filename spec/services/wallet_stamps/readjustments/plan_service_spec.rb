@@ -242,11 +242,37 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     before do
       create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 100)
+    end
+
+    it "keeps it on the stamped wallet and moves only what B covers, as the allocator splits 11 net units" do
+      expect(moves.map(&:first)).to eq(%w[e-11])
+    end
+  end
+
+  context "when the boundary event overshoots the share and a credit follows" do
+    let(:rows) { [row("o-1", 1, value: 8), row("o-2", 2, value: 8), row("neg", 3, value: -3)] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
       create_wallet("wallet_b", 2, "wallet_a" => 300)
     end
 
-    it "moves it with the others" do
-      expect(moves.map(&:first)).to eq(%w[e-11 e-12 neg])
+    it "moves nothing: the credit stays, so B's cover is never taken from the wrong side" do
+      expect(moves).to eq([])
+    end
+  end
+
+  context "with an event of no value past the cut" do
+    let(:rows) { events("e", 11) + [row("zero", 12, value: 0)] + [row("e-12", 13)] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 200)
+    end
+
+    it "keeps it on the stamped wallet" do
+      expect(moves.map(&:first)).to eq(%w[e-11 e-12])
     end
   end
 

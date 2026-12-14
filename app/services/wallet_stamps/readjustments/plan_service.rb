@@ -9,7 +9,8 @@ module WalletStamps
     # An event is kept by its wallet while the running total before it is under the wallet's share,
     # so the event that crosses the share is the boundary and stays. Every later event moves to the
     # first wallet after it that still covers the code's key, one pass in priority order. A move never
-    # goes back to an earlier wallet, and usage no later wallet covers stays where it is.
+    # goes back to an earlier wallet, and usage no later wallet covers stays where it is. An event that
+    # costs nothing or less stays too: handing a credit to a payer would grow what that payer owes.
     class PlanService < BaseService
       Result = BaseResult[:moves, :skipped]
 
@@ -192,7 +193,7 @@ module WalletStamps
           if kept_total < item.share
             kept_total += cost.call(entry)
             kept += 1
-          else
+          elsif cost.call(entry).positive?
             past << entry
           end
         end
