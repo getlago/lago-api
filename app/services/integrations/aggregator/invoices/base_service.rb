@@ -23,7 +23,7 @@ module Integrations
         end
 
         def integration_customer
-          @integration_customer ||= invoice.accounting_integration_customer
+          @integration_customer ||= invoice&.accounting_integration_customer
         end
 
         def payload
