@@ -235,6 +235,28 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
   end
 
+  context "when the subscription started at a fractional second, so its first period does" do
+    let(:subscription) { create(:subscription, organization:, customer:, plan:, external_id: "ovf_s1", started_at: Time.zone.parse("2026-12-03 10:00:00.123456")) }
+    let(:rows) { events("e", 15) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+    end
+
+    it "gives the exact bounds of the period on every move, beside the split's key truncated to the second" do
+      expect(period_dates.charges_from_datetime.usec).to eq(123_456)
+      expect(result.moves.size).to eq(5)
+
+      result.moves.each do |move|
+        expect(move.charges_from_datetime).to eq(period_dates.charges_from_datetime)
+        expect(move.charges_to_datetime).to eq(period_dates.charges_to_datetime)
+        expect(move.charges_from_datetime.usec).to eq(123_456)
+        expect(move.period_start).to eq("2026-12-03T10:00:00Z")
+      end
+    end
+  end
+
   context "when a late event is dated before the first one" do
     let(:rows) { [row("late-0", 0)] + events("e", 10) }
 

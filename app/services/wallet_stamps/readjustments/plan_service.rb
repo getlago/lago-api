@@ -16,11 +16,14 @@ module WalletStamps
 
       Move = Data.define(
         :transaction_id, :timestamp, :from_code, :to_code, :kind,
-        :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents
+        :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents,
+        :charges_from_datetime, :charges_to_datetime
       )
 
-      # What one metric of one period is planned with: the subscription the split names, and the prices.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts) do
+      # What one metric of one period is planned with: the subscription the split names, the prices, and the
+      # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
+      # the bounds are what the fees and the invoice subscriptions of the period carry.
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
@@ -32,7 +35,9 @@ module WalletStamps
             period_start:,
             billable_metric_id:,
             charge_id: charge.id,
-            cost_cents: cost_cents(value, price_bucket)
+            cost_cents: cost_cents(value, price_bucket),
+            charges_from_datetime:,
+            charges_to_datetime:
           )
         end
       end
@@ -89,7 +94,7 @@ module WalletStamps
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts])
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last)
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
 
         group.each { walk(it, entries, scope) }
