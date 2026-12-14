@@ -55,6 +55,7 @@ module WalletStamps
       def call
         result.moves = []
         result.skipped = []
+        @repairs = {}
 
         return result unless customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
@@ -103,7 +104,7 @@ module WalletStamps
 
         prices = prices_of(subscription, billable_metric, charge)
         scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts])
-        entries = entries_of(read(subscription, billable_metric, bounds, prices), scope)
+        entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
 
         group.each { walk(it, entries, scope) }
       end
@@ -112,7 +113,10 @@ module WalletStamps
       def prices_of(subscription, billable_metric, charge)
         store = Events::Stores::ClickhouseStore.new(billing_context: Billing::Context.from(subscription:), boundaries: nil, code: billable_metric.code)
 
-        conditions = charge.filters.map do |filter|
+        ActiveRecord::Associations::Preloader.new(records: [charge], associations: {filters: {values: :billable_metric_filter}}).call
+        filters = charge.filters.to_a
+
+        conditions = filters.map do |filter|
           matching_and_ignored = Events::BillingPeriodFilters::MatchingAndIgnoredService.call!(
             target_filter: Events::BillingPeriodFilters::FilterTarget.from_charge(charge:, filter:)
           )
@@ -120,7 +124,7 @@ module WalletStamps
           store.filters_condition_sql(matching_filters: matching_and_ignored.matching_filters, ignored_filters: matching_and_ignored.ignored_filters)
         end
 
-        {conditions:, amounts: [charge.properties["amount"], *charge.filters.map { it.properties["amount"].presence || charge.properties["amount"] }]}
+        {conditions:, amounts: [charge.properties["amount"], *filters.map { it.properties["amount"].presence || charge.properties["amount"] }]}
       end
 
       def period_bounds(subscription, period_start, charge)
@@ -157,11 +161,12 @@ module WalletStamps
           .first&.invoice
       end
 
-      def read(subscription, billable_metric, (from, to), prices)
+      def read(subscription, billable_metric, (from, to), prices, wallet_codes)
         EventsReader.call!(
           organization_id: customer.organization_id,
           code: billable_metric.code,
           external_subscription_id: subscription.external_id,
+          wallet_codes: wallet_codes,
           from:,
           to:,
           watermark:,
@@ -190,10 +195,11 @@ module WalletStamps
           end
 
           if reversal.value != -original.value
-            result.moves << scope.move(
+            @repairs[base_id] = scope.move(
               transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, to_code: replacement.wallet_code,
               kind: :repair, value: original.value, price_bucket: original.price_bucket
             )
+            result.moves << @repairs[base_id]
           end
 
           [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, moved: true)]
@@ -243,7 +249,8 @@ module WalletStamps
       end
 
       def replace_repair(entry, from_code, to_code, scope)
-        result.moves.reject! { it.transaction_id == entry.base_id && it.kind == :repair }
+        repair = @repairs.delete(entry.base_id)
+        result.moves.delete(repair) if repair
         result.moves << scope.move(
           transaction_id: entry.base_id,
           timestamp: entry.timestamp,

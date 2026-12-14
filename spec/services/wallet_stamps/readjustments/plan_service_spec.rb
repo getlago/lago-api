@@ -72,6 +72,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
           organization_id: organization.id,
           code: "tokens",
           external_subscription_id: "ovf_s1",
+          wallet_codes: ["wallet_a"],
           from: period_dates.charges_from_datetime,
           to: period_dates.charges_to_datetime,
           watermark: nil
@@ -196,8 +197,9 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         ]
       end
 
-      it "plans a repair of the pair" do
-        expect(moves).to include(["e-11", "wallet_a", "wallet_b", :repair])
+      it "plans a repair of the pair, and nothing else" do
+        expect(moves).to eq([["e-11", "wallet_a", "wallet_b", :repair]])
+        expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"))
       end
     end
   end
@@ -366,6 +368,97 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "prices the matching events with the filter's amount" do
       expect(moves.map(&:first)).to eq(%w[m-3])
+    end
+  end
+
+  context "when the payer's last cent is used by an event" do
+    let(:rows) { events("e", 13) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 150)
+    end
+
+    it "gives that event to the payer and leaves the next one where it is" do
+      expect(moves.map(&:first)).to eq(%w[e-11 e-12])
+      expect(result.moves.map(&:cost_cents)).to eq([BigDecimal("100"), BigDecimal("100")])
+    end
+  end
+
+  context "with two metrics stamped wallet_a" do
+    let(:second_metric) { create(:sum_billable_metric, organization:, code: "images", field_name: "images") }
+    let(:rows) { events("e", 12) }
+    let(:second_rows) { (1..12).map { row("i-#{it}", it, code: "wallet_a") } }
+
+    before do
+      create(:standard_charge, organization:, plan:, billable_metric: second_metric, accepts_target_wallet: true, properties: {amount: "1"})
+      Wallet.destroy_all
+      create(
+        :wallet, customer:, organization:, code: "wallet_a", priority: 1,
+        ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => 1000, "#{second_metric.id}/wallet_a" => 1100}}}
+      )
+      create(
+        :wallet, customer:, organization:, code: "wallet_b", priority: 2,
+        ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => 200, "#{second_metric.id}/wallet_a" => 100}}}
+      )
+      allow(WalletStamps::Readjustments::EventsReader).to receive(:call!) do |code:, **|
+        WalletStamps::Readjustments::EventsReader::Result.new.tap { it.rows = (code == "tokens") ? rows : second_rows }
+      end
+    end
+
+    it "walks each metric with its own events and its own share" do
+      expect(result.moves.map { [it.billable_metric_id == billable_metric.id, it.transaction_id] }).to match_array(
+        [[true, "e-11"], [true, "e-12"], [false, "i-12"]]
+      )
+    end
+
+    it "reads each metric once" do
+      result
+
+      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).twice
+    end
+  end
+
+  context "when a repaired pair is also past its new wallet's share" do
+    let(:rows) do
+      events("e", 10) + [
+        row("e-11", 11, value: 3),
+        row("e-11-wallet-readjustment-reversal", 11, value: -1),
+        row("e-11-wallet-readjustment-replacement", 11, code: "wallet_b")
+      ]
+    end
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_b" => 0)
+      create_wallet("wallet_c", 3, "wallet_b" => 300)
+    end
+
+    it "plans one rewrite of it, in place of the repair" do
+      expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite]])
+    end
+  end
+
+  context "with two charge filters" do
+    let(:rows) { [row("m-1", 1, bucket: 1), row("m-2", 2, bucket: 2)] }
+
+    before do
+      %w[pro basic].each_with_index do |model, index|
+        filter = create(:billable_metric_filter, billable_metric:, key: "model#{index}", values: [model])
+        charge_filter = create(:charge_filter, charge:, properties: {amount: (5 + index).to_s})
+        create(:charge_filter_value, charge_filter:, billable_metric_filter: filter, values: [model])
+      end
+      create_wallet("wallet_a", 1, "wallet_a" => 100)
+      create_wallet("wallet_b", 2, "wallet_a" => 1000)
+    end
+
+    it "loads the values of the filters once for all of them" do
+      queries = []
+      callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "charge_filter_values"') }
+
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { result }
+
+      expect(queries.size).to eq(1)
     end
   end
 

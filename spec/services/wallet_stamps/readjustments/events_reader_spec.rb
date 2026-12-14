@@ -1,0 +1,62 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe WalletStamps::Readjustments::EventsReader do
+  subject(:rows) { described_class.call!(**params).rows }
+
+  let(:params) do
+    {
+      organization_id: "org_1",
+      code: "tokens",
+      external_subscription_id: "ovf_s1",
+      wallet_codes: %w[wallet_a wallet_b],
+      from: Time.zone.parse("2026-12-01"),
+      to: Time.zone.parse("2026-12-31 23:59:59"),
+      watermark: Time.zone.parse("2026-12-14 10:00:00")
+    }
+  end
+  let(:sqls) { [] }
+  let(:connection) { instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter) }
+  let(:sql) { sqls.sole }
+
+  before do
+    allow(connection).to receive(:select_all) do |statement|
+      sqls << statement
+      []
+    end
+    allow(Events::Stores::Utils::ClickhouseConnection).to receive(:connection_with_retry).and_yield(connection)
+  end
+
+  it "reads the rows of the codes asked for, the rows of a readjustment and the originals those rows belong to" do
+    rows
+
+    expect(sql).to include("properties['target_wallet_code'] IN ('wallet_a','wallet_b')")
+    expect(sql).to include("transaction_id LIKE '%-wallet-readjustment-%'")
+    expect(sql).to include("transaction_id IN (SELECT replaceRegexpOne(transaction_id")
+  end
+
+  it "bounds every read by the organization, the metric, the subscription, the period and the watermark" do
+    rows
+
+    expect(sql).to include("organization_id = 'org_1' AND code = 'tokens' AND external_subscription_id = 'ovf_s1'")
+    expect(sql).to include("timestamp >= '2026-12-01 00:00:00'")
+    expect(sql).to include("enriched_at <= '2026-12-14 10:00:00'")
+  end
+
+  it "reads rows of one stored version only, in time order" do
+    rows
+
+    expect(sql).to include("FROM events_enriched FINAL")
+    expect(sql).to include("ORDER BY timestamp ASC, transaction_id ASC")
+  end
+
+  it "reads no wallet code that is empty" do
+    expect(sql_for(wallet_codes: [])).not_to include("target_wallet_code'] IN ()")
+  end
+
+  def sql_for(**overrides)
+    described_class.call!(**params, **overrides)
+    sqls.last
+  end
+end

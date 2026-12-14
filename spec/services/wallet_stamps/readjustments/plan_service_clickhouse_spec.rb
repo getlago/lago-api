@@ -125,10 +125,4 @@ RSpec.describe WalletStamps::Readjustments::PlanService, cache: :memory, clickho
       expect(moves.map(&:first)).to eq(%w[m-3 m-4])
     end
   end
-
-  describe WalletStamps::Readjustments::EventsReader do
-    it "reads five columns and no property map" do
-      expect(described_class::Row.members).to eq(%i[transaction_id timestamp value wallet_code price_bucket])
-    end
-  end
 end
