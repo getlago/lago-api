@@ -76,6 +76,16 @@ module LagoHttpClient
       request(req)
     end
 
+    def get_with_response(headers)
+      req = Net::HTTP::Get.new(uri.request_uri)
+
+      headers.keys.each do |key|
+        req[key] = headers[key]
+      end
+
+      request(req)
+    end
+
     def put_with_response(body, headers)
       req = Net::HTTP::Put.new(uri.request_uri, "Content-Type" => "application/json")
 

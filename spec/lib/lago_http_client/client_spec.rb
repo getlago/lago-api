@@ -300,6 +300,36 @@ RSpec.describe LagoHttpClient::Client do
     end
   end
 
+  describe "#get_with_response" do
+    let(:request_headers) { {"Authorization" => "Bearer token"} }
+
+    context "when response is successful" do
+      before do
+        stub_request(:get, url)
+          .with(headers: {"Authorization" => "Bearer token"})
+          .to_return(body: '{"amount": 9.86}', status: 200)
+      end
+
+      it "returns the raw Net::HTTP response without parsing its body" do
+        response = client.get_with_response(request_headers)
+
+        expect(response).to be_a(Net::HTTPResponse)
+        expect(response.code).to eq "200"
+        expect(response.body).to eq '{"amount": 9.86}'
+      end
+    end
+
+    context "when response status code is NOT 2xx" do
+      before do
+        stub_request(:get, url).to_return(body: "Error", status: 404)
+      end
+
+      it "raises an HttpError" do
+        expect { client.get_with_response({}) }.to raise_error(LagoHttpClient::HttpError)
+      end
+    end
+  end
+
   describe "#put_with_response" do
     let(:request_body) { {data: "updated"} }
     let(:request_headers) { {"Authorization" => "Bearer token"} }
