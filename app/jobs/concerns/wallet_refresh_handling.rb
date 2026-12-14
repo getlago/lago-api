@@ -21,6 +21,9 @@ module WalletRefreshHandling
 
   # Giving up is not a failure: the provider rate limit is shared and the clock job will pick the
   # customer up again. Logged rather than raised to keep sustained throttling out of the dead set.
+  # Releasing the uniqueness lock stays with the job that needs it (RefreshWalletJob): under
+  # until_and_while_executing the enqueue lock was released when the run started, so an unlock here
+  # could delete the lock of the run queued after it.
   def give_up_on_throttling(error)
     Rails.logger.warn(
       "#{self.class.name.demodulize} reached max throttling retry attempts " \
