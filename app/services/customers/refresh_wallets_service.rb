@@ -4,14 +4,21 @@ module Customers
   class RefreshWalletsService < BaseService
     Result = BaseResult[:wallets]
 
-    def initialize(customer:, include_generating_invoices: false)
+    # arm: whether an overflow found by this refresh may enqueue the readjustment. record_overflow:
+    # when it may not, whether the overflow found is still stored as the last one seen.
+    # expected_ingested_at: per subscription, epoch milliseconds, as the realtime refresh gets it.
+    def initialize(customer:, include_generating_invoices: false, arm: true, record_overflow: false, expected_ingested_at: {})
       @customer = customer
       @include_generating_invoices = include_generating_invoices
+      @arm = arm
+      @record_overflow = record_overflow
+      @expected_ingested_at = expected_ingested_at
 
       super
     end
 
     def call
+      watermark = ingestion_watermark
       reservations = capture_reservations
 
       allocation = Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
@@ -21,7 +28,7 @@ module Customers
         draft_invoices_fees:,
         progressive_billing_fees:,
         pay_in_advance_fees:,
-        with_billable_metric_amounts: streamed_event_types.any?
+        with_billable_metric_amounts: streamed_event_types.any? || stamping?
       )
 
       # The cascade makes every wallet's allocation depend on the others' balances, so all
@@ -40,6 +47,7 @@ module Customers
       hand_off_reservations(reservations)
 
       recompute_wallet_stamps
+      detect_overflow(allocation.billable_metric_amounts, watermark)
 
       customer.update!(awaiting_wallet_refresh: false)
 
@@ -55,7 +63,37 @@ module Customers
 
     private
 
-    attr_reader :customer, :include_generating_invoices, :refresh_claim
+    attr_reader :customer, :include_generating_invoices, :arm, :record_overflow, :expected_ingested_at, :refresh_claim
+
+    def stamping?
+      customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
+    end
+
+    # What the allocation read is the ingested events up to here: taken before its first read.
+    def ingestion_watermark
+      expected = expected_ingested_at.values.max
+      expected ? Time.zone.at(expected.to_i / 1000.0) : Time.current
+    end
+
+    def detect_overflow(amounts, watermark)
+      return unless stamping?
+
+      marker = WalletStamps::Readjustments::Marker
+      overflow = WalletStamps::Readjustments::DetectService.call!(wallets: allocatable_wallets, amounts:).overflow
+
+      if overflow.empty?
+        after_commit { marker.clear(customer) }
+      elsif overflow != marker.read(customer)[:overflow]
+        if arm
+          after_commit do
+            marker.write(customer, overflow:, watermark:)
+            WalletStamps::ReadjustJob.set(wait: WalletStamps::RecomputeService.delay + 30.seconds).perform_later(customer)
+          end
+        elsif record_overflow
+          after_commit { marker.write(customer, overflow:) }
+        end
+      end
+    end
 
     def recompute_wallet_stamps
       WalletStamps::RecomputeService.call!(customer:)

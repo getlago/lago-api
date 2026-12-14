@@ -6,6 +6,12 @@ module WalletStamps
 
     DEFAULT_DELAY_SECONDS = 120
 
+    def self.delay
+      seconds = Integer(ENV.fetch("LAGO_WALLET_STAMP_DELAY_SECONDS", DEFAULT_DELAY_SECONDS), exception: false)
+
+      (seconds&.positive? ? seconds : DEFAULT_DELAY_SECONDS).seconds
+    end
+
     def initialize(customer:, after_flag_on: false, flipped_at: nil)
       @customer = customer
       @after_flag_on = after_flag_on
@@ -58,9 +64,7 @@ module WalletStamps
     end
 
     def delay
-      seconds = Integer(ENV.fetch("LAGO_WALLET_STAMP_DELAY_SECONDS", DEFAULT_DELAY_SECONDS), exception: false)
-
-      (seconds&.positive? ? seconds : DEFAULT_DELAY_SECONDS).seconds
+      self.class.delay
     end
 
     def top_wallet_code

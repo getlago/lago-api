@@ -1,0 +1,451 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memory do
+  subject(:result) { described_class.call!(customer:, watermark:) }
+
+  let(:organization) { create(:organization, clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"], feature_flags: ["top_prio_wallet_stamping"]) }
+  let(:customer) { create(:customer, organization:) }
+  let(:billable_metric) { create(:sum_billable_metric, organization:, code: "tokens", field_name: "tokens") }
+  let(:plan) { create(:plan, organization:, amount_currency: "USD", amount_cents: 0) }
+  let(:subscription) { create(:subscription, organization:, customer:, plan:, external_id: "ovf_s1", started_at: Time.zone.parse("2026-11-01")) }
+  let(:charge) { create(:standard_charge, organization:, plan:, billable_metric:, accepts_target_wallet: true, properties: {amount: "1"}) }
+  let(:watermark) { nil }
+  let(:period_dates) { Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true) }
+  let(:period_start) { period_dates.charges_from_datetime.iso8601 }
+  let(:rows) { [] }
+  let(:base_time) { Time.zone.parse("2026-12-14 10:00:00") }
+  let(:reader_result) { WalletStamps::Readjustments::EventsReader::Result.new.tap { it.rows = rows } }
+
+  around { |example| travel_to(Time.zone.parse("2026-12-14 12:00:00")) { example.run } }
+
+  before do
+    charge
+    allow(WalletStamps::Readjustments::EventsReader).to receive(:call!).and_return(reader_result)
+  end
+
+  def create_wallet(code, priority, split = {})
+    amounts = split.empty? ? {} : {subscription.id => {period_start => split.transform_keys { "#{billable_metric.id}/#{it}" }}}
+
+    create(:wallet, customer:, organization:, code:, priority:, ongoing_billable_metric_amounts: amounts)
+  end
+
+  def move_split_to_period(period)
+    Wallet.find_each do |wallet|
+      wallet.update!(ongoing_billable_metric_amounts: {subscription.id => {period => wallet.ongoing_billable_metric_amounts.dig(subscription.id, period_start)}})
+    end
+  end
+
+  def row(transaction_id, seconds, value: 1, code: "wallet_a", bucket: 0)
+    WalletStamps::Readjustments::EventsReader::Row.new(
+      transaction_id:, timestamp: base_time + seconds, value: BigDecimal(value.to_s), wallet_code: code, price_bucket: bucket
+    )
+  end
+
+  def events(prefix, count, **)
+    (1..count).map { row("#{prefix}-#{it}", it, **) }
+  end
+
+  def moves
+    result.moves.map { [it.transaction_id, it.from_code, it.to_code, it.kind] }
+  end
+
+  context "with A 10 and B 100 and 15 events of 1 token at 1 stamped A" do
+    let(:rows) { events("e", 15) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+    end
+
+    it "moves events 11 to 15 to B, in timestamp order" do
+      expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+    end
+
+    it "reads the metric's events of the open period with the marker's watermark and no billed bound" do
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {}, watermark: base_time)
+
+      described_class.call!(customer:)
+
+      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(
+        hash_including(
+          organization_id: organization.id,
+          code: "tokens",
+          external_subscription_id: "ovf_s1",
+          from: period_dates.charges_from_datetime,
+          to: period_dates.charges_to_datetime,
+          after: nil,
+          watermark: base_time
+        )
+      )
+    end
+
+    context "with a watermark given" do
+      let(:watermark) { base_time + 1.minute }
+
+      it "reads only up to it" do
+        result
+
+        expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(watermark:))
+      end
+    end
+
+    it "logs the plan once per key" do
+      allow(Rails.logger).to receive(:info)
+
+      result
+
+      expect(Rails.logger).to have_received(:info).with(
+        a_string_including("share=1000 kept=10 moving=5", "code=wallet_a", "targets=wallet_b")
+      ).once
+    end
+
+    it "takes no lock, so a refresh of the customer during the walk cannot fail on one" do
+      allow(Customers::LockService).to receive(:call!).and_call_original
+
+      result
+
+      expect(Customers::LockService).not_to have_received(:call!)
+    end
+
+    it "writes nothing" do
+      expect { result }.not_to change { [WalletStamp.count, Wallet.pluck(:updated_at)] }
+    end
+
+    context "when the earlier moves are already in the events" do
+      let(:rows) do
+        events("e", 10) + (11..15).flat_map do |i|
+          [
+            row("e-#{i}", i),
+            row("e-#{i}-wallet-readjustment-reversal", i, value: -1),
+            row("e-#{i}-wallet-readjustment-replacement", i, code: "wallet_b")
+          ]
+        end
+      end
+
+      before do
+        WalletStamps::Readjustments::Marker.clear(customer)
+        Wallet.find_by!(code: "wallet_a").update!(ongoing_billable_metric_amounts: {})
+        Wallet.find_by!(code: "wallet_b").update!(ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_b" => 500}}})
+        Wallet.find_by!(code: "wallet_a").update!(ongoing_billable_metric_amounts: {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => 1000}}})
+      end
+
+      it "plans nothing" do
+        expect(moves).to eq([])
+      end
+    end
+
+    context "when the earlier moves are stored but the split still shows the overflow" do
+      let(:rows) do
+        events("e", 10) + (11..15).flat_map do |i|
+          [
+            row("e-#{i}", i),
+            row("e-#{i}-wallet-readjustment-reversal", i, value: -1),
+            row("e-#{i}-wallet-readjustment-replacement", i, code: "wallet_b")
+          ]
+        end
+      end
+
+      it "counts the originals that have a reversal as netted and plans nothing" do
+        expect(moves).to eq([])
+      end
+    end
+
+    context "when a client re-sent a moved original with another value" do
+      let(:rows) do
+        events("e", 10) + [
+          row("e-11", 11, value: 3),
+          row("e-11-wallet-readjustment-reversal", 11, value: -1),
+          row("e-11-wallet-readjustment-replacement", 11, code: "wallet_b")
+        ]
+      end
+
+      it "plans a repair of the pair" do
+        expect(moves).to include(["e-11", "wallet_a", "wallet_b", :repair])
+      end
+    end
+  end
+
+  context "when a late event is dated before the first one" do
+    let(:rows) { [row("late-0", 0)] + events("e", 10) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 100)
+    end
+
+    it "moves the event now past the share, event 10" do
+      expect(moves).to eq([["e-10", "wallet_a", "wallet_b", :move]])
+    end
+  end
+
+  context "with two events at the same instant" do
+    let(:rows) { [row("e-b", 1), row("e-a", 1)] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 100)
+      create_wallet("wallet_b", 2, "wallet_a" => 100)
+    end
+
+    it "cuts them by transaction id" do
+      expect(moves.map(&:first)).to eq(["e-b"])
+    end
+  end
+
+  context "when the share ends inside an event" do
+    let(:rows) { events("b", 4, value: 4) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 600)
+    end
+
+    it "keeps the boundary event with the wallet" do
+      expect(moves).to eq([["b-4", "wallet_a", "wallet_b", :move]])
+    end
+  end
+
+  context "when the share is zero" do
+    let(:rows) { events("e", 3) }
+
+    before do
+      create_wallet("wallet_a", 1)
+      create_wallet("wallet_b", 2, "wallet_a" => 300)
+    end
+
+    it "moves every event" do
+      expect(moves.map(&:first)).to eq(%w[e-1 e-2 e-3])
+    end
+  end
+
+  context "with a negative event past the cut" do
+    let(:rows) { events("e", 12) + [row("neg", 13, value: -1)] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 300)
+    end
+
+    it "moves it with the others" do
+      expect(moves.map(&:first)).to eq(%w[e-11 e-12 neg])
+    end
+  end
+
+  context "when A 10, B 3 and C 100 and 15 events stamped A" do
+    let(:rows) { events("g", 15) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 300)
+      create_wallet("wallet_c", 3, "wallet_a" => 200)
+    end
+
+    it "moves 11 to 13 to B and 14 to 15 to C, none from B to C" do
+      expect(moves).to eq(
+        (11..13).map { ["g-#{it}", "wallet_a", "wallet_b", :move] } + (14..15).map { ["g-#{it}", "wallet_a", "wallet_c", :move] }
+      )
+    end
+  end
+
+  context "when no wallet after A covers the rest" do
+    let(:rows) { events("g", 15) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 300)
+    end
+
+    it "moves 11 to 13 and leaves 14 and 15 on A" do
+      expect(moves.map(&:first)).to eq(%w[g-11 g-12 g-13])
+    end
+  end
+
+  context "when a replacement under B is no longer paid by B" do
+    let(:rows) do
+      events("e", 10) + (11..13).flat_map do |i|
+        [row("e-#{i}", i), row("e-#{i}-wallet-readjustment-reversal", i, value: -1), row("e-#{i}-wallet-readjustment-replacement", i, code: "wallet_b")]
+      end
+    end
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_b" => 100)
+      create_wallet("wallet_c", 3, "wallet_b" => 200)
+    end
+
+    it "rewrites the replacements past B's share to C, and never plans a move back to A" do
+      expect(moves).to eq([["e-12", "wallet_b", "wallet_c", :rewrite], ["e-13", "wallet_b", "wallet_c", :rewrite]])
+    end
+  end
+
+  context "when only wallets before the stamped one could pay" do
+    let(:rows) { events("k", 5, code: "wallet_b") }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_b" => 300)
+      create_wallet("wallet_b", 2, "wallet_b" => 200)
+    end
+
+    it "plans no move" do
+      expect(moves).to eq([])
+    end
+  end
+
+  context "with a charge filter priced apart" do
+    let(:rows) { [row("m-1", 1, bucket: 1), row("m-2", 2), row("m-3", 3, bucket: 1)] }
+
+    before do
+      filter = create(:billable_metric_filter, billable_metric:, key: "model", values: %w[pro])
+      charge_filter = create(:charge_filter, charge:, properties: {amount: "5"})
+      create(:charge_filter_value, charge_filter:, billable_metric_filter: filter, values: %w[pro])
+      create_wallet("wallet_a", 1, "wallet_a" => 600)
+      create_wallet("wallet_b", 2, "wallet_a" => 600)
+    end
+
+    it "prices the matching events with the filter's amount" do
+      expect(moves.map(&:first)).to eq(%w[m-3])
+    end
+  end
+
+  context "when a finalized progressive billing invoice billed the start of the period" do
+    let(:rows) { events("e", 3) }
+    let(:billed_to) { base_time + 30.seconds }
+
+    before do
+      invoice = create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing)
+      create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: period_dates.charges_from_datetime, charges_to_datetime: billed_to)
+      create_wallet("wallet_a", 1, "wallet_a" => 100)
+      create_wallet("wallet_b", 2, "wallet_a" => 200)
+    end
+
+    it "reads only the events after what was billed" do
+      result
+
+      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(after: billed_to))
+    end
+
+    context "when the invoice is a draft" do
+      before { Invoice.update_all(status: Invoice.statuses[:draft]) } # rubocop:disable Rails/SkipsModelValidations
+
+      it "does not bound the read" do
+        result
+
+        expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(after: nil))
+      end
+    end
+  end
+
+  describe "guards" do
+    let(:rows) { events("e", 15) }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:info)
+    end
+
+    def expect_skipped(reason, **context)
+      expect(result.moves).to eq([])
+      expect(result.skipped).to include(hash_including(reason:, **context))
+      expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=#{reason}"))
+      expect(WalletStamps::Readjustments::EventsReader).not_to have_received(:call!)
+    end
+
+    context "with a recurring metric" do
+      let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, code: "tokens", field_name: "tokens") }
+
+      it { expect_skipped(:metric_not_supported, billable_metric_id: billable_metric.id) }
+    end
+
+    context "with a metric that is not a sum" do
+      let(:billable_metric) { create(:max_billable_metric, organization:, code: "tokens", field_name: "tokens") }
+
+      it { expect_skipped(:metric_not_supported) }
+    end
+
+    context "with a pay in advance charge" do
+      let(:charge) { create(:standard_charge, organization:, plan:, billable_metric:, accepts_target_wallet: true, pay_in_advance: true, invoiceable: true, properties: {amount: "1"}) }
+
+      it { expect_skipped(:charge_not_supported, charge_id: charge.id) }
+    end
+
+    context "with a charge that is not standard" do
+      let(:charge) { create(:graduated_charge, organization:, plan:, billable_metric:, accepts_target_wallet: true) }
+
+      it { expect_skipped(:charge_not_supported, charge_id: charge.id) }
+    end
+
+    context "with two charges on the metric" do
+      before { create(:standard_charge, organization:, plan:, billable_metric:, properties: {amount: "2"}) }
+
+      it { expect_skipped(:several_charges_on_metric) }
+    end
+
+    context "with a pricing unit" do
+      before { create(:applied_pricing_unit, pricing_unitable: charge, organization:) }
+
+      it { expect_skipped(:charge_not_supported, charge_id: charge.id) }
+    end
+
+    context "with a metric rounded to whole units" do
+      before { billable_metric.update!(rounding_function: "round", rounding_precision: 0) }
+
+      it { expect_skipped(:metric_not_supported) }
+    end
+
+    context "with another active subscription" do
+      before { create(:subscription, organization:, customer:, plan: create(:plan, organization:), started_at: Time.zone.parse("2026-11-01")) }
+
+      it "skips the customer" do
+        subscription
+
+        expect(result.moves).to eq([])
+        expect(result.skipped).to include(hash_including(reason: :several_subscriptions))
+      end
+    end
+
+    context "when the period is not open and has no draft invoice" do
+      before { move_split_to_period("2026-10-01T00:00:00Z") }
+
+      it "plans nothing" do
+        subscription
+
+        expect(result.moves).to eq([])
+      end
+    end
+
+    context "when the period is a draft whose invoice has coupons" do
+      before do
+        invoice = create(:invoice, :draft, customer:, organization:, coupons_amount_cents: 100)
+        create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59"))
+        move_split_to_period("2026-10-01T00:00:00Z")
+      end
+
+      it { expect_skipped(:draft_with_coupons) }
+    end
+  end
+
+  context "when the organization lacks the flag" do
+    let(:organization) { create(:organization, clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"]) }
+
+    before { create_wallet("wallet_a", 1, "wallet_a" => 1000) }
+
+    it "plans nothing" do
+      expect(result.moves).to eq([])
+    end
+  end
+
+  context "when a stamped code is carried by no wallet" do
+    let(:rows) { events("e", 15, code: "ghost") }
+
+    before do
+      create_wallet("wallet_a", 1, "ghost" => 1000)
+      create_wallet("wallet_b", 2, "ghost" => 500)
+    end
+
+    it "plans nothing" do
+      expect(moves).to eq([])
+    end
+  end
+end
