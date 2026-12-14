@@ -2328,6 +2328,18 @@
               "description": "Organization was linked as a sandbox",
               "isDeprecated": false,
               "deprecationReason": null
+            },
+            {
+              "name": "org_deactivated",
+              "description": "Organization was deactivated",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "org_reactivated",
+              "description": "Organization was reactivated",
+              "isDeprecated": false,
+              "deprecationReason": null
             }
           ],
           "possibleTypes": null
@@ -59748,7 +59760,7 @@
         {
           "kind": "ENUM",
           "name": "OrganizationActivationStatusEnum",
-          "description": "Whether an organization is open, or a self-serve production organization waiting for a payment method",
+          "description": "Whether an organization is open, waiting for a payment method, or deactivated by Lago",
           "fields": null,
           "inputFields": null,
           "interfaces": null,
@@ -59762,6 +59774,12 @@
             {
               "name": "active",
               "description": "Open",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivated",
+              "description": "Deactivated by Lago",
               "isDeprecated": false,
               "deprecationReason": null
             }
