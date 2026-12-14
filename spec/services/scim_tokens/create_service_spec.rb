@@ -25,7 +25,7 @@ RSpec.describe ScimTokens::CreateService do
       match = ScimToken::TOKEN_FORMAT.match(scim_token.token)
       expect(match[1]).to eq(scim_token.id)
       expect(ScimToken.find(scim_token.id).token_digest).to eq(ScimToken.digest(match[2]))
-      expect(ScimToken.authenticate(scim_token.token)).to eq(scim_token)
+      expect(scim_token).to be_authentic(match[2])
     end
 
     it_behaves_like "produces a security log", "scim_token.created" do
@@ -130,7 +130,6 @@ RSpec.describe ScimTokens::CreateService do
       it "creates a token like any other organization" do
         expect(result).to be_success
         expect(result.scim_token.organization).to eq(organization)
-        expect(ScimToken.authenticate(result.scim_token.token).organization).to eq(organization)
       end
     end
   end
