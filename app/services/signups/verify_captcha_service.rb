@@ -33,6 +33,15 @@ module Signups
     # must be set when this is on, or every reset fails closed (captcha_unavailable).
     def self.password_reset_enforced? = ENV["LAGO_RECAPTCHA_PASSWORD_RESET"].to_s.strip == "true"
 
+    # Run at boot: enforcing the password-reset captcha without a key would fail every reset closed, so refuse the deploy.
+    def self.validate!(enforced: password_reset_enforced?, key: secret_key)
+      return unless enforced && key.to_s.strip.empty?
+
+      raise ArgumentError,
+        "LAGO_RECAPTCHA_SECRET_KEY must be set when LAGO_RECAPTCHA_PASSWORD_RESET is true, " \
+        "or every password reset fails closed (captcha_unavailable)"
+    end
+
     def initialize(token:, action:, remote_ip: nil)
       @token = token
       @action = action

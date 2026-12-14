@@ -94,10 +94,13 @@ module GuardsSignupAttempts
   # address, so every client shares one counter. A public proxy missing from LAGO_TRUSTED_PROXIES never shows here.
   def report_signup_limit(rule)
     trusted = trusted_proxy_ip?
-    Rails.logger.warn("#{GuardsSignupAttempts.name} limit reached rule=#{rule} trusted_ip=#{trusted}")
+    reset = rule.to_s.start_with?("password_reset")
+    flow = reset ? "Password reset" : "Signup"
+    Rails.logger.warn("#{flow} attempts limit reached rule=#{rule} trusted_ip=#{trusted}")
 
-    if trusted && Auth::AttemptsThrottle.first_in_period?("signup_trusted_proxy", 10.minutes)
-      Sentry.capture_message("Signup attempts limit reached from a trusted proxy address", level: :warning, extra: {rule:})
+    throttle_key = reset ? "password_reset_trusted_proxy" : "signup_trusted_proxy"
+    if trusted && Auth::AttemptsThrottle.first_in_period?(throttle_key, 10.minutes)
+      Sentry.capture_message("#{flow} attempts limit reached from a trusted proxy address", level: :warning, extra: {rule:})
     end
   end
 

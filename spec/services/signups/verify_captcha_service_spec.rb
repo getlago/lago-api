@@ -287,4 +287,24 @@ RSpec.describe Signups::VerifyCaptchaService do
       end
     end
   end
+
+  describe ".validate!" do
+    it "raises when password-reset enforcement is on without a key" do
+      expect { described_class.validate!(enforced: true, key: nil) }
+        .to raise_error(ArgumentError, /LAGO_RECAPTCHA_SECRET_KEY/)
+    end
+
+    it "raises when the key is only whitespace" do
+      expect { described_class.validate!(enforced: true, key: "  ") }
+        .to raise_error(ArgumentError, /LAGO_RECAPTCHA_SECRET_KEY/)
+    end
+
+    it "passes when enforcement is on and a key is set" do
+      expect { described_class.validate!(enforced: true, key: "secret") }.not_to raise_error
+    end
+
+    it "passes when enforcement is off, even without a key" do
+      expect { described_class.validate!(enforced: false, key: nil) }.not_to raise_error
+    end
+  end
 end

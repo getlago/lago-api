@@ -227,7 +227,7 @@ RSpec.describe GuardsSignupAttempts do
     it "logs the rule without the IP", :sentry do
       61.times { run("query { checkThing { ok } }") }
 
-      expect(Rails.logger).to have_received(:warn).with("GuardsSignupAttempts limit reached rule=signup_status_per_ip trusted_ip=false")
+      expect(Rails.logger).to have_received(:warn).with("Signup attempts limit reached rule=signup_status_per_ip trusted_ip=false")
       expect(sentry_events).to be_empty
     end
 
