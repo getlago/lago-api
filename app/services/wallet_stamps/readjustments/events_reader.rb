@@ -12,14 +12,13 @@ module WalletStamps
 
       Row = Data.define(:transaction_id, :timestamp, :value, :wallet_code, :price_bucket)
 
-      # after: events at or before it are already billed. watermark: only rows enriched up to it count.
-      def initialize(organization_id:, code:, external_subscription_id:, from:, to:, after: nil, watermark: nil, price_bucket_conditions: [])
+      # watermark: only rows enriched up to it count.
+      def initialize(organization_id:, code:, external_subscription_id:, from:, to:, watermark: nil, price_bucket_conditions: [])
         @organization_id = organization_id
         @code = code
         @external_subscription_id = external_subscription_id
         @from = from
         @to = to
-        @after = after
         @watermark = watermark
         @price_bucket_conditions = price_bucket_conditions
 
@@ -44,7 +43,7 @@ module WalletStamps
 
       private
 
-      attr_reader :organization_id, :code, :external_subscription_id, :from, :to, :after, :watermark, :price_bucket_conditions
+      attr_reader :organization_id, :code, :external_subscription_id, :from, :to, :watermark, :price_bucket_conditions
 
       def sql
         conditions = [
@@ -52,7 +51,6 @@ module WalletStamps
           sanitize_clickhouse_sql(["timestamp >= ? AND timestamp <= ?", from, to]),
           "properties['target_wallet_code'] != ''"
         ]
-        conditions << sanitize_clickhouse_sql(["timestamp > ?", after]) if after
         conditions << sanitize_clickhouse_sql(["enriched_at <= ?", watermark]) if watermark
 
         <<~SQL.squish

@@ -72,6 +72,9 @@ module WalletStamps
         bounds = period_bounds(subscription, period_start)
         return unless bounds
 
+        progressive = progressive_invoice(subscription, bounds.first)
+        return skip(:progressive_invoice_in_period, billable_metric_id: billable_metric.id, charge_id: charge.id, invoice_id: progressive.id) if progressive
+
         prices = prices_of(subscription, billable_metric, charge)
         entries = entries_of(read(subscription, billable_metric, bounds, prices))
 
@@ -123,13 +126,15 @@ module WalletStamps
         [draft.charges_from_datetime, draft.charges_to_datetime]
       end
 
-      # Events a finalized progressive billing or wallet expiration invoice of the period billed never move.
-      def billed_until(subscription, from)
+      # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries
+      # of the whole open period, so the events it billed cannot be told apart by time, and the split after
+      # it is not proved to hold the share of the code. Failed ones count: the allocator nets them too.
+      def progressive_invoice(subscription, from)
         InvoiceSubscription
           .joins(:invoice)
-          .merge(Invoice.finalized.progressive_billing)
+          .merge(Invoice.where(status: %i[finalized failed]).progressive_billing)
           .where(subscription:, charges_from_datetime: from...(from + 1.second))
-          .maximum(:charges_to_datetime)
+          .first&.invoice
       end
 
       def read(subscription, billable_metric, (from, to), prices)
@@ -139,7 +144,6 @@ module WalletStamps
           external_subscription_id: subscription.external_id,
           from:,
           to:,
-          after: billed_until(subscription, from),
           watermark:,
           price_bucket_conditions: prices[:conditions]
         ).rows

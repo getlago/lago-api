@@ -74,7 +74,6 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
           external_subscription_id: "ovf_s1",
           from: period_dates.charges_from_datetime,
           to: period_dates.charges_to_datetime,
-          after: nil,
           watermark: nil
         )
       )
@@ -327,30 +326,67 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
   end
 
-  context "when a finalized progressive billing invoice billed the start of the period" do
-    let(:rows) { events("e", 3) }
-    let(:billed_to) { base_time + 30.seconds }
+  context "when a progressive billing invoice of the period exists" do
+    let(:rows) { events("e", 15) }
+    let(:invoice_status) { :finalized }
+    let(:invoice) { create(:invoice, invoice_status, customer:, organization:, invoice_type: :progressive_billing) }
 
     before do
-      invoice = create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing)
-      create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: period_dates.charges_from_datetime, charges_to_datetime: billed_to)
-      create_wallet("wallet_a", 1, "wallet_a" => 100)
-      create_wallet("wallet_b", 2, "wallet_a" => 200)
+      Invoices::CreateInvoiceSubscriptionService.call!(
+        invoice:,
+        subscriptions: [subscription],
+        timestamp: base_time.to_i,
+        invoicing_reason: :progressive_billing
+      )
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:info)
     end
 
-    it "reads only the events after what was billed" do
-      result
+    it "is bound to the whole period, as a real progressive invoice is, which is why the period is skipped" do
+      invoice_subscription = invoice.invoice_subscriptions.sole
 
-      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(after: billed_to))
+      expect(invoice_subscription.charges_from_datetime).to eq(period_dates.charges_from_datetime)
+      expect(invoice_subscription.charges_to_datetime).to be_within(1.second).of(period_dates.charges_to_datetime)
+    end
+
+    it "skips the period and logs it, whatever the share after the invoice is" do
+      expect(moves).to eq([])
+      expect(result.skipped).to include(hash_including(reason: :progressive_invoice_in_period, invoice_id: invoice.id))
+      expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=progressive_invoice_in_period", "invoice_id=#{invoice.id}", "charge_id=#{charge.id}"))
+      expect(WalletStamps::Readjustments::EventsReader).not_to have_received(:call!)
+    end
+
+    context "when the invoice failed" do
+      let(:invoice_status) { :failed }
+
+      it "skips the period too, since the allocator nets failed progressive invoices as well" do
+        expect(moves).to eq([])
+        expect(result.skipped).to include(hash_including(reason: :progressive_invoice_in_period))
+      end
     end
 
     context "when the invoice is a draft" do
-      before { Invoice.update_all(status: Invoice.statuses[:draft]) } # rubocop:disable Rails/SkipsModelValidations
+      let(:invoice_status) { :draft }
 
-      it "does not bound the read" do
-        result
+      it "plans the period" do
+        expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+      end
+    end
 
-        expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(after: nil))
+    context "when the invoice is voided" do
+      let(:invoice_status) { :voided }
+
+      it "plans the period" do
+        expect(moves.size).to eq(5)
+      end
+    end
+
+    context "when the invoice is a wallet expiration one" do
+      let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      it "skips the period" do
+        expect(result.skipped).to include(hash_including(reason: :progressive_invoice_in_period))
       end
     end
   end

@@ -97,12 +97,13 @@ RSpec.describe WalletStamps::Readjustments::PlanService, cache: :memory, clickho
     expect(moves).to eq([])
   end
 
-  it "never plans the events a finalized progressive billing invoice billed" do
+  it "skips a period a finalized progressive billing invoice made, and reads nothing" do
     invoice = create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing)
-    create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: period_dates.charges_from_datetime, charges_to_datetime: base_time + 12.seconds)
+    Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
     (1..15).each { create_event("e-#{it}", it) }
 
-    expect(moves.map(&:first)).to eq(%w[e-13 e-14 e-15])
+    expect(moves).to eq([])
+    expect(result.skipped).to include(hash_including(reason: :progressive_invoice_in_period))
   end
 
   context "with a charge filter priced apart" do
