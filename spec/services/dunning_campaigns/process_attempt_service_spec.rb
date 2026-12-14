@@ -181,6 +181,36 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
       end
     end
 
+    context "with multi_connection" do
+      let(:organization) { create :organization, premium_integrations: %w[auto_dunning], feature_flags: %w[multi_connection] }
+      let(:gocardless_customer) { create :gocardless_customer, customer:, is_default: false }
+      let(:manual_connection) { create(:manual_payment_provider_customer, customer:) }
+      let(:gocardless_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+      let(:manual_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+
+      before do
+        create(:stripe_customer, customer:)
+        create :invoice_connection, invoice: gocardless_invoice, category: :payment, payment_provider_customer: gocardless_customer
+        create :invoice_connection, invoice: manual_invoice, category: :payment, payment_provider_customer: manual_connection
+      end
+
+      it "creates one payment request per payment connection, leaving out the manual one" do
+        expect(result.payment_requests).to eq [payment_request, payment_request]
+
+        expect(PaymentRequests::CreateService).to have_received(:call).twice
+        expect(PaymentRequests::CreateService).to have_received(:call).with(
+          organization:,
+          params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]},
+          dunning_campaign:
+        )
+        expect(PaymentRequests::CreateService).to have_received(:call).with(
+          organization:,
+          params: {external_customer_id: customer.external_id, lago_invoice_ids: [gocardless_invoice.id]},
+          dunning_campaign:
+        )
+      end
+    end
+
     context "when a customer has invoices that are not ready for payment processing" do
       let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true, ready_for_payment_processing: false, total_amount_cents: 99_00 }
 
