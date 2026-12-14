@@ -20,8 +20,44 @@ RSpec.describe Organizations::TerminateBillingJob do
         .and_return(BaseResult.new.single_validation_failure!(field: :subscription, error_code: "cannot_terminate"))
     end
 
-    it "raises, so the job is kept for a retry" do
-      expect { described_class.perform_now(organization) }.to raise_error(BaseService::ValidationFailure)
+    it "retries the job later" do
+      expect { described_class.perform_now(organization) }.to have_enqueued_job(described_class).with(organization)
+    end
+  end
+
+  context "when a subscription waits for its taxes" do
+    before do
+      allow(Subscriptions::TerminateService).to receive(:call)
+        .and_return(BaseResult.new.not_allowed_failure!(code: "cannot_terminate_with_pending_taxes"))
+    end
+
+    it "retries the job later" do
+      expect { described_class.perform_now(organization) }.to have_enqueued_job(described_class).with(organization)
+    end
+  end
+
+  context "when a provider call fails" do
+    before do
+      allow(Subscriptions::TerminateService).to receive(:call)
+        .and_raise(LagoHttpClient::HttpError.new(500, "error", URI("https://example.com")))
+    end
+
+    it "retries the job later" do
+      expect { described_class.perform_now(organization) }.to have_enqueued_job(described_class).with(organization)
+    end
+  end
+
+  context "when the termination keeps failing" do
+    before do
+      allow(Subscriptions::TerminateService).to receive(:call)
+        .and_return(BaseResult.new.single_validation_failure!(field: :subscription, error_code: "cannot_terminate"))
+    end
+
+    it "raises once the retries are spent" do
+      job = described_class.new(organization)
+      job.exception_executions = {[BaseService::FailedResult, LagoHttpClient::HttpError].to_s => 14}
+
+      expect { job.perform_now }.to raise_error(BaseService::ValidationFailure)
     end
   end
 

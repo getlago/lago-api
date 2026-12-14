@@ -11,7 +11,11 @@ module Subscriptions
     end
 
     def call
+      pending_deletion_ids = Organization.pending_deletion.ids.to_set
+
       ending_trial_subscriptions.each do |subscription|
+        next if pending_deletion_ids.include?(subscription.organization_id)
+
         if !subscription.was_billed_since_trial_end &&
             !already_billed_on_day_one?(subscription)
 

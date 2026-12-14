@@ -32,6 +32,31 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
       end
     end
 
+    context "with an ending trial subscription of an organization pending deletion" do
+      let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+      let(:closed_subscription) do
+        create(
+          :subscription,
+          customer: create(:customer, organization: closed_organization),
+          plan: create(:plan, organization: closed_organization, trial_period: 10, pay_in_advance: true),
+          started_at: 15.days.ago
+        )
+      end
+      let(:live_subscription) { create(:subscription, plan:, started_at: 15.days.ago) }
+
+      before do
+        closed_subscription
+        live_subscription
+      end
+
+      it "ends the trials of the other organizations only" do
+        expect { service.call }.to have_enqueued_job(BillSubscriptionJob).with([live_subscription], any_args).once
+
+        expect(closed_subscription.reload.trial_ended_at).to be_nil
+        expect(live_subscription.reload.trial_ended_at).to be_present
+      end
+    end
+
     context "with ending trial subscriptions" do
       it "sets trial_ended_at to trial end date" do
         sub = create(:subscription, plan:, started_at: Time.zone.parse("2024-04-05T12:12:00"))

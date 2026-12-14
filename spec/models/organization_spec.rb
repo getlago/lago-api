@@ -595,6 +595,19 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".pending_deletion" do
+    let(:pending) { create(:organization, deletion_requested_at: Time.current) }
+
+    before do
+      pending
+      create(:organization)
+    end
+
+    it "returns the organizations whose deletion was requested only" do
+      expect(described_class.pending_deletion).to eq([pending])
+    end
+  end
+
   describe ".with_any_premium_integrations" do
     it do
       create(:organization, premium_integrations: %w[okta xero from_email])

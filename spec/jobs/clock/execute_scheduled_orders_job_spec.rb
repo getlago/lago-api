@@ -20,5 +20,22 @@ RSpec.describe Clock::ExecuteScheduledOrdersJob, job: true do
       expect(Orders::ExecuteOrderJob).not_to have_been_enqueued.with(executed_order)
       expect(Orders::ExecuteOrderJob).not_to have_been_enqueued.with(failed_order)
     end
+
+    context "with a due order of an organization pending deletion" do
+      let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+      let(:closed_order) do
+        create(:order, organization: closed_organization, customer: create(:customer, organization: closed_organization),
+          execution_mode: :execute_in_lago, execute_at: 1.hour.ago)
+      end
+
+      before { closed_order }
+
+      it "executes the orders of the other organizations only" do
+        described_class.perform_now
+
+        expect(Orders::ExecuteOrderJob).to have_been_enqueued.with(due_order)
+        expect(Orders::ExecuteOrderJob).not_to have_been_enqueued.with(closed_order)
+      end
+    end
   end
 end

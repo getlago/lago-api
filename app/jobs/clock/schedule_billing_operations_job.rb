@@ -13,9 +13,11 @@ module Clock
 
     def due_customer_ids
       timestamp = Time.current
-      due_cards = ContractRateCard.due_for_billing(timestamp).distinct
+      # Saved operations of an organization pending deletion are still processed: they hold its final invoices.
+      pending_deletion = {organization_id: Organization.pending_deletion.select(:id)}
+      due_cards = ContractRateCard.due_for_billing(timestamp).where.not(customers: pending_deletion).distinct
         .order("contracts.customer_id").pluck("contracts.customer_id")
-      due_cards | Customer.with_due_periodic_operations(timestamp).order(:id).ids
+      due_cards | Customer.with_due_periodic_operations(timestamp).where.not(pending_deletion).order(:id).ids
     end
   end
 end

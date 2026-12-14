@@ -249,6 +249,8 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
+  # The clocks bill no organization pending deletion (`pending_deletion?`): its billing was terminated at the request.
+  scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
