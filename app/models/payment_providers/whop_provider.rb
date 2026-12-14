@@ -14,6 +14,8 @@ module PaymentProviders
       payment.canceled
       payment.requires_action
       setup_intent.succeeded
+      refund.created
+      refund.updated
     ].freeze
 
     PROCESSING_STATUSES = %w[draft open pending authorized].freeze

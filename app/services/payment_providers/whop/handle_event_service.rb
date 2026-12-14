@@ -11,7 +11,9 @@ module PaymentProviders
         "payment.failed" => PaymentProviders::Whop::Webhooks::PaymentEventService,
         "payment.pending" => PaymentProviders::Whop::Webhooks::PaymentEventService,
         "payment.canceled" => PaymentProviders::Whop::Webhooks::PaymentEventService,
-        "payment.requires_action" => PaymentProviders::Whop::Webhooks::PaymentEventService
+        "payment.requires_action" => PaymentProviders::Whop::Webhooks::PaymentEventService,
+        "refund.created" => PaymentProviders::Whop::Webhooks::RefundEventService,
+        "refund.updated" => PaymentProviders::Whop::Webhooks::RefundEventService
       }.freeze
 
       def initialize(payment_provider:, event_json:)
