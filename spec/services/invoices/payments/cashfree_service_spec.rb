@@ -10,7 +10,7 @@ RSpec.describe Invoices::Payments::CashfreeService do
   let(:customer) { create(:customer, payment_provider_code: code) }
   let(:organization) { customer.organization }
   let(:cashfree_payment_provider) { create(:cashfree_provider, organization:, code:) }
-  let(:cashfree_customer) { create(:cashfree_customer, customer:) }
+  let(:cashfree_customer) { create(:cashfree_customer, customer:, payment_provider: cashfree_payment_provider) }
   let(:cashfree_client) { instance_double(LagoHttpClient::Client) }
 
   let(:code) { "cashfree_1" }
@@ -187,6 +187,30 @@ RSpec.describe Invoices::Payments::CashfreeService do
           payment_status: "succeeded",
           ready_for_payment_processing: false
         )
+      end
+
+      context "when the invoice snapshotted another connection with multi_connection" do
+        let(:other_provider) { create(:cashfree_provider, organization:, code: "cashfree_2") }
+        let(:cashfree_customer) { create(:cashfree_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          organization.enable_feature_flag!(:multi_connection)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: cashfree_customer)
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            status: cashfree_payment.status,
+            cashfree_payment:
+          )
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: cashfree_customer.id
+          )
+        end
       end
 
       context "when invoice belongs to another organization" do

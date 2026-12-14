@@ -1361,23 +1361,44 @@ RSpec.describe Invoice do
     end
 
     context "without a snapshot" do
-      it "returns the connection of the customer's payment provider" do
-        expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
-        expect(invoice.payment_provider).to eq(stripe_us)
-        expect(invoice.payment_provider_type).to eq("stripe")
-        expect(invoice.payment_provider_code).to eq("stripe_us")
-        expect(invoice.collected_through_payment_connection?).to be(false)
+      it "returns nothing when the customer has no default connection" do
+        expect(invoice.payment_provider_customer).to be_nil
+        expect(invoice.payment_provider).to be_nil
+        expect(invoice.payment_provider_type).to be_nil
+        expect(invoice.payment_provider_code).to be_nil
       end
 
-      context "when the customer has no payment provider type and the organization has a single provider" do
-        let(:customer) { create(:customer, organization:, payment_provider: nil, payment_provider_code: nil) }
-        let(:gocardless_customer) { nil }
+      context "when the customer has a default connection" do
+        let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
 
-        it "returns the connection of that provider but no type nor code" do
+        it "returns the customer's default connection rather than the customer's provider" do
+          expect(invoice.payment_provider_customer).to eq(gocardless_customer)
+          expect(invoice.payment_provider).to eq(gocardless)
+          expect(invoice.payment_provider_type).to eq("gocardless")
+          expect(invoice.payment_provider_code).to eq("gocardless_eu")
+        end
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "returns the connection of the customer's payment provider" do
           expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
           expect(invoice.payment_provider).to eq(stripe_us)
-          expect(invoice.payment_provider_type).to be_nil
-          expect(invoice.payment_provider_code).to be_nil
+          expect(invoice.payment_provider_type).to eq("stripe")
+          expect(invoice.payment_provider_code).to eq("stripe_us")
+        end
+
+        context "when the customer has no payment provider type and the organization has a single provider" do
+          let(:customer) { create(:customer, organization:, payment_provider: nil, payment_provider_code: nil) }
+          let(:gocardless_customer) { nil }
+
+          it "returns the connection of that provider but no type nor code" do
+            expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+            expect(invoice.payment_provider).to eq(stripe_us)
+            expect(invoice.payment_provider_type).to be_nil
+            expect(invoice.payment_provider_code).to be_nil
+          end
         end
       end
     end
@@ -1395,7 +1416,6 @@ RSpec.describe Invoice do
           expect(invoice.payment_provider).to eq(gocardless)
           expect(invoice.payment_provider_type).to eq("gocardless")
           expect(invoice.payment_provider_code).to eq("gocardless_eu")
-          expect(invoice.collected_through_payment_connection?).to be(true)
         end
 
         context "when multi_connection is disabled" do
@@ -1406,7 +1426,6 @@ RSpec.describe Invoice do
             expect(invoice.payment_provider).to eq(stripe_us)
             expect(invoice.payment_provider_type).to eq("stripe")
             expect(invoice.payment_provider_code).to eq("stripe_us")
-            expect(invoice.collected_through_payment_connection?).to be(false)
           end
         end
       end

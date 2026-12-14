@@ -10,7 +10,7 @@ RSpec.describe Invoices::Payments::StripeService do
   let(:customer) { create(:customer, payment_provider_code: code) }
   let(:organization) { customer.organization }
   let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:) }
-  let(:stripe_customer) { create(:stripe_customer, customer:, payment_method_id: "pm_123456") }
+  let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_payment_provider, payment_method_id: "pm_123456") }
   let(:code) { "stripe_1" }
 
   let(:invoice) do
@@ -63,18 +63,17 @@ RSpec.describe Invoices::Payments::StripeService do
       )
     end
 
-    context "when the invoice snapshotted a connection to another provider than the customer's" do
-      let(:other_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
-      let(:stripe_customer) do
-        create(:stripe_customer, customer:, payment_provider: other_provider, payment_method_id: "pm_123456")
-      end
-
-      before do
-        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
-      end
-
+    context "when the invoice snapshotted another connection than the customer's" do
       context "with multi_connection" do
-        before { organization.enable_feature_flag!(:multi_connection) }
+        let(:other_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+        let(:stripe_customer) do
+          create(:stripe_customer, customer:, payment_provider: other_provider, payment_method_id: "pm_123456")
+        end
+
+        before do
+          organization.enable_feature_flag!(:multi_connection)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
+        end
 
         it "generates the payment url through the provider of the snapshot" do
           described_class.call(:generate_payment_url, invoice, payment_intent)
@@ -85,7 +84,15 @@ RSpec.describe Invoices::Payments::StripeService do
       end
 
       context "without multi_connection" do
-        it "generates the payment url through the provider named by the customer" do
+        let(:gocardless_customer) do
+          create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization:))
+        end
+
+        before do
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer)
+        end
+
+        it "ignores the snapshot and generates the payment url through the provider named by the customer" do
           described_class.call(:generate_payment_url, invoice, payment_intent)
 
           expect(::Stripe::Checkout::Session).to have_received(:create)

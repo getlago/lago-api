@@ -39,6 +39,39 @@ RSpec.describe PaymentProviders::Moneyhash::Payments::CreateService do
           payable_payment_status: "succeeded"
         )
       end
+
+      context "when the invoice snapshotted another connection than the customer's" do
+        let(:organization) { create(:organization) }
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "moneyhash", payment_provider_code: moneyhash_provider.code)
+        end
+        let(:other_provider) { create(:moneyhash_provider, organization:) }
+        let(:moneyhash_customer) { create(:moneyhash_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: moneyhash_customer)
+        end
+
+        context "with multi_connection" do
+          before { organization.enable_feature_flag!(:multi_connection) }
+
+          it "creates the payment through the provider of the snapshot" do
+            described_class.call(payment:, reference:, metadata:)
+
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(flow_id: other_provider.flow_id), hash_including("x-Api-Key" => other_provider.api_key))
+          end
+        end
+
+        context "without multi_connection" do
+          it "ignores the snapshot and creates the payment through the customer's provider" do
+            described_class.call(payment:, reference:, metadata:)
+
+            expect(lago_client).to have_received(:post_with_response)
+              .with(hash_including(flow_id: moneyhash_provider.flow_id), hash_including("x-Api-Key" => moneyhash_provider.api_key))
+          end
+        end
+      end
     end
 
     context "when payment fails" do

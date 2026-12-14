@@ -155,6 +155,27 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
         end
       end
 
+      context "when the invoices snapshotted another connection with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:other_provider) { create(:moneyhash_provider, organization:) }
+        let(:moneyhash_customer) { create(:moneyhash_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          [invoice_1, invoice_2].each do |invoice|
+            create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: moneyhash_customer)
+          end
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(:create, payable)
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: moneyhash_customer.id
+          )
+        end
+      end
+
       context "when API request fails" do
         before do
           allow(lago_client).to receive(:post_with_response)

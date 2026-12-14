@@ -6,8 +6,6 @@ module PaymentProviders
       class CreateService < BaseService
         Result = BaseResult[:payment, :error_message, :error_code, :reraise, :should_retry]
 
-        include ::Customers::PaymentProviderFinder
-
         def initialize(payment:, reference:, metadata:)
           @payment = payment
           @invoice = payment.payable
@@ -85,12 +83,7 @@ module PaymentProviders
         end
 
         def moneyhash_payment_provider
-          @moneyhash_payment_provider ||=
-            if provider_customer.organization.feature_flag_enabled?(:multi_connection)
-              provider_customer.payment_provider
-            else
-              payment_provider(provider_customer.customer)
-            end
+          @moneyhash_payment_provider ||= invoice.payment_provider
         end
 
         def moneyhash_payment_method_id

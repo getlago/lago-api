@@ -79,10 +79,6 @@ class PaymentRequest < ApplicationRecord
     connection_invoice ? connection_invoice.payment_provider_code : customer.payment_provider_code
   end
 
-  def collected_through_payment_connection?
-    connection_invoice&.collected_through_payment_connection? || false
-  end
-
   private
 
   def connection_invoice

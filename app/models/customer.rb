@@ -449,10 +449,7 @@ class Customer < ApplicationRecord
   end
 
   def legacy_payment_provider_customer
-    provider = legacy_payment_provider
-    return unless provider
-
-    payment_provider_customers.find_by(payment_provider_id: provider.id)
+    payment_provider_customers.find_by(payment_provider_id: legacy_payment_provider&.id)
   end
 
   def payment_connection_status

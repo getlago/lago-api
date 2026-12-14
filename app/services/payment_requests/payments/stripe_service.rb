@@ -230,8 +230,7 @@ module PaymentRequests
       end
 
       def stripe_customer
-        @stripe_customer ||=
-          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.stripe_customer
+        @stripe_customer ||= payable.payment_provider_customer
       end
 
       def payment_status_succeeded?(payment_status)

@@ -102,8 +102,7 @@ module Invoices
       end
 
       def cashfree_customer
-        @cashfree_customer ||=
-          invoice.collected_through_payment_connection? ? invoice.payment_provider_customer : customer.cashfree_customer
+        @cashfree_customer ||= invoice.payment_provider_customer
       end
 
       def payment_url_params(payment_intent)

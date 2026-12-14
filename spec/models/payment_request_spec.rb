@@ -167,12 +167,13 @@ RSpec.describe PaymentRequest do
 
     context "when the invoices have no snapshot" do
       let(:invoices) { [first_invoice] }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
 
-      it "returns the connection of the customer's payment provider" do
-        expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
-        expect(payment_request.payment_provider).to eq(stripe_us)
-        expect(payment_request.payment_provider_type).to eq("stripe")
-        expect(payment_request.payment_provider_code).to eq("stripe_us")
+      it "returns the customer's default connection" do
+        expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
+        expect(payment_request.payment_provider).to eq(gocardless)
+        expect(payment_request.payment_provider_type).to eq("gocardless")
+        expect(payment_request.payment_provider_code).to eq("gocardless_eu")
       end
     end
 

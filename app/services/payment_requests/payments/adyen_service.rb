@@ -82,8 +82,7 @@ module PaymentRequests
       end
 
       def adyen_customer
-        @adyen_customer ||=
-          payable.collected_through_payment_connection? ? payable.payment_provider_customer : customer.adyen_customer
+        @adyen_customer ||= payable.payment_provider_customer
       end
 
       def payment_url_params
