@@ -14565,27 +14565,27 @@ type Query {
   """
   Query the real-time usage of a billable metric, per period and per dimension
   """
-  realtimeUsageBillableMetric(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetric!
+  realtimeUsageBillableMetric(billableMetricCode: String!, dimensionKeys: [String!], externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetric!
 
   """
   Query the real-time usage of the billable metrics of the organization, per period and per dimension
   """
-  realtimeUsageBillableMetrics(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetricCollection!
+  realtimeUsageBillableMetrics(externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetricCollection!
 
   """
   Query the dimensions of a billable metric, biggest first, over the longest window by default
   """
-  realtimeUsageDimensionNames(billableMetricCode: String!, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, toDatetime: ISO8601DateTime): [RealtimeUsageDimensionName!]!
+  realtimeUsageDimensionNames(billableMetricCode: String!, externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, toDatetime: ISO8601DateTime): [RealtimeUsageDimensionName!]!
 
   """
   Query every dimension of a billable metric, with its real-time usage per period
   """
-  realtimeUsageDimensions(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageDimensionRowCollection!
+  realtimeUsageDimensions(billableMetricCode: String!, dimensionKeys: [String!], externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageDimensionRowCollection!
 
   """
   Query the events counted on the usage-based charges of the organization, per period
   """
-  realtimeUsageEvents(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageEvents!
+  realtimeUsageEvents(externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageEvents!
 
   """
   Query a single role

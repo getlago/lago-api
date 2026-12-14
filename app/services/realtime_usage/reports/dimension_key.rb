@@ -24,7 +24,8 @@ module RealtimeUsage
         new(filters:)
       end
 
-      # filters maps a charge filter id to its values, as ChargeFilter#to_h returns them.
+      # filters maps what a bucket is keyed on (a charge filter id) to its values, as
+      # ChargeFilter#to_h returns them.
       def initialize(filters:)
         @filter_parts = filters.transform_values { |values| JSON.generate(values.sort.to_h { |key, key_values| [key, key_values.sort] }) }
       end
