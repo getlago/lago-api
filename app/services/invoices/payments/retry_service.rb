@@ -19,6 +19,9 @@ module Invoices
         return result.not_found_failure!(resource: "invoice") if invoice.blank?
         return result.single_validation_failure!(field: :payment_method, error_code: "invalid_payment_method") if shared_payment_token_chosen?
         return result if validate_payment_method && !valid_payment_method?
+        if validate_payment_method && !invoice_connection_payment_method?
+          return result.single_validation_failure!(field: :payment_method, error_code: "invalid_payment_method")
+        end
 
         if invoice.draft? || invoice.voided? || invoice.payment_succeeded?
           return result.not_allowed_failure!(code: "invalid_status")
@@ -29,7 +32,7 @@ module Invoices
         end
 
         create_result = Invoices::Payments::CreateService.call_async(invoice:, payment_method_params:)
-        deliver_webhook if create_result.payment_provider.nil?
+        deliver_webhook if create_result.payment_provider.nil? && !invoice.payment_provider_customer&.manual?
 
         result.invoice = invoice
 
@@ -53,6 +56,15 @@ module Invoices
         end
 
         PaymentMethods::ValidateService.new(result, payment_method: payment_method_params).valid?
+      end
+
+      # With multi_connection, the invoice is collected through its payment connection, which cannot charge
+      # a method of another connection of the customer.
+      def invoice_connection_payment_method?
+        return true unless result.payment_method
+        return true unless invoice.organization.feature_flag_enabled?(:multi_connection)
+
+        result.payment_method.payment_provider_customer_id == invoice.payment_provider_customer&.id
       end
 
       def deliver_webhook
