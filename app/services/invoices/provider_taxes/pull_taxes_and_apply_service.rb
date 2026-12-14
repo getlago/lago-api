@@ -76,7 +76,8 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
-          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
+          # After the commit, as ProcessService does: before it, this contract lock would follow the wallet payment's locks.
+          after_commit { RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) } unless invoice.draft?
           Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
           customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload

@@ -376,6 +376,39 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             end
           end
 
+          context "when a wallet alert write holds the terminated contract", transaction: false do
+            let(:contract) { create(:contract, :terminated, organization:, customer:) }
+
+            before do
+              create(:billing_operation, organization:, customer:, contract_rate_card: fixed_product_fee.contract_rate_card, invoice:,
+                action_type: "close_metered_arrears", processed_at: Time.current)
+            end
+
+            it "finalizes the invoice once the write is done" do
+              alert_connection = ApplicationRecord.connection_pool.checkout
+              service = nil
+
+              begin
+                # The lock order of UsageMonitoring::CatalogWalletAlerts::BaseService#lock_wallet: the contract, then the wallet
+                alert_connection.transaction do
+                  alert_connection.execute("SELECT 1 FROM contracts WHERE id = #{alert_connection.quote(contract.id)} FOR SHARE")
+                  service = Thread.new do
+                    ApplicationRecord.connection_pool.with_connection { described_class.call(invoice: Invoice.find(invoice.id)) }
+                  end
+                  Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+                  alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
+                end
+              ensure
+                ApplicationRecord.connection_pool.checkin(alert_connection)
+                service&.join(10)
+              end
+
+              expect(Timeout.timeout(10) { service.value }.invoice.reload).to have_attributes(
+                status: "finalized", prepaid_credit_after_tax_amount_cents: 3_000
+              )
+            end
+          end
+
           context "without the catalog_wallets flag" do
             let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
 
