@@ -16,7 +16,7 @@ module CatalogWallets
       end
 
       # As v1, which pays the invoice of a window the termination cuts short: the window only has to start before it.
-      # An invoiced fee carries no window, as the invoice already holds only what the contract owes.
+      # An invoiced fee carries no window: billing starts none after the contract's end.
       def self.within_termination?(contract, window_started_at)
         window_started_at.nil? || !contract.terminated? || window_started_at < contract.billing_ends_at
       end

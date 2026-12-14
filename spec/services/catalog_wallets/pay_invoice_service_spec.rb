@@ -5,7 +5,7 @@ require "rails_helper"
 describe CatalogWallets::PayInvoiceService do
   subject(:result) { described_class.call!(invoice:, tax_application:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
   let_it_be(:contract, refind: true) { create(:contract, organization:, customer:) }
   let_it_be(:product) { create(:product, organization:) }
@@ -159,10 +159,7 @@ describe CatalogWallets::PayInvoiceService do
   end
 
   context "without the catalog_wallets flag" do
-    let(:invoice) do
-      create(:invoice, organization: create(:organization, feature_flags: %w[product_catalog]), customer:, currency: "EUR",
-        total_amount_cents: 222)
-    end
+    before { organization.update!(feature_flags: %w[product_catalog]) }
 
     it "pays nothing" do
       expect(result.prepaid_credit_amount_cents).to eq(0)

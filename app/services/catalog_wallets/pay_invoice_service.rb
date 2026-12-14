@@ -43,7 +43,7 @@ module CatalogWallets
 
     attr_reader :invoice, :tax_application
 
-    # No window, as v1 pays what is on the invoice: billing already stops at the contract's end.
+    # No window, as v1 pays what is on the invoice: billing starts no window after the contract's end.
     def fee_inputs
       @fee_inputs ||= invoice.fees.map { SpendingRules::FeeInput.new(fee: it) }
     end

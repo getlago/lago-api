@@ -38,7 +38,6 @@ module Invoices
         invoice.save!
 
         invoice.credit_notes.each(&:finalized!)
-        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
       end
 
       result.invoice = invoice.reload
@@ -59,6 +58,9 @@ module Invoices
           Utils::ActivityLog.produce(credit_note, "credit_note.created")
           CreditNotes::GenerateDocumentsJob.perform_later(credit_note)
         end
+
+        # After the commit, as ProcessService does: before it, this contract lock would follow the wallet payment's locks.
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
       end
 
       result

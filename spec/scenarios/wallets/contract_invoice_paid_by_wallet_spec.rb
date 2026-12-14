@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# A contract's arrears card bills September on Oct 1; the contract wallet pays the invoice after tax at finalization.
+# A contract's card bills September; the contract wallet pays the invoice after tax at finalization.
 describe "A contract invoice paid by its contract wallet", :premium do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
@@ -151,7 +151,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
     let(:terminated_at) { Time.zone.parse("2026-09-08 00:00:00") }
     let(:top_up_credit) { "500" }
 
-    it "pays the fee that starts after the termination once the draft is finalized, as its window started before" do
+    it "pays every fee of the draft once it is finalized, the one starting after the termination included" do
       invoice = customer.invoices.sole
       expect(invoice.fees.map { [it.properties["from_datetime"], it.amount_cents] }).to match_array([
         ["2026-09-01T00:00:00.000000Z", 10_000], ["2026-09-16T00:00:00.000000Z", 20_000] # one window, split by the Sep 16 rate
@@ -164,6 +164,34 @@ describe "A contract invoice paid by its contract wallet", :premium do
         status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000 + 20_000, total_amount_cents: 0
       )
       expect(wallet[:balance_cents]).to eq(50_000 - 30_000)
+    end
+
+    context "when a wallet alert write holds the contract", transaction: false do
+      it "finalizes the draft once the write is done" do
+        invoice = customer.invoices.sole
+        contract = Contract.find_by!(organization:, external_id: "wallet-contract")
+        wallet = CatalogWallet.find_by!(organization:, contract:)
+        alert_connection = ApplicationRecord.connection_pool.checkout
+        finalizer = nil
+
+        travel_to(Time.zone.parse("2026-10-01 01:00:00")) do
+          # The lock order of UsageMonitoring::CatalogWalletAlerts::BaseService#lock_wallet: the contract, then the wallet
+          alert_connection.transaction do
+            alert_connection.execute("SELECT 1 FROM contracts WHERE id = #{alert_connection.quote(contract.id)} FOR SHARE")
+            finalizer = Thread.new do
+              ApplicationRecord.connection_pool.with_connection { Invoices::FinalizeJob.perform_now(Invoice.find(invoice.id)) }
+            end
+            Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+            alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
+          end
+        ensure
+          ApplicationRecord.connection_pool.checkin(alert_connection)
+          finalizer&.join(10)
+        end
+        Timeout.timeout(10) { finalizer.value }
+
+        expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000 + 20_000)
+      end
     end
   end
 
