@@ -20,7 +20,11 @@ describe CatalogWallets::SpendingRules::StageAmount do
   let(:tax_application) { "tax_on_consumption" }
   let(:invoice_total) { 1_000_000 }
   let(:invoice_taxes) { 0 }
-  let(:invoice) { create(:invoice, organization:, customer:, total_amount_cents: invoice_total, taxes_amount_cents: invoice_taxes) }
+  let(:invoice_credit_notes) { 0 }
+  let(:invoice) do
+    create(:invoice, organization:, customer:, total_amount_cents: invoice_total, taxes_amount_cents: invoice_taxes,
+      credit_notes_amount_cents: invoice_credit_notes)
+  end
   let(:rows) do
     {
       "Support" => {code: "support", amount: 90, tax: 18},
@@ -260,6 +264,23 @@ describe CatalogWallets::SpendingRules::StageAmount do
       it "gives the same order and amounts" do
         expect(labelled_amounts).to eq(expected_amounts)
       end
+    end
+  end
+
+  context "with a credit note spread over each fee's own rounded tax" do
+    let(:invoice_taxes) { 401 } # 20% of 2,006, rounded once, while each fee's own 200.6 rounds to 201
+    let(:invoice_credit_notes) { 2_000 }
+    let(:rows) do
+      # As Credits::CreditNoteService spreads it: 2,000 over each fee with its own tax, divided by the invoice's 2,407
+      share = BigDecimal(2_000 * (1_003 + 201)) / 2_407
+      {
+        "Support" => {code: "support", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.6"), credit_notes: share},
+        "Data exports" => {code: "data_exports", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.6"), credit_notes: share}
+      }
+    end
+
+    it "scales the shares to the invoice's credit notes, so the fees owe what the invoice does" do
+      expect(amounts.values.sum).to eq((2 * 1_003) + 401 - 2_000)
     end
   end
 
