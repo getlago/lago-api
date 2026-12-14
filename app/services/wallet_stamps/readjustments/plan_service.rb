@@ -14,7 +14,28 @@ module WalletStamps
     class PlanService < BaseService
       Result = BaseResult[:moves, :skipped]
 
-      Move = Data.define(:transaction_id, :timestamp, :from_code, :to_code, :kind)
+      Move = Data.define(
+        :transaction_id, :timestamp, :from_code, :to_code, :kind,
+        :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents
+      )
+
+      # What one metric of one period is planned with: the subscription the split names, and the prices.
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts) do
+        def cost_cents(value, price_bucket)
+          value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
+        end
+
+        def move(transaction_id:, timestamp:, from_code:, to_code:, kind:, value:, price_bucket:)
+          Move.new(
+            transaction_id:, timestamp:, from_code:, to_code:, kind:, value:,
+            subscription_id: subscription.id,
+            period_start:,
+            billable_metric_id:,
+            charge_id: charge.id,
+            cost_cents: cost_cents(value, price_bucket)
+          )
+        end
+      end
 
       Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :moved)
 
@@ -37,12 +58,10 @@ module WalletStamps
 
         return result unless customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
-        subscriptions = customer.active_subscriptions.to_a
-        return skip(:several_subscriptions) if subscriptions.size > 1
-        return result if subscriptions.empty?
+        several_active = customer.active_subscriptions.count > 1
 
-        items.group_by { [it.subscription_id, it.period_start, it.billable_metric_id] }.each do |(_, period_start, billable_metric_id), group|
-          plan_metric(subscriptions.first, period_start, billable_metric_id, group)
+        items.group_by { [it.subscription_id, it.period_start, it.billable_metric_id] }.each do |(subscription_id, period_start, billable_metric_id), group|
+          plan_metric(subscription_id, period_start, billable_metric_id, group, several_active:)
         end
 
         result.moves.sort_by! { [it.timestamp, it.transaction_id] }
@@ -63,30 +82,30 @@ module WalletStamps
         end
       end
 
-      def plan_metric(subscription, period_start, billable_metric_id, group)
+      def plan_metric(subscription_id, period_start, billable_metric_id, group, several_active:)
+        subscription = customer.subscriptions.find_by(id: subscription_id)
+        return skip(:subscription_not_found, subscription_id:) unless subscription
+
         billable_metric = customer.organization.billable_metrics.find_by(id: billable_metric_id)
         return unless billable_metric
 
-        charge = chargeable(subscription, billable_metric)
-        return unless charge
+        check = ChargeCheck.call!(subscription:, billable_metric:)
+        charge_id = check.charge&.id || check.skip[:charge_id]
+        return skip(:several_subscriptions, subscription_id:, billable_metric_id:, charge_id:) if several_active
+        return skip(check.skip[:reason], subscription_id:, **check.skip.except(:reason)) if check.skip
 
-        bounds = period_bounds(subscription, period_start)
+        charge = check.charge
+        bounds = period_bounds(subscription, period_start, charge)
         return unless bounds
 
         progressive = progressive_invoice(subscription, bounds.first)
-        return skip(:progressive_invoice_in_period, billable_metric_id: billable_metric.id, charge_id: charge.id, invoice_id: progressive.id) if progressive
+        return skip(:progressive_invoice_in_period, subscription_id:, billable_metric_id:, charge_id:, invoice_id: progressive.id) if progressive
 
         prices = prices_of(subscription, billable_metric, charge)
-        entries = entries_of(read(subscription, billable_metric, bounds, prices))
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts])
+        entries = entries_of(read(subscription, billable_metric, bounds, prices), scope)
 
-        group.each { walk(it, entries, prices[:amounts], subscription:, period_start:) }
-      end
-
-      def chargeable(subscription, billable_metric)
-        check = ChargeCheck.call!(subscription:, billable_metric:)
-        skip(check.skip[:reason], **check.skip.except(:reason)) if check.skip
-
-        check.charge
+        group.each { walk(it, entries, scope) }
       end
 
       # The charge's own price first, then one per charge filter, in the order the reader numbers them.
@@ -104,7 +123,7 @@ module WalletStamps
         {conditions:, amounts: [charge.properties["amount"], *charge.filters.map { it.properties["amount"].presence || charge.properties["amount"] }]}
       end
 
-      def period_bounds(subscription, period_start)
+      def period_bounds(subscription, period_start, charge)
         started = Time.zone.parse(period_start)
         dates = Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
         from = dates.charges_from_datetime
@@ -120,7 +139,7 @@ module WalletStamps
         return unless draft
 
         if draft.invoice.coupons_amount_cents.positive?
-          skip(:draft_with_coupons, invoice_id: draft.invoice_id)
+          skip(:draft_with_coupons, subscription_id: subscription.id, billable_metric_id: charge.billable_metric_id, charge_id: charge.id, invoice_id: draft.invoice_id)
           return
         end
 
@@ -154,7 +173,7 @@ module WalletStamps
       # a reversal that nets its original to zero and a replacement under the new code. A reversal that
       # is no longer the exact negation of its original means the client re-sent the original with
       # another value: the pair is planned again as a repair.
-      def entries_of(rows)
+      def entries_of(rows, scope)
         rows.group_by { base_id(it.transaction_id) }.flat_map do |base_id, group|
           original = group.find { it.transaction_id == base_id }
           reversal = group.find { it.transaction_id.end_with?(REVERSAL_SUFFIX) }
@@ -171,7 +190,10 @@ module WalletStamps
           end
 
           if reversal.value != -original.value
-            result.moves << Move.new(transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, to_code: replacement.wallet_code, kind: :repair)
+            result.moves << scope.move(
+              transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, to_code: replacement.wallet_code,
+              kind: :repair, value: original.value, price_bucket: original.price_bucket
+            )
           end
 
           [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, moved: true)]
@@ -182,9 +204,8 @@ module WalletStamps
         transaction_id.delete_suffix(REVERSAL_SUFFIX).delete_suffix(REPLACEMENT_SUFFIX)
       end
 
-      def walk(item, entries, amounts, subscription:, period_start:)
-        subunit = subscription.plan.amount.currency.subunit_to_unit
-        cost = ->(entry) { entry.value * BigDecimal(amounts.fetch(entry.price_bucket)) * subunit }
+      def walk(item, entries, scope)
+        cost = ->(entry) { scope.cost_cents(entry.value, entry.price_bucket) }
 
         kept_total = 0
         kept = 0
@@ -199,11 +220,11 @@ module WalletStamps
         end
 
         planned = assign(past, item.payers, cost)
-        planned.each { |entry, to_code| replace_repair(entry, item.code, to_code) }
+        planned.each { |entry, to_code| replace_repair(entry, item.code, to_code, scope) }
 
         Rails.logger.info(
-          "[wallet_stamps] readjustment plan customer_id=#{customer.id} subscription_id=#{subscription.id} period_start=#{period_start} " \
-          "billable_metric_id=#{item.billable_metric_id} code=#{item.code} share=#{item.share} kept=#{kept} moving=#{planned.size} " \
+          "[wallet_stamps] readjustment plan customer_id=#{customer.id} subscription_id=#{scope.subscription.id} period_start=#{scope.period_start} " \
+          "billable_metric_id=#{item.billable_metric_id} charge_id=#{scope.charge.id} code=#{item.code} share=#{item.share} kept=#{kept} moving=#{planned.size} " \
           "targets=#{planned.map(&:last).uniq.join(",")}"
         )
       end
@@ -221,14 +242,16 @@ module WalletStamps
         end
       end
 
-      def replace_repair(entry, from_code, to_code)
+      def replace_repair(entry, from_code, to_code, scope)
         result.moves.reject! { it.transaction_id == entry.base_id && it.kind == :repair }
-        result.moves << Move.new(
+        result.moves << scope.move(
           transaction_id: entry.base_id,
           timestamp: entry.timestamp,
           from_code:,
           to_code:,
-          kind: entry.moved ? :rewrite : :move
+          kind: entry.moved ? :rewrite : :move,
+          value: entry.value,
+          price_bucket: entry.price_bucket
         )
       end
 

@@ -109,6 +109,23 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       end
     end
 
+    it "gives each move what a writer needs: where the event is, its value and its cost" do
+      move = result.moves.first
+
+      expect(move).to have_attributes(
+        transaction_id: "e-11",
+        from_code: "wallet_a",
+        to_code: "wallet_b",
+        kind: :move,
+        subscription_id: subscription.id,
+        period_start:,
+        billable_metric_id: billable_metric.id,
+        charge_id: charge.id,
+        value: BigDecimal("1"),
+        cost_cents: BigDecimal("100")
+      )
+    end
+
     it "logs the plan once per key" do
       allow(Rails.logger).to receive(:info)
 
@@ -476,13 +493,13 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
 
     context "with another active subscription" do
-      before { create(:subscription, organization:, customer:, plan: create(:plan, organization:), started_at: Time.zone.parse("2026-11-01")) }
-
-      it "skips the customer" do
+      before do
+        create(:subscription, organization:, customer:, plan: create(:plan, organization:), started_at: Time.zone.parse("2026-11-01"))
         subscription
+      end
 
-        expect(result.moves).to eq([])
-        expect(result.skipped).to include(hash_including(reason: :several_subscriptions))
+      it "skips the customer, naming the subscription, the metric and the charge" do
+        expect_skipped(:several_subscriptions, subscription_id: subscription.id, billable_metric_id: billable_metric.id, charge_id: charge.id)
       end
     end
 
@@ -503,7 +520,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         move_split_to_period("2026-10-01T00:00:00Z")
       end
 
-      it { expect_skipped(:draft_with_coupons) }
+      it { expect_skipped(:draft_with_coupons, charge_id: charge.id) }
     end
   end
 
@@ -514,6 +531,45 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "plans nothing" do
       expect(result.moves).to eq([])
+    end
+  end
+
+  context "when the split holds the draft of a terminated subscription" do
+    let(:old_subscription) do
+      create(:subscription, :terminated, organization:, customer:, plan:, external_id: "ovf_old", started_at: Time.zone.parse("2026-09-01"), terminated_at: Time.zone.parse("2026-11-01"))
+    end
+    let(:old_period) { "2026-10-01T00:00:00Z" }
+    let(:rows) { events("e", 15) }
+
+    before do
+      subscription
+      invoice = create(:invoice, :draft, customer:, organization:)
+      create(:invoice_subscription, invoice:, subscription: old_subscription, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59"))
+      create(:wallet, customer:, organization:, code: "wallet_a", priority: 1, ongoing_billable_metric_amounts: {old_subscription.id => {old_period => {"#{billable_metric.id}/wallet_a" => 1000}}})
+      create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, ongoing_billable_metric_amounts: {old_subscription.id => {old_period => {"#{billable_metric.id}/wallet_a" => 500}}})
+    end
+
+    it "plans it with that subscription's own events, not the active one's" do
+      expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(external_subscription_id: "ovf_old"))
+      expect(result.moves.map(&:subscription_id).uniq).to eq([old_subscription.id])
+    end
+  end
+
+  context "when the split names a subscription of another customer" do
+    let(:rows) { events("e", 15) }
+
+    before do
+      subscription
+      create(:wallet, customer:, organization:, code: "wallet_a", priority: 1, ongoing_billable_metric_amounts: {"gone" => {period_start => {"#{billable_metric.id}/wallet_a" => 1000}}})
+      create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, ongoing_billable_metric_amounts: {"gone" => {period_start => {"#{billable_metric.id}/wallet_a" => 500}}})
+      allow(Rails.logger).to receive(:info)
+    end
+
+    it "skips it with a line naming the subscription" do
+      expect(moves).to eq([])
+      expect(result.skipped).to include(hash_including(reason: :subscription_not_found, subscription_id: "gone"))
+      expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=subscription_not_found", "subscription_id=gone"))
     end
   end
 
