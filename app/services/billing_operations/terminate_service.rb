@@ -16,6 +16,7 @@ module BillingOperations
     def call
       contract.applied_rate_cards.with_discarded.includes(:organization, rate_card: {product: :billable_metric}, contract: :customer).find_in_batches do |cards|
         operations_to_cancel = operations_to_cancel(cards)
+        units_changes = units_changes_to_replan(cards)
         final_operations = final_operations(cards)
         histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization,
           contract_rate_cards: cards.select { !it.discarded? && it.rate_card.product.fixed? && it.requires_termination_billing?(timestamp:) }).histories
@@ -32,10 +33,10 @@ module BillingOperations
           # The termination can end coverage early. Replanning from the billing history keeps
           # overdue work and clears a clock with nothing left to bill, such as a later renewal.
           clock = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:)
-          if renewal_cancelled
-            schedule_due_renewals(contract_rate_card, clock.schedule) if clock.schedule
-            cycles = cancelled.filter_map { it.target_cycle_started_at if it.action_type == "renew_fixed_advance" }
-            ReplanUnitsChangesService.call!(contract_rate_card:, cycle_starts: cycles, schedule: clock.schedule, timestamp:) if cycles.any?
+          schedule_due_renewals(contract_rate_card, clock.schedule) if renewal_cancelled && clock.schedule
+
+          if (changes = units_changes[contract_rate_card.id])
+            ReplanUnitsChangesService.call!(changes:, schedule: clock.schedule, timestamp:)
           end
         end
       end
@@ -71,6 +72,14 @@ module BillingOperations
         due_renewal_cancelled ||= operation.billing_at <= timestamp
       end
       due_renewal_cancelled
+    end
+
+    def units_changes_to_replan(cards)
+      advance_cards = cards.select { !it.discarded? && it.needs_reconciliation? }
+      BillingOperation.units_changes.due_for_processing(timestamp)
+        .where(organization_id: contract.organization_id, contract_rate_card_id: advance_cards.map(&:id))
+        .where("coverage_ended_at > ?", effective_end)
+        .order(:billing_at).group_by(&:contract_rate_card_id)
     end
 
     def schedule_due_renewals(contract_rate_card, schedule)

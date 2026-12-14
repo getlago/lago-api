@@ -1,30 +1,27 @@
 # frozen_string_literal: true
 
 module BillingOperations
-  # A cancelled renewal no longer covers the seats in its pending adjustments.
-  # Keep the requested quantities and replan only against the replacement coverage.
+  # Keep the requested quantities and limit pending adjustments to the remaining contract coverage.
   class ReplanUnitsChangesService < BaseService
     Result = BaseResult
 
-    def initialize(contract_rate_card:, cycle_starts:, schedule:, timestamp:)
-      @contract_rate_card = contract_rate_card
-      @cycle_starts = cycle_starts
+    def initialize(changes:, schedule:, timestamp:)
+      @changes = changes
       @schedule = schedule
       @timestamp = timestamp
       super
     end
 
     def call
-      changes = contract_rate_card.units_changes.pending.where(target_cycle_started_at: cycle_starts)
       ApplicationRecord.transaction(requires_new: true) do
-        changes.order(:billing_at).each { |operation| replan(operation) }
+        changes.each { |operation| replan(operation) }
       end
       result
     end
 
     private
 
-    attr_reader :contract_rate_card, :cycle_starts, :schedule, :timestamp
+    attr_reader :changes, :schedule, :timestamp
 
     def replan(operation)
       obligation = schedule&.obligation_at(operation.billing_at)

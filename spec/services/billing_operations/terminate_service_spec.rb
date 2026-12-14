@@ -212,6 +212,20 @@ RSpec.describe BillingOperations::TerminateService do
     context "with advance billing" do
       let(:billing_timing) { "advance" }
 
+      context "with a pending units change from a previous cycle" do
+        let(:timestamp) { Time.utc(2026, 2, 15) }
+
+        it "keeps the original coverage and saved segments" do
+          change = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+            action_type: "reconcile_advance_coverage", billing_at: started_at + 1.day, target_cycle_started_at: started_at)
+          segment = change.segments.sole
+
+          expect(result).to be_success
+          expect(change.reload).to have_attributes(cancelled_at: nil, coverage_ended_at: cursor)
+          expect(change.segments.sole).to eq(segment)
+        end
+      end
+
       it "restores unbilled coverage from its start rather than keeping a later renewal" do
         expect(result.billing_operations).to be_empty
         expect(contract_rate_card.reload.next_billing_at).to eq(started_at)

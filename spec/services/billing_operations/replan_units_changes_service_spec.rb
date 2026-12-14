@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe BillingOperations::ReplanUnitsChangesService do
-  subject(:result) { described_class.call(contract_rate_card: card, cycle_starts: [cycle_start], schedule:, timestamp:) }
+  subject(:result) { described_class.call(changes: [change], schedule:, timestamp:) }
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
@@ -22,10 +22,9 @@ RSpec.describe BillingOperations::ReplanUnitsChangesService do
   let(:rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: cycle_start) }
   let(:second_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: boundary) }
   let(:schedule) { Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule }
-  let(:cycle) { cycle_start }
   let(:change) do
     create(:billing_operation, organization:, customer:, contract_rate_card: card,
-      action_type: "reconcile_advance_coverage", units: 10, billing_at: change_at, target_cycle_started_at: cycle)
+      action_type: "reconcile_advance_coverage", units: 10, billing_at: change_at, target_cycle_started_at: cycle_start)
   end
 
   before do
@@ -63,16 +62,6 @@ RSpec.describe BillingOperations::ReplanUnitsChangesService do
     it "cancels the change" do
       expect(result).to be_success
       expect(change.reload).to have_attributes(cancelled_at: timestamp, cancellation_reason: "contract_termination")
-    end
-  end
-
-  context "with a change in another cycle" do
-    let(:cycle) { cycle_start - 1.month }
-
-    it "preserves both saved segments" do
-      expect(result).to be_success
-      expect(change.reload.cancelled_at).to be_nil
-      expect(change.segments.pluck(:ended_at)).to eq([boundary, cycle_end])
     end
   end
 end
