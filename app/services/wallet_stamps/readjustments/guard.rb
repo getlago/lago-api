@@ -8,8 +8,12 @@ module WalletStamps
     class Guard < BaseService
       Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :skip]
 
-      def initialize(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:)
+      # subscription: when the caller already holds it. period_cache: shared by the calls of one caller, so the
+      # part that depends on the subscription and the period only is looked up once for all its metrics.
+      def initialize(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:, subscription: nil, period_cache: {})
         @customer = customer
+        @subscription = subscription
+        @period_cache = period_cache
         @subscription_id = subscription_id
         @period_start = period_start
         @billable_metric_id = billable_metric_id
@@ -19,7 +23,7 @@ module WalletStamps
       end
 
       def call
-        result.subscription = customer.subscriptions.find_by(id: subscription_id)
+        result.subscription = subscription || customer.subscriptions.find_by(id: subscription_id)
         return refuse(:subscription_not_found, {}) unless result.subscription
 
         result.billable_metric = customer.organization.billable_metrics.find_by(id: billable_metric_id)
@@ -38,15 +42,23 @@ module WalletStamps
 
       private
 
-      attr_reader :customer, :subscription_id, :period_start, :billable_metric_id, :several_active
+      attr_reader :customer, :subscription, :period_cache, :subscription_id, :period_start, :billable_metric_id, :several_active
 
       def check_period(charge_id)
+        outcome = (period_cache[[subscription_id, period_start]] ||= look_up_period)
+        result.bounds = outcome[:bounds]
+        skip = outcome[:skip]
+
+        refuse(skip[:reason], {charge_id:, **skip.except(:reason)}) if skip
+      end
+
+      def look_up_period
         started = Time.zone.parse(period_start)
         subscription = result.subscription
         dates = Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
 
         if dates.charges_from_datetime && dates.charges_from_datetime.to_i == started.to_i
-          result.bounds = [dates.charges_from_datetime, dates.charges_to_datetime]
+          bounds = [dates.charges_from_datetime, dates.charges_to_datetime]
         else
           draft = InvoiceSubscription
             .joins(:invoice)
@@ -54,22 +66,21 @@ module WalletStamps
             .where(subscription:, charges_from_datetime: started...(started + 1.second))
             .first
 
-          return refuse(:period_not_open, {charge_id:, period_start:}) unless draft
-          return refuse(:draft_with_coupons, {charge_id:, invoice_id: draft.invoice_id}) if draft.invoice.coupons_amount_cents.positive?
+          return {bounds: nil, skip: {reason: :period_not_open, period_start:}} unless draft
+          return {bounds: nil, skip: {reason: :draft_with_coupons, invoice_id: draft.invoice_id}} if draft.invoice.coupons_amount_cents.positive?
 
-          result.bounds = [draft.charges_from_datetime, draft.charges_to_datetime]
+          bounds = [draft.charges_from_datetime, draft.charges_to_datetime]
         end
 
-        progressive = progressive_invoice
-        refuse(:progressive_invoice_in_period, {charge_id:, invoice_id: progressive.id}) if progressive
+        progressive = progressive_invoice(bounds.first)
+
+        {bounds:, skip: progressive && {reason: :progressive_invoice_in_period, invoice_id: progressive.id}}
       end
 
       # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries of
       # the whole open period, so the events it billed cannot be told apart by time, and the split after
       # it is not proved to hold the share of the code. Failed ones count: the allocator nets them too.
-      def progressive_invoice
-        from = result.bounds.first
-
+      def progressive_invoice(from)
         InvoiceSubscription
           .joins(:invoice)
           .merge(Invoice.where(status: %i[finalized failed]).progressive_billing)

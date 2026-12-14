@@ -19,10 +19,17 @@ module WalletStamps
       end
 
       def call
-        verdicts = overflow.keys.map { |subscription_id, period_start, metric_id, _| [subscription_id, period_start, metric_id] }.uniq.map { plannable?(*it) }
+        result.skips = []
 
-        result.plannable = verdicts.any?
-        result.skips = skips
+        if subscriptions.size > 1
+          result.skips << Skip.log(customer, :several_subscriptions, subscription_ids: subscriptions.map(&:id).join(","))
+          result.plannable = false
+        else
+          period_cache = {}
+          verdicts = overflow.keys.map { |subscription_id, period_start, metric_id, _| [subscription_id, period_start, metric_id] }.uniq.map { plannable?(*it, period_cache) }
+          result.plannable = verdicts.any?
+        end
+
         result
       end
 
@@ -30,15 +37,19 @@ module WalletStamps
 
       attr_reader :customer, :overflow, :subscriptions
 
-      def skips
-        @skips ||= []
-      end
-
-      def plannable?(subscription_id, period_start, billable_metric_id)
-        guard = Guard.call!(customer:, subscription_id:, period_start:, billable_metric_id:, several_active: subscriptions.size > 1)
+      def plannable?(subscription_id, period_start, billable_metric_id, period_cache)
+        guard = Guard.call!(
+          customer:,
+          subscription_id:,
+          period_start:,
+          billable_metric_id:,
+          several_active: false,
+          subscription: subscriptions.find { it.id == subscription_id },
+          period_cache:
+        )
         return true unless guard.skip
 
-        skips << Skip.log(customer, guard.skip[:reason], **guard.skip.except(:reason))
+        result.skips << Skip.log(customer, guard.skip[:reason], **guard.skip.except(:reason))
         false
       end
     end
