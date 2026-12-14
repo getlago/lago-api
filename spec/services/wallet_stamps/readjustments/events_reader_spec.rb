@@ -65,8 +65,21 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
         wallet_code: "wallet_a",
         price_bucket: 1
       )
-      expect(rows.sole.timestamp).to be_a(Time).or be_a(ActiveSupport::TimeWithZone)
+      expect(rows.sole.timestamp).to be_an_instance_of(Time)
+      expect(rows.sole.timestamp).to be_utc
     end
+  end
+
+  it "parses timestamps without a time zone lookup per row, which costs seconds on hundreds of thousands" do
+    row = {"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => 1, "wallet_code" => "wallet_a", "price_bucket" => 0}
+    described_class.call!(**params)
+    lookups = 0
+    allow(ActiveSupport::TimeZone).to receive(:[]).and_wrap_original { |original, *args| (lookups += 1) && original.call(*args) }
+    clickhouse_rows.replace([row] * 5)
+
+    described_class.call!(**params)
+
+    expect(lookups).to eq(0)
   end
 
   it "keeps the deduplication of FINAL to the main read: the set of originals needs none" do

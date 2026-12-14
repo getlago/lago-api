@@ -33,7 +33,7 @@ module WalletStamps
           connection.select_all(sql).map do |row|
             Row.new(
               transaction_id: row["transaction_id"],
-              timestamp: ActiveSupport::TimeZone["UTC"].parse(row["timestamp"].to_s),
+              timestamp: Time.new(row["timestamp"].to_s, in: "UTC"),
               value: BigDecimal(row["decimal_value"].to_s),
               wallet_code: row["wallet_code"],
               price_bucket: row["price_bucket"].to_i

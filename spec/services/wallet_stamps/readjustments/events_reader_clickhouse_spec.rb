@@ -32,11 +32,11 @@ RSpec.describe WalletStamps::Readjustments::EventsReader, clickhouse: {clean_bef
   end
 
   it "reads the rows of the codes asked for, and only the columns the walk needs" do
-    create_event("a-1", 1)
+    create_event("a-1", 1.25)
     create_event("b-1", 2, code: "wallet_b")
 
     expect(rows).to eq(
-      [described_class::Row.new(transaction_id: "a-1", timestamp: base_time + 1, value: BigDecimal("1"), wallet_code: "wallet_a", price_bucket: 0)]
+      [described_class::Row.new(transaction_id: "a-1", timestamp: base_time + 1.25, value: BigDecimal("1"), wallet_code: "wallet_a", price_bucket: 0)]
     )
   end
 
