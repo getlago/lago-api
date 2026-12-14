@@ -67,6 +67,7 @@ module PaymentRequests
       # - the invoices have different currencies
       # - the invoices have different billing entities
       # - the invoices are not ready for payment processing
+      # - the invoices sync to different accounting connections
       # - the requested payment method is invalid
 
       return result.forbidden_failure! unless License.premium?
@@ -89,7 +90,20 @@ module PaymentRequests
         return result.not_allowed_failure!(code: "invoices_not_ready_for_payment_processing")
       end
 
+      if different_accounting_connections?
+        return result.not_allowed_failure!(code: "invoices_have_different_accounting_connections")
+      end
+
       valid_payment_method?
+    end
+
+    # The payment of a request syncs to one accounting connection, while with multi_connection each invoice
+    # syncs to its own.
+    def different_accounting_connections?
+      return false unless organization.feature_flag_enabled?(:multi_connection)
+
+      invoices.includes(:organization, :customer, accounting_connection: :integration_customer)
+        .map(&:accounting_integration_customer).uniq.size > 1
     end
 
     def valid_payment_method?
