@@ -84,7 +84,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).with(customer:, watermark:, amounts:)
   end
 
-  it "writes the marker with the overflow it planned against and the watermark of its refresh, after the plan" do
+  it "writes the marker with the overflow it planned against, after the plan" do
     allow(WalletStamps::Readjustments::PlanService).to receive(:call!) do
       expect(WalletStamps::Readjustments::Marker.read(customer)).to eq({})
       plan_result
@@ -92,7 +92,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
 
     described_class.perform_now(customer)
 
-    expect(marker).to eq({overflow:, watermark:})
+    expect(marker).to eq({overflow:})
   end
 
   it "plans with the later watermark of a later run" do
@@ -103,7 +103,6 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     described_class.perform_now(customer)
 
     expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).with(hash_including(watermark: later))
-    expect(marker[:watermark]).to eq(later)
   end
 
   it "writes no marker when the plan fails" do
@@ -118,7 +117,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     let(:overflow) { {} }
 
     it "clears the marker" do
-      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}, watermark:)
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
 
       described_class.perform_now(customer)
 

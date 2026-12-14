@@ -5,18 +5,17 @@ module Customers
     Result = BaseResult[:wallets, :watermark, :overflow, :billable_metric_amounts]
 
     # arm: whether an overflow found by this refresh may enqueue the readjustment.
-    # expected_ingested_at: per subscription, epoch milliseconds, as the realtime refresh gets it.
-    def initialize(customer:, include_generating_invoices: false, arm: true, expected_ingested_at: {})
+    def initialize(customer:, include_generating_invoices: false, arm: true)
       @customer = customer
       @include_generating_invoices = include_generating_invoices
       @arm = arm
-      @expected_ingested_at = expected_ingested_at
 
       super
     end
 
     def call
-      watermark = ingestion_watermark
+      # Taken before the first read, so the walk counts the events the allocation counted.
+      watermark = Time.current
       reservations = capture_reservations
 
       allocation = Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
@@ -61,16 +60,10 @@ module Customers
 
     private
 
-    attr_reader :customer, :include_generating_invoices, :arm, :expected_ingested_at, :refresh_claim
+    attr_reader :customer, :include_generating_invoices, :arm, :refresh_claim
 
     def stamping?
       customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
-    end
-
-    # What the allocation read is the ingested events up to here: taken before its first read.
-    def ingestion_watermark
-      expected = expected_ingested_at.values.max
-      expected ? Time.zone.at(expected.to_i / 1000.0) : Time.current
     end
 
     # The result carries what the readjustment job plans with: the watermark and the split of this

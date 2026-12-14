@@ -85,7 +85,7 @@ module WalletStamps
       if refresh.overflow.empty?
         marker.clear(customer)
       else
-        marker.write(customer, overflow: refresh.overflow, watermark: refresh.watermark)
+        marker.write(customer, overflow: refresh.overflow)
       end
     end
 

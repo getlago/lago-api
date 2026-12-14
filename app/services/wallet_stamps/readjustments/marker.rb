@@ -2,10 +2,9 @@
 
 module WalletStamps
   module Readjustments
-    # The overflow per (subscription, period, metric, code) the last run of a customer planned against,
-    # or decided to skip, and the ingestion watermark of the refresh that run read. Only a run writes
-    # it, after its plan: an overflow whose run never happened or died is still unplanned here.
-    # Losing it costs one empty run.
+    # The overflow per (subscription, period, metric, code) the last run of a customer planned against, or a
+    # refresh decided to skip. Only a run writes it, after its plan: an overflow whose run never happened or
+    # died is still unplanned here. Losing it costs one empty run.
     class Marker
       TTL = 30.days
       # What an event can cost is not known to a refresh, so a move of the overflow smaller than a
@@ -16,8 +15,8 @@ module WalletStamps
         Rails.cache.read(key(customer)) || {}
       end
 
-      def self.write(customer, overflow:, watermark: nil)
-        Rails.cache.write(key(customer), {watermark:, overflow:}, expires_in: TTL)
+      def self.write(customer, overflow:)
+        Rails.cache.write(key(customer), {overflow:}, expires_in: TTL)
       end
 
       def self.clear(customer)

@@ -124,14 +124,6 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       expect(result.watermark).to eq(started_at)
     end
 
-    context "with an expected ingestion time" do
-      let(:options) { {expected_ingested_at: {"ovf_s1" => 1_765_713_600_123}} }
-
-      it "uses it as the watermark" do
-        expect(result.watermark).to eq(Time.zone.at(1_765_713_600.123))
-      end
-    end
-
     context "when a job is already queued" do
       around do |example|
         ActiveJob::Uniqueness.reset_manager!
@@ -147,7 +139,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the marker holds the overflow" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}, watermark: 1.hour.ago) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
 
       it "enqueues nothing and keeps the marker" do
         expect { result }.not_to change { enqueued_count }
@@ -156,7 +148,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the overflow is a cent off the marker" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 501}, watermark: 1.hour.ago) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 501}) }
 
       it "enqueues nothing" do
         expect { result }.not_to change { enqueued_count }
@@ -164,7 +156,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the overflow moved a currency unit off the marker" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 200}, watermark: 1.hour.ago) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 200}) }
 
       it "enqueues, and leaves the marker to the job" do
         expect { result }.to change { enqueued_count }.by(1)
@@ -173,7 +165,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the marker holds another key" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => 500}, watermark: 1.hour.ago) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => 500}) }
 
       it "enqueues for the new key" do
         expect { result }.to change { enqueued_count }.by(1)
@@ -342,7 +334,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
   end
 
   context "when a refresh finds no overflow while the marker holds one" do
-    before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}, watermark: 1.hour.ago) }
+    before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
 
     it "clears the marker, so an overflow that comes back arms again" do
       split[wallet_b] = {}
