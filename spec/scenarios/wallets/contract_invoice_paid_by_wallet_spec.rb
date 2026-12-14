@@ -167,7 +167,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
 
     context "when a wallet alert write holds the contract", transaction: false do
-      it "finalizes the draft once the write is done" do
+      it "finalizes the draft while the write holds the contract" do
         invoice = customer.invoices.sole
         contract = Contract.find_by!(organization:, external_id: "wallet-contract")
         wallet = CatalogWallet.find_by!(organization:, contract:)
@@ -181,14 +181,13 @@ describe "A contract invoice paid by its contract wallet", :premium do
             finalizer = Thread.new do
               ApplicationRecord.connection_pool.with_connection { Invoices::FinalizeJob.perform_now(Invoice.find(invoice.id)) }
             end
-            Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+            Timeout.timeout(10) { finalizer.value }
             alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
           end
         ensure
           ApplicationRecord.connection_pool.checkin(alert_connection)
           finalizer&.join(10)
         end
-        Timeout.timeout(10) { finalizer.value }
 
         expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000 + 20_000)
       end

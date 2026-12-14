@@ -59,8 +59,9 @@ module Invoices
           CreditNotes::GenerateDocumentsJob.perform_later(credit_note)
         end
 
-        # After the commit, as ProcessService does: before it, this contract lock would follow the wallet payment's locks.
-        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:)
+        # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure here
+        # would fail a finalization that already committed.
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_later(invoice)
       end
 
       result

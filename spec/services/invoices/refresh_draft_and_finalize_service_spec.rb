@@ -147,9 +147,22 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
         end
 
         it "deletes the recurring snapshots of the contract only" do
-          described_class.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
 
           expect(ContractRecurringAggregationSnapshot.pluck(:contract_id)).to eq([other_contract.id])
+        end
+
+        context "when the cleanup fails" do
+          before do
+            allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
+          end
+
+          it "finalizes the invoice and leaves the cleanup to its job" do
+            expect(described_class.call(invoice:)).to be_success
+            expect(invoice.reload).to be_finalized
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
+            expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).to have_been_enqueued.with(invoice)
+          end
         end
 
         context "with another draft of the contract" do
@@ -161,7 +174,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
           end
 
           it "keeps them for that draft" do
-            described_class.call!(invoice:)
+            perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
 
             expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
           end
