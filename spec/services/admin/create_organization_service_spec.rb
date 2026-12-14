@@ -46,8 +46,7 @@ RSpec.describe Admin::CreateOrganizationService do
           production_organization_id: production.id,
           premium_integrations: %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta netsuite],
           feature_flags: %w[
-            product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
-            recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+            product_catalog charge_filters_single_scan incremental_charge_cache usage_prefilter_incremental order_forms
           ])
       end
 
@@ -59,8 +58,7 @@ RSpec.describe Admin::CreateOrganizationService do
           %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics okta netsuite]
         )
         expect(logs.where(feature_type: "feature_flag").pluck(:feature_key)).to match_array(%w[
-          product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
-          recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+          product_catalog charge_filters_single_scan incremental_charge_cache usage_prefilter_incremental order_forms
         ])
       end
 
