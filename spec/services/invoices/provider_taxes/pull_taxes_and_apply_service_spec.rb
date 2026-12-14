@@ -313,15 +313,30 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
 
           it "deletes the contract's recurring snapshots once the invoice is finalized" do
-            expect(pull_taxes_service.call.invoice).to be_finalized
+            perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+              expect(pull_taxes_service.call.invoice).to be_finalized
+            end
             expect(ContractRecurringAggregationSnapshot.where(contract:)).to be_empty
+          end
+
+          context "when the cleanup fails" do
+            before do
+              allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
+            end
+
+            it "finalizes the invoice, sends what follows and leaves the cleanup to its job" do
+              expect(pull_taxes_service.call.invoice).to be_finalized
+              expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
+              expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(hash_including(invoice:))
+              expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).to have_been_enqueued.with(invoice)
+            end
           end
 
           context "when the invoice is a draft" do
             before { invoice.update!(status: :draft) }
 
             it "keeps them for its refreshes" do
-              pull_taxes_service.call
+              perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { pull_taxes_service.call }
 
               expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
             end
@@ -384,9 +399,10 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
                 action_type: "close_metered_arrears", processed_at: Time.current)
             end
 
-            it "finalizes the invoice once the write is done" do
+            it "finalizes the invoice while the write holds the contract" do
               alert_connection = ApplicationRecord.connection_pool.checkout
               service = nil
+              service_result = nil
 
               begin
                 # The lock order of UsageMonitoring::CatalogWalletAlerts::BaseService#lock_wallet: the contract, then the wallet
@@ -395,7 +411,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
                   service = Thread.new do
                     ApplicationRecord.connection_pool.with_connection { described_class.call(invoice: Invoice.find(invoice.id)) }
                   end
-                  Timeout.timeout(10) { sleep(0.01) until lock_waits.positive? }
+                  service_result = Timeout.timeout(10) { service.value }
                   alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
                 end
               ensure
@@ -403,7 +419,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
                 service&.join(10)
               end
 
-              expect(Timeout.timeout(10) { service.value }.invoice.reload).to have_attributes(
+              expect(service_result.invoice.reload).to have_attributes(
                 status: "finalized", prepaid_credit_after_tax_amount_cents: 3_000
               )
             end
