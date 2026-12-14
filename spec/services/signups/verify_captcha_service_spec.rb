@@ -289,22 +289,33 @@ RSpec.describe Signups::VerifyCaptchaService do
   end
 
   describe ".validate!" do
-    it "raises when password-reset enforcement is on without a key" do
-      expect { described_class.validate!(enforced: true, key: nil) }
+    let(:front) { "https://app.getlago.com" }
+
+    it "accepts true/false in any case, and empty" do
+      ["true", "TRUE", "True", "false", "FALSE", "", nil].each do |value|
+        expect { described_class.validate!(value:, key: "secret", front_url: front) }.not_to raise_error
+      end
+    end
+
+    it "refuses a non-boolean spelling at boot" do
+      ["1", "yes", "on"].each do |value|
+        expect { described_class.validate!(value:, key: "secret", front_url: front) }
+          .to raise_error(ArgumentError, /must be true or false/)
+      end
+    end
+
+    it "requires the secret key when enforcement is on, in any case" do
+      expect { described_class.validate!(value: "TRUE", key: nil, front_url: front) }
         .to raise_error(ArgumentError, /LAGO_RECAPTCHA_SECRET_KEY/)
     end
 
-    it "raises when the key is only whitespace" do
-      expect { described_class.validate!(enforced: true, key: "  ") }
-        .to raise_error(ArgumentError, /LAGO_RECAPTCHA_SECRET_KEY/)
+    it "requires LAGO_FRONT_URL when enforcement is on" do
+      expect { described_class.validate!(value: "true", key: "secret", front_url: nil) }
+        .to raise_error(ArgumentError, /LAGO_FRONT_URL/)
     end
 
-    it "passes when enforcement is on and a key is set" do
-      expect { described_class.validate!(enforced: true, key: "secret") }.not_to raise_error
-    end
-
-    it "passes when enforcement is off, even without a key" do
-      expect { described_class.validate!(enforced: false, key: nil) }.not_to raise_error
+    it "passes when enforcement is off, even without a key or front url" do
+      expect { described_class.validate!(value: "false", key: nil, front_url: nil) }.not_to raise_error
     end
   end
 end

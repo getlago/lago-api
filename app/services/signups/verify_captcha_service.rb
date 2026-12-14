@@ -28,18 +28,27 @@ module Signups
 
     def self.secret_key = ENV["LAGO_RECAPTCHA_SECRET_KEY"]
 
-    # Password-reset captcha enforcement is an explicit switch, not tied to the key's presence, so the rollout can go:
-    # deploy the API (accepts captcha_token, enforcement off), deploy the front (sends it), then flip this on. The key
-    # must be set when this is on, or every reset fails closed (captcha_unavailable).
-    def self.password_reset_enforced? = ENV["LAGO_RECAPTCHA_PASSWORD_RESET"].to_s.strip == "true"
+    # An explicit switch, independent of the key's presence, read in any case (a non-boolean spelling is refused
+    # at boot by validate!).
+    def self.password_reset_enforced?(value: ENV["LAGO_RECAPTCHA_PASSWORD_RESET"]) = value.to_s.strip.downcase == "true"
 
-    # Run at boot: enforcing the password-reset captcha without a key would fail every reset closed, so refuse the deploy.
-    def self.validate!(enforced: password_reset_enforced?, key: secret_key)
-      return unless enforced && key.to_s.strip.empty?
+    # Run at boot. With enforcement on, a missing key or a LAGO_FRONT_URL that is not this region's front fails every
+    # reset closed (the siteverify hostname is checked against it), so refuse the deploy instead of breaking resets.
+    def self.validate!(value: ENV["LAGO_RECAPTCHA_PASSWORD_RESET"], key: secret_key, front_url: ENV["LAGO_FRONT_URL"])
+      normalized = value.to_s.strip.downcase
+      unless ["", "true", "false"].include?(normalized)
+        raise ArgumentError, "LAGO_RECAPTCHA_PASSWORD_RESET must be true or false, got #{value.inspect}"
+      end
+      return unless normalized == "true"
 
-      raise ArgumentError,
-        "LAGO_RECAPTCHA_SECRET_KEY must be set when LAGO_RECAPTCHA_PASSWORD_RESET is true, " \
-        "or every password reset fails closed (captcha_unavailable)"
+      if key.to_s.strip.empty?
+        raise ArgumentError, "LAGO_RECAPTCHA_SECRET_KEY must be set when LAGO_RECAPTCHA_PASSWORD_RESET is true"
+      end
+      if front_url.to_s.strip.empty?
+        raise ArgumentError,
+          "LAGO_FRONT_URL must be set to this region's front origin when LAGO_RECAPTCHA_PASSWORD_RESET is true; " \
+          "the reCAPTCHA hostname check compares against it"
+      end
     end
 
     def initialize(token:, action:, remote_ip: nil)

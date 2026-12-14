@@ -19,7 +19,7 @@ module Auth
       login_per_email_and_ip: Rule.new(limit: 10, period: 15.minutes, identifier: %i[email ip]),
       # Password guessing spread over many IPs.
       login_per_email: Rule.new(limit: 100, period: 15.minutes, identifier: :email),
-      password_reset_per_ip: Rule.new(limit: 10, period: 1.hour, identifier: :ip),
+      password_reset_per_ip: Rule.new(limit: 10, period: 1.hour, identifier: :ip_network),
       password_reset_per_email: Rule.new(limit: 3, period: 1.hour, identifier: :email),
       # Dedicated captcha budget for the password reset, separate from signup's, so a reset scanner firing junk
       # tokens cannot exhaust the signup captcha budget and block real signups from the same network.

@@ -80,6 +80,14 @@ RSpec.describe Mutations::PasswordResets::Create do
       expect { request_reset(email) }.to have_enqueued_job(PasswordResets::CreateJob).with(email)
       expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).not_to have_been_made
     end
+
+    it "accepts and ignores a captcha token (rollout step 2: the front sends it before the flag is flipped)" do
+      stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::PASSWORD_RESET)
+
+      expect { execute_graphql(query: mutation, variables: {input: {email:, captchaToken: "captcha-token"}}) }
+        .to have_enqueued_job(PasswordResets::CreateJob).with(email)
+      expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).not_to have_been_made
+    end
   end
 
   context "with captcha enforcement on" do
@@ -134,11 +142,13 @@ RSpec.describe Mutations::PasswordResets::Create do
       expect(error_code(result)).to eq("captcha_unavailable")
     end
 
-    it "still enforces the per-IP limit (10/h) once the captcha passes" do
+    it "enforces the per-IP limit (10/h) before any Google call once the captcha passes" do
       expect { 10.times { |i| request_reset("user-#{i}@example.com") } }
         .to have_enqueued_job(PasswordResets::CreateJob).exactly(10).times
 
+      WebMock.reset_executed_requests!
       expect(error_code(request_reset("another@example.com"))).to eq("too_many_requests")
+      expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).not_to have_been_made
     end
 
     it "does not count refused captchas against the email limit" do

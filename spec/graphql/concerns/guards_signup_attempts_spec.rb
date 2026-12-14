@@ -239,6 +239,12 @@ RSpec.describe GuardsSignupAttempts do
   end
 
   describe "GUARDS" do
+    it "gives the password_reset guard its own Google budget, separate from signup's" do
+      expect(described_class::GUARDS[:password_reset].captcha_rules)
+        .to eq(described_class::PASSWORD_RESET_CAPTCHA_RULES)
+      expect(described_class::GUARDS[:sign_up].captcha_rules).to eq(described_class::CAPTCHA_RULES)
+    end
+
     it "names only existing rules and reCAPTCHA actions" do
       guards = described_class::GUARDS.values
       rules = (guards.flat_map(&:rules) + described_class::CAPTCHA_RULES).uniq
