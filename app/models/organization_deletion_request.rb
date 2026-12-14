@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # The record of an organization's GDPR deletion, from the CS Admin request to the purge 90 days later.
-# It has no foreign key to organizations on purpose: it must outlive the organization row, so it keeps ids, dates,
-# counts and errors only, never the organization's name or customer data.
+# It has no foreign key to organizations on purpose: it must outlive the organization row. Its columns hold ids, dates,
+# counts and errors, never the organization's name, but `reason` is free text that CS Admin types and the purge keeps.
 class OrganizationDeletionRequest < ApplicationRecord
   STATUSES = {pending: "pending", purging: "purging", purged: "purged", failed: "failed"}.freeze
   PURGE_DELAY = 90.days
