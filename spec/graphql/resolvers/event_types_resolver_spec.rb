@@ -94,6 +94,33 @@ RSpec.describe Resolvers::EventTypesResolver do
     end
   end
 
+  context "when an event type is behind a rollout flag" do
+    before do
+      stub_const(
+        "WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG",
+        WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG.merge(
+          customer_created: WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG[:customer_created].merge(feature_flag: "order_forms")
+        )
+      )
+    end
+
+    it "hides the event type from an organization without the flag" do
+      result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
+
+      expect(result["data"]["eventTypes"].map { |event_type| event_type["name"] }).not_to include("customer.created")
+    end
+
+    context "when the organization has the flag" do
+      let(:organization) { create(:organization, feature_flags: ["order_forms"]) }
+
+      it "lists the event type" do
+        result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
+
+        expect(result["data"]["eventTypes"].map { |event_type| event_type["name"] }).to include("customer.created")
+      end
+    end
+  end
+
   def product_catalog_event_types
     WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG.values.filter_map do |event_type|
       event_type[:name] if event_type[:product_catalog_only]
