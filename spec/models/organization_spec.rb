@@ -1286,6 +1286,73 @@ RSpec.describe Organization do
     end
   end
 
+  describe "wallet stamping flag is refused with the product catalog" do
+    let(:flag) { "top_prio_wallet_stamping" }
+    let(:actor) { create(:user, email: "cs@getlago.com", cs_admin: true) }
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags:) }
+
+    context "when the organization has product_catalog" do
+      let(:feature_flags) { ["product_catalog"] }
+
+      it "refuses enable_feature_flag! and enqueues nothing" do
+        expect { organization.enable_feature_flag!(flag) }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.errors[:feature_flags]).to eq(["incompatible_with_product_catalog"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+        expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+      end
+
+      it "fails the admin service without changing the flags or enqueuing" do
+        result = Admin::ApplyFeatureChangeService.call(
+          actor:, organization:, feature_type: "feature_flag", feature_key: flag, enabled: true, reason: "Enable stamping"
+        )
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:feature_flags]).to eq(["incompatible_with_product_catalog"])
+        expect(organization.reload.feature_flags).not_to include(flag)
+        expect(CsAdminAuditLog.where(organization:)).to be_empty
+        expect(WalletStamps::FanOutFlagChangeJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when the organization has the stamping flag" do
+      let(:feature_flags) { [flag] }
+
+      it "refuses enable_feature_flag! for product_catalog" do
+        expect { organization.enable_feature_flag!("product_catalog") }.to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(organization.errors[:feature_flags]).to eq(["incompatible_with_wallet_stamping"])
+        expect(organization.reload.feature_flags).not_to include("product_catalog")
+      end
+
+      it "fails the admin service for product_catalog without changing the flags" do
+        result = Admin::ApplyFeatureChangeService.call(
+          actor:, organization:, feature_type: "feature_flag", feature_key: "product_catalog", enabled: true, reason: "Enable catalog"
+        )
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:feature_flags]).to eq(["incompatible_with_wallet_stamping"])
+        expect(organization.reload.feature_flags).not_to include("product_catalog")
+        expect(CsAdminAuditLog.where(organization:)).to be_empty
+      end
+    end
+
+    context "when an organization predates the guard" do
+      let(:feature_flags) { [flag] }
+
+      before do
+        described_class.where(id: organization.id).update_all(feature_flags: [flag, "product_catalog"]) # rubocop:disable Rails/SkipsModelValidations
+        organization.reload
+      end
+
+      it "still saves unrelated changes" do
+        organization.update!(name: "Renamed")
+
+        expect(organization.reload.name).to eq("Renamed")
+      end
+    end
+  end
+
   describe "wallet stamping flag callback" do
     let(:organization) { create(:organization, clickhouse_events_store: true) }
     let(:flag) { "top_prio_wallet_stamping" }

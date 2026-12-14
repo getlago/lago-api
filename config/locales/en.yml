@@ -25,6 +25,7 @@ en:
         greater_than: value_is_out_of_range
         greater_than_or_equal_to: value_is_out_of_range
         inclusion: value_is_invalid
+        incompatible_with_product_catalog: incompatible_with_product_catalog
         incompatible_with_realtime_usage: incompatible_with_realtime_usage
         incompatible_with_wallet_stamping: incompatible_with_wallet_stamping
         invalid: value_is_invalid
