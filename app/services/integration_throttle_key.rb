@@ -117,7 +117,18 @@ module IntegrationThrottleKey
     when "Payment"
       customer_id, payable_type, payable_id, organization_id =
         record.pick(:customer_id, :payable_type, :payable_id, :organization_id)
-      [customer_id, (payable_id if payable_type == "Invoice"), organization_id]
+      [customer_id, payable_invoice_id(payable_type, payable_id), organization_id]
+    end
+  end
+
+  # A payment request is synced only when all its invoices share one accounting link
+  # (PaymentRequest#accounting_integration_customer), so any of its invoices names it.
+  def self.payable_invoice_id(payable_type, payable_id)
+    case payable_type
+    when "Invoice"
+      payable_id
+    when "PaymentRequest"
+      PaymentRequest::AppliedInvoice.where(payment_request_id: payable_id).order(:invoice_id).pick(:invoice_id)
     end
   end
 
@@ -137,5 +148,5 @@ module IntegrationThrottleKey
   end
 
   private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
-    :accounting_integration, :default_accounting_integration, :multi_connection?, :first_accounting_integration
+    :accounting_integration, :default_accounting_integration, :multi_connection?, :first_accounting_integration, :payable_invoice_id
 end

@@ -54,7 +54,7 @@ module Integrations
 
         def quickbooks?
           credit_note = arguments.first[:credit_note]
-          credit_note&.customer&.integration_customers&.accounting_kind&.first&.integration.is_a?(Integrations::QuickbooksIntegration)
+          credit_note&.invoice&.accounting_integration.is_a?(Integrations::QuickbooksIntegration)
         end
       end
     end

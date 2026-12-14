@@ -60,6 +60,20 @@ class PaymentRequest < ApplicationRecord
   def total_due_amount_cents
     (payment_status.to_sym == :succeeded) ? 0 : total_amount_cents
   end
+
+  # With multi_connection, the accounting link shared by every invoice of the request: one payment
+  # is booked in one accounting company, so invoices synced through different links leave it unsynced.
+  # Without it, the customer's first accounting link, as before the invoice snapshots.
+  def accounting_integration_customer
+    return customer.accounting_integration_customer unless organization.feature_flag_enabled?(:multi_connection)
+
+    integration_customers = invoices.map(&:accounting_integration_customer).uniq
+    integration_customers.first if integration_customers.one?
+  end
+
+  def accounting_integration
+    accounting_integration_customer&.integration
+  end
 end
 
 # == Schema Information

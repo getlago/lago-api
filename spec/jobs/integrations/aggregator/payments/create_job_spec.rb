@@ -39,6 +39,30 @@ RSpec.describe Integrations::Aggregator::Payments::CreateJob do
       end
     end
 
+    context "when the invoice is synced to QuickBooks while the customer default is Xero" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:payment) { create(:payment, payable: create(:invoice, customer:, organization:), customer:, organization:) }
+
+      # The Xero default comes first by id, so the customer's first accounting link is not QuickBooks.
+      let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+
+      before do
+        create(:xero_customer, id: link_ids.first, customer:, integration: create(:xero_integration, organization:))
+        quickbooks_customer = create(:quickbooks_customer, id: link_ids.last, customer:, integration: create(:quickbooks_integration, organization:), is_default: false)
+        create(:invoice_connection, invoice: payment.payable, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+      end
+
+      it "schedules the next attempt at least 6 minutes later" do
+        freeze_time do
+          described_class.perform_now(payment:)
+
+          retry_at = ActiveJob::Base.queue_adapter.enqueued_jobs.last[:at]
+          expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+        end
+      end
+    end
+
     context "when the customer syncs to Xero" do
       before { create(:xero_customer, customer:, integration: create(:xero_integration, organization: customer.organization)) }
 

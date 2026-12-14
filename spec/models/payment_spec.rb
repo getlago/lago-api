@@ -852,6 +852,38 @@ RSpec.describe Payment do
         expect(method_call).to eq(false)
       end
     end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      # The Xero default comes first by id, so the customer's first accounting link is not QuickBooks.
+      let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+      let(:quickbooks_customer) do
+        integration = create(:quickbooks_integration, organization:, sync_payments: true)
+        create(:quickbooks_customer, id: link_ids.last, integration:, customer:, is_default: false)
+      end
+
+      before do
+        create(:xero_customer, id: link_ids.first, integration: create(:xero_integration, organization:, sync_payments: true), customer:)
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+      end
+
+      context "when the invoices of the request are synced to QuickBooks" do
+        it "returns true, whatever the customer default" do
+          expect(method_call).to eq(true)
+        end
+      end
+
+      context "when the invoices of the request use different accounting connections" do
+        before do
+          other_invoice = create(:invoice, customer:, organization:, status: :finalized)
+          create(:payment_request_applied_invoice, payment_request:, invoice: other_invoice)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
   end
 
   describe "#gated_subscription_activation?" do
