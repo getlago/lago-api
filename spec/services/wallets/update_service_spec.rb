@@ -1297,6 +1297,32 @@ RSpec.describe Wallets::UpdateService do
         expect(result).not_to be_success
         expect(result.error.messages[:code]).to eq(["value_already_exist"])
       end
+
+      context "when a concurrent request wrote it after the uniqueness check" do
+        let(:wallet) { create(:wallet, customer:, code: "original_code", allowed_fee_types: []) }
+
+        before do
+          # The uniqueness validation ran before the concurrent request committed.
+          allow_any_instance_of(Wallet).to receive(:validate_unique_code_per_customer) # rubocop:disable RSpec/AnyInstance
+        end
+
+        it "fails on the code and keeps the stored code" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({code: ["value_already_exist"]})
+          expect(wallet.reload.code).to eq("original_code")
+        end
+      end
+
+      context "when the write violates another unique index" do
+        before do
+          allow_any_instance_of(Wallet).to receive(:save!).and_raise(ActiveRecord::RecordNotUnique) # rubocop:disable RSpec/AnyInstance
+          allow_any_instance_of(described_class).to receive(:violated_unique_index).and_return("some_other_index") # rubocop:disable RSpec/AnyInstance
+        end
+
+        it "raises the error" do
+          expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
+        end
+      end
     end
 
     context "with metadata" do
