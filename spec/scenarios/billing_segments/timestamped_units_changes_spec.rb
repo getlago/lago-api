@@ -171,6 +171,28 @@ describe "Billing timestamped contract units changes" do
 
     include_examples "scheduled units at a new price boundary", 39_000 # September remains prepaid at 24000; October bills 5 × 3000.
 
+    context "when the contract ends before an increase is billed" do
+      let(:rate_properties) { {"amount" => "10"} }
+
+      it "charges only through termination even if the renewal was already billed" do
+        change_units(10, at: Time.utc(2026, 9, 11), process: false)
+        expect(customer.invoices.sole.total_amount_cents).to eq(8_000)
+
+        terminated_at = Time.utc(2026, 9, 21)
+        travel_to(terminated_at) do
+          perform_enqueued_jobs { delete_with_token(organization, "/api/v2/contracts/#{contract.external_id}") }
+          expect(response).to have_http_status(:success)
+        end
+        bill_at(terminated_at + 1.hour)
+
+        # The original 8 units stay billed. The extra 2 units cover 10 of the 30 days.
+        expect(customer.invoices.pluck(:total_amount_cents)).to match_array([8_000, 667])
+        change = contract_rate_card.units_changes.sole
+        expect(change.coverage_ended_at).to eq(terminated_at)
+        expect(change.segments.sole).to have_attributes(ended_at: terminated_at, units: 10, prepaid_units: 8)
+      end
+    end
+
     it "defers reconciliation to the clock and retains prepaid coverage across queued changes" do
       change_units(10, at: Time.utc(2026, 9, 10, 0, 0, 0, 123456), process: false)
       change_units(5, at: Time.utc(2026, 9, 20), process: false)
