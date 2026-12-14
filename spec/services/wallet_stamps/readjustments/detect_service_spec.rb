@@ -95,4 +95,23 @@ RSpec.describe WalletStamps::Readjustments::DetectService do
       expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => 500, ["other", period, "bm", "wallet_a"] => 7})
     end
   end
+
+  describe ".for_customer" do
+    subject(:result) { described_class.for_customer(customer) }
+
+    before do
+      wallet_a.update!(ongoing_billable_metric_amounts: split("bm/wallet_a" => 1000))
+      wallet_b.update!(ongoing_billable_metric_amounts: split("bm/wallet_a" => 500))
+    end
+
+    it "reads the split the wallets store" do
+      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => 500})
+    end
+
+    it "leaves out a terminated wallet" do
+      wallet_b.update!(status: :terminated, terminated_at: Time.current)
+
+      expect(result.overflow).to eq({})
+    end
+  end
 end

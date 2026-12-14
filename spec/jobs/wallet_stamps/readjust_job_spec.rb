@@ -2,29 +2,197 @@
 
 require "rails_helper"
 
-RSpec.describe WalletStamps::ReadjustJob do
+RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
   let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }
+  let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
+  let(:overflow) { {key => 500} }
+  let(:watermark) { Time.zone.parse("2026-12-14 10:00:00") }
+  let(:amounts) { {"split" => true} }
+  let(:refresh_result) do
+    Customers::RefreshWalletsService::Result.new.tap do
+      it.overflow = overflow
+      it.watermark = watermark
+      it.billable_metric_amounts = amounts
+    end
+  end
   let(:plan_result) { WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = [] } }
+  let(:stored_overflow) { overflow }
+  let(:marker) { WalletStamps::Readjustments::Marker.read(customer) }
 
-  before do
-    allow(Customers::RefreshWalletsService).to receive(:call!).and_return(true)
-    allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(plan_result)
+  def enqueued_readjustments
+    ActiveJob::Base.queue_adapter.enqueued_jobs.select { it["job_class"] == "WalletStamps::ReadjustJob" }
   end
 
-  it "runs on the low_priority queue" do
-    expect(described_class.new(customer).queue_name).to eq("low_priority")
+  before do
+    allow(Customers::RefreshWalletsService).to receive(:call!).and_return(refresh_result)
+    allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(plan_result)
+    allow(WalletStamps::Readjustments::DetectService).to receive(:for_customer).and_return(
+      WalletStamps::Readjustments::DetectService::Result.new.tap { it.overflow = stored_overflow }
+    )
+  end
+
+  it "runs on the queue of the wallet refresh" do
+    expect(described_class.new(customer).queue_name).to eq(Customers::RefreshWalletJob.new(customer).queue_name)
   end
 
   it_behaves_like "a unique job" do
     let(:job_args) { [customer] }
   end
 
-  it "refreshes the wallets without arming, then plans" do
+  context "with the lock manager on" do
+    around do |example|
+      ActiveJob::Uniqueness.reset_manager!
+      example.run
+      ActiveJob::Uniqueness.test_mode!
+    end
+
+    it "lets an arming refresh queue a run while one executes, so the overflow it saw is not dropped" do
+      described_class.perform_later(customer)
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        described_class.perform_later(customer)
+        refresh_result
+      end
+
+      expect { described_class.perform_now(customer) }.to change { enqueued_readjustments.size }.by(1) # rubocop:disable RSpec/ExpectChange
+    end
+  end
+
+  it "refreshes without arming, then plans with the watermark and the split of that refresh" do
     expect(described_class.perform_now(customer)).to eq(plan_result)
 
     expect(Customers::RefreshWalletsService).to have_received(:call!).with(customer:, arm: false)
-    expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).with(customer:)
+    expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).with(customer:, watermark:, amounts:)
+  end
+
+  it "writes the marker with the overflow it planned against and the watermark of its refresh, after the plan" do
+    allow(WalletStamps::Readjustments::PlanService).to receive(:call!) do
+      expect(WalletStamps::Readjustments::Marker.read(customer)).to eq({})
+      plan_result
+    end
+
+    described_class.perform_now(customer)
+
+    expect(marker).to eq({overflow:, watermark:})
+  end
+
+  it "plans with the later watermark of a later run" do
+    described_class.perform_now(customer)
+    later = watermark + 5.minutes
+    allow(Customers::RefreshWalletsService).to receive(:call!).and_return(refresh_result.tap { it.watermark = later })
+
+    described_class.perform_now(customer)
+
+    expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).with(hash_including(watermark: later))
+    expect(marker[:watermark]).to eq(later)
+  end
+
+  it "writes no marker when the plan fails" do
+    allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_raise(StandardError, "boom")
+
+    expect { described_class.perform_now(customer) }.to raise_error(StandardError, "boom")
+
+    expect(marker).to eq({})
+  end
+
+  context "when the refresh found no overflow" do
+    let(:overflow) { {} }
+
+    it "clears the marker" do
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}, watermark:)
+
+      described_class.perform_now(customer)
+
+      expect(marker).to eq({})
+    end
+  end
+
+  context "when the stored overflow is the one it planned against" do
+    it "enqueues no further run" do
+      described_class.perform_now(customer)
+
+      expect(enqueued_readjustments).to be_empty
+    end
+  end
+
+  context "when the overflow moved while it ran" do
+    let(:stored_overflow) { {key => 900} }
+
+    it "enqueues another run, delayed like the arming refresh" do
+      described_class.perform_now(customer)
+
+      expect(enqueued_readjustments.size).to eq(1)
+      expect(Time.zone.parse(enqueued_readjustments.first["scheduled_at"])).to be_within(2.seconds).of(Time.current + 150.seconds)
+    end
+  end
+
+  context "when a cent of rounding moved the overflow while it ran" do
+    let(:stored_overflow) { {key => 501} }
+
+    it "enqueues nothing" do
+      described_class.perform_now(customer)
+
+      expect(enqueued_readjustments).to be_empty
+    end
+  end
+
+  context "when the customer has a tax error" do
+    before { create(:error_detail, owner: customer, organization:, error_code: "tax_error") }
+
+    it "does nothing" do
+      described_class.perform_now(customer)
+
+      expect(Customers::RefreshWalletsService).not_to have_received(:call!)
+      expect(WalletStamps::Readjustments::PlanService).not_to have_received(:call!)
+    end
+  end
+
+  context "when the refresh fails on an invalid customer address" do
+    before do
+      allow(Customers::RefreshWalletsService).to receive(:call!).and_raise(
+        BaseService::ValidationFailure.new(
+          BaseService::Result.new,
+          messages: {tax_error: [Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID]}
+        )
+      )
+    end
+
+    it "records the tax error on the customer and plans nothing" do
+      described_class.perform_now(customer)
+
+      expect(customer.error_details.tax_error).to exist
+      expect(WalletStamps::Readjustments::PlanService).not_to have_received(:call!)
+    end
+  end
+
+  context "when the refresh fails otherwise" do
+    before do
+      allow(Customers::RefreshWalletsService).to receive(:call!).and_raise(
+        BaseService::ValidationFailure.new(BaseService::Result.new, messages: {base: ["nope"]})
+      )
+    end
+
+    it "raises" do
+      expect { described_class.perform_now(customer) }.to raise_error(BaseService::ValidationFailure)
+    end
+  end
+
+  context "when the wallets were changed under it" do
+    before do
+      calls = 0
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        calls += 1
+        raise ActiveRecord::StaleObjectError.new(Wallet.new, "update") if calls == 1
+
+        refresh_result
+      end
+    end
+
+    it "retries" do
+      perform_enqueued_jobs { described_class.perform_later(customer) }
+
+      expect(WalletStamps::Readjustments::PlanService).to have_received(:call!).once
+    end
   end
 
   context "when the flag is off" do

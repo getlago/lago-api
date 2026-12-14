@@ -2,16 +2,14 @@
 
 module Customers
   class RefreshWalletsService < BaseService
-    Result = BaseResult[:wallets]
+    Result = BaseResult[:wallets, :watermark, :overflow, :billable_metric_amounts]
 
-    # arm: whether an overflow found by this refresh may enqueue the readjustment. record_overflow:
-    # when it may not, whether the overflow found is still stored as the last one seen.
+    # arm: whether an overflow found by this refresh may enqueue the readjustment.
     # expected_ingested_at: per subscription, epoch milliseconds, as the realtime refresh gets it.
-    def initialize(customer:, include_generating_invoices: false, arm: true, record_overflow: false, expected_ingested_at: {})
+    def initialize(customer:, include_generating_invoices: false, arm: true, expected_ingested_at: {})
       @customer = customer
       @include_generating_invoices = include_generating_invoices
       @arm = arm
-      @record_overflow = record_overflow
       @expected_ingested_at = expected_ingested_at
 
       super
@@ -63,7 +61,7 @@ module Customers
 
     private
 
-    attr_reader :customer, :include_generating_invoices, :arm, :record_overflow, :expected_ingested_at, :refresh_claim
+    attr_reader :customer, :include_generating_invoices, :arm, :expected_ingested_at, :refresh_claim
 
     def stamping?
       customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
@@ -75,21 +73,33 @@ module Customers
       expected ? Time.zone.at(expected.to_i / 1000.0) : Time.current
     end
 
+    # The result carries what the readjustment job plans with: the watermark and the split of this
+    # very refresh, so the walk reads the events the split was computed from.
     def detect_overflow(amounts, watermark)
       return unless stamping?
 
-      marker = WalletStamps::Readjustments::Marker
       overflow = WalletStamps::Readjustments::DetectService.call!(wallets: allocatable_wallets, amounts:).overflow
+
+      result.watermark = watermark
+      result.overflow = overflow
+      result.billable_metric_amounts = amounts
+
+      arm_readjustment(overflow) if arm
+    end
+
+    # Only enqueues. The marker is the job's to write once it planned, so an enqueue that is dropped or
+    # a job that dies leaves the overflow unplanned instead of looking planned.
+    def arm_readjustment(overflow)
+      marker = WalletStamps::Readjustments::Marker
 
       if overflow.empty?
         after_commit { marker.clear(customer) }
-      elsif overflow != marker.read(customer)[:overflow]
-        if arm
-          after_commit do
-            marker.write(customer, overflow:, watermark:)
-            WalletStamps::ReadjustJob.set(wait: WalletStamps::RecomputeService.delay + 30.seconds).perform_later(customer)
-          end
-        elsif record_overflow
+      elsif marker.meaningful_change?(previous: marker.read(customer)[:overflow] || {}, current: overflow)
+        eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow:, subscriptions: subscription_usages.map { it[:subscription] })
+
+        if eligibility.plannable
+          after_commit { WalletStamps::ReadjustJob.arm(customer) }
+        else
           after_commit { marker.write(customer, overflow:) }
         end
       end

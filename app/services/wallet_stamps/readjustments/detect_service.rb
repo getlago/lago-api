@@ -19,6 +19,12 @@ module WalletStamps
         end
       end
 
+      def self.for_customer(customer)
+        wallets = customer.wallets.active.includes(:recurring_transaction_rules, :wallet_targets).in_application_order.reject(&:reserved_for_expiration_invoice?)
+
+        call!(wallets:, amounts: wallets.index_with(&:ongoing_billable_metric_amounts))
+      end
+
       # wallets: in application order. amounts: each wallet's split,
       # {subscription id => {period start => {"<metric id>/<code>" => cents}}}.
       def initialize(wallets:, amounts:)

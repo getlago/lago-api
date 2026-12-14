@@ -29,23 +29,24 @@ RSpec.describe Customers::RefreshWalletsService, :premium, cache: :memory, click
         timestamp: Time.current - 20.seconds + i,
         properties: {"tokens" => "1", "target_wallet_code" => "wallet_a"},
         value: "1",
-        decimal_value: 1
+        decimal_value: 1,
+        enriched_at: Time.current
       )
     end
   end
 
-  it "finds the overflow of real stamped usage and enqueues the readjustment" do
+  it "finds the overflow of real stamped usage and enqueues the readjustment, writing no marker" do
     result
 
-    expect(WalletStamps::Readjustments::Marker.read(customer)[:overflow]).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => 500})
+    expect(result.overflow).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => 500})
     expect(ActiveJob::Base.queue_adapter.enqueued_jobs.count { it["job_class"] == "WalletStamps::ReadjustJob" }).to eq(1)
+    expect(WalletStamps::Readjustments::Marker.read(customer)).to eq({})
   end
 
-  it "plans events 11 to 15 from wallet_a to wallet_b" do
-    result
-
-    moves = WalletStamps::Readjustments::PlanService.call!(customer:).moves
+  it "plans events 11 to 15 from wallet_a to wallet_b when the job runs, and writes the marker" do
+    moves = WalletStamps::ReadjustJob.perform_now(customer).moves
 
     expect(moves.map { [it.transaction_id, it.from_code, it.to_code, it.kind] }).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+    expect(WalletStamps::Readjustments::Marker.read(customer)[:overflow]).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => 500})
   end
 end

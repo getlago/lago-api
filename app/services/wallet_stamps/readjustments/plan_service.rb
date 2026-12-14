@@ -20,9 +20,12 @@ module WalletStamps
       REVERSAL_SUFFIX = "-wallet-readjustment-reversal"
       REPLACEMENT_SUFFIX = "-wallet-readjustment-replacement"
 
-      def initialize(customer:, watermark: nil)
+      # watermark: only events enriched up to it count. amounts: the split of the refresh the plan
+      # follows, per wallet; the split the wallets store when not given.
+      def initialize(customer:, watermark: nil, amounts: nil)
         @customer = customer
-        @watermark = watermark || Marker.read(customer)[:watermark]
+        @watermark = watermark
+        @amounts = amounts
 
         super
       end
@@ -47,13 +50,15 @@ module WalletStamps
 
       private
 
-      attr_reader :customer, :watermark
+      attr_reader :customer, :watermark, :amounts
 
       def items
-        @items ||= begin
+        @items ||= if amounts
           wallets = customer.wallets.active.includes(:recurring_transaction_rules, :wallet_targets).in_application_order.reject(&:reserved_for_expiration_invoice?)
 
-          DetectService.call!(wallets:, amounts: wallets.index_with(&:ongoing_billable_metric_amounts)).items
+          DetectService.call!(wallets:, amounts:).items
+        else
+          DetectService.for_customer(customer).items
         end
       end
 
@@ -74,22 +79,10 @@ module WalletStamps
       end
 
       def chargeable(subscription, billable_metric)
-        charges = subscription.plan.charges.where(billable_metric_id: billable_metric.id).to_a
-        charge = charges.first
+        check = ChargeCheck.call!(subscription:, billable_metric:)
+        skip(check.skip[:reason], **check.skip.except(:reason)) if check.skip
 
-        if !billable_metric.sum_agg? || billable_metric.recurring? || billable_metric.rounding_function.present?
-          skip(:metric_not_supported, billable_metric_id: billable_metric.id)
-        elsif charges.size != 1
-          skip(:several_charges_on_metric, billable_metric_id: billable_metric.id)
-        elsif !charge.standard? || charge.pay_in_advance? || charge.applied_pricing_unit.present?
-          skip(:charge_not_supported, charge_id: charge.id)
-        elsif charge.properties["amount"].blank?
-          skip(:charge_without_amount, charge_id: charge.id)
-        else
-          return charge
-        end
-
-        nil
+        check.charge
       end
 
       # The charge's own price first, then one per charge filter, in the order the reader numbers them.
@@ -235,8 +228,7 @@ module WalletStamps
       end
 
       def skip(reason, **context)
-        Rails.logger.info("[wallet_stamps] readjustment skipped reason=#{reason} customer_id=#{customer.id} #{context.map { |key, value| "#{key}=#{value}" }.join(" ")}".strip)
-        result.skipped << {reason:, **context}
+        result.skipped << Skip.log(customer, reason, **context)
         result
       end
     end

@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memory do
-  subject(:result) { described_class.call!(customer:, watermark:) }
+  subject(:result) { described_class.call!(customer:, watermark:, amounts:) }
 
   let(:organization) { create(:organization, clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"], feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }
@@ -12,6 +12,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
   let(:subscription) { create(:subscription, organization:, customer:, plan:, external_id: "ovf_s1", started_at: Time.zone.parse("2026-11-01")) }
   let(:charge) { create(:standard_charge, organization:, plan:, billable_metric:, accepts_target_wallet: true, properties: {amount: "1"}) }
   let(:watermark) { nil }
+  let(:amounts) { nil }
   let(:period_dates) { Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true) }
   let(:period_start) { period_dates.charges_from_datetime.iso8601 }
   let(:rows) { [] }
@@ -63,9 +64,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
     end
 
-    it "reads the metric's events of the open period with the marker's watermark and no billed bound" do
-      WalletStamps::Readjustments::Marker.write(customer, overflow: {}, watermark: base_time)
-
+    it "reads the metric's events of the open period with no watermark when none is given" do
       described_class.call!(customer:)
 
       expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(
@@ -76,9 +75,29 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
           from: period_dates.charges_from_datetime,
           to: period_dates.charges_to_datetime,
           after: nil,
-          watermark: base_time
+          watermark: nil
         )
       )
+    end
+
+    it "does not read the marker, which only says what a run planned against" do
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {}, watermark: base_time)
+
+      described_class.call!(customer:)
+
+      expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(watermark: nil))
+    end
+
+    context "with the split of a refresh given" do
+      let(:amounts) do
+        wallet_split = ->(cents) { {subscription.id => {period_start => {"#{billable_metric.id}/wallet_a" => cents}}} }
+
+        {Wallet.find_by!(code: "wallet_a") => wallet_split.call(1000), Wallet.find_by!(code: "wallet_b") => wallet_split.call(200)}
+      end
+
+      it "plans against it, not against the stored split" do
+        expect(moves).to eq((11..12).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+      end
     end
 
     context "with a watermark given" do
@@ -355,13 +374,13 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     context "with a recurring metric" do
       let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, code: "tokens", field_name: "tokens") }
 
-      it { expect_skipped(:metric_not_supported, billable_metric_id: billable_metric.id) }
+      it { expect_skipped(:metric_not_supported, billable_metric_id: billable_metric.id, charge_id: charge.id) }
     end
 
     context "with a metric that is not a sum" do
       let(:billable_metric) { create(:max_billable_metric, organization:, code: "tokens", field_name: "tokens") }
 
-      it { expect_skipped(:metric_not_supported) }
+      it { expect_skipped(:metric_not_supported, charge_id: charge.id) }
     end
 
     context "with a pay in advance charge" do
@@ -379,7 +398,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     context "with two charges on the metric" do
       before { create(:standard_charge, organization:, plan:, billable_metric:, properties: {amount: "2"}) }
 
-      it { expect_skipped(:several_charges_on_metric) }
+      it { expect_skipped(:several_charges_on_metric, billable_metric_id: billable_metric.id, charge_id: charge.id) }
     end
 
     context "with a pricing unit" do
@@ -391,7 +410,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     context "with a metric rounded to whole units" do
       before { billable_metric.update!(rounding_function: "round", rounding_precision: 0) }
 
-      it { expect_skipped(:metric_not_supported) }
+      it { expect_skipped(:metric_not_supported, charge_id: charge.id) }
     end
 
     context "with another active subscription" do
