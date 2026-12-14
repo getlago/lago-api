@@ -28,10 +28,6 @@ module Signups
 
     def self.secret_key = ENV["LAGO_RECAPTCHA_SECRET_KEY"]
 
-    # Whether this install has a reCAPTCHA key. Flows open to self-hosted installs, which have none, ask for a captcha
-    # only when this is true.
-    def self.configured? = secret_key.present?
-
     # Password-reset captcha enforcement is an explicit switch, not tied to the key's presence, so the rollout can go:
     # deploy the API (accepts captcha_token, enforcement off), deploy the front (sends it), then flip this on. The key
     # must be set when this is on, or every reset fails closed (captcha_unavailable).
