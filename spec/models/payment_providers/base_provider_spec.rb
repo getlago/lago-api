@@ -24,6 +24,8 @@ RSpec.describe PaymentProviders::BaseProvider do
 
   it { is_expected.to validate_presence_of(:name) }
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "validations" do
     describe "of code uniqueness" do
       let(:error) { payment_provider.errors.where(:code, :taken) }
@@ -58,6 +60,24 @@ RSpec.describe PaymentProviders::BaseProvider do
     end
   end
 
+  describe "#webhook_secret" do
+    it "assigns and retrieves a setting" do
+      provider.webhook_secret = "whsec_123"
+
+      expect(provider.webhook_secret).to eq("whsec_123")
+      expect(provider.settings).to eq("webhook_secret" => "whsec_123")
+    end
+  end
+
+  describe "#success_redirect_url" do
+    it "assigns and retrieves a setting" do
+      provider.success_redirect_url = "https://example.com/success"
+
+      expect(provider.success_redirect_url).to eq("https://example.com/success")
+      expect(provider.settings).to eq("success_redirect_url" => "https://example.com/success")
+    end
+  end
+
   describe ".json_secrets" do
     it { expect(provider.secrets_json).to eq(secrets) }
   end
@@ -80,5 +100,11 @@ RSpec.describe PaymentProviders::BaseProvider do
 
     it { expect(provider.get_from_secrets(nil)).to be_nil }
     it { expect(provider.get_from_secrets("foo")).to be_nil }
+  end
+
+  describe "#test_mode_credentials?" do
+    it "is false for a provider whose test credentials cannot be told from live ones" do
+      expect(build(:moneyhash_provider)).not_to be_test_mode_credentials
+    end
   end
 end

@@ -27,12 +27,31 @@ RSpec.describe Mutations::Entitlement::RemoveSubscriptionEntitlement, :premium d
 
   let_it_be(:user) { create_default(:user) }
   let_it_be(:customer) { create_default(:customer) }
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:plan) { create_default(:plan, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "subscriptions:update"
+
+  context "when the organization uses the product catalog" do
+    let(:sub_entitlement) { create(:entitlement, feature:, plan: nil, subscription:) }
+    let(:sub_entitlement_value) { create(:entitlement_value, entitlement: sub_entitlement, privilege:, value: "99") }
+
+    before do
+      organization.update!(feature_flags: organization.feature_flags | ["product_catalog"])
+      sub_entitlement_value
+    end
+
+    it "refuses the mutation and removes nothing" do
+      result = nil
+      expect { result = subject }.not_to change(Entitlement::SubscriptionFeatureRemoval, :count)
+
+      expect_graphql_error(result:, message: "legacy_billing_disabled")
+      expect(sub_entitlement.reload).not_to be_discarded
+      expect(sub_entitlement_value.reload).not_to be_discarded
+    end
+  end
 
   context "when feature wasn't available in subscription" do
     it "removes the feature" do

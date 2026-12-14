@@ -9,7 +9,7 @@ RSpec.describe UsageAttributionType do
     it do
       expect(subject).to define_enum_for(:role)
         .backed_by_column_of_type(:enum)
-        .validating
+        .validating(allowing_nil: true)
         .with_values(hierarchical: "hierarchical", flat: "flat")
     end
   end
@@ -20,6 +20,14 @@ RSpec.describe UsageAttributionType do
       expect(usage_attribution_type).to belong_to(:parent).class_name("UsageAttributionType").optional
       expect(usage_attribution_type).to have_many(:children).class_name("UsageAttributionType").with_foreign_key(:parent_id).inverse_of(:parent)
       expect(usage_attribution_type).to have_many(:usage_attribution_values)
+    end
+
+    it "orders the children by code" do
+      parent = create(:usage_attribution_type)
+      team = create(:usage_attribution_type, organization: parent.organization, parent:, code: "team")
+      department = create(:usage_attribution_type, organization: parent.organization, parent:, code: "department")
+
+      expect(parent.children).to eq([department, team])
     end
   end
 
@@ -37,6 +45,7 @@ RSpec.describe UsageAttributionType do
   describe "validations" do
     it do
       expect(usage_attribution_type).to validate_presence_of(:code)
+      expect(usage_attribution_type).to validate_presence_of(:role)
       expect(usage_attribution_type).to validate_presence_of(:attribution_keys)
       expect(usage_attribution_type).to validate_length_of(:code).is_at_most(255)
       expect(usage_attribution_type).to validate_length_of(:name).is_at_most(255)

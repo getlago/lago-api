@@ -52,5 +52,28 @@ RSpec.describe Memberships::CreateService do
         expect(result.error.messages[:user_id]).to include("value_already_exist")
       end
     end
+
+    context "when the organization has a sandbox" do
+      let(:organization) { create(:organization, :with_sandbox) }
+
+      it "does not add the member to the sandbox" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(organization.sandbox_organization.memberships).to be_empty
+      end
+    end
+
+    context "when the organization is a sandbox" do
+      let(:organization) { create(:organization, :sandbox) }
+
+      it "adds the member to the sandbox only" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(organization.memberships.active.pluck(:user_id)).to eq([user.id])
+        expect(organization.production_organization.memberships).to be_empty
+      end
+    end
   end
 end

@@ -36,12 +36,13 @@ module Taxes
         tax.commitments_taxes.delete_all
         tax.fixed_charges_taxes.delete_all
         tax.rate_cards_taxes.delete_all
+        tax.catalog_wallet_applied_taxes.delete_all
 
         tax.deleted_at = Time.current
         tax.save!
       end
 
-      Invoice.where(id: draft_invoice_ids).update_all(ready_to_be_refreshed: true) # rubocop:disable Rails/SkipsModelValidations
+      Invoice.where(id: draft_invoice_ids).update_all(ready_to_be_refreshed: true) # rubocop:disable Rails/SkipsModelValidations, Lago/UpdateAllUpdatedAt -- refresh flag, the job that clears it writes the change
 
       result
     end

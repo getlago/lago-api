@@ -545,6 +545,89 @@ RSpec.describe Mutations::Plans::Update do
 
         expect(::Plans::UpdateService).to have_received(:call).with(plan:, params: anything, send_webhook: false)
       end
+
+      context "when a concurrent request creates the same entitlement" do
+        let(:input_with_entitlements) do
+          base_input.merge(entitlements: [{featureCode: feature2.code, privileges: []}])
+        end
+
+        before do
+          allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, **attributes|
+            original.call(**attributes)
+            original.call(**attributes)
+          end
+        end
+
+        it "returns a validation error and enqueues no webhook" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query: mutation,
+            variables: {input: input_with_entitlements}
+          )
+
+          expect_unprocessable_entity(result, details: {feature: ["value_already_exist"]})
+          expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", plan)
+        end
+      end
+    end
+  end
+
+  context "when the entitlements are refused" do
+    let(:entitlements) { [{featureCode: feature.code, privileges: [{privilegeCode: privilege.code, value: "abc"}]}] }
+    let(:input) do
+      {
+        id: plan.id,
+        name: "Updated plan",
+        code: "updated_plan",
+        interval: "monthly",
+        payInAdvance: false,
+        amountCents: 200,
+        amountCurrency: "EUR",
+        charges: [],
+        entitlements:
+      }
+    end
+
+    let(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input:}
+      )
+    end
+
+    it "returns the error of an invalid privilege value" do
+      expect(result["errors"]).to eq([
+        {
+          "message" => "Unprocessable Entity",
+          "locations" => [{"line" => 2, "column" => 3}],
+          "path" => ["updatePlan"],
+          "extensions" => {
+            "status" => 422,
+            "code" => "unprocessable_entity",
+            "details" => {"maxPrivilegeValue" => ["value_is_invalid"]}
+          }
+        }
+      ])
+    end
+
+    context "when the feature does not exist" do
+      let(:entitlements) { [{featureCode: "unknown", privileges: [{privilegeCode: "max", value: "10"}]}] }
+
+      it "returns the error of an unknown feature" do
+        expect(result["errors"]).to eq([
+          {
+            "message" => "Resource not found",
+            "locations" => [{"line" => 2, "column" => 3}],
+            "path" => ["updatePlan"],
+            "extensions" => {"status" => 404, "code" => "not_found", "details" => {"feature" => ["not_found"]}}
+          }
+        ])
+      end
     end
   end
 
@@ -786,6 +869,62 @@ RSpec.describe Mutations::Plans::Update do
       expect(result_data["billChargesMonthly"]).to be true
       expect(result_data["billFixedChargesMonthly"]).to be true
     end
+
+    context "when the plan is yearly with bill_charges_monthly and has no subscription" do
+      let(:yearly_plan) do
+        create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+      end
+      let(:input) do
+        {
+          id: yearly_plan.id,
+          name: "Updated plan",
+          code: "updated_yearly_plan",
+          interval: "yearly",
+          payInAdvance: false,
+          amountCents: 200,
+          amountCurrency: "EUR"
+        }
+      end
+      let(:result) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: membership.organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input:}
+        )
+      end
+
+      it "keeps bill_charges_monthly when billChargesMonthly is left out" do
+        result_data = result["data"]["updatePlan"]
+
+        expect(result_data["billChargesMonthly"]).to be true
+        expect(result_data["billFixedChargesMonthly"]).to be false
+        expect(yearly_plan.reload).to have_attributes(bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+      end
+
+      context "when billChargesMonthly is false" do
+        let(:input) do
+          {
+            id: yearly_plan.id,
+            name: "Updated plan",
+            code: "updated_yearly_plan",
+            interval: "yearly",
+            payInAdvance: false,
+            amountCents: 200,
+            amountCurrency: "EUR",
+            billChargesMonthly: false
+          }
+        end
+
+        it "saves bill_charges_monthly as false" do
+          result_data = result["data"]["updatePlan"]
+
+          expect(result_data["billChargesMonthly"]).to be false
+          expect(yearly_plan.reload).to have_attributes(bill_charges_monthly: false, bill_fixed_charges_monthly: false)
+        end
+      end
+    end
   end
 
   context "with metadata" do
@@ -825,6 +964,32 @@ RSpec.describe Mutations::Plans::Update do
 
       result_data = result["data"]["updatePlan"]
       expect(result_data["metadata"]).to eq([{"key" => "new", "value" => "data"}])
+    end
+
+    it "deletes metadata when null" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            id: plan.id,
+            name: "Updated plan",
+            code: plan.code,
+            interval: "monthly",
+            payInAdvance: false,
+            amountCents: 200,
+            amountCurrency: "EUR",
+            charges: [],
+            metadata: nil
+          }
+        }
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["updatePlan"]["metadata"]).to be_nil
+      expect(Metadata::ItemMetadata.where(owner: plan)).not_to exist
     end
   end
 end

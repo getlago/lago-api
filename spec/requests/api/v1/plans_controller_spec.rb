@@ -82,6 +82,19 @@ RSpec.describe Api::V1::PlansController do
       end
     end
 
+    [5, true, 1].each do |invalid_interval|
+      context "when interval is #{invalid_interval.inspect}" do
+        let(:interval) { invalid_interval }
+
+        it "returns a validation error and creates no plan" do
+          expect { subject }.not_to change(Plan, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        end
+      end
+    end
+
     context "when interval is present" do
       let(:interval) { "weekly" }
 
@@ -388,6 +401,17 @@ RSpec.describe Api::V1::PlansController do
             expect(response).to be_not_found_error("add_ons")
           end
         end
+
+        context "when fixed charge has no add-on" do
+          before { create_params[:fixed_charges].first.delete(:add_on_id) }
+
+          it "returns a validation error and creates no plan" do
+            expect { subject }.not_to change(Plan, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq({add_on_id: ["value_is_mandatory"]})
+          end
+        end
       end
     end
   end
@@ -475,6 +499,83 @@ RSpec.describe Api::V1::PlansController do
       expect(json[:plan][:lago_id]).to eq(plan.id)
       expect(json[:plan][:code]).to eq(update_params[:code])
       expect(json[:plan][:entitlements]).to be_empty
+    end
+
+    context "when the plan is yearly with monthly billing flags and the update sends only the name" do
+      let(:plan) do
+        create(:plan, organization:, interval: :yearly, bill_charges_monthly: true, bill_fixed_charges_monthly: false)
+      end
+
+      it "keeps the stored flags" do
+        put_with_token(organization, "/api/v1/plans/#{plan.code}", {plan: {name: "New name"}})
+        expect(response).to have_http_status(:success)
+
+        get_with_token(organization, "/api/v1/plans/#{plan.code}")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:plan]).to include(
+          name: "New name",
+          bill_charges_monthly: true,
+          bill_fixed_charges_monthly: false
+        )
+      end
+    end
+
+    context "when interval is null" do
+      let(:update_params) { {interval: nil} }
+
+      it "returns a validation error and keeps the interval" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        expect(plan.reload.interval).to eq("monthly")
+      end
+    end
+
+    [5, true].each do |invalid_interval|
+      context "when interval is #{invalid_interval.inspect}" do
+        let(:update_params) { {interval: invalid_interval} }
+
+        it "returns a validation error and keeps the interval" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+          expect(plan.reload.interval).to eq("monthly")
+        end
+      end
+    end
+
+    context "when interval is the index of an enum value" do
+      # 1 is the index of monthly in Plan::INTERVALS
+      let(:plan) { create(:plan, organization:, interval: :weekly) }
+      let(:update_params) { {interval: 1} }
+
+      it "returns a validation error and does not save it as monthly" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        expect(plan.reload.interval).to eq("weekly")
+      end
+    end
+
+    context "when the plan is attached to a subscription" do
+      before { create(:subscription, plan:) }
+
+      [nil, 5].each do |ignored_interval|
+        context "when interval is #{ignored_interval.inspect}" do
+          let(:update_params) { {interval: ignored_interval} }
+
+          it "ignores the interval" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(plan.reload.interval).to eq("monthly")
+          end
+        end
+      end
     end
 
     context "when plan does not exist" do
@@ -756,6 +857,60 @@ RSpec.describe Api::V1::PlansController do
         expect(json[:plan][:fixed_charges].first[:taxes].first[:code]).to eq(tax.code)
         expect(json[:plan][:fixed_charges].last[:invoice_display_name]).to eq("Fixed charge 2")
         expect(json[:plan][:fixed_charges].last[:taxes]).to be_empty
+      end
+
+      context "when a new fixed charge has no add-on" do
+        let(:fixed_charges_params) do
+          [
+            {
+              id: fixed_charge.id,
+              invoice_display_name: "Fixed charge 1 updated",
+              units: 1,
+              add_on_id: add_on.id,
+              charge_model: "standard",
+              properties: {amount: "15"}
+            },
+            {
+              code: "fixed_charge_2_code",
+              invoice_display_name: "Fixed charge 2",
+              units: 1,
+              charge_model: "standard",
+              properties: {amount: "10"}
+            }
+          ]
+        end
+
+        it "returns a validation error and leaves the fixed charges unchanged" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({add_on_id: ["value_is_mandatory"]})
+          expect(plan.fixed_charges.reload).to eq([fixed_charge])
+          expect(fixed_charge.reload.invoice_display_name).to eq("Fixed charge 1")
+        end
+      end
+
+      context "when an existing fixed charge is sent without add-on" do
+        let(:fixed_charges_params) do
+          [
+            {
+              id: fixed_charge.id,
+              invoice_display_name: "Fixed charge 1 updated",
+              units: 1,
+              charge_model: "standard",
+              properties: {amount: "15"}
+            }
+          ]
+        end
+
+        it "updates the fixed charge" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan][:fixed_charges].count).to eq(1)
+          expect(json[:plan][:fixed_charges].first[:lago_id]).to eq(fixed_charge.id)
+          expect(json[:plan][:fixed_charges].first[:invoice_display_name]).to eq("Fixed charge 1 updated")
+        end
       end
     end
 

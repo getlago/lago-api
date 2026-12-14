@@ -35,7 +35,8 @@ RSpec.describe Integrations::EntraId::CreateService do
         result = service_call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("premium_integration_missing")
       end
     end
 
@@ -45,7 +46,23 @@ RSpec.describe Integrations::EntraId::CreateService do
           result = service_call
 
           expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("premium_integration_missing")
+        end
+      end
+
+      context "when entra_id is turned off after the organization was loaded" do
+        before do
+          organization.update!(premium_integrations: ["entra_id"])
+          stale = Organization.find(organization.id)
+          Organization.find(organization.id).update!(premium_integrations: [])
+          allow(Organization).to receive(:find_by).and_call_original
+          allow(Organization).to receive(:find_by).with(id: organization.id).and_return(stale)
+        end
+
+        it "reads the premium integrations under the lock and creates nothing" do
+          expect(service_call.error.code).to eq("premium_integration_missing")
+          expect(Integrations::EntraIdIntegration.count).to eq(0)
         end
       end
 
@@ -76,6 +93,18 @@ RSpec.describe Integrations::EntraId::CreateService do
           it "enables entra_id authentication" do
             service_call
             expect(organization.reload).to be_entra_id_authentication_enabled
+          end
+
+          context "when the organization has a sandbox" do
+            let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+
+            before { sandbox }
+
+            it "adds Entra ID to the sandbox's login methods, without an integration of its own" do
+              expect(service_call).to be_success
+              expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth entra_id])
+              expect(sandbox.integrations).to be_empty
+            end
           end
 
           it_behaves_like "produces a security log", "integration.created" do

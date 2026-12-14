@@ -107,18 +107,36 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
       end
     end
 
-    it "calls SegmentTrackJob" do
-      invoice = invoice_service.call.invoice
+    context "when the subscription has its own payment term" do
+      let(:customer) { create(:customer, organization:, payment_term: {"term_type" => "net", "days" => 30}) }
+      let(:subscription) do
+        create(:subscription, customer:, plan:, status: :active, payment_term: {"term_type" => "net", "days" => 45})
+      end
 
-      expect(SegmentTrackJob).to have_been_enqueued.with(
-        membership_id: CurrentContext.membership,
-        event: "invoice_created",
-        properties: {
-          organization_id: invoice.organization.id,
-          invoice_id: invoice.id,
-          invoice_type: invoice.invoice_type
-        }
-      )
+      it "snapshots the subscription term instead of the customer's" do
+        invoice = invoice_service.call.invoice
+
+        expect(invoice.payment_term).to eq("term_type" => "net", "days" => 45)
+        expect(invoice.payment_term_source).to eq("subscription")
+      end
+    end
+
+    context "when only the billing entities have a payment term" do
+      let(:other_billing_entity) do
+        create(:billing_entity, organization:, payment_term: {"term_type" => "end_of_month"})
+      end
+
+      before do
+        customer.billing_entity.update!(payment_term: {"term_type" => "net", "days" => 30})
+        subscription.update!(billing_entity: other_billing_entity)
+      end
+
+      it "snapshots the term of the billing entity issuing the invoice" do
+        invoice = invoice_service.call.invoice
+
+        expect(invoice.payment_term).to eq("term_type" => "end_of_month")
+        expect(invoice.payment_term_source).to eq("billing_entity")
+      end
     end
 
     it "creates a payment" do
@@ -462,7 +480,7 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:response) { instance_double(Net::HTTPOK) }
       let(:lago_client) { instance_double(LagoHttpClient::Client) }
-      let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
       let(:body) do
         p = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")
         File.read(p)

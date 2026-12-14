@@ -2,6 +2,8 @@
 
 module Entitlement
   class FeatureDestroyService < BaseService
+    include Concerns::FeatureRemovalsConcern
+
     Result = BaseResult[:feature]
 
     def initialize(feature:)
@@ -17,11 +19,19 @@ module Entitlement
     def call
       return result.not_found_failure!(resource: "feature") unless feature
 
-      plans = feature.plans.to_a
+      plans = []
 
       ActiveRecord::Base.transaction do
+        # Serializes with Entitlement::PrivilegeCreateService, so no kept privilege is added to a discarded feature.
+        feature.lock!
+        return result.not_found_failure!(resource: "feature") if feature.discarded?
+
+        # Read under the lock to include plans of writes committed while waiting, and before the
+        # entitlements are discarded, as feature.plans goes through kept entitlements.
+        plans = feature.plans.to_a
         feature.entitlement_values.discard_all!
         feature.entitlements.discard_all!
+        discard_removals
         feature.privileges.discard_all!
         feature.discard!
       end
@@ -44,5 +54,15 @@ module Entitlement
     private
 
     attr_reader :feature
+
+    def discard_removals
+      now = Time.current
+      removals = feature_removals(feature.organization_id)
+
+      removals
+        .where(entitlement_feature_id: feature.id)
+        .or(removals.where(entitlement_privilege_id: feature.privileges.select(:id)))
+        .update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
+    end
   end
 end

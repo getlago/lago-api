@@ -25,10 +25,19 @@ module ContractRateCards
     attr_reader :contract_rate_cards, :date
 
     def effective_version(versions)
-      ordered = versions.sort_by { |card| [card.effective_date, card.created_at, card.id] }
-      first_later_index = ordered.bsearch_index { |card| card.effective_date > date } || ordered.length
+      selected = nil
+      selected_key = nil
+      versions.each do |card|
+        effective_date = card.effective_date
+        next if effective_date > date
 
-      ordered[first_later_index - 1] unless first_later_index.zero?
+        key = [effective_date, card.created_at, card.id]
+        next if selected_key && (key <=> selected_key).negative?
+
+        selected = card
+        selected_key = key
+      end
+      selected
     end
   end
 end

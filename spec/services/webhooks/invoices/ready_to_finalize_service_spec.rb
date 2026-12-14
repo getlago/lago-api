@@ -18,5 +18,7 @@ RSpec.describe Webhooks::Invoices::ReadyToFinalizeService do
 
   describe ".call" do
     it_behaves_like "creates webhook", "invoice.ready_to_finalize", "invoice", {"fees" => Array, "credits" => Array}
+    it_behaves_like "sends the catalog invoice on v2"
+    it_behaves_like "omits fees of large invoices", %i[customer subscriptions billing_periods credits applied_taxes error_details]
   end
 end

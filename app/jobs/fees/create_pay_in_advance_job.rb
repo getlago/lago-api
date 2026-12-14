@@ -9,6 +9,7 @@ module Fees
     RETRY_JITTER = 1..15
 
     retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25
+    retry_on BaseLockService::FailedToAcquireLock, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
 
     # Increasing backoff (a few seconds, then longer and longer) plus jitter, to give
     # Clickhouse time to recover from too many high-usage parallel calls.
@@ -81,7 +82,7 @@ module Fees
         event_timestamp: timestamp.iso8601
       }.merge(
         if metered_item.billing_segment
-          {billing_segment_id: metered_item.billing_segment.id}
+          {target_cycle_started_at: metered_item.billing_segment.cycle_started_at.iso8601}
         else
           {charge_id: metered_item.charge.id}
         end

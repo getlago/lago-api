@@ -167,6 +167,39 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
         end
       end
 
+      context "with an invalid from_date" do
+        let(:params) { {from_date: "nope", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
+      context "with an invalid to_date" do
+        let(:params) { {from_date: activity_log.logged_at.iso8601, to_date: "nope"} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(to_date: ["invalid_date"])
+        end
+      end
+
+      context "with an empty from_date" do
+        let(:params) { {from_date: "", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
       context "with pagination" do
         let(:params) { {page: 1, per_page: 1} }
 
@@ -212,6 +245,17 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
           activity_source: activity_log.activity_source,
           logged_at: activity_log.logged_at.iso8601
         )
+      end
+
+      context "when activity logs are not available" do
+        before { allow(Utils::ActivityLog).to receive(:available?).and_return(false) }
+
+        it "returns a forbidden error, as the list does" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json).to eq(status: 403, error: "Forbidden", code: "feature_unavailable")
+        end
       end
     end
   end

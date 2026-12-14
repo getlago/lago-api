@@ -34,7 +34,8 @@ RSpec.describe Integrations::Okta::CreateService do
         result = service_call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("premium_integration_missing")
       end
     end
 
@@ -44,7 +45,47 @@ RSpec.describe Integrations::Okta::CreateService do
           result = service_call
 
           expect(result).not_to be_success
-          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("premium_integration_missing")
+        end
+      end
+
+      context "when the organization has a sandbox" do
+        let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+
+        before do
+          organization.update!(premium_integrations: ["okta"])
+          sandbox
+        end
+
+        it "adds Okta to the sandbox's login methods, without an integration of its own" do
+          expect(service_call).to be_success
+          expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth okta])
+          expect(sandbox.integrations).to be_empty
+        end
+      end
+
+      context "when the organization is a sandbox" do
+        let(:organization) { create(:organization, :sandbox, premium_integrations: ["okta"]) }
+
+        it "refuses the integration" do
+          expect(service_call.error.code).to eq("sandbox_managed_by_production")
+          expect(Integrations::OktaIntegration.count).to eq(0)
+        end
+      end
+
+      context "when okta is turned off after the organization was loaded" do
+        before do
+          organization.update!(premium_integrations: ["okta"])
+          stale = Organization.find(organization.id)
+          Organization.find(organization.id).update!(premium_integrations: [])
+          allow(Organization).to receive(:find_by).and_call_original
+          allow(Organization).to receive(:find_by).with(id: organization.id).and_return(stale)
+        end
+
+        it "reads the premium integrations under the lock and creates nothing" do
+          expect(service_call.error.code).to eq("premium_integration_missing")
+          expect(Integrations::OktaIntegration.count).to eq(0)
         end
       end
 

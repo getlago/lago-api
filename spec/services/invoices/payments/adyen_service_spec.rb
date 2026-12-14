@@ -25,14 +25,16 @@ RSpec.describe Invoices::Payments::AdyenService do
       :invoice,
       organization:,
       customer:,
-      total_amount_cents: 1000,
+      total_amount_cents:,
       total_paid_amount_cents:,
-      currency: "USD",
+      currency:,
       ready_for_payment_processing: true
     )
   end
 
+  let(:total_amount_cents) { 1000 }
   let(:total_paid_amount_cents) { 0 }
+  let(:currency) { "USD" }
 
   describe ".call(:update_payment_status)" do
     let(:payment) do
@@ -47,6 +49,22 @@ RSpec.describe Invoices::Payments::AdyenService do
 
     before do
       payment
+    end
+
+    context "when payment belongs to another organization" do
+      it "does not update the payment nor the invoice" do
+        result = described_class.call(
+          :update_payment_status,
+          organization_id: create(:organization).id,
+          provider_payment_id: "ch_123456",
+          status: "Authorised"
+        )
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(payment.reload.status).to eq("Pending")
+        expect(invoice.reload.payment_status).not_to eq("succeeded")
+      end
     end
 
     it "updates the payment and invoice payment_status" do
@@ -321,6 +339,41 @@ RSpec.describe Invoices::Payments::AdyenService do
       expect(payment_links_api).to have_received(:payment_links)
     end
 
+    context "with an HUF invoice" do
+      let(:currency) { "HUF" }
+      let(:total_amount_cents) { 50_000 }
+
+      it "sends the amount in Adyen minor units" do
+        described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {value: 5_000_000, currency: "HUF"}), anything) # 50_000 * 100
+      end
+    end
+
+    context "with an IDR invoice" do
+      let(:currency) { "IDR" }
+      let(:total_amount_cents) { 1_234_500 }
+
+      it "sends the amount in Adyen minor units" do
+        described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {value: 12_345, currency: "IDR"}), anything) # 1_234_500 / 100
+      end
+    end
+
+    context "with an EUR invoice" do
+      let(:currency) { "EUR" }
+
+      it "sends the amount unchanged" do
+        described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(payment_links_api).to have_received(:payment_links)
+          .with(hash_including(amount: {value: 1000, currency: "EUR"}), anything)
+      end
+    end
+
     context "with an error on Adyen" do
       before do
         allow(payment_links_api).to receive(:payment_links)
@@ -335,6 +388,26 @@ RSpec.describe Invoices::Payments::AdyenService do
         expect(result.error).to be_a(BaseService::ThirdPartyFailure)
         expect(result.error.third_party).to eq("Adyen")
         expect(result.error.error_message).to eq("error")
+      end
+    end
+
+    context "when Adyen refuses the payment link" do
+      before do
+        allow(payment_links_api).to receive(:payment_links)
+          .and_return(generate(:adyen_payment_links_error_response))
+      end
+
+      it "returns a third-party failure, whose webhook the caller delivers" do
+        result = nil
+
+        expect { result = described_class.call(:generate_payment_url, invoice, payment_intent) }
+          .not_to have_enqueued_job(SendWebhookJob)
+        expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(result.error).to have_attributes(
+          third_party: "Adyen",
+          error_code: "validation",
+          error_message: "There are no payment methods available for the given parameters."
+        )
       end
     end
   end

@@ -1,0 +1,22 @@
+{
+  "id": "2376",
+  "customerId": "324",
+  "txnDate": "2026-12-03",
+  "totalAmount": 30.25,
+  "remainingCredit": 30.25,
+  "lineItems": [
+    {
+      "amount": 25,
+      "itemId": "1",
+      "id": "1",
+      "qty": 1,
+      "unitPrice": 25,
+      "taxCodeId": "TAX"
+    }
+  ],
+  "docNumber": "LAGO-0001-CN001",
+  "currency": "USD",
+  "taxCodeId": "5",
+  "totalTax": 5.25,
+  "privateNote": "Lago Credit Note: 7f3c2a1e-9b8d-4c6e-a5f4-3e2d1c0b9a87"
+}

@@ -20,6 +20,24 @@ RSpec.describe AddOn do
   it { is_expected.to validate_numericality_of(:amount_cents) }
   it { is_expected.to validate_presence_of(:code) }
 
+  describe "default_scope" do
+    it "hides discarded add-ons" do
+      kept_add_on = create(:add_on)
+      discarded_add_on = create(:add_on, deleted_at: Time.current)
+
+      expect(described_class.all).to eq([kept_add_on])
+      expect(described_class.with_discarded).to match_array([kept_add_on, discarded_add_on])
+    end
+  end
+
+  describe "#amount" do
+    it "is the amount in cents as money in the add-on currency" do
+      add_on = build(:add_on, amount_cents: 1234, amount_currency: "EUR")
+
+      expect(add_on.amount).to eq(Money.new(1234, "EUR"))
+    end
+  end
+
   describe "validations" do
     let(:errors) { add_on.errors }
 

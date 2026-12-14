@@ -18,7 +18,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
   let(:organization) { membership.organization }
   let(:contract) { create(:contract, :pending, organization:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5) }
-  let(:input) { {id: contract_rate_card.id, units: 20} }
+  let(:input) { {id: contract_rate_card.id, units: 20, billingScope: "segment"} }
 
   let(:mutation) do
     <<~GQL
@@ -27,6 +27,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
           id
           units
           billingAnchorDate
+          billingScope
           nextBillingAt
         }
       }
@@ -37,12 +38,13 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "contracts:update"
 
-  it "updates the units" do
+  it "updates the units and billing scope" do
     response = execution["data"]["updateContractAppliedRateCard"]
 
     expect(response["id"]).to eq(contract_rate_card.id)
     expect(response["units"]).to eq(20.0)
-    expect(contract_rate_card.reload.units).to eq(20)
+    expect(response["billingScope"]).to eq("segment")
+    expect(contract_rate_card.reload.terms.sole.units).to eq(20)
   end
 
   context "when units are cleared" do
@@ -50,7 +52,21 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
 
     it "removes the units" do
       expect(execution["data"]["updateContractAppliedRateCard"]["units"]).to be_nil
-      expect(contract_rate_card.reload.units).to be_nil
+      expect(contract_rate_card.reload.terms).to be_empty
+    end
+  end
+
+  context "when billingScope is explicitly null" do
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5, billing_scope: "segment") }
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "keeps segment billing and updates the supplied units" do
+      response = execution["data"]["updateContractAppliedRateCard"]
+
+      expect(response["billingScope"]).to eq("segment")
+      expect(response["units"]).to eq(20.0)
+      expect(contract_rate_card.reload.billing_scope).to eq("segment")
+      expect(contract_rate_card.terms.sole.units).to eq(20)
     end
   end
 
@@ -76,8 +92,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
         contract:,
         rate_card:,
         effective_date: Date.new(2026, 11, 1),
-        billing_anchor_date: Date.new(2026, 11, 1),
-        next_billing_at: Time.zone.parse("2026-12-01")
+        billing_anchor_date: Date.new(2026, 11, 1)
       )
     end
     let(:input) { {id: contract_rate_card.id, billingAnchorDate: "2026-11-15"} }
@@ -103,7 +118,8 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
     it "rejects the change as locked" do
       expect_unprocessable_entity(execution, details: {contract: ["contract_locked"]})
 
-      expect(contract_rate_card.reload.units).to eq(5)
+      expect(contract_rate_card.reload.terms.sole.units).to eq(5)
+      expect(contract_rate_card.billing_scope).to eq("cycle")
     end
   end
 
@@ -113,7 +129,7 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
     it "rejects the change as locked" do
       expect_unprocessable_entity(execution, details: {contract: ["contract_locked"]})
 
-      expect(contract_rate_card.reload.units).to eq(5)
+      expect(contract_rate_card.reload.terms.sole.units).to eq(5)
     end
   end
 

@@ -35,6 +35,12 @@ RSpec.describe Invoices::RefreshSearchTermsService do
       expect(search_terms).to eq("INV-001 PO-42 Acme Inc Rick Sanchez Acme Incorporated cust-1 rick@acme.test")
     end
 
+    it "leaves updated_at unchanged" do
+      invoice
+
+      expect { refresh_service.call }.not_to change { invoice.reload.updated_at }
+    end
+
     it "returns the invoice" do
       expect(refresh_service.call.invoice).to eq(invoice)
     end
@@ -85,7 +91,7 @@ RSpec.describe Invoices::RefreshSearchTermsService do
       before { refresh_service.call }
 
       it "is idempotent" do
-        expect { described_class.new(invoice:).call }.not_to change { search_terms }
+        expect { described_class.call(invoice:) }.not_to change { search_terms }
       end
     end
 

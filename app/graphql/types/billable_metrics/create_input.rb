@@ -3,6 +3,8 @@
 module Types
   module BillableMetrics
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Billable metric input arguments"
 
       argument :aggregation_type, Types::BillableMetrics::AggregationTypeEnum, required: true

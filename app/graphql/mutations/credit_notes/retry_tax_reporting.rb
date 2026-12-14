@@ -3,6 +3,8 @@
 module Mutations
   module CreditNotes
     class RetryTaxReporting < BaseMutation
+      graphql_name "RetryTaxReporting"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

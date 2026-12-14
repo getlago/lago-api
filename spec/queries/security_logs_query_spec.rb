@@ -49,6 +49,56 @@ RSpec.describe SecurityLogsQuery, clickhouse: true do
       end
     end
 
+    context "when to_date is blank" do
+      let(:filters) { {to_date: ""} }
+
+      it "returns the value_is_mandatory validation failure" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(to_date: ["value_is_mandatory"])
+      end
+    end
+
+    context "when from_date is invalid" do
+      let(:filters) { {from_date: "nope", to_date: Time.current.iso8601} }
+
+      it "returns the invalid_date validation failure on from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
+    context "when from_date is an empty string" do
+      let(:filters) { {from_date: "", to_date: Time.current.iso8601} }
+
+      it "returns the invalid_date validation failure on from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
+    context "when to_date is invalid" do
+      let(:filters) { {to_date: "nope"} }
+
+      it "returns the invalid_date validation failure on to_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(to_date: ["invalid_date"])
+      end
+    end
+
+    context "when from_date and to_date are both invalid" do
+      let(:filters) { {from_date: "nope", to_date: "nope"} }
+
+      it "reports only from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
     context "with old security logs" do
       let(:old_security_log) do
         create(:clickhouse_security_log,
@@ -75,6 +125,34 @@ RSpec.describe SecurityLogsQuery, clickhouse: true do
         expect(result.security_logs.next_page).to be_nil
         expect(result.security_logs.total_pages).to eq(1)
         expect(result.security_logs.total_count).to eq(1)
+      end
+    end
+
+    context "with a cursor pagination" do
+      let(:pagination) do
+        CursorPagination::Cursor.new(table: "security_logs", sort: {logged_at: :desc, log_id: :desc}, limit: 10)
+      end
+
+      it "paginates on the keyset, ordered logged_at then log_id descending" do
+        expect(result).to be_success
+        expect(result.security_logs.to_sql).to include(
+          "ORDER BY security_logs.logged_at DESC, security_logs.log_id DESC"
+        )
+        expect(result.security_logs.pluck(:log_id)).to include(security_log.log_id)
+      end
+
+      context "with several logs sharing a logged_at" do
+        let(:sibling_log) do
+          create(:clickhouse_security_log, organization:, logged_at: security_log.logged_at)
+        end
+
+        before { sibling_log }
+
+        it "orders the tie on the log_id tiebreak, descending" do
+          ordered = [security_log.log_id, sibling_log.log_id].sort.reverse
+
+          expect(result.security_logs.pluck(:log_id)).to eq(ordered)
+        end
       end
     end
 

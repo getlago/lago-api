@@ -15,4 +15,14 @@ RSpec.describe BillableMetricFilter do
 
   it { is_expected.to validate_presence_of(:key) }
   it { is_expected.to validate_presence_of(:values) }
+
+  describe "default_scope" do
+    it "hides discarded filters" do
+      kept_filter = create(:billable_metric_filter)
+      discarded_filter = create(:billable_metric_filter, deleted_at: Time.current)
+
+      expect(described_class.all).to eq([kept_filter])
+      expect(described_class.with_discarded).to match_array([kept_filter, discarded_filter])
+    end
+  end
 end

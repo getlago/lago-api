@@ -2,3 +2,10 @@
 nb:
   document:
     page_numbering: Side %{current} av %{total}
+    sandbox_watermark:
+      not_valid:
+        credit_note: Ikke en gyldig kreditnota
+        document: Ikke et gyldig dokument
+        invoice: Ikke en gyldig faktura
+        payment_receipt: Ikke en gyldig kvittering
+      sandbox: Sandkasse

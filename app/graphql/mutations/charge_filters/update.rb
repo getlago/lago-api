@@ -24,7 +24,8 @@ module Mutations
         result = ::ChargeFilters::UpdateService.call(
           charge_filter:,
           params:,
-          cascade_updates: args[:cascade_updates] || false
+          cascade_updates: args[:cascade_updates] || false,
+          notify_plan_update: true
         )
 
         result.success? ? result.charge_filter : result_error(result)

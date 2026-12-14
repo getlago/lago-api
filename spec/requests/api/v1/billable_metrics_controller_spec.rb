@@ -92,6 +92,19 @@ RSpec.describe Api::V1::BillableMetricsController do
         expect(json[:billable_metric][:lago_id]).to be_present
         expect(json[:billable_metric][:filters]).to eq([{key: "key", values: ["value1", "value2"]}])
       end
+
+      context "when a filter value has surrounding whitespace" do
+        let(:create_params) do
+          {name: "BM1", code: "BM1_code", aggregation_type: "count_agg", filters: [{key: "key", values: ["value1", " value2 "]}]}
+        end
+
+        it "returns a validation error on the value without creating the metric" do
+          expect { subject }.not_to change(BillableMetric, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({"filters[0].values[1]": ["value_is_invalid"]})
+        end
+      end
     end
 
     context "with invalid input" do
@@ -178,6 +191,46 @@ RSpec.describe Api::V1::BillableMetricsController do
         expect(json[:billable_metric][:recurring]).to be_truthy
         expect(json[:billable_metric][:aggregation_type]).to eq("weighted_sum_agg")
         expect(json[:billable_metric][:weighted_interval]).to eq("seconds")
+      end
+    end
+
+    context "when billable metric is attached to a product" do
+      let(:update_params) do
+        {
+          name: "BM1",
+          code: "BM1_code",
+          description: "description",
+          aggregation_type: "sum_agg",
+          field_name: "amount_sum",
+          weighted_interval: "seconds",
+          recurring: true,
+          rounding_function: "floor",
+          rounding_precision: 3,
+          expression: "event.properties.amount * 2"
+        }
+      end
+
+      let(:billable_metric) { create(:billable_metric, organization:, code: "requests") }
+
+      before { create(:product, organization:, billable_metric:) }
+
+      it "keeps every locked field and updates the name and description" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:billable_metric]).to include(name: "BM1", code: "requests", aggregation_type: "count_agg")
+        expect(billable_metric.reload).to have_attributes(
+          name: "BM1",
+          description: "description",
+          code: "requests",
+          aggregation_type: "count_agg",
+          weighted_interval: nil,
+          field_name: nil,
+          recurring: false,
+          rounding_function: nil,
+          rounding_precision: nil,
+          expression: ""
+        )
       end
     end
   end

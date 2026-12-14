@@ -9,6 +9,8 @@ RSpec.describe RateCard do
 
   it_behaves_like "a catalog code", :rate_card
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "enums" do
     it do
       expect(rate_card).to define_enum_for(:billing_timing)
@@ -30,7 +32,7 @@ RSpec.describe RateCard do
       expect(rate_card).to belong_to(:organization)
       expect(rate_card).to belong_to(:product)
       expect(rate_card).to belong_to(:product_filter).optional
-      expect(rate_card).to have_many(:rates).class_name("RateCardRate")
+      expect(rate_card).to have_many(:rates).class_name("RateCardRate").inverse_of(:rate_card)
       expect(rate_card).to have_many(:plan_applied_rate_cards).class_name("PlanRateCard")
       expect(rate_card).to have_many(:contract_applied_rate_cards).class_name("ContractRateCard")
       expect(rate_card).to have_many(:applied_taxes).class_name("RateCard::AppliedTax").dependent(:destroy)
@@ -232,6 +234,105 @@ RSpec.describe RateCard do
       create(:contract_rate_card, organization: rate_card.organization, rate_card:)
 
       expect(rate_card.attached_to_subscriptions?).to be(true)
+    end
+
+    context "when its only contracts are canceled" do
+      before do
+        catalog_plan = create(:catalog_plan, organization: rate_card.organization)
+        create(:plan_rate_card, organization: rate_card.organization, catalog_plan:, rate_card:)
+        customer = create(:customer, organization: rate_card.organization)
+        contract = create(:contract, :canceled, catalog_plan:, organization: rate_card.organization, customer:)
+        create(:contract_rate_card, organization: rate_card.organization, contract:, rate_card:)
+      end
+
+      it "is false, as a canceled contract never took effect" do
+        expect(rate_card.attached_to_subscriptions?).to be(false)
+      end
+    end
+
+    %i[draft pending terminated].each do |status|
+      context "when on a plan with a #{status} contract" do
+        before do
+          catalog_plan = create(:catalog_plan, organization: rate_card.organization)
+          create(:plan_rate_card, organization: rate_card.organization, catalog_plan:, rate_card:)
+          customer = create(:customer, organization: rate_card.organization)
+          create(:contract, status, catalog_plan:, organization: rate_card.organization, customer:)
+        end
+
+        it "is true" do
+          expect(rate_card.attached_to_subscriptions?).to be(true)
+        end
+      end
+
+      context "when attached directly to a #{status} contract" do
+        before do
+          customer = create(:customer, organization: rate_card.organization)
+          contract = create(:contract, status, organization: rate_card.organization, customer:)
+          create(:contract_rate_card, organization: rate_card.organization, contract:, rate_card:)
+        end
+
+        it "is true" do
+          expect(rate_card.attached_to_subscriptions?).to be(true)
+        end
+      end
+    end
+  end
+
+  describe "#in_product_scope?" do
+    subject(:covered) { cards.map { it.in_product_scope?(product_id:, product_filter_id:, with_product_filters:) } }
+
+    let_it_be(:product) { create(:product) }
+    let_it_be(:eu) { create(:product_filter, organization: product.organization, product:) }
+    let_it_be(:us) { create(:product_filter, organization: product.organization, product:) }
+
+    let(:base_card) { build_stubbed(:rate_card, product:) }
+    let(:eu_card) { build_stubbed(:rate_card, product:, product_filter: eu) }
+    let(:us_card) { build_stubbed(:rate_card, product:, product_filter: us) }
+    let(:other_card) { build_stubbed(:rate_card) }
+    let(:cards) { [base_card, eu_card, us_card, other_card] }
+
+    context "with a product scope" do
+      let(:product_id) { product.id }
+      let(:product_filter_id) { nil }
+      let(:with_product_filters) { false }
+
+      it "covers the product's unfiltered card only" do
+        expect(covered).to eq([true, false, false, false])
+      end
+
+      context "with product filters" do
+        let(:with_product_filters) { true }
+
+        it "covers every card of the product" do
+          expect(covered).to eq([true, true, true, false])
+        end
+      end
+    end
+
+    context "with a filter scope" do
+      let(:product_id) { product.id }
+      let(:product_filter_id) { eu.id }
+      let(:with_product_filters) { false }
+
+      it "covers that filter's card only" do
+        expect(covered).to eq([false, true, false, false])
+      end
+
+      context "without a product" do
+        let(:product_id) { nil }
+
+        it "covers that filter's card only" do
+          expect(covered).to eq([false, true, false, false])
+        end
+      end
+
+      context "with another product" do
+        let(:product_id) { other_card.product_id }
+
+        it "covers no card" do
+          expect(covered).to eq([false, false, false, false])
+        end
+      end
     end
   end
 end

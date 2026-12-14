@@ -45,8 +45,9 @@ module PaymentReceipts
     end
 
     def attach_xml_to_payment_receipt(xml_file)
-      payment_receipt.xml_file.attach(
-        io: File.open(xml_file.path),
+      Utils::DocumentAttachment.attach(
+        payment_receipt.xml_file,
+        path: xml_file.path,
         filename: "#{payment_receipt.number}.xml",
         content_type: "application/xml"
       )
@@ -57,6 +58,8 @@ module PaymentReceipts
     end
 
     def should_generate_xml?
+      # The admin context skips the e-invoicing eligibility check, which refuses sandboxes
+      return false if payment_receipt.organization.sandbox?
       return true if context == "admin"
 
       payment_receipt.xml_file.blank? && e_invoicing_enabled?

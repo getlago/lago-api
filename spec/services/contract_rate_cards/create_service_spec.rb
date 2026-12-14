@@ -12,17 +12,116 @@ RSpec.describe ContractRateCards::CreateService do
   let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
+  let(:activity_log_calls) { [] }
+
+  before do
+    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
+      activity_log_calls << {args:, kwargs:, block:}
+    end
+  end
+
   it "attaches the rate card with a default terminal phase" do
     expect(result).to be_success
 
     card = result.contract_rate_card
     expect(card.contract).to eq(contract)
     expect(card.rate_card).to eq(rate_card)
-    expect(card.units).to eq(10)
+    expect(card.terms.sole).to have_attributes(units: 10, effective_date: card.effective_date)
     expect(card.effective_date).to eq(contract.started_at.in_time_zone(customer.applicable_timezone).to_date)
     expect(card.billing_anchor_date).to eq(contract.effective_billing_anchor_date)
-    expect(card.next_billing_at).to eq(contract.started_at)
+    expect(card.next_billing_at).to be_nil
+    expect(card.billing_scope).to eq("cycle")
     expect(card.rate_phases.sole.code).to eq("default")
+  end
+
+  context "when the rate card has a price" do
+    let(:contract) do
+      create(
+        :contract, :pending, organization:, customer:, catalog_plan:,
+        started_at: Time.utc(2026, 1, 15, 14, 30),
+        billing_anchor_date: Date.new(2026, 1, 1)
+      )
+    end
+
+    around { |example| travel_to(Time.utc(2026, 1, 1)) { example.run } }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1))
+    end
+
+    it "sets the clock to the first priced arrears obligation" do
+      expect(result).to be_success
+      expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 2, 1))
+      expect(result.contract_rate_card.billing_operations).to be_empty
+    end
+  end
+
+  context "when billing_scope is explicitly nil" do
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "uses cycle billing and keeps the other supplied attributes" do
+      expect(result).to be_success
+      expect(result.contract_rate_card.billing_scope).to eq("cycle")
+      expect(result.contract_rate_card.terms.sole.units).to eq(10)
+    end
+  end
+
+  context "when units are omitted" do
+    let(:params) { {rate_card_code: rate_card.code} }
+
+    it "does not create a units row" do
+      expect(result.contract_rate_card.terms).to be_empty
+    end
+  end
+
+  context "when units are explicitly nil" do
+    let(:params) { {rate_card_code: rate_card.code, units: nil} }
+
+    it "does not create a units row" do
+      expect(result.contract_rate_card.terms).to be_empty
+    end
+  end
+
+  context "when units are zero" do
+    let(:params) { {rate_card_code: rate_card.code, units: "0"} }
+
+    it "persists the zero quantity" do
+      expect(result.contract_rate_card.terms.sole.units).to eq(0)
+    end
+  end
+
+  context "when units are negative" do
+    let(:params) { {rate_card_code: rate_card.code, units: "-1"} }
+
+    it "fails on units and rolls back the card and its phases" do
+      expect { result }.not_to change(ContractRateCard, :count)
+      expect(result.error.messages[:units]).to be_present
+    end
+  end
+
+  context "when units are non-numeric" do
+    let(:params) { {rate_card_code: rate_card.code, units: "not-a-number"} }
+
+    it "fails with a units validation error" do
+      expect(result).not_to be_success
+      expect(result.error.messages[:units]).to be_present
+    end
+  end
+
+  it "publishes one contract_rate_card.created pair after creating its phase" do
+    expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
+      expect(args).to eq(["contract_rate_card.created", result.contract_rate_card])
+    end
+
+    card = result.contract_rate_card
+    expect(Utils::ActivityLog).to have_received(:produce).with(
+      card,
+      "contract_rate_card.created",
+      after_commit: true
+    )
+    activity_call = activity_log_calls.find { |call| call[:args] == [card, "contract_rate_card.created"] }
+    expect(activity_call.fetch(:block)).to be_a(Proc)
+    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
   end
 
   context "when a billing_anchor_date is provided" do
@@ -54,6 +153,16 @@ RSpec.describe ContractRateCards::CreateService do
       expect(result).to be_success
       expect(result.contract_rate_card.rate_phases.order(:position).map(&:code)).to eq(%w[ramp steady])
     end
+
+    it "emits only the owning card pair for nested phase creation" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
+      expect(Utils::ActivityLog).to have_received(:produce).with(
+        result.contract_rate_card,
+        "contract_rate_card.created",
+        after_commit: true
+      )
+      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
+    end
   end
 
   context "with a priced metered advance rate card" do
@@ -63,9 +172,12 @@ RSpec.describe ContractRateCards::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: contract.started_at.beginning_of_day)
     end
 
-    it "creates the card without persisting an event-pricing segment" do
-      expect { result }.not_to change(BillingSegment, :count)
-      expect(result.contract_rate_card.billing_segments).to be_empty
+    it "attaches the priced metered advance rate card" do
+      expect(result).to be_success
+      expect(result.contract_rate_card).to be_persisted
+      expect(result.contract_rate_card).to have_attributes(contract:, rate_card:)
+      expect(result.contract_rate_card.next_billing_at).to be_nil
+      expect(result.contract_rate_card.billing_operations).to be_empty
     end
   end
 

@@ -198,6 +198,36 @@ RSpec.describe Utils::Datetime do
     end
   end
 
+  describe ".parse_any" do
+    it "parses a datetime string in the application zone" do
+      expect(datetime.parse_any("2026-01-01T10:30:00Z")).to eq(Time.zone.parse("2026-01-01T10:30:00Z"))
+    end
+
+    it "parses a bare date to midnight of the given zone" do
+      parsed = datetime.parse_any("2026-01-01", timezone: "Asia/Tokyo")
+
+      expect(parsed).to eq(Time.find_zone("Asia/Tokyo").parse("2026-01-01"))
+      expect(parsed.utc).to eq(Time.utc(2025, 12, 31, 15))
+    end
+
+    it "keeps a TimeWithZone as given" do
+      value = Time.zone.parse("2026-01-01T10:30:00Z")
+
+      expect(datetime.parse_any(value)).to equal(value)
+    end
+
+    it "parses a Time" do
+      expect(datetime.parse_any(Time.utc(2026, 1, 1, 10, 30))).to eq(Time.zone.parse("2026-01-01T10:30:00Z"))
+    end
+
+    it "returns nil for invalid input" do
+      expect(datetime.parse_any("aaa")).to be_nil
+      expect(datetime.parse_any(nil)).to be_nil
+      expect(datetime.parse_any("")).to be_nil
+      expect(datetime.parse_any(42)).to be_nil
+    end
+  end
+
   describe ".before_today?" do
     context "when the date is before today" do
       it "returns true" do

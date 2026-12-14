@@ -6,10 +6,8 @@ module Integrations
     # additional domain can never be a single label or a whole TLD.
     DOMAIN_FORMAT = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
 
-    validates :client_secret, :client_id, :domain, :tenant_id, presence: true
-    validate :domain_uniqueness
-    validate :additional_domains_format
-    validate :tenant_id_and_host_format
+    # Tenant aliases that accept users of any Entra tenant, so they do not identify one.
+    MULTI_TENANT_IDS = %w[common organizations consumers].freeze
 
     settings_accessors :client_id, :domain, :tenant_id, :host
     secrets_accessors :client_secret
@@ -23,12 +21,14 @@ module Integrations
         .or(where("settings->'additional_domains' @> jsonb_build_array(CAST(:email_domain AS text))", email_domain:))
     end
 
+    validates :client_secret, :client_id, :domain, :tenant_id, presence: true
+    validate :validate_domain_uniqueness
+    validate :validate_additional_domains_format
+    validate :validate_tenant_id_and_host_format
+
     def host
       get_from_settings("host").presence || "login.microsoftonline.com"
     end
-
-    # Tenant aliases that accept users of any Entra tenant, so they do not identify one.
-    MULTI_TENANT_IDS = %w[common organizations consumers].freeze
 
     # The Entra tenant that answers the token request built from `host` and `tenant_id`. A session
     # it issues can open another organization only if that organization's integration has the same issuer.
@@ -55,7 +55,7 @@ module Integrations
     # NOTE: Only domains this save newly claims are checked. Primary domains used to be unique
     #       case-sensitively, so legacy integrations whose domains differ only by casing must
     #       keep saving unrelated changes (credentials, host).
-    def domain_uniqueness
+    def validate_domain_uniqueness
       return if domain.blank?
 
       claimed_before = persisted? ? claimed_domains(settings_in_database) : []
@@ -81,13 +81,13 @@ module Integrations
       ::Integrations::EntraIdIntegration.with_domain(email_domain).where.not(id:).exists?
     end
 
-    def additional_domains_format
+    def validate_additional_domains_format
       return if additional_domains.all? { it.match?(DOMAIN_FORMAT) }
 
       errors.add(:additional_domains, "invalid_format")
     end
 
-    def tenant_id_and_host_format
+    def validate_tenant_id_and_host_format
       # tenant_id and host are interpolated into the Entra authorize/token URLs
       # (host + path); reject anything but a safe URL segment so a user-provided
       # value cannot inject into the URL.
@@ -116,8 +116,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

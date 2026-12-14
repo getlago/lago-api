@@ -12,18 +12,46 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
 
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to belong_to(:resource) }
-  it { is_expected.to belong_to(:customer).optional }
-  it { is_expected.to belong_to(:subscription).optional }
+  it { is_expected.to belong_to(:customer).optional.with_primary_key(:external_id).with_foreign_key(:external_customer_id) }
+  it { is_expected.to belong_to(:subscription).optional.with_primary_key(:external_id).with_foreign_key(:external_subscription_id) }
   it { is_expected.to belong_to(:user).optional }
   it { is_expected.to belong_to(:api_key).optional }
+
+  it "reads the activity_logs table, which has no primary key" do
+    expect(described_class.table_name).to eq("activity_logs")
+    expect(described_class.primary_key).to be_nil
+  end
+
+  describe "#resource=" do
+    subject(:activity_log) { build(:clickhouse_activity_log, resource: billable_metric) }
+
+    it "stores the type and the id of the resource" do
+      expect(activity_log.resource_type).to eq("BillableMetric")
+      expect(activity_log.resource_id).to eq(billable_metric.id)
+    end
+  end
+
+  describe "#customer" do
+    subject(:activity_log) do
+      build(:clickhouse_activity_log, customer: deleted_customer, external_subscription_id: nil)
+    end
+
+    let(:deleted_customer) { create(:customer, :deleted) }
+
+    it "finds a discarded customer by its external id" do
+      expect(activity_log.customer).to eq(deleted_customer)
+    end
+  end
 
   describe "activity and resource definitions" do
     it "defines the new product catalog activity types and resources" do
       expect(described_class::ACTIVITY_TYPES.slice(
         :rate_card_rate_created, :rate_card_rate_updated, :rate_card_rate_deleted,
         :plan_rate_card_created, :plan_rate_card_updated, :plan_rate_card_deleted,
+        :plan_wallet_created, :plan_wallet_updated, :plan_wallet_deleted,
         :contract_rate_card_created, :contract_rate_card_updated, :contract_rate_card_deleted,
-        :contract_created, :contract_updated, :contract_started, :contract_terminated, :contract_canceled
+        :contract_wallet_created, :contract_wallet_updated, :contract_wallet_deleted,
+        :contract_created, :contract_updated, :contract_published, :contract_started, :contract_terminated, :contract_canceled
       )).to eq(
         rate_card_rate_created: "rate_card_rate.created",
         rate_card_rate_updated: "rate_card_rate.updated",
@@ -31,23 +59,48 @@ RSpec.describe Clickhouse::ActivityLog, clickhouse: true do
         plan_rate_card_created: "plan_rate_card.created",
         plan_rate_card_updated: "plan_rate_card.updated",
         plan_rate_card_deleted: "plan_rate_card.deleted",
+        plan_wallet_created: "plan_wallet.created",
+        plan_wallet_updated: "plan_wallet.updated",
+        plan_wallet_deleted: "plan_wallet.deleted",
         contract_rate_card_created: "contract_rate_card.created",
         contract_rate_card_updated: "contract_rate_card.updated",
         contract_rate_card_deleted: "contract_rate_card.deleted",
+        contract_wallet_created: "contract_wallet.created",
+        contract_wallet_updated: "contract_wallet.updated",
+        contract_wallet_deleted: "contract_wallet.deleted",
         contract_created: "contract.created",
         contract_updated: "contract.updated",
+        contract_published: "contract.published",
         contract_started: "contract.started",
         contract_terminated: "contract.terminated",
         contract_canceled: "contract.canceled"
       )
 
-      expect(described_class::RESOURCE_TYPES.slice(:rate_card_rate, :plan_rate_card, :contract_rate_card, :contract)).to eq(
+      expect(described_class::RESOURCE_TYPES.slice(:rate_card_rate, :plan_rate_card, :plan_wallet, :contract_rate_card, :contract_wallet, :contract)).to eq(
         rate_card_rate: "RateCardRate",
         plan_rate_card: "PlanRateCard",
+        plan_wallet: "PlanWallet",
         contract_rate_card: "ContractRateCard",
+        contract_wallet: "CatalogWallet",
         contract: "Contract"
       )
-      expect(described_class::RESOURCE_TYPES_WITH_DISCARDED).to include("RateCardRate", "PlanRateCard", "ContractRateCard")
+      expect(described_class::RESOURCE_TYPES_WITH_DISCARDED).to include("RateCardRate", "PlanRateCard", "ContractRateCard", "PlanWallet", "CatalogWallet")
+    end
+
+    it "defines the plan entitlement activity types" do
+      expect(described_class::ACTIVITY_TYPES.slice(:plan_entitlement_created, :plan_entitlement_updated, :plan_entitlement_deleted)).to eq(
+        plan_entitlement_created: "plan_entitlement.created",
+        plan_entitlement_updated: "plan_entitlement.updated",
+        plan_entitlement_deleted: "plan_entitlement.deleted"
+      )
+    end
+
+    it "defines the contract entitlement activity types" do
+      expect(described_class::ACTIVITY_TYPES.slice(:contract_entitlement_created, :contract_entitlement_updated, :contract_entitlement_deleted)).to eq(
+        contract_entitlement_created: "contract_entitlement.created",
+        contract_entitlement_updated: "contract_entitlement.updated",
+        contract_entitlement_deleted: "contract_entitlement.deleted"
+      )
     end
   end
 

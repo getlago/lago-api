@@ -23,6 +23,8 @@ module Events
     # combines the rows back to its own keys, which count, sum, max and latest allow: a sum of
     # sums, a max of maxes, the latest of the latest values.
     class ChargeFiltersScan
+      include Events::Stores::Utils::ClickhouseSqlHelpers
+
       SUPPORTED_AGGREGATION_TYPES = %w[count_agg sum_agg].freeze
 
       # Only read with the incremental cache, so that the organizations reading the charges with
@@ -33,7 +35,7 @@ module Events
       # its aggregation needs, a max for a max charge, so they answer no other.
       OPERATIONS = {
         "count_agg" => %i[count sum],
-        "sum_agg" => %i[count sum],
+        "sum_agg" => %i[count sum recurring_sum],
         "max_agg" => %i[count max],
         "latest_agg" => %i[count last]
       }.freeze
@@ -56,6 +58,10 @@ module Events
           super
         end
       end
+
+      # The rows of a recurring sum, which also hold the value of the events ingested up to the
+      # watermark of the snapshot the computation persists (see BaseStore#recurring_sum).
+      RecurringRow = Data.define(:groups, :value, :snapshot_value, :events_count, :snapshot_events_count)
 
       # A charge without filters only has the default bucket, which its own store reads as cheaply.
       # The scan only takes one when it keeps its rows between computations (see IncrementalCache).
@@ -95,6 +101,7 @@ module Events
         @incremental = incremental
         @buckets = {}
         @rows = {}
+        @resent = {}
       end
 
       # Only the calls the filter's own store would answer the same way: the scan is built from
@@ -103,14 +110,29 @@ module Events
       def covers?(store, operation = :count)
         return false unless OPERATIONS.fetch(aggregation_type, []).include?(operation)
 
-        key = filter_key(store.charge_filter_id)
-        return false unless batch_index.key?(key)
+        same_conditions?(store) && (store.grouped_by || []).all? { group_keys.include?(it) }
+      end
 
-        bucket = bucket(key)
+      # The late events of a filter do not depend on its groups or on the aggregation type.
+      def covers_late_events?(store)
+        same_conditions?(store)
+      end
 
-        bucket.matching_filters == store.matching_filters &&
-          bucket.ignored_filters == store.ignored_filters &&
-          (store.grouped_by || []).all? { group_keys.include?(it) }
+      # ClickhouseStore#late_ingestion? of the filter's store, from one read of the late events of its batch.
+      def late_ingestion?(store, period)
+        late_filter_keys(store, period).include?(filter_key(store.charge_filter_id))
+      end
+
+      # ClickhouseStore#resent_after_watermark?, which does not depend on the filter: the same read answers it.
+      def resent_after_watermark?(store, period)
+        key = [store.applicable_to_datetime, period]
+        late_filter_keys(store, period) unless @resent.key?(key)
+
+        @resent.fetch(key)
+      end
+
+      def incremental?
+        incremental.present?
       end
 
       def count(store)
@@ -144,6 +166,30 @@ module Events
             groups:,
             value: rows.sum(BigDecimal(0), &:value),
             events_count: (rows.sum(0, &:events_count) if with_count)
+          )
+        end
+      end
+
+      # The full history only: the delta of a snapshot keeps the read of the filter's own store.
+      def recurring_sum(store, watermark:)
+        rows = recurring_rows_for(store, watermark)
+
+        BaseStore::RecurringAggregationResult.new(
+          value: rows.sum(BigDecimal(0), &:value),
+          snapshot_value: rows.sum(BigDecimal(0), &:snapshot_value),
+          events_count: rows.sum(0, &:events_count),
+          snapshot_events_count: rows.sum(0, &:snapshot_events_count)
+        )
+      end
+
+      def grouped_recurring_sum(store, watermark:)
+        group_rows(store, recurring_rows_for(store, watermark)).map do |groups, rows|
+          BaseStore::GroupedRecurringAggregationResult.new(
+            groups:,
+            value: rows.sum(BigDecimal(0), &:value),
+            snapshot_value: rows.sum(BigDecimal(0), &:snapshot_value),
+            events_count: rows.sum(0, &:events_count),
+            snapshot_events_count: rows.sum(0, &:snapshot_events_count)
           )
         end
       end
@@ -192,6 +238,15 @@ module Events
 
       def filter_key(charge_filter_id)
         charge_filter_id || DEFAULT_FILTER_KEY
+      end
+
+      def same_conditions?(store)
+        key = filter_key(store.charge_filter_id)
+        return false unless batch_index.key?(key)
+
+        bucket = bucket(key)
+
+        bucket.matching_filters == store.matching_filters && bucket.ignored_filters == store.ignored_filters
       end
 
       # The pricing buckets Fees::ChargeService computes the charge fees for, keyed by filter, down
@@ -259,11 +314,56 @@ module Events
       end
 
       def grouped_rows_for(store)
+        group_rows(store, rows_for(store))
+      end
+
+      def group_rows(store, rows)
         columns = store.grouped_by
 
-        rows_for(store)
+        rows
           .group_by { |row| columns.index_with { row.groups[it].presence } }
           .to_a
+      end
+
+      # Read apart from the other rows: only an invoice persisting a snapshot asks for them, and it
+      # never keeps rows between computations.
+      def recurring_rows_for(store, watermark)
+        key = filter_key(store.charge_filter_id)
+        batch = batch_index.fetch(key)
+        to_datetime = store.applicable_to_datetime
+
+        @rows[[:recurring, batch, to_datetime, watermark]] ||=
+          read_recurring_rows(store, batch, to_datetime:, watermark:)
+
+        @rows[[:recurring, batch, to_datetime, watermark]].fetch(key, [])
+      end
+
+      # Asked by every recurring read the buckets serve (see UsageBucketStore#recurring_fallback_reason): one read
+      # per batch instead of two per filter.
+      def late_filter_keys(store, period)
+        batch = batch_index.fetch(filter_key(store.charge_filter_id))
+
+        @rows[[:late, batch, store.applicable_to_datetime, period]] ||= read_late_filter_keys(store, batch, period)
+      end
+
+      # The late events are those ClickhouseStore#late_ingestion? reads, attributed to the filters of the batch.
+      # The re-send lookup does not depend on the filters: only the first batch read for the period runs it, and
+      # without late events it reads no granule of events_raw.
+      def read_late_filter_keys(store, batch, period)
+        resent_key = [store.applicable_to_datetime, period]
+        resent_sql = @resent.key?(resent_key) ? "0" : "(SELECT count() FROM (#{store.resent_after_watermark_sql(period)}))"
+
+        sql = <<~SQL
+          SELECT groupUniqArrayArray(#{filter_positions_sql(store, batch)}), #{resent_sql}
+          FROM (#{store.late_events_sql(period, deduplicated_columns: [])}) AS events_enriched
+        SQL
+
+        positions, resent = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          connection.select_rows(sql).first
+        end
+
+        @resent[resent_key] = resent.to_i.positive? unless @resent.key?(resent_key)
+        positions.to_set { batch_keys(batch).fetch(it.to_i - 1) }
       end
 
       # One read per batch and window: the stores of the batch share it, and recurring metrics
@@ -289,22 +389,36 @@ module Events
       # The rows of the batch's filters for the events of `from_datetime` (included) to
       # `to_datetime` (included) or `before` (excluded).
       def read_rows(store, batch, from_datetime:, to_datetime:, before: nil)
-        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
-          connection
-            .select_all(scan_sql(store, batch:, from_datetime:, to_datetime:, before:))
-            .rows
-            .each_with_object({}) do |(position, *columns), acc|
-              filter_key = batch_keys(batch).fetch(position.to_i - 1)
-              groups = columns.first(group_keys.size)
-              value, events_count, timestamp = columns.drop(group_keys.size)
+        sql = scan_sql(store, batch:, from_datetime:, to_datetime:, before:)
 
-              (acc[filter_key] ||= []) << Row.new(
-                groups: group_keys.zip(groups).to_h,
-                value: row_value(value),
-                events_count: events_count.to_i,
-                timestamp: timestamp&.to_i
-              )
-            end
+        select_rows(sql, batch) do |groups, (value, events_count, timestamp)|
+          Row.new(groups:, value: row_value(value), events_count: events_count.to_i, timestamp: timestamp&.to_i)
+        end
+      end
+
+      # A recurring metric reads its whole history, up to `to_datetime` (included).
+      def read_recurring_rows(store, batch, to_datetime:, watermark:)
+        sql = scan_sql(store, batch:, from_datetime: nil, to_datetime:, watermark:)
+
+        select_rows(sql, batch) do |groups, (value, snapshot_value, events_count, snapshot_events_count)|
+          RecurringRow.new(
+            groups:,
+            value: row_value(value),
+            snapshot_value: row_value(snapshot_value),
+            events_count: events_count.to_i,
+            snapshot_events_count: snapshot_events_count.to_i
+          )
+        end
+      end
+
+      def select_rows(sql, batch)
+        Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
+          connection.select_all(sql).rows.each_with_object({}) do |(position, *columns), acc|
+            filter_key = batch_keys(batch).fetch(position.to_i - 1)
+            groups = group_keys.zip(columns.first(group_keys.size)).to_h
+
+            (acc[filter_key] ||= []) << yield(groups, columns.drop(group_keys.size))
+          end
         end
       end
 
@@ -317,10 +431,12 @@ module Events
         end
       end
 
-      def scan_sql(store, batch:, from_datetime:, to_datetime:, before: nil)
-        events_sql = store.deduplicated_events_sql(
-          from_datetime:, to_datetime:, deduplicated_columns: %w[decimal_value properties], before:
-        )
+      # With a `watermark`, the rows are those of a recurring sum (see #recurring_sum).
+      def scan_sql(store, batch:, from_datetime:, to_datetime:, before: nil, watermark: nil)
+        columns = %w[decimal_value properties]
+        columns << "enriched_at" if watermark
+
+        events_sql = store.deduplicated_events_sql(from_datetime:, to_datetime:, deduplicated_columns: columns, before:)
 
         group_columns = group_keys.map.with_index do |key, index|
           "#{store.sanitized_property_name(key)} AS g_#{index}"
@@ -330,7 +446,7 @@ module Events
         <<~SQL.squish
           SELECT
             #{["filter_position", *group_columns].join(", ")},
-            #{aggregates_sql}
+            #{watermark ? recurring_aggregates_sql(watermark) : aggregates_sql}
           FROM (#{events_sql}) AS events_enriched
           ARRAY JOIN #{filter_positions_sql(store, batch)} AS filter_position
           GROUP BY #{["filter_position", *group_names].join(", ")}
@@ -351,8 +467,19 @@ module Events
             toUnixTimestamp64Milli(max(events_enriched.timestamp))
           SQL
         else
-          "sum(events_enriched.decimal_value), count()"
+          "sum(#{wide_decimal_sql("events_enriched.decimal_value")}), count()"
         end
+      end
+
+      def recurring_aggregates_sql(watermark)
+        ingested_before_watermark = ActiveRecord::Base.sanitize_sql_for_conditions(["events_enriched.enriched_at <= ?", watermark])
+
+        <<~SQL.squish
+          sum(#{wide_decimal_sql("events_enriched.decimal_value")}),
+          sumIf(#{wide_decimal_sql("events_enriched.decimal_value")}, #{ingested_before_watermark}),
+          count(),
+          countIf(#{ingested_before_watermark})
+        SQL
       end
 
       # The positions in the batch of the filters an event counts in. An event none of them keeps

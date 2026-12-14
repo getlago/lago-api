@@ -2,6 +2,8 @@
 
 module Types
   class BaseUnion < GraphQL::Schema::Union
+    graphql_name "BaseUnion"
+
     extend GraphqlPagination::CollectionType
   end
 end

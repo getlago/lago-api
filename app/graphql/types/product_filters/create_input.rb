@@ -3,6 +3,8 @@
 module Types
   module ProductFilters
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create product filter input arguments"
 
       argument :code, String, required: true

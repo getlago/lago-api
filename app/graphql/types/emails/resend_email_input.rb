@@ -3,6 +3,8 @@
 module Types
   module Emails
     class ResendEmailInput < Types::BaseInputObject
+      graphql_name "ResendEmailInput"
+
       description "Resend email input arguments"
 
       argument :bcc, [String], required: false, description: "BCC recipients"

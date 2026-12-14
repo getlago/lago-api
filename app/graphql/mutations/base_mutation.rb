@@ -3,6 +3,8 @@
 # Mutations::BaseMutation Mutation
 module Mutations
   class BaseMutation < GraphQL::Schema::RelayClassicMutation
+    graphql_name "BaseMutation"
+
     include ExecutionErrorResponder
     include CanRequirePermissions
 

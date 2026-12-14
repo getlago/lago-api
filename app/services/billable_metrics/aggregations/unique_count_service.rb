@@ -22,6 +22,7 @@ module BillableMetrics
         end
 
         result.pay_in_advance_aggregation = BigDecimal(compute_pay_in_advance_aggregation)
+        result.pay_in_advance_count_delta = result.pay_in_advance_aggregation
 
         if presentation_by.present?
           result.breakdowns = event_store.grouped_unique_count(uniq_grouped_by_and_presentation_by).map(&:to_grouped_hash)
@@ -89,8 +90,16 @@ module BillableMetrics
         )
 
         unless cached_aggregation
+          # NOTE: The cached columns count units applied within the period. A removal of a unit carried
+          #       into the period lowers the count below the units already billed at the period start.
+          current_aggregation = if operation_type == :remove && active_unique_property
+            -1
+          else
+            newly_applied_units
+          end
+
           handle_event_metadata(
-            current_aggregation: newly_applied_units,
+            current_aggregation:,
             max_aggregation: newly_applied_units,
             units_applied: newly_applied_units
           )

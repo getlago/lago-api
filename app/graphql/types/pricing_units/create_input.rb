@@ -3,6 +3,8 @@
 module Types
   module PricingUnits
     class CreateInput < Types::BaseInputObject
+      graphql_name "CreateInput"
+
       argument :code, String, required: true
       argument :description, String, required: false
       argument :name, String, required: true

@@ -17,7 +17,7 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
       {
         connection_code: x402_connection.code, plan_code: "agent_api", wallet_code: "agent_credits",
         payment: x402_evm_payment, payment_requirements: x402_evm_requirements,
-        wallet: {name: "Agent credits", rate_amount: "0.001", currency: "USD"}
+        wallet: {name: "Agent credits", rate_amount: "0.001", currency: "USD"}, idempotency_key: "agent-request-0001"
       }
     end
     let(:fault) { nil }
@@ -37,6 +37,7 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
           status: "settled", replayed: false, network: "eip155:84532",
           transaction_hash: "0xefad33f01282b3a8b18893a9eb0aecbc2fc210ffcfa7fda7ca79f14c8822963a",
           payer_address:, external_subscription_id: "x402_#{payer_address}_agent_api",
+          subscription_started_at: Time.zone.at(1_789_649_271).iso8601(3),
           credits_granted: "10000.0", settled_amount_cents: 1000, reconcile_after: nil
         )
       end
@@ -47,7 +48,62 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
 
       it "renders the replay" do
         subject
-        expect(json[:x402_settlement]).to include(status: "settled", replayed: true, external_subscription_id: "x402_#{payer_address}_agent_api")
+        expect(json[:x402_settlement]).to include(
+          status: "settled", replayed: true, external_subscription_id: "x402_#{payer_address}_agent_api",
+          subscription_started_at: Time.zone.at(1_789_649_271).iso8601(3)
+        )
+      end
+
+      context "with another idempotency key" do
+        subject { post_with_token(organization, "/api/v1/x402/credit_purchases", {credit_purchase: params.merge(idempotency_key: "agent-request-0002")}) }
+
+        it "answers 422 with the code only" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(status: 422, error: "Unprocessable Entity", code: "validation_errors", error_details: {base: ["payment_already_settled"]})
+        end
+      end
+
+      context "without an idempotency key" do
+        subject { post_with_token(organization, "/api/v1/x402/credit_purchases", {credit_purchase: params.except(:idempotency_key)}) }
+
+        it "answers 422 with the code only" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(status: 422, error: "Unprocessable Entity", code: "validation_errors", error_details: {base: ["payment_already_settled"]})
+        end
+      end
+    end
+
+    context "when the API log is produced", :capture_kafka_messages do
+      include_context "with API log infrastructure"
+
+      it "filters the idempotency key out of the logged params" do
+        subject
+
+        expect(api_log_payload["request_body"]["credit_purchase"]).to include(
+          "plan_code" => "agent_api", "idempotency_key" => "[FILTERED]"
+        )
+      end
+    end
+
+    context "with a malformed idempotency key" do
+      let(:params) { super().merge(idempotency_key: "short") }
+
+      it "answers 422 with the code" do
+        subject
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(idempotency_key: ["invalid_value"])
+      end
+    end
+
+    context "with an idempotency key that is not a string" do
+      let(:params) { super().merge(idempotency_key: {value: "agent-request-0001"}) }
+
+      it "answers 422 with the code" do
+        subject
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(idempotency_key: ["invalid_value"])
       end
     end
 
@@ -58,7 +114,7 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
         subject
         expect(json[:x402_settlement]).to include(
           status: "pending", replayed: false, transaction_hash: nil, credits_granted: nil,
-          external_subscription_id: nil, reconcile_after: Time.zone.at(1_789_649_361).iso8601
+          external_subscription_id: nil, subscription_started_at: nil, reconcile_after: Time.zone.at(1_789_649_361).iso8601(3)
         )
       end
     end
@@ -140,6 +196,96 @@ describe Api::V1::X402::CreditPurchasesController, :premium do
         subject
         expect(response).to have_http_status(:unprocessable_content)
         expect(json[:error_details]).to eq(base: ["credit_grant_failed"])
+      end
+    end
+
+    context "with the record mode" do
+      let(:params) { super().merge(mode: "record", settle_response:) }
+      let(:settle_response) do
+        {success: true, transaction: "0x#{"ef" * 32}", network: "eip155:84532", payer: payer_address, extensions: {"trace" => [nil, 1]}}
+      end
+
+      it "renders the recorded purchase" do
+        subject
+        expect(json[:x402_settlement]).to include(
+          status: "settled", replayed: false, network: "eip155:84532", transaction_hash: "0x#{"ef" * 32}",
+          payer_address:, credits_granted: "10000.0", settled_amount_cents: 1000, reconcile_after: nil
+        )
+      end
+
+      it "calls no facilitator" do
+        subject
+        expect(a_request(:post, "#{cdp_facilitator_url}/verify")).not_to have_been_made
+        expect(a_request(:post, "#{cdp_facilitator_url}/settle")).not_to have_been_made
+      end
+
+      it "stores the settle response as sent" do
+        subject
+        expect(X402::Settlement.sole.payload["settle_response"]).to eq(settle_response.deep_stringify_keys)
+      end
+
+      context "with the gate's verify response" do
+        let(:params) { super().merge(verify_response: {isValid: true, payer: payer_address}) }
+
+        it "stores it as sent" do
+          subject
+          expect(X402::Settlement.sole.payload["verify_response"]).to eq("isValid" => true, "payer" => payer_address)
+        end
+      end
+
+      context "without an idempotency key" do
+        let(:params) { super().except(:idempotency_key) }
+
+        it "answers 422 on the key" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(idempotency_key: ["value_is_mandatory"])
+        end
+      end
+
+      context "with the settle response of a failed settle" do
+        let(:settle_response) { {success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:84532"} }
+
+        it "answers 422 on the settle response" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(status: 422, error: "Unprocessable Entity", code: "validation_errors", error_details: {settle_response: ["settle_not_successful"]})
+        end
+
+        it "calls no facilitator" do
+          subject
+          expect(a_request(:post, "#{cdp_facilitator_url}/verify")).not_to have_been_made
+        end
+      end
+    end
+
+    context "with a verify response in settle mode" do
+      let(:params) { super().merge(verify_response: {isValid: true, payer: payer_address}) }
+
+      it "answers 422 on the verify response" do
+        subject
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(verify_response: ["not_allowed_in_settle_mode"])
+      end
+
+      it "calls no facilitator" do
+        subject
+        expect(a_request(:post, "#{cdp_facilitator_url}/verify")).not_to have_been_made
+      end
+    end
+
+    context "with an unknown mode" do
+      let(:params) { super().merge(mode: "steal") }
+
+      it "answers 422 on the mode" do
+        subject
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq(mode: ["invalid_value"])
+      end
+
+      it "calls no facilitator" do
+        subject
+        expect(a_request(:post, "#{cdp_facilitator_url}/verify")).not_to have_been_made
       end
     end
 

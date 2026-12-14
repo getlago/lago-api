@@ -16,7 +16,7 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
 
   let(:response) { instance_double(Net::HTTPOK) }
   let(:lago_client) { instance_double(LagoHttpClient::Client) }
-  let(:endpoint) { "https://api.nango.dev/v1/anrok/finalized_invoices" }
+  let(:endpoint) { "https://api.nango.dev/action/trigger" }
 
   let(:integration_collection_mapping) do
     create(
@@ -111,6 +111,43 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
         expect(fee1.taxes_amount_cents).to eq(100)
         expect(fee2.taxes_amount_cents).to eq(50)
         expect(fees.sum(&:taxes_amount_cents)).to eq(150)
+      end
+    end
+
+    context "when provider refuses the fees" do
+      let(:body) do
+        {
+          succeededInvoices: [],
+          failedInvoices: [{validation_errors: {type: "customerAddressCouldNotResolve"}}]
+        }.to_json
+      end
+
+      before do
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(body)
+      end
+
+      it "returns success without applying taxes" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(fee1.applied_taxes).to be_empty
+        expect(fee1.taxes_amount_cents).to eq(0)
+        expect(fee2.applied_taxes).to be_empty
+        expect(fee2.taxes_amount_cents).to eq(0)
+      end
+
+      it "sends the tax provider error webhook" do
+        expect { service.call }.to have_enqueued_job(SendWebhookJob).exactly(:once).with(
+          "customer.tax_provider_error",
+          customer,
+          provider: "anrok",
+          provider_code: integration.code,
+          provider_error: {
+            message: "Service failure",
+            error_code: "customerAddressCouldNotResolve"
+          }
+        )
       end
     end
 

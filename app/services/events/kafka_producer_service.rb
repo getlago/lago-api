@@ -6,9 +6,10 @@ module Events
 
     EVENT_SOURCE = "http_ruby"
 
-    def initialize(events:, organization:)
+    def initialize(events:, organization:, catalog_events: false)
       @events = Array.wrap(events)
       @organization = organization
+      @catalog_events = catalog_events
       super
     end
 
@@ -24,14 +25,14 @@ module Events
 
     private
 
-    attr_reader :events, :organization
+    attr_reader :events, :organization, :catalog_events
 
-    # Product catalog organizations get their own pipeline, falling back to the
-    # legacy topic until the catalog topic is configured.
+    # Native v2 requests never fall back to the subscription pipeline.
+    # Other callers keep the existing topic selection.
     def catalog_pipeline?
       return @catalog_pipeline if defined?(@catalog_pipeline)
 
-      @catalog_pipeline = organization.product_catalog_enabled? && ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"].present?
+      @catalog_pipeline = catalog_events || organization.product_events_pipeline?
     end
 
     def topic
@@ -51,8 +52,8 @@ module Events
         external_customer_id: event.external_customer_id,
         **scope_key(event),
         transaction_id: event.transaction_id,
-        # NOTE: Removes trailing 'Z' to allow clickhouse parsing
-        timestamp: event.timestamp.to_f.to_s,
+        # A float string drops the millisecond (.874 becomes .8739998), which ClickHouse truncates to .873
+        timestamp: event.timestamp.strftime("%s.%L"),
         code: event.code,
         # NOTE: Default value to 0.0 is required for clickhouse parsing
         precise_total_amount_cents: event.precise_total_amount_cents.present? ? event.precise_total_amount_cents.to_s : "0.0",

@@ -51,6 +51,33 @@ RSpec.describe GraphqlController do
         expect(json["data"]["loginUser"]["user"]["organizations"].first["id"]).to eq(membership.organization_id)
       end
 
+      context "with a self-serve user who never had an organization" do
+        let(:user) { create(:user, :self_serve) }
+        let(:membership) { nil }
+
+        include_context "with self-serve enabled"
+
+        def post_with_token(query, token, headers = {})
+          post "/graphql", headers: {"Authorization" => "Bearer #{token}"}.merge(headers), params: {query:}
+          JSON.parse(response.body)
+        end
+
+        it "logs in, then reaches the current user only" do
+          # The outer before logged in before self-serve was turned on.
+          post "/graphql", params: {query: mutation, variables: {input: {email: user.email, password: "ILoveLago"}}}
+          token = JSON.parse(response.body)["data"]["loginUser"]["token"]
+
+          current_user = post_with_token("query { currentUser { needsOrganization memberships { id } } }", token)
+          expect(current_user["data"]["currentUser"]).to eq("needsOrganization" => true, "memberships" => [])
+
+          organization = post_with_token("query { organization { id } }", token)
+          expect(organization["errors"].first["extensions"]["code"]).to eq("forbidden")
+
+          other = post_with_token("query { organization { id } }", token, "x-lago-organization" => create(:organization).id)
+          expect(other["errors"].first["extensions"]["code"]).to eq("forbidden")
+        end
+      end
+
       context "when membership is revoked" do
         let(:membership) { create(:membership, :revoked) }
 
@@ -282,6 +309,103 @@ RSpec.describe GraphqlController do
 
         expect(json[:errors].first[:extensions][:code]).to eq("forbidden")
         expect(json[:errors].first[:message]).to eq("Login method not allowed for this organization")
+      end
+    end
+
+    context "with an admin of a sandbox organization" do
+      let(:production) { create(:organization) }
+      let(:sandbox) { create(:organization, :sandbox, production_organization: production) }
+      let(:membership) { create(:membership, organization: sandbox, roles: %i[admin]) }
+      let(:headers) do
+        {
+          "Authorization" => "Bearer #{Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD)}",
+          "x-lago-organization" => sandbox.id
+        }
+      end
+
+      # Create the member and its admin role outside the count expectations
+      before { membership }
+
+      it "reports its own members, roles and login methods as held" do
+        query = <<~GQL
+          query {
+            currentUser {
+              memberships {
+                permissions {
+                  organizationMembersCreate organizationMembersUpdate organizationMembersDelete
+                  rolesCreate rolesUpdate rolesDelete authenticationMethodsUpdate
+                  customersView organizationIntegrationsCreate
+                }
+              }
+            }
+          }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:data][:currentUser][:memberships].sole[:permissions]).to eq(
+          organizationMembersCreate: true,
+          organizationMembersUpdate: true,
+          organizationMembersDelete: true,
+          rolesCreate: true,
+          rolesUpdate: true,
+          rolesDelete: true,
+          authenticationMethodsUpdate: true,
+          customersView: true,
+          organizationIntegrationsCreate: true
+        )
+      end
+
+      it "invites a member to the sandbox" do
+        query = <<~GQL
+          mutation { createInvite(input: {email: "new.member@example.com", roles: ["admin"]}) { id } }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:errors]).to be_nil
+        expect(Invite.sole).to have_attributes(organization_id: sandbox.id, email: "new.member@example.com")
+      end
+
+      context "with custom roles", :premium do
+        let(:sandbox) do
+          create(:organization, :sandbox, production_organization: production, premium_integrations: %w[custom_roles])
+        end
+
+        it "creates a role in the sandbox" do
+          query = <<~GQL
+            mutation { createRole(input: {code: "custom", name: "Custom", permissions: [customers_view]}) { id } }
+          GQL
+
+          post "/graphql", headers:, params: {query:}
+
+          expect(json[:errors]).to be_nil
+          expect(sandbox.roles.pluck(:code)).to eq(%w[custom])
+          expect(production.roles).to be_empty
+        end
+      end
+
+      it "refuses to create an Okta integration" do
+        query = <<~GQL
+          mutation {
+            createOktaIntegration(input: {clientId: "id", clientSecret: "secret", domain: "sso.test", organizationName: "sso"}) { id }
+          }
+        GQL
+
+        expect { post "/graphql", headers:, params: {query:} }.not_to change(Integrations::OktaIntegration, :count)
+        expect(json[:errors].sole[:extensions]).to include(code: "sandbox_managed_by_production")
+      end
+
+      it "sets the sandbox's own login methods" do
+        query = <<~GQL
+          mutation { updateOrganization(input: {authenticationMethods: [email_password]}) { authenticationMethods } }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:errors]).to be_nil
+        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(%w[email_password])
+        expect(production.reload.authentication_methods).to eq(%w[email_password google_oauth])
       end
     end
 

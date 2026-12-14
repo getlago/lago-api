@@ -3,6 +3,8 @@
 module Types
   module RateCardRates
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update rate card rate input arguments"
 
       argument :id, ID, required: true

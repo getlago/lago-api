@@ -44,6 +44,20 @@ RSpec.describe Mutations::RateCardRates::Update do
     expect(result_data["rateProperties"]).to eq("amount" => "25")
   end
 
+  it "replans the cards using the rate after commit" do
+    expect { execution }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+  end
+
+  context "when no attribute changes" do
+    let(:input) { {id: rate_card_rate.id, rateProperties: {amount: "10"}} }
+
+    it "updates the rate without replanning the cards using it" do
+      expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
+        .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+      expect(execution["data"]["updateRateCardRate"]["rateProperties"]).to eq("amount" => "10")
+    end
+  end
+
   context "when the rate belongs to another organization" do
     let(:rate_card_rate) { create(:rate_card_rate) }
 

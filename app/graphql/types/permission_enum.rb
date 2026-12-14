@@ -2,6 +2,8 @@
 
 module Types
   class PermissionEnum < Types::BaseEnum
+    graphql_name "PermissionEnum"
+
     description "Permission"
 
     Permission.permissions_hash.each_key do |permission|

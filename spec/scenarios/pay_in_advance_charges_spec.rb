@@ -367,6 +367,131 @@ describe "Pay in advance charges Scenarios", transaction: false do
     end
   end
 
+  describe "with recurring unique_count_agg after renewal" do
+    let(:organization) do
+      create(:organization, webhook_url: nil, clickhouse_events_store: clickhouse_events_store)
+    end
+    let(:clickhouse_events_store) { false }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, pay_in_advance: true) }
+    let(:billable_metric) do
+      create(:unique_count_billable_metric, :recurring, organization:, field_name: "user_id")
+    end
+    let(:charge) do
+      create(
+        :standard_charge,
+        :pay_in_advance,
+        invoiceable: true,
+        prorated: true,
+        plan:,
+        billable_metric:,
+        properties: {amount: "10"}
+      )
+    end
+    let(:subscription) { customer.subscriptions.sole }
+
+    before do
+      charge
+
+      travel_to(Time.utc(2026, 6, 5, 10)) do
+        create_subscription(
+          {
+            external_customer_id: customer.external_id,
+            external_id: customer.external_id,
+            plan_code: plan.code
+          }
+        )
+        perform_billing
+      end
+
+      (1..7).each do |index|
+        travel_to(Time.utc(2026, 6, 10 + index, 10)) do
+          create_event(
+            {
+              code: billable_metric.code,
+              external_subscription_id: subscription.external_id,
+              properties: {user_id: "user_#{index}"}
+            }
+          )
+        end
+      end
+
+      travel_to(Time.utc(2026, 7, 1, 0, 10)) { perform_billing }
+    end
+
+    shared_examples "a period-start removal" do
+      it "does not bill an add below the units billed at the period start" do
+        renewal_fee = subscription.invoices.order(created_at: :desc).first.fees.where(charge:).sole
+        expect(renewal_fee).to have_attributes(units: 7, amount_cents: 7000)
+
+        inputs = [
+          {transaction_id: SecureRandom.uuid, user_id: "user_1", operation_type: "remove"},
+          {transaction_id: SecureRandom.uuid, user_id: "user_8", operation_type: "add"}
+        ]
+
+        inputs.each.with_index do |input, index|
+          travel_to(Time.utc(2026, 7, 2, 10, index)) do
+            create_event(
+              {
+                code: billable_metric.code,
+                transaction_id: input.fetch(:transaction_id),
+                external_subscription_id: subscription.external_id,
+                properties: input.slice(:user_id, :operation_type)
+              }
+            )
+          end
+        end
+
+        transaction_ids = inputs.pluck(:transaction_id)
+        fees = Fee.where(charge:, pay_in_advance_event_transaction_id: transaction_ids)
+          .index_by(&:pay_in_advance_event_transaction_id)
+        cached_aggregations = CachedAggregation.where(charge:, event_transaction_id: transaction_ids)
+          .index_by(&:event_transaction_id)
+
+        expect(transaction_ids.map { fees.fetch(it).amount_cents }).to eq([0, 0])
+        expect(transaction_ids.map do |transaction_id|
+          cached = cached_aggregations.fetch(transaction_id)
+          [cached.current_aggregation, cached.max_aggregation]
+        end).to eq([[-1, 0], [0, 0]]) # units applied in the period: user_1 removed, then user_8 added
+      end
+
+      it "keeps the units billed at renewal in the current usage after a removal and a replacement" do
+        travel_to(Time.utc(2026, 7, 2, 9)) { fetch_current_usage(customer:) }
+        usage_before = json[:customer_usage][:charges_usage].sole
+
+        [
+          {user_id: "user_1", operation_type: "remove"},
+          {user_id: "user_8", operation_type: "add"}
+        ].each.with_index do |properties, index|
+          travel_to(Time.utc(2026, 7, 2, 10, index)) do
+            create_event(
+              {
+                code: billable_metric.code,
+                transaction_id: SecureRandom.uuid,
+                external_subscription_id: subscription.external_id,
+                properties:
+              }
+            )
+          end
+        end
+
+        travel_to(Time.utc(2026, 7, 2, 11)) { fetch_current_usage(customer:) }
+        usage_after = json[:customer_usage][:charges_usage].sole
+
+        # 7 users billed at renewal at 10 each; user_8 replaces user_1, so nothing is added
+        expect(usage_before.slice(:units, :amount_cents)).to eq(units: "7.0", amount_cents: 7000)
+        expect(usage_after.slice(:units, :amount_cents)).to eq(units: "7.0", amount_cents: 7000)
+      end
+    end
+
+    it_behaves_like "a period-start removal"
+
+    context "with ClickHouse-backed event aggregation", clickhouse: true do
+      let(:clickhouse_events_store) { true }
+
+      it_behaves_like "a period-start removal"
+    end
+  end
+
   describe "with unique_count_agg / percentage duplicate events" do
     subject(:event_fee_records) do
       inputs.each do |input|
@@ -605,8 +730,8 @@ describe "Pay in advance charges Scenarios", transaction: false do
         expect(fees.map(&:units)).to eq([1, 0, 1])
         expect(fees.map(&:events_count)).to eq([1, 1, 1])
         expect(cached_aggregations.map do |cached|
-          [cached.charge_id, cached.current_aggregation, cached.max_aggregation]
-        end).to eq([[charge.id, 1, 1], [charge.id, 1, 1], [charge.id, 2, 2]])
+          [cached.charge_id, cached.contract_id, cached.product_id, cached.current_aggregation, cached.max_aggregation]
+        end).to eq([[charge.id, nil, nil, 1, 1], [charge.id, nil, nil, 1, 1], [charge.id, nil, nil, 2, 2]])
 
         invoices = fees.map(&:invoice)
         expect(invoices.map(&:id).uniq.size).to eq(3)
@@ -1080,6 +1205,190 @@ describe "Pay in advance charges Scenarios", transaction: false do
         expect(fee.units).to eq(2)
         expect(fee.events_count).to eq(1)
         expect(fee.amount_cents).to eq(2 * 1 + 1 * 1 + 1)
+      end
+    end
+  end
+
+  describe "with recurring sum_agg / graduated" do
+    let(:organization) { create(:organization, webhook_url: nil, feature_flags:) }
+    let(:feature_flags) { ["skip_recurring_aggregation_snapshots"] }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "amount") }
+    let(:subscription) { customer.subscriptions.sole }
+    let(:charge) do
+      create(:graduated_charge, :pay_in_advance, invoiceable: true, plan:, billable_metric:,
+        properties: {
+          graduated_ranges: [
+            {from_value: 0, to_value: 22, per_unit_amount: "1", flat_amount: "0"},
+            {from_value: 23, to_value: nil, per_unit_amount: "0.5", flat_amount: "0"}
+          ]
+        })
+    end
+
+    let(:billed) do
+      {
+        march_invoice: {amount_cents: 1300, units: 13, events_count: 2},
+        late_event_fee: {amount_cents: 700, units: 7, events_count: 1},
+        # 20 units before the event, 2 units at $1 up to 22 then 3 units at $0.5
+        april_event_fee: {amount_cents: 350, units: 5, events_count: 1},
+        current_usage: {amount_cents: 2350, units: 25, events_count: 4},
+        april_invoice: {amount_cents: 2350, units: 25, events_count: 4}
+      }
+    end
+
+    def send_event(amount, timestamp: Time.current)
+      create_event({
+        code: billable_metric.code,
+        external_subscription_id: subscription.external_id,
+        timestamp: timestamp.to_i,
+        properties: {amount:}
+      })
+      Fee.where(subscription:, charge:).order(:created_at).last
+    end
+
+    def billed_values(fee)
+      {amount_cents: fee.amount_cents, units: fee.units, events_count: fee.events_count}
+    end
+
+    def period_invoice_values
+      perform_billing
+      billed_values(subscription.invoices.order(:created_at).last.fees.charge.find_by!(charge:))
+    end
+
+    def bill_recurring_sum
+      travel_to(Time.utc(2026, 3, 1)) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+        charge
+      end
+      travel_to(Time.utc(2026, 3, 5)) { send_event(10) }
+      travel_to(Time.utc(2026, 3, 10)) { send_event(3) }
+
+      march_invoice = travel_to(Time.utc(2026, 4, 1, 1)) { period_invoice_values }
+      # Dated in March, ingested after the March invoice
+      late_event_fee = travel_to(Time.utc(2026, 4, 2)) { send_event(7, timestamp: Time.utc(2026, 3, 20)) }
+      april_event_fee = travel_to(Time.utc(2026, 4, 3)) { send_event(5) }
+      usage = travel_to(Time.utc(2026, 4, 10)) { fetch_current_usage(customer:) }[:customer_usage][:charges_usage].sole
+
+      {
+        march_invoice:,
+        late_event_fee: billed_values(late_event_fee),
+        april_event_fee: billed_values(april_event_fee),
+        current_usage: {amount_cents: usage[:amount_cents], units: BigDecimal(usage[:units]), events_count: usage[:events_count]},
+        april_invoice: travel_to(Time.utc(2026, 5, 1, 1)) { period_invoice_values }
+      }
+    end
+
+    it "bills from the full history" do
+      expect(bill_recurring_sum).to eq(billed)
+      expect(RecurringAggregationSnapshot.where(subscription:)).to be_empty
+    end
+
+    context "with snapshots" do
+      let(:feature_flags) { [] }
+      let(:read_periods) { [] }
+
+      before do
+        allow(RecurringAggregationSnapshots::FetchService).to receive(:call!).and_wrap_original do |method, **args|
+          method.call(**args).tap { read_periods << it.period&.to_datetime }
+        end
+      end
+
+      it "bills what the full history bills, starting from the snapshot of the previous period" do
+        expect(bill_recurring_sum).to eq(billed)
+        expect(read_periods.compact.uniq).to eq([Time.utc(2026, 3, 31).end_of_day.floor(6)])
+        expect(RecurringAggregationSnapshot.where(subscription:).order(:to_datetime).pluck(:units, :events_count))
+          .to eq([[13, 2], [25, 4]])
+      end
+    end
+  end
+
+  describe "with prorated recurring sum_agg / standard" do
+    let(:organization) { create(:organization, webhook_url: nil, feature_flags:) }
+    let(:feature_flags) { ["skip_recurring_aggregation_snapshots"] }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "amount") }
+    let(:subscription) { customer.subscriptions.sole }
+    let(:charge) do
+      create(:standard_charge, :pay_in_advance, invoiceable: true, prorated: true, plan:, billable_metric:,
+        properties: {amount: "1"})
+    end
+
+    let(:billed) do
+      {
+        march_invoice: {amount_cents: 1300, units: 13, events_count: 2},
+        # Prorated over the 12 days left in March
+        late_event_fee: {amount_cents: 271, units: 7, events_count: 1},
+        # Prorated over the 20 days left in April
+        april_event_fee: {amount_cents: 333, units: 5, events_count: 1},
+        current_usage: {amount_cents: 2000 + 333, units: 25, events_count: 4},
+        april_invoice: {amount_cents: 2500, units: 25, events_count: 4}
+      }
+    end
+
+    def send_event(amount, timestamp: Time.current)
+      create_event({
+        code: billable_metric.code,
+        external_subscription_id: subscription.external_id,
+        timestamp: timestamp.to_i,
+        properties: {amount:}
+      })
+      Fee.where(subscription:, charge:).order(:created_at).last
+    end
+
+    def billed_values(fee)
+      {amount_cents: fee.amount_cents, units: fee.units, events_count: fee.events_count}
+    end
+
+    def period_invoice_values
+      perform_billing
+      billed_values(subscription.invoices.order(:created_at).last.fees.charge.find_by!(charge:))
+    end
+
+    def bill_recurring_sum
+      travel_to(Time.utc(2026, 3, 1)) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+        charge
+      end
+      travel_to(Time.utc(2026, 3, 5)) { send_event(10) }
+      travel_to(Time.utc(2026, 3, 10)) { send_event(3) }
+
+      march_invoice = travel_to(Time.utc(2026, 4, 1, 1)) { period_invoice_values }
+      # Dated in March, ingested after the March invoice
+      late_event_fee = travel_to(Time.utc(2026, 4, 2)) { send_event(7, timestamp: Time.utc(2026, 3, 20)) }
+      april_event_fee = travel_to(Time.utc(2026, 4, 11)) { send_event(5) }
+      usage = travel_to(Time.utc(2026, 4, 20)) { fetch_current_usage(customer:) }[:customer_usage][:charges_usage].sole
+
+      {
+        march_invoice:,
+        late_event_fee: billed_values(late_event_fee),
+        april_event_fee: billed_values(april_event_fee),
+        current_usage: {amount_cents: usage[:amount_cents], units: BigDecimal(usage[:units]), events_count: usage[:events_count]},
+        april_invoice: travel_to(Time.utc(2026, 5, 1, 1)) { period_invoice_values }
+      }
+    end
+
+    it "bills from the full history" do
+      expect(bill_recurring_sum).to eq(billed)
+      expect(RecurringAggregationSnapshot.where(subscription:)).to be_empty
+    end
+
+    context "with snapshots" do
+      let(:feature_flags) { [] }
+      let(:read_periods) { [] }
+
+      before do
+        allow(RecurringAggregationSnapshots::FetchService).to receive(:call!).and_wrap_original do |method, **args|
+          method.call(**args).tap { read_periods << it.period&.to_datetime }
+        end
+      end
+
+      it "bills what the full history bills, starting from the snapshot of the previous period" do
+        expect(bill_recurring_sum).to eq(billed)
+        expect(read_periods.compact.uniq).to eq([Time.utc(2026, 3, 31).end_of_day.floor(6)])
+        expect(RecurringAggregationSnapshot.where(subscription:).order(:to_datetime).pluck(:units, :events_count))
+          .to eq([[13, 2], [25, 4]])
       end
     end
   end

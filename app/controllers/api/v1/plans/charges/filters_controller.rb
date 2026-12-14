@@ -13,8 +13,8 @@ module Api
           def index
             charge_filters = charge.filters
               .includes(:charge, :billable_metric_filters)
-              .page(params[:page])
-              .per(params[:per_page] || PER_PAGE)
+              .page(page_number)
+              .per(page_size)
 
             render(
               json: ::CollectionSerializer.new(
@@ -32,7 +32,7 @@ module Api
 
           def create
             result = ChargeFilters::CreateService.call(
-              charge:, params: input_params.to_h.deep_symbolize_keys, cascade_updates: cascade_updates?
+              charge:, params: input_params.to_h.deep_symbolize_keys, cascade_updates: cascade_updates?, notify_plan_update: true
             )
 
             if result.success?
@@ -51,7 +51,8 @@ module Api
             result = ChargeFilters::UpdateService.call(
               charge_filter:,
               params: input_params.to_h.deep_symbolize_keys,
-              cascade_updates: cascade_updates?
+              cascade_updates: cascade_updates?,
+              notify_plan_update: true
             )
 
             if result.success?
@@ -67,7 +68,9 @@ module Api
           end
 
           def destroy
-            result = ChargeFilters::DestroyService.call(charge_filter:, cascade_updates: cascade_updates?)
+            result = ChargeFilters::DestroyService.call(
+              charge_filter:, cascade_updates: cascade_updates?, notify_plan_update: true
+            )
 
             if result.success?
               render(

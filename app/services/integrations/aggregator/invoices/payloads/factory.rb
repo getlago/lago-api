@@ -11,6 +11,8 @@ module Integrations
               Integrations::Aggregator::Invoices::Payloads::Netsuite.new(integration_customer:, invoice:)
             when "Integrations::XeroIntegration"
               Integrations::Aggregator::Invoices::Payloads::Xero.new(integration_customer:, invoice:)
+            when "Integrations::QuickbooksIntegration"
+              Integrations::Aggregator::Invoices::Payloads::Quickbooks.new(integration_customer:, invoice:)
             when "Integrations::AnrokIntegration"
               Integrations::Aggregator::Invoices::Payloads::Anrok.new(integration_customer:, invoice:)
             when "Integrations::HubspotIntegration"

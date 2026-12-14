@@ -3,6 +3,8 @@
 module Types
   module ErrorDetails
     class ErrorCodesEnum < Types::BaseEnum
+      graphql_name "ErrorCodesEnum"
+
       ErrorDetail::ERROR_CODES.keys.each do |code|
         value code
       end

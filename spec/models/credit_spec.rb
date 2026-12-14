@@ -42,6 +42,28 @@ RSpec.describe Credit do
     end
   end
 
+  describe "validations" do
+    it { is_expected.to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list) }
+  end
+
+  describe "#amount" do
+    subject(:credit) { build_stubbed(:credit, amount_cents:, amount_currency: "EUR") }
+
+    let(:amount_cents) { 200 }
+
+    it "returns the amount as money" do
+      expect(credit.amount).to eq(Money.new(200, "EUR"))
+    end
+
+    context "when amount_cents is nil" do
+      let(:amount_cents) { nil }
+
+      it "returns nil" do
+        expect(credit.amount).to be_nil
+      end
+    end
+  end
+
   describe "invoice item" do
     context "when credit is a coupon" do
       subject(:credit) { create(:credit, applied_coupon:) }
