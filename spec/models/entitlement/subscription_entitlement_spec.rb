@@ -54,13 +54,86 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
       entitlement = described_class.new(code: "seats")
       allow(Entitlement::SubscriptionEntitlementQuery).to receive(:call).with(
         organization: contract.organization,
-        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id}
+        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_ids: nil}
       ).and_return([entitlement])
 
       result = described_class.for_contract(contract)
 
       expect(result).to eq([entitlement])
       expect(entitlement.contract).to eq(contract)
+    end
+  end
+
+  describe ".granting_entitlements" do
+    let(:organization) { create(:organization) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
+    let(:seats) { create(:feature, organization:) }
+    let(:sso) { create(:feature, organization:) }
+    let(:storage) { create(:feature, organization:) }
+    let(:discarded) { create(:feature, organization:) }
+    let(:seats_plan_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
+    let(:storage_contract_row) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
+
+    context "with a catalog plan" do
+      before do
+        seats_plan_row
+        storage_contract_row
+        # The contract overrides seats: the catalog plan row still grants it.
+        create(:entitlement, :contract, organization:, contract:, feature: seats)
+        # The contract removed sso.
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso)
+        create(:subscription_feature_removal, :contract, organization:, contract:, feature: sso)
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: discarded)
+        discarded.discard!
+        # Rows of another catalog plan and another contract.
+        create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: storage)
+        other_contract = create(:contract, organization:, customer: contract.customer, catalog_plan:)
+        create(:entitlement, :contract, organization:, contract: other_contract, feature: sso)
+      end
+
+      it "returns the row granting each feature that applies to the contract, as the contract read does" do
+        expect(described_class.granting_entitlements(contract)).to match_array([seats_plan_row, storage_contract_row])
+        expect(described_class.for_contract(contract).map { it.plan_entitlement_id || it.sub_entitlement_id })
+          .to match_array([seats_plan_row.id, storage_contract_row.id])
+      end
+    end
+
+    context "with a contract without a catalog plan" do
+      let(:catalog_plan) { nil }
+
+      before do
+        storage_contract_row
+        create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: seats)
+      end
+
+      it "returns only the contract rows" do
+        expect(described_class.granting_entitlements(contract)).to eq([storage_contract_row])
+      end
+    end
+  end
+
+  describe ".for_contract_entitlements" do
+    let(:organization) { create(:organization) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
+    let(:seats) { create(:feature, organization:) }
+    let(:sso) { create(:feature, organization:) }
+    let(:storage) { create(:feature, organization:) }
+    let(:seats_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
+    let(:sso_row) { create(:entitlement, :contract, organization:, contract:, feature: sso) }
+
+    before { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: storage) }
+
+    it "returns the entitlements of the given rows only, in their order" do
+      result = described_class.for_contract_entitlements(contract, [sso_row, seats_row])
+
+      expect(result.map(&:entitlement_feature_id)).to eq([sso.id, seats.id])
+      expect(result.map(&:contract)).to all(eq(contract))
+    end
+
+    it "returns an empty list without rows" do
+      expect(described_class.for_contract_entitlements(contract, [])).to eq([])
     end
   end
 
@@ -76,7 +149,7 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
     before do
       allow(Entitlement::SubscriptionEntitlementQuery).to receive(:call).with(
         organization: contract.organization,
-        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id}
+        filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_ids: nil}
       ).and_return(entitlements)
     end
 
