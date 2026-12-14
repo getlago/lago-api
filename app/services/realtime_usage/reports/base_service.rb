@@ -9,9 +9,8 @@ module RealtimeUsage
 
       def initialize(organization:, from_datetime: nil, to_datetime: nil, external_customer_id: nil, external_subscription_id: nil)
         @organization = organization
-        @external_customer_id = external_customer_id
-        @external_subscription_id = external_subscription_id
         @window = Window.new(from_datetime:, to_datetime:, timezone: organization.timezone)
+        @bucket_source = SubscriptionSource.new(organization:, window:, external_customer_id:, external_subscription_id:)
 
         super
       end
@@ -23,7 +22,7 @@ module RealtimeUsage
 
       private
 
-      attr_reader :organization, :external_customer_id, :external_subscription_id, :window
+      attr_reader :organization, :window, :bucket_source
 
       def validate_request
         return result.forbidden_failure! unless RealtimeUsage.enabled?(organization)
@@ -46,36 +45,16 @@ module RealtimeUsage
         result.single_validation_failure!(field: :dimension_keys, error_code: "invalid_dimension_key")
       end
 
-      # The sink tombstones a row it has retracted, which the engine only drops on a merge, so
-      # every read leaves the deleted rows out itself.
       def base_scope
-        scope = Clickhouse::UsageBucket
-          .where(organization_id: organization.id, is_deleted: 0)
-          .where("bucket >= ? AND bucket < ?", window.start_time, window.end_time)
-
-        scope = scope.where(customer_id: customer_ids) if external_customer_id
-        scope = scope.where(subscription_id: subscription_ids) if external_subscription_id
-        scope
+        bucket_source.scope
       end
 
-      # Deleted customers and terminated subscriptions keep their buckets, so a filter matches
-      # every record its external id named.
-      def customer_ids
-        @customer_ids ||= Customer.with_discarded.where(organization:, external_id: external_customer_id).ids
-      end
-
-      def subscription_ids
-        @subscription_ids ||= organization.subscriptions.where(external_id: external_subscription_id).ids
-      end
-
-      # Only the filters with usage in the window are loaded, which bounds the lookup by what was
-      # counted rather than by every filter of the organization.
       def dimension_key_for(codes)
-        charge_filter_ids = with_retry do
-          base_scope.where(code: codes).where.not(charge_filter_id: "").distinct.pluck(:charge_filter_id)
-        end
+        bucket_source.dimension_key(codes)
+      end
 
-        DimensionKey.build(organization:, charge_filter_ids:)
+      def connection
+        bucket_source.model.connection
       end
 
       # The dimensions of each metric, biggest first, ranked and cut in ClickHouse so a page never
@@ -87,7 +66,7 @@ module RealtimeUsage
         sql = usage_sql(billable_metrics:, dimension_key:, dimension_keys:)
 
         rows = with_retry do
-          Clickhouse::UsageBucket.connection.select_rows(<<~SQL.squish)
+          connection.select_rows(<<~SQL.squish)
             SELECT code, series, units, sum(units) OVER (PARTITION BY code), count() OVER (PARTITION BY code)
             FROM (#{sql})
             ORDER BY code, units DESC, series
@@ -103,14 +82,14 @@ module RealtimeUsage
       def dimensions_count(billable_metric:, dimension_key:, dimension_keys: nil)
         sql = usage_sql(billable_metrics: [billable_metric], dimension_key:, dimension_keys:)
 
-        with_retry { Clickhouse::UsageBucket.connection.select_value("SELECT count() FROM (#{sql})").to_i }
+        with_retry { connection.select_value("SELECT count() FROM (#{sql})").to_i }
       end
 
       # Returns [code, period, series, units] rows.
       def period_rows(billable_metrics:, dimension_key:, dimension_keys: nil, keys: nil, series_sql: "dimension")
         sql = usage_sql(billable_metrics:, dimension_key:, dimension_keys:, keys:, by_period: true, series_sql:)
 
-        with_retry { Clickhouse::UsageBucket.connection.select_rows(sql) }.map do |code, period, series, units|
+        with_retry { connection.select_rows(sql) }.map do |code, period, series, units|
           [code, period.to_i, series, BigDecimal(units.to_s)]
         end
       end
@@ -118,54 +97,32 @@ module RealtimeUsage
       # Billing reads every subscription on its own, so the buckets are aggregated in two steps:
       # each subscription as its metric aggregates (a max of maxes, the latest of the latest
       # values), then the subscriptions, which add up. The series fold last, so a folded max is
-      # still the sum of real maxes.
-      #
-      # The charges of one metric on a subscription each read every event of the metric, but can
-      # split them on different dimensions: one per region, another not at all. Adding them up
-      # would count the events twice, and keeping the biggest per dimension would count the
-      # filtered ones twice, so a single charge is read per subscription, metric and plan.
+      # still the sum of real maxes. A single item is read per metric of a subscription, as the
+      # source picks it.
       #
       # Returns the SQL of [code, (period,) series, units] rows.
       def usage_sql(billable_metrics:, dimension_key:, dimension_keys: nil, keys: nil, by_period: false, series_sql: "dimension")
         codes = billable_metrics.map(&:code)
         metric_scope = base_scope.where(code: codes)
 
-        scope = metric_scope.where("(code, subscription_id, plan_id, charge_id) IN (#{read_charges_sql(metric_scope)})")
+        scope = metric_scope.where(bucket_source.read_items_condition(metric_scope))
         scope = scope.where("#{dimension_key.sql} IN (#{quote_list(dimension_keys)})") if dimension_keys
         scope = scope.where("#{dimension_key.sql} IN (#{quote_list(keys)})") if keys
 
         period = by_period ? "period, " : ""
 
-        per_subscription = scope
-          .group(Arel.sql("code, subscription_id, #{period}dimension"))
+        per_entity = scope
+          .group(Arel.sql("code, #{bucket_source.entity_column}, #{period}dimension"))
           .select(Arel.sql(<<~SQL.squish))
-            code, subscription_id, #{"#{period_sql} AS period, " if by_period}
+            code, #{bucket_source.entity_column}, #{"#{period_sql} AS period, " if by_period}
             #{dimension_key.sql} AS dimension, #{units_sql(billable_metrics)} AS value
           SQL
           .to_sql
 
         <<~SQL.squish
           SELECT code, #{period}#{series_sql} AS series, sum(value) AS units
-          FROM (#{per_subscription})
+          FROM (#{per_entity})
           GROUP BY code, #{period}series
-        SQL
-      end
-
-      # The charge splitting the usage the finest, then the smallest id, ranked before any
-      # dimension filter, so every read of a report splits the usage the same way. The pick is
-      # made per plan: a plan override moves a subscription to a new plan and new charges without
-      # changing its id, and each half of the window keeps the charges it was read on. Picking per
-      # bucket would do the same with a set one tuple per bucket, which makes the reads far slower.
-      def read_charges_sql(scope)
-        per_charge = scope
-          .group(:code, :subscription_id, :plan_id, :charge_id)
-          .select("code, subscription_id, plan_id, charge_id, uniqExact(charge_filter_id, grouped_by) AS dimensions")
-          .to_sql
-
-        <<~SQL.squish
-          SELECT code, subscription_id, plan_id, argMin(charge_id, (-toInt64(dimensions), charge_id))
-          FROM (#{per_charge})
-          GROUP BY code, subscription_id, plan_id
         SQL
       end
 
