@@ -1628,7 +1628,9 @@ RSpec.describe BillingOperations::ProcessService do
           expect(invoice).to be_draft
           expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
-          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+            Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          end
 
           expect(invoice.reload).to be_finalized
           expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
