@@ -28,20 +28,7 @@ module WalletStamps
       attempts: MAX_LOCK_RETRY_ATTEMPTS,
       wait: random_lock_retry_delay
 
-    retry_on ActiveRecord::StaleObjectError, wait: :polynomially_longer, attempts: 6
-
-    retry_on(
-      BaseService::TooManyProviderRequestsFailure,
-      wait: linear_delay(5, max_seconds: 30),
-      attempts: 10
-    ) do |job, error|
-      Rails.logger.warn(
-        "ReadjustJob reached max throttling retry attempts " \
-        "customer_id=#{job.arguments.first&.id} provider=#{error.provider_name}"
-      )
-    end
-
-    retry_on(*Integrations::Aggregator::BaseService.retryable_errors, wait: :polynomially_longer, attempts: 6)
+    include WalletRefreshHandling
 
     def self.arm(customer)
       set(wait: WalletStamps::RecomputeService.delay + 30.seconds).perform_later(customer)
@@ -59,22 +46,7 @@ module WalletStamps
 
       plan
     rescue BaseService::ValidationFailure => e
-      tax_error = Array(e.messages[:tax_error])
-
-      raise unless tax_error.any? { |msg| msg.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID) }
-
-      ErrorDetails::CreateService.call!(
-        owner: customer,
-        organization: customer.organization,
-        params: {
-          error_code: :tax_error,
-          details: {
-            tax_error: e.messages[:tax_error]&.first,
-            backtrace: e.backtrace,
-            error: e.inspect.to_json
-          }.compact
-        }
-      )
+      record_tax_error(customer, e)
     end
 
     private
