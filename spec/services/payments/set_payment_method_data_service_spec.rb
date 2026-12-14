@@ -80,6 +80,26 @@ RSpec.describe Payments::SetPaymentMethodDataService do
             )
           end
         end
+
+        context "when the stored data is empty" do
+          let(:payment_method) { create(:payment_method, organization:, details: {"last4" => "9876"}) }
+          let(:payment) do
+            create(
+              :payment,
+              payment_provider: create(:stripe_provider),
+              organization:,
+              payment_method:,
+              provider_payment_method_id:,
+              provider_payment_method_data: {}
+            )
+          end
+
+          it "keeps the payment method details" do
+            service.call
+
+            expect(payment_method.reload.details).to eq({"last4" => "9876"})
+          end
+        end
       end
     end
 

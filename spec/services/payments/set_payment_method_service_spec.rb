@@ -203,6 +203,28 @@ RSpec.describe Payments::SetPaymentMethodService do
     end
   end
 
+  context "with a deleted customer payment method with the same provider method id" do
+    let(:deleted_payment_method) do
+      create(
+        :payment_method,
+        organization:,
+        customer:,
+        payment_provider_customer: stripe_customer,
+        provider_method_id: provider_payment_method_id,
+        deleted_at: Time.current
+      )
+    end
+
+    before { deleted_payment_method }
+
+    it "creates a new payment method and attaches it" do
+      expect { result }.to change(PaymentMethod, :count).by(1)
+
+      expect(payment.reload.payment_method).not_to eq(deleted_payment_method)
+      expect(payment.payment_method).to have_attributes(customer:, provider_method_id: provider_payment_method_id, deleted_at: nil)
+    end
+  end
+
   context "without a customer payment method" do
     it "creates the payment method as the default and attaches it" do
       expect { result }.to change(PaymentMethod, :count).by(1)
