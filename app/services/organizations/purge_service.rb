@@ -5,14 +5,18 @@ module Organizations
   # organization row. Each batch is its own transaction and leaves the foreign keys valid, so the purge stops once
   # `time_budget` is spent and a later call resumes it: finished tables cost one index probe each.
   #
-  # It works through SQL, never through models: no callback fires, and soft-deleted rows are deleted too. The
-  # `versions` and `active_storage_attachments` rows of the deleted rows go in the same batch, as nothing else ties
-  # them to the organization, and the blobs of those attachments are purged by ActiveStorage::PurgeJob after commit.
+  # It deletes through SQL, never through models: no callback fires, and soft-deleted rows are deleted too. The
+  # `versions` rows of the deleted rows go in the same batch, and the versions of rows the app deleted earlier are
+  # swept by their snapshot once every table is empty. Attachments go before their owner rows, each file before its
+  # rows, so a run stopped in between finds them again.
   class PurgeService < BaseService
     Result = BaseResult[:finished, :deleted_counts]
 
     LOCK_TIMEOUT = "5s"
     STATEMENT_TIMEOUT = "2min"
+
+    # The ids of `versions` read per statement by the sweep of the versions whose row was deleted before the purge.
+    VERSIONS_CHUNK = 50_000
 
     def initialize(organization:, time_budget:, batch_size: nil)
       @organization = organization
@@ -23,30 +27,51 @@ module Organizations
 
     def call
       return result.not_found_failure!(resource: "organization") unless organization
+      # Every batch must commit on its own: a SET LOCAL would outlive it, and the tombstones of the deferred
+      # `record_deletion()` triggers would be written after the organization row is gone. Not `transaction_open?`: the
+      # transaction of a test fixture cannot be joined.
+      raise ArgumentError, "must not be called inside a transaction" if connection.current_transaction.joinable?
       # The sandbox references its production, and is purged first.
       return result.forbidden_failure!(code: "sandbox_not_purged") if Organization.exists?(production_organization_id: organization.id)
 
+      # A session lock: two runs would each stop at the other's last batch and delete a parent too early.
+      Organization.with_advisory_lock!("organization_purge_#{organization.id}", timeout_seconds: 0) { purge }
+      result
+    rescue WithAdvisoryLock::FailedToAcquireLock
+      result.conflict_failure!(code: "purge_in_progress")
+    end
+
+    private
+
+    attr_reader :organization, :time_budget, :deadline
+
+    # Returns whether the organization is gone.
+    def purge
       @deadline = monotonic_now + time_budget.to_f
       result.finished = false
       result.deleted_counts = Hash.new(0)
 
       loop do
         plan.tables.each do |table|
-          return result unless purge_table(table)
+          return false unless purge_table(table)
         end
 
         # A row written during the pass, such as a tombstone of a deferred trigger, starts another one.
-        break if plan.tables.none? { remaining?(it) }
+        rows_left = plan.tables.any? do |table|
+          return false if out_of_time?
+
+          remaining?(table)
+        end
+        break unless rows_left
       end
+
+      return false unless purge_detached_versions
+      return false unless purge_attachments(Purge::ROOT, batch_size(Purge::ROOT))
+      return false if out_of_time?
 
       delete_organization
       result.finished = true
-      result
     end
-
-    private
-
-    attr_reader :organization, :time_budget, :deadline
 
     def plan
       @plan ||= Purge::Plan.new(connection:)
@@ -59,6 +84,7 @@ module Organizations
     # Returns false once the time budget is spent, with the table not finished.
     def purge_table(table)
       size = batch_size(table)
+      return false unless purge_attachments(table, size)
 
       plan.self_references(table).each do |column|
         loop do
@@ -96,56 +122,107 @@ module Organizations
           WHERE (#{key}) IN (SELECT #{key} FROM #{quoted(table)} WHERE #{plan.scope(table)} LIMIT #{size})
           RETURNING id
         SQL
-        purge_blobs_after_commit(delete_owned_rows(table, ids))
+        delete_versions(table, ids)
         ids.size
       end
 
-      result.deleted_counts[table] += deleted if deleted.positive?
+      count(table, deleted)
       deleted
     end
 
     def delete_organization
       in_batch_transaction do
-        purge_blobs_after_commit(delete_owned_rows(Purge::ROOT, [organization.id]))
+        delete_versions(Purge::ROOT, [organization.id])
         connection.exec_delete("DELETE FROM organizations WHERE id = $1", "Organizations::Purge", [organization.id])
       end
     end
 
-    # Deletes the versions and attachments of the deleted rows, returning the blob ids of the attachments.
-    def delete_owned_rows(table, ids)
-      return [] if ids.empty?
+    def delete_versions(table, ids)
+      return if ids.empty?
+
+      types = plan.version_types(table)
+      return if types.empty?
 
       item_ids = ids.map { connection.quote(it.to_s) }.join(", ")
-
-      if (types = plan.version_types(table)).any?
-        connection.exec_delete(<<~SQL, "Organizations::Purge")
-          DELETE FROM versions WHERE item_type IN (#{quoted_list(types)}) AND item_id IN (#{item_ids})
-        SQL
-      end
-
-      types = plan.attachment_types(table)
-      return [] if types.empty?
-
-      connection.select_values(<<~SQL, "Organizations::Purge")
-        DELETE FROM active_storage_attachments
-        WHERE record_type IN (#{quoted_list(types)}) AND record_id IN (#{quoted_list(ids)})
-        RETURNING blob_id
+      count("versions", connection.exec_delete(<<~SQL, "Organizations::Purge"))
+        DELETE FROM versions WHERE item_type IN (#{quoted_list(types)}) AND item_id IN (#{item_ids})
       SQL
     end
 
-    # The blob row goes with its file: deleting it here would lose the only key to the S3 object.
-    def purge_blobs_after_commit(blob_ids)
-      return if blob_ids.empty?
+    # The versions of rows the app deleted before the purge: a `destroy` version outlives its row, and its snapshot is
+    # the only link left to the organization. Reads `versions` by id ranges, from where the last run stopped.
+    def purge_detached_versions
+      last_id = in_batch_transaction { connection.select_value("SELECT max(id) FROM versions").to_i }
+      cursor = Rails.cache.read(versions_cursor_key).to_i
 
-      ActiveRecord.after_all_transactions_commit do
-        ApplicationJob.perform_all_later(ActiveStorage::Blob.where(id: blob_ids).map { ActiveStorage::PurgeJob.new(it) })
+      while cursor < last_id
+        return false if out_of_time?
+
+        upper = [cursor + VERSIONS_CHUNK, last_id].min
+        deleted = in_batch_transaction do
+          connection.exec_delete(<<~SQL, "Organizations::Purge", [organization.id, cursor, upper])
+            DELETE FROM versions
+            WHERE id > $2 AND id <= $3
+              AND (object ->> 'organization_id' = $1 OR object_changes -> 'organization_id' ->> 1 = $1)
+          SQL
+        end
+        count("versions", deleted)
+
+        cursor = upper
+        Rails.cache.write(versions_cursor_key, cursor, expires_in: 30.days)
+      end
+
+      true
+    end
+
+    # Deletes the attachments of the organization's rows of `table` and their blobs, unless another attachment still
+    # holds the blob. The files go first, outside the transaction: a run stopped before the rows are deleted finds the
+    # attachments again, and deleting a file twice is a no-op. Returns false once the time budget is spent.
+    def purge_attachments(table, size)
+      types = plan.attachment_types(table)
+      return true if types.empty?
+
+      owners = (table == Purge::ROOT) ? "$1" : "SELECT id FROM #{quoted(table)} WHERE #{plan.scope(table)}"
+
+      loop do
+        return false if out_of_time?
+
+        attachments, blobs = in_batch_transaction do
+          attachments = connection.select_rows(<<~SQL, "Organizations::Purge", [organization.id])
+            SELECT id, blob_id FROM active_storage_attachments
+            WHERE record_type IN (#{quoted_list(types)}) AND record_id IN (#{owners})
+            LIMIT #{size}
+          SQL
+          next [[], []] if attachments.empty?
+
+          attachment_ids, blob_ids = attachments.transpose
+          shared = ActiveStorage::Attachment.where(blob_id: blob_ids).where.not(id: attachment_ids).distinct.pluck(:blob_id)
+          [attachments, ActiveStorage::Blob.where(id: blob_ids - shared).to_a]
+        end
+        return true if attachments.empty?
+
+        attachment_ids = attachments.map(&:first)
+        blobs.each(&:delete)
+
+        in_batch_transaction do
+          connection.exec_delete(<<~SQL, "Organizations::Purge")
+            DELETE FROM active_storage_attachments WHERE id IN (#{quoted_list(attachment_ids)})
+          SQL
+          blobs.each(&:destroy!)
+        end
+        count("active_storage_attachments", attachment_ids.size)
+        count("active_storage_blobs", blobs.size)
+
+        return true if attachments.size < size
       end
     end
 
     def remaining?(table)
-      connection.select_value(<<~SQL, "Organizations::Purge", [organization.id]).present?
-        SELECT 1 FROM #{quoted(table)} WHERE #{plan.scope(table)} LIMIT 1
-      SQL
+      in_batch_transaction do
+        connection.select_value(<<~SQL, "Organizations::Purge", [organization.id]).present?
+          SELECT 1 FROM #{quoted(table)} WHERE #{plan.scope(table)} LIMIT 1
+        SQL
+      end
     end
 
     def in_batch_transaction(&)
@@ -156,8 +233,16 @@ module Organizations
       end
     end
 
+    def count(table, deleted)
+      result.deleted_counts[table] += deleted if deleted.positive?
+    end
+
     def batch_size(table)
-      @batch_size || plan.batch_size(table)
+      Integer(@batch_size || ((table == Purge::ROOT) ? Purge::Plan::DEFAULT_BATCH_SIZE : plan.batch_size(table)))
+    end
+
+    def versions_cursor_key
+      "organizations/purge/#{organization.id}/versions_cursor"
     end
 
     def quoted(table)

@@ -13,6 +13,10 @@ RSpec.describe Organizations::PurgeService do
     expect(described_class.call(organization: nil, time_budget:).error.error_code).to eq("organization_not_found")
   end
 
+  it "refuses to run inside a transaction" do
+    expect { ApplicationRecord.transaction { result } }.to raise_error(ArgumentError, "must not be called inside a transaction")
+  end
+
   context "with a production whose sandbox still exists" do
     let(:organization) { create(:organization, :with_sandbox) }
 
@@ -41,6 +45,92 @@ RSpec.describe Organizations::PurgeService do
       expect(resumed.finished).to be(true)
       expect(resumed.deleted_counts).to include("customers" => 1)
       expect(Organization.exists?(organization.id)).to be(false)
+    end
+  end
+
+  context "when another run holds the organization", transaction: false do
+    before { customer }
+
+    it "refuses to run, and deletes nothing" do
+      held = Queue.new
+      release = Queue.new
+      holder = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          Organization.with_advisory_lock("organization_purge_#{organization.id}") do
+            held << true
+            release.pop
+          end
+        end
+      end
+      held.pop
+
+      expect(result.error).to be_a(BaseService::ConflictFailure)
+      expect(result.error.code).to eq("purge_in_progress")
+      expect(Customer.exists?(customer.id)).to be(true)
+    ensure
+      release << true
+      holder.join
+    end
+  end
+
+  context "with an attachment whose blob another organization also holds" do
+    let(:other_organization) { create(:organization) }
+
+    before do
+      organization.logo.attach(io: StringIO.new("logo"), filename: "logo.png", content_type: "image/png")
+      other_organization.logo.attach(organization.logo.blob)
+    end
+
+    it "deletes the attachment and keeps the blob with its file" do
+      blob = organization.logo.blob
+
+      expect(result.finished).to be(true)
+      expect(ActiveStorage::Attachment.where(record: organization)).to be_empty
+      expect(other_organization.reload.logo.blob).to eq(blob)
+      expect(blob.service.exist?(blob.key)).to be(true)
+    end
+  end
+
+  context "when deleting a file fails" do
+    before do
+      organization.logo.attach(io: StringIO.new("logo"), filename: "logo.png", content_type: "image/png")
+      allow(organization.logo.blob.service).to receive(:delete).and_raise(Errno::ECONNRESET)
+    end
+
+    it "keeps the attachment, so a later call deletes the file" do
+      blob = organization.logo.blob
+
+      expect { result }.to raise_error(Errno::ECONNRESET)
+      expect(ActiveStorage::Attachment.where(record: organization).count).to eq(1)
+      expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
+
+      allow(blob.service).to receive(:delete).and_call_original
+      resumed = described_class.call(organization:, time_budget:)
+
+      expect(resumed.finished).to be(true)
+      expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+      expect(blob.service.exist?(blob.key)).to be(false)
+    end
+  end
+
+  context "when a previous run swept part of the versions", :versioning, cache: :memory do
+    let(:swept) { create(:customer_applied_tax, customer:).tap(&:destroy!) }
+    let(:left) { create(:customer_applied_tax, customer:).tap(&:destroy!) }
+
+    before do
+      swept
+      Rails.cache.write("organizations/purge/#{organization.id}/versions_cursor", detached_version_ids(swept).max)
+      left
+    end
+
+    it "sweeps the versions after the last one it read" do
+      expect(result.finished).to be(true)
+      expect(PaperTrail::Version.where(id: detached_version_ids(swept))).to be_present
+      expect(PaperTrail::Version.where(id: detached_version_ids(left))).to be_empty
+    end
+
+    def detached_version_ids(applied_tax)
+      PaperTrail::Version.where(item_type: "Customer::AppliedTax", item_id: applied_tax.id).ids
     end
   end
 
@@ -81,28 +171,33 @@ RSpec.describe Organizations::PurgeService do
       expect(tables_without_rows(other_organization)).to eq([])
 
       version_ids = owned_ids(organization, :version_types, PaperTrail::Version, :item_type, :item_id)
+      detached_version_ids = snapshot_version_ids(organization) - version_ids
       attachment_ids = owned_ids(organization, :attachment_types, ActiveStorage::Attachment, :record_type, :record_id)
       blobs = ActiveStorage::Attachment.where(id: attachment_ids).map(&:blob)
       other_version_ids = owned_ids(other_organization, :version_types, PaperTrail::Version, :item_type, :item_id)
+      other_detached_version_ids = snapshot_version_ids(other_organization) - other_version_ids
       other_attachment_ids = owned_ids(other_organization, :attachment_types, ActiveStorage::Attachment, :record_type, :record_id)
+      other_blobs = ActiveStorage::Attachment.where(id: other_attachment_ids).map(&:blob)
       other_counts = counts(other_organization)
 
       expect(version_ids).not_to be_empty
+      expect(detached_version_ids.size).to eq(2) # the create and destroy versions of the applied tax
       expect(attachment_ids.size).to eq(2) # the invoice file and the organization logo
-
-      expect { result }.to have_enqueued_job(ActiveStorage::PurgeJob).exactly(blobs.size).times
-      blobs.each { expect(ActiveStorage::PurgeJob).to have_been_enqueued.with(it) }
 
       expect(result.finished).to be(true)
       expect(counts(organization).values.uniq).to eq([0])
       expect(Organization.exists?(organization.id)).to be(false)
-      expect(PaperTrail::Version.where(id: version_ids)).to be_empty
+      expect(PaperTrail::Version.where(id: version_ids + detached_version_ids)).to be_empty
       expect(ActiveStorage::Attachment.where(id: attachment_ids)).to be_empty
+      expect(ActiveStorage::Blob.where(id: blobs.map(&:id))).to be_empty
+      expect(blobs.map { it.service.exist?(it.key) }).to eq([false, false])
 
       expect(counts(other_organization)).to eq(other_counts)
       expect(Organization.exists?(other_organization.id)).to be(true)
-      expect(PaperTrail::Version.where(id: other_version_ids).count).to eq(other_version_ids.size)
+      expect(PaperTrail::Version.where(id: other_version_ids + other_detached_version_ids).count)
+        .to eq(other_version_ids.size + other_detached_version_ids.size)
       expect(ActiveStorage::Attachment.where(id: other_attachment_ids).count).to eq(2)
+      expect(other_blobs.map { it.service.exist?(it.key) }).to eq([true, true])
     end
 
     def seed(organization)
@@ -119,6 +214,8 @@ RSpec.describe Organizations::PurgeService do
       end
 
       cross_self_references(organization)
+      # A row the app hard-deletes leaves its versions behind.
+      create(:customer_applied_tax).destroy!
       organization.logo.attach(io: StringIO.new("logo"), filename: "logo.png", content_type: "image/png")
       Invoice.where(organization:).order(:created_at).first.file
         .attach(io: StringIO.new("%PDF"), filename: "invoice.pdf", content_type: "application/pdf")
@@ -176,6 +273,13 @@ RSpec.describe Organizations::PurgeService do
 
     def tables_without_rows(organization)
       counts(organization).select { |_, count| count.zero? }.keys
+    end
+
+    # The ids of the versions whose snapshot names the organization, of live and deleted rows alike.
+    def snapshot_version_ids(organization)
+      PaperTrail::Version
+        .where("object ->> 'organization_id' = :id OR object_changes -> 'organization_id' ->> 1 = :id", id: organization.id)
+        .ids
     end
 
     # The ids of the versions or attachments of the organization's rows, the organization row included.

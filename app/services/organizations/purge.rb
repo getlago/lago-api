@@ -12,7 +12,8 @@ module Organizations
     # - `through:` the parent table that carries the organization, for a table without `organization_id`;
     # - `self_references:` the columns pointing at the same table, cleared before its first batch, so a batch never
     #   deletes a row that a row of a later batch still references;
-    # - `key:` the columns that identify a row, for a table without an `id` primary key;
+    # - `key:` the columns that pick the rows of a batch, for a table without an index on `id`: `tableoid` and `ctid`
+    #   find each row by its physical address, in its partition;
     # - `batch_size:` the rows deleted per batch, 1,000 by default.
     # `roles` and `idempotency_records` also hold rows without an organization, which the filter never reaches.
     TABLES = {
@@ -74,7 +75,7 @@ module Organizations
       "data_exports" => {},
       "dunning_campaign_thresholds" => {},
       "dunning_campaigns" => {},
-      "enriched_events" => {key: %w[id timestamp]},
+      "enriched_events" => {key: %w[tableoid ctid]},
       "entitlement_entitlement_values" => {},
       "entitlement_entitlements" => {},
       "entitlement_features" => {},
@@ -183,9 +184,9 @@ module Organizations
     }.freeze
 
     KEPT = {
-      "active_storage_attachments" => "polymorphic: deleted in the batch of their owner row",
-      "active_storage_blobs" => "deleted by ActiveStorage::PurgeJob, with their file, once their attachment is gone",
-      "active_storage_variant_records" => "deleted with their blob by ActiveStorage::PurgeJob",
+      "active_storage_attachments" => "polymorphic: deleted before their owner rows",
+      "active_storage_blobs" => "deleted with their file and their last attachment",
+      "active_storage_variant_records" => "deleted with their blob",
       "ar_internal_metadata" => "internal to Rails",
       "organization_deletion_requests" => "the record of the deletion, which outlives the organization",
       "password_resets" => "user accounts outlive their organizations",
@@ -194,7 +195,7 @@ module Organizations
       "schema_migrations" => "internal to Rails",
       "user_devices" => "user accounts outlive their organizations",
       "users" => "user accounts outlive their organizations",
-      "versions" => "polymorphic: deleted in the batch of their owner row"
+      "versions" => "polymorphic: deleted in the batch of their owner row, or by the organization_id of their snapshot"
     }.freeze
   end
 end

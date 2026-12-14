@@ -14,7 +14,7 @@ RSpec.describe Organizations::Purge do
   let(:tables) do
     connection.select_values(<<~SQL)
       SELECT relname FROM pg_class
-      WHERE relkind IN ('r', 'p') AND relnamespace = current_schema()::regnamespace AND NOT relispartition
+      WHERE relkind IN ('r', 'p') AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) AND NOT relispartition
       ORDER BY 1
     SQL
   end
@@ -23,7 +23,7 @@ RSpec.describe Organizations::Purge do
     connection.select_values(<<~SQL)
       SELECT c.relname FROM pg_class c
       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped
-      WHERE c.relkind IN ('r', 'p') AND c.relnamespace = current_schema()::regnamespace AND NOT c.relispartition
+      WHERE c.relkind IN ('r', 'p') AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) AND NOT c.relispartition
     SQL
   end
 
@@ -73,15 +73,29 @@ RSpec.describe Organizations::Purge do
     expect(referencing.map { "#{it.child}.#{it.columns.join(",")}" }).to eq([])
   end
 
-  it "has an index for organization_id = $1 on every table purged by organization_id" do
-    indexed = connection.select_values(<<~SQL)
-      SELECT DISTINCT c.relname FROM pg_class c
-      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id'
-      JOIN pg_index i ON i.indrelid = c.oid AND i.indkey[0] = a.attnum AND i.indpred IS NULL AND i.indisvalid
-      WHERE c.relnamespace = current_schema()::regnamespace
+  # The batch filter is `organization_id` or the `through:` column, and its DELETE finds the rows by their key.
+  it "has an index for the batches of every purged table" do
+    indexes = connection.select_rows(<<~SQL).map { |table, columns| [table, columns.split(",")] }
+      SELECT c.relname, string_agg(coalesce(a.attname, '(expression)'), ',' ORDER BY k.position)
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indrelid
+      CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
+      LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+      WHERE i.indpred IS NULL AND i.indisvalid
+        AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+      GROUP BY i.indexrelid, c.relname
     SQL
+    indexed = ->(table, columns) { indexes.any? { it.first == table && it.last.first(columns.size) == columns } }
 
-    expect(purged.reject { plan.through(it) || indexed.include?(it) }).to eq([])
+    unindexed = purged.flat_map do |table|
+      filter = plan.through(table) ? [plan.through_column(table)] : %w[organization_id]
+      key = plan.key(table)
+
+      [filter, (key unless key == %w[tableoid ctid])].compact
+        .reject { indexed.call(table, it) }
+        .map { "#{table}(#{it.join(", ")})" }
+    end
+    expect(unindexed).to eq([])
   end
 
   it "knows every delete trigger of a purged table" do

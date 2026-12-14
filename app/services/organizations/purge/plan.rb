@@ -61,7 +61,7 @@ module Organizations
           JOIN pg_class child ON child.oid = c.conrelid
           JOIN pg_class parent ON parent.oid = c.confrelid
           WHERE c.contype = 'f'
-            AND c.connamespace = current_schema()::regnamespace
+            AND c.connamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
             AND c.conparentid = 0
             AND NOT child.relispartition
           ORDER BY 1, 2, 3
@@ -78,7 +78,7 @@ module Organizations
           JOIN pg_class t ON t.oid = tg.tgrelid
           JOIN pg_proc p ON p.oid = tg.tgfoid
           WHERE NOT tg.tgisinternal
-            AND t.relnamespace = current_schema()::regnamespace
+            AND t.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
             AND NOT t.relispartition
             AND tg.tgtype & 8 <> 0
           ORDER BY 1, 2
