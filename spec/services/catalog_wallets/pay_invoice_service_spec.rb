@@ -30,11 +30,11 @@ describe CatalogWallets::PayInvoiceService do
     entry
   end
 
-  def create_fee(code, amount:, tax:, from: "2026-03-01T00:00:00Z")
+  def create_fee(code, amount:, tax:, from: "2026-03-01T00:00:00Z", event_transaction_id: nil)
     create(:fee, organization:, invoice:, subscription: nil, fee_type: :product, invoiceable: product, contract:,
       contract_rate_card: cards.fetch(code), rate_card_rate: rates.fetch(code), amount_cents: amount, precise_amount_cents: amount,
       taxes_amount_cents: tax, taxes_precise_amount_cents: tax, amount_currency: "EUR",
-      properties: {"from_datetime" => from})
+      properties: {"from_datetime" => from}, pay_in_advance_event_transaction_id: event_transaction_id)
   end
 
   it "pays the fees after tax, the largest first, through one debit per wallet" do
@@ -123,6 +123,17 @@ describe CatalogWallets::PayInvoiceService do
     it "pays it, as the invoice holds only what the contract owes" do
       expect(result.prepaid_credit_amount_cents).to eq(160)
       expect(api_calls_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(120 + 30) # Mar 15 fee, after the Mar 2 termination
+    end
+  end
+
+  context "when the contract ended before an instant fee starts" do
+    let(:api_calls_fee) { create_fee("api_calls", amount: 120, tax: 30, from: "2026-03-15T00:00:00Z", event_transaction_id: "after-the-end") }
+
+    before { contract.update!(status: :terminated, terminated_at: Time.zone.parse("2026-03-02")) }
+
+    it "leaves it unpaid, as its event came after the contract's end" do
+      expect(result.prepaid_credit_amount_cents).to eq(30 + 6) # the support fee only
+      expect(api_calls_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(0)
     end
   end
 
