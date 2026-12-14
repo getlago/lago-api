@@ -139,6 +139,23 @@ RSpec.describe Invoices::Payments::RetryService do
         end
       end
 
+      context "with a payment method of another payment connection" do
+        let(:customer) { create(:customer, payment_provider:, organization: create(:organization, feature_flags: ["multi_connection"])) }
+        let(:gocardless_customer) { create(:gocardless_customer, customer:, is_default: false) }
+        let(:payment_method) { create(:payment_method, customer:, organization: customer.organization, payment_provider_customer: gocardless_customer) }
+        let(:payment_method_params) { {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+        before { create(:stripe_customer, customer:) }
+
+        it "refuses it without creating a payment" do
+          result = nil
+
+          expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(payment_method: ["invalid_payment_method"])
+        end
+      end
+
       context "without a payment method override" do
         let(:payment_method_params) { nil }
 
@@ -159,6 +176,21 @@ RSpec.describe Invoices::Payments::RetryService do
             invoice,
             error_details: {code: "customer_must_have_payment_provider"}
           ).on_queue(webhook_queue)
+      end
+
+      context "when the invoice is collected manually through the manual connection" do
+        let(:customer) { create(:customer, payment_provider:, organization: create(:organization, feature_flags: ["multi_connection"])) }
+
+        before do
+          manual_connection = create(:manual_payment_provider_customer, customer:, is_default: true)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: manual_connection)
+        end
+
+        it "neither enqueues a payment nor delivers an error webhook" do
+          expect { retry_service.call }
+            .to not_have_enqueued_job(Invoices::Payments::CreateJob)
+            .and not_have_enqueued_job(SendWebhookJob)
+        end
       end
     end
   end
