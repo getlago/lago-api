@@ -2,10 +2,10 @@
 
 module RealtimeUsage
   module Reports
-    # A dimension is what a usage is split on: the values of its charge filter and of its
-    # pricing group keys. Charge filters belong to one charge, so two plans filtering a metric on
-    # the same region have two filter ids; the key is built from the values instead, which lets
-    # the report merge them. The stream writes grouped_by as JSONB text, whose keys are already
+    # A dimension is what a usage is split on: the values of its filter (a charge filter, or the
+    # winning product filter on the product pipeline) and of its pricing group keys. Filters
+    # belong to one charge or product, so two of them filtering a metric on the same region have
+    # two filter ids; the key is built from the values instead, which lets the report merge them. The stream writes grouped_by as JSONB text, whose keys are already
     # in a canonical order.
     class DimensionKey
       # A control character JSON always escapes, so neither part can contain it.

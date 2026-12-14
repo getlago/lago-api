@@ -3,7 +3,8 @@
 module RealtimeUsage
   module Reports
     # The organization-wide reads behind the real-time usage pages. They answer from the usage
-    # buckets alone, so they only see the events the stream matched to a served charge.
+    # buckets alone, so they only see the events the stream matched to a served charge, or to a
+    # product on the product pipeline.
     class BaseService < ::BaseService
       include BucketReads
 

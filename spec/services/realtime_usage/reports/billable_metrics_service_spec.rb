@@ -440,6 +440,41 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
       end
     end
 
+    context "with a max metric on a filtered and an unfiltered product of a contract" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+      let(:products) { create_list(:product, 2, organization:, billable_metric:).sort_by(&:id) }
+      let(:unfiltered) { products.first }
+      let(:filtered) { products.last }
+
+      before do
+        filtered_eu = product_filter(filtered, region => "eu")
+        filtered_us = product_filter(filtered, region => "us")
+        # 09:30: each product counts one dimension, so a per-bucket rank picks the smaller id
+        insert_product_bucket(bucket: "09:30", units: 10, product: filtered, product_filters: [filtered_eu])
+        insert_product_bucket(bucket: "09:30", units: 10, product: unfiltered)
+        insert_product_bucket(bucket: "10:30", units: 4, product: filtered, product_filters: [filtered_eu])
+        insert_product_bucket(bucket: "10:30", units: 6, product: filtered, product_filters: [filtered_us])
+        insert_product_bucket(bucket: "10:30", units: 6, product: unfiltered)
+      end
+
+      it "shows the max of one product over the window" do
+        expect(result.billable_metrics.sole.units).to eq(16) # filtered product: max(eu) 10 + max(us) 6
+      end
+    end
+
+    context "with a max metric on two contracts" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+
+      before do
+        insert_product_bucket(bucket: "09:30", units: 5)
+        insert_product_bucket(bucket: "10:30", units: 3, contract: other_contract)
+      end
+
+      it "adds the max of each contract" do
+        expect(result.billable_metrics.sole.units).to eq(8) # max of contract 5 + max of other_contract 3
+      end
+    end
+
     context "with the external id of a subscription" do
       let(:external_subscription_id) { subscription.external_id }
 

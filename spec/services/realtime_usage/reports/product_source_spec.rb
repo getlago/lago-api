@@ -77,8 +77,9 @@ RSpec.describe RealtimeUsage::Reports::ProductSource, clickhouse: {clean_before:
 
     before do
       create(:product_filter_value, organization:, product_filter:, billable_metric_filter: region, value: "eu")
-      unused_filter = create(:product_filter, organization:, product:)
-      create(:product_filter_value, organization:, product_filter: unused_filter, billable_metric_filter: region, value: "us")
+      out_of_window_filter = create(:product_filter, organization:, product:)
+      create(:product_filter_value, organization:, product_filter: out_of_window_filter, billable_metric_filter: region, value: "us")
+      insert_bucket(bucket: Time.zone.parse("2026-08-24 08:45:00"), product_filters: [out_of_window_filter])
     end
 
     it "keys the matched filters with usage in the window only" do
