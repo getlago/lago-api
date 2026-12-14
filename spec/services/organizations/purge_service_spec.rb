@@ -59,6 +59,31 @@ RSpec.describe Organizations::PurgeService do
     end
   end
 
+  context "with an on_purged hook" do
+    subject(:result) { described_class.call(organization:, time_budget:, on_purged:) }
+
+    let(:calls) { [] }
+    let(:on_purged) { ->(deleted_counts) { calls << [deleted_counts.dup, Organization.exists?(organization.id)] } }
+
+    before { customer }
+
+    it "calls it with the counts once the organization row is deleted" do
+      expect(result.finished).to be(true)
+      expect(calls.size).to eq(1)
+      expect(calls.first.first).to include("customers" => 1)
+      expect(calls.first.last).to be(false)
+    end
+
+    context "when the hook raises" do
+      let(:on_purged) { ->(_) { raise ActiveRecord::RecordInvalid } }
+
+      it "keeps the organization row, as the hook commits with its delete" do
+        expect { result }.to raise_error(ActiveRecord::RecordInvalid)
+        expect(Organization.exists?(organization.id)).to be(true)
+      end
+    end
+  end
+
   context "when the time budget is spent" do
     let(:time_budget) { 0 }
 

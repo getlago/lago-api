@@ -122,6 +122,26 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     it_behaves_like "a silent skip"
   end
 
+  context "when the organizations being purged are the only others to use the connection" do
+    subject(:result) { described_class.call(integration:, excluded_organization_ids: [organization.id, other.organization_id]) }
+
+    let(:other) { create(:quickbooks_integration, secrets: {connection_id:}.to_json, settings: other_settings) }
+
+    it "deletes the connection" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).once
+    end
+  end
+
+  context "when another integration of the same kind uses the connection" do
+    let(:integration) { create(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
+    let(:provider_config_key) { "xero" }
+
+    before { create(:xero_integration, code: "other", secrets: {connection_id:}.to_json) }
+
+    it_behaves_like "a silent skip"
+  end
+
   context "when a QuickBooks integration with the other sandbox value uses the connection" do
     before do
       create(
@@ -212,6 +232,32 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     let(:response_body) { {"error" => "fake-access-token server error"}.to_json }
 
     it_behaves_like "a logged failure", "LagoHttpClient::HttpError", "500"
+  end
+
+  context "when Nango returns a 500 and errors must raise" do
+    subject(:result) { described_class.call(integration:, raise_errors: true) }
+
+    let(:response_status) { 500 }
+    let(:response_body) { {"error" => "fake-access-token server error"}.to_json }
+
+    it "raises an error that names only safe details, and logs nothing" do
+      expect { result }.to raise_error(described_class::DeletionFailed) { |error|
+        expect(error.message).to include(organization.id, '"provider_config_key":"quickbooks"', '"status":"500"')
+        expect(error.message).not_to include("fake-access-token", connection_id)
+        expect(error.cause).to be_nil
+      }
+      expect(log_output.string).to be_empty
+    end
+  end
+
+  context "when Nango returns a 404 and errors must raise" do
+    subject(:result) { described_class.call(integration:, raise_errors: true) }
+
+    let(:response_status) { 404 }
+
+    it "treats the connection as already deleted" do
+      expect(result).to be_success
+    end
   end
 
   context "when the request times out" do

@@ -104,6 +104,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:purge_organizations", at: "*:07") do
+    Clock::PurgeOrganizationsJob
+      .set(sentry: {"slug" => "lago_purge_organizations", "cron" => "7 * * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:bill_customers", at: "*:10") do
     Clock::SubscriptionsBillerJob
       .set(sentry: {"slug" => "lago_bill_customers", "cron" => "10 */1 * * *"})
