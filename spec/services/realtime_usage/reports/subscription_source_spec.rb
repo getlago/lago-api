@@ -24,7 +24,7 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
     )
   end
 
-  def insert_bucket(bucket:, subscription: self.subscription, organization: self.organization, charge_filter_id: "", is_deleted: 0)
+  def insert_bucket(bucket:, subscription: self.subscription, organization: self.organization, charge: self.charge, charge_filter_id: "", plan_id: subscription.plan_id, is_deleted: 0)
     create(
       :clickhouse_usage_bucket,
       subscription:,
@@ -33,6 +33,7 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
       billable_metric:,
       charge:,
       charge_filter_id:,
+      plan_id:,
       bucket:,
       aggregation_type: "sum",
       units: 1,
@@ -47,6 +48,10 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
     insert_bucket(bucket: Time.zone.parse("2026-08-24 08:45:00"))
     insert_bucket(bucket: Time.zone.parse("2026-08-24 12:00:00"))
     insert_bucket(bucket: Time.zone.parse("2026-08-24 10:30:00"), organization: create(:organization))
+  end
+
+  it "reads the subscription buckets per subscription and charge" do
+    expect([source.model, source.entity_column, source.item_column]).to eq([Clickhouse::UsageBucket, :subscription_id, :charge_id])
   end
 
   describe "#scope" do
@@ -95,6 +100,36 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
 
       expect(sql).to include(%({"region":["eu"]}))
       expect(sql).not_to include(%({"region":["us"]}))
+    end
+  end
+
+  describe "#read_items_condition" do
+    subject(:read_items) do
+      metric_scope = source.scope.where(code: billable_metric.code)
+      metric_scope.where(source.read_items_condition(metric_scope)).pluck(:subscription_id, :plan_id, :charge_id)
+    end
+
+    let(:split_charge) { create(:standard_charge, plan:, billable_metric:) }
+    let(:override_plan) { create(:plan, organization:) }
+    let(:override_charge) { create(:standard_charge, plan: override_plan, billable_metric:) }
+
+    before do
+      # Two filters against the single one of charge on the same subscription and plan.
+      insert_bucket(bucket: Time.zone.parse("2026-08-24 09:45:00"), charge: split_charge, charge_filter_id: create(:charge_filter, charge: split_charge, organization:).id)
+      insert_bucket(bucket: Time.zone.parse("2026-08-24 09:45:00"), charge: split_charge, charge_filter_id: create(:charge_filter, charge: split_charge, organization:).id)
+      # After a plan override, the subscription has a single charge on its new plan.
+      insert_bucket(bucket: Time.zone.parse("2026-08-24 11:00:00"), charge: override_charge, plan_id: override_plan.id)
+    end
+
+    it "reads the charge splitting the usage the finest per subscription, metric and plan" do
+      expect(read_items).to match_array(
+        [
+          [subscription.id, plan.id, split_charge.id],
+          [subscription.id, plan.id, split_charge.id],
+          [subscription.id, override_plan.id, override_charge.id],
+          [other_subscription.id, plan.id, charge.id]
+        ]
+      )
     end
   end
 end

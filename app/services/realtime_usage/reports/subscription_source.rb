@@ -49,16 +49,8 @@ module RealtimeUsage
         DimensionKey.build(organization:, charge_filter_ids:)
       end
 
-      # The charges of one metric on a subscription each read every event of the metric, but can
-      # split them on different dimensions: one per region, another not at all. Adding them up
-      # would count the events twice, and keeping the biggest per dimension would count the
-      # filtered ones twice, so a single charge is read per subscription, metric and plan.
-      #
-      # It is the charge splitting the usage the finest, then the smallest id, ranked before any
-      # dimension filter, so every read of a report splits the usage the same way. The pick is
-      # made per plan: a plan override moves a subscription to a new plan and new charges without
-      # changing its id, and each half of the window keeps the charges it was read on. Picking per
-      # bucket would do the same with a set one tuple per bucket, which makes the reads far slower.
+      # One charge is read per subscription, metric and plan, so a filtered and an unfiltered charge
+      # of one metric, which read the same events, are not counted twice.
       def read_items_condition(metric_scope)
         per_charge = metric_scope
           .group(:code, :subscription_id, :plan_id, :charge_id)
