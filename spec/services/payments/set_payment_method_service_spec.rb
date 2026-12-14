@@ -26,6 +26,10 @@ RSpec.describe Payments::SetPaymentMethodService do
   let(:setup_future_usage) { "off_session" }
   let(:stripe_payment_method_body) { get_stripe_fixtures("retrieve_payment_method_response.json") }
   let(:stripe_request) { stub_request(:get, %r{/v1/payment_methods/#{provider_payment_method_id}}) }
+  let(:card_details) do
+    # retrieve_payment_method_response.json
+    {"type" => "card", "brand" => "visa", "last4" => "4242", "expiration_month" => 12, "expiration_year" => 2028}
+  end
 
   before do
     stripe_request.and_return(status: 200, body: stripe_payment_method_body)
@@ -35,7 +39,7 @@ RSpec.describe Payments::SetPaymentMethodService do
     expect(result).to be_success
     expect(result.payment).to eq(payment)
     expect(payment.reload.provider_payment_method_id).to eq(provider_payment_method_id)
-    expect(payment.provider_payment_method_data).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+    expect(payment.provider_payment_method_data).to eq(card_details)
   end
 
   context "with a customer payment method saved with the provider customer" do
@@ -56,7 +60,7 @@ RSpec.describe Payments::SetPaymentMethodService do
       expect { result }.not_to change(PaymentMethod, :count)
 
       expect(payment.reload.payment_method).to eq(payment_method)
-      expect(payment_method.reload.details).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+      expect(payment_method.reload.details).to eq(card_details)
     end
 
     context "when the payment intent was not set up for off-session use" do
@@ -66,7 +70,7 @@ RSpec.describe Payments::SetPaymentMethodService do
         expect { result }.not_to change(PaymentMethod, :count)
 
         expect(payment.reload.payment_method).to eq(payment_method)
-        expect(payment_method.reload.details).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+        expect(payment_method.reload.details).to eq(card_details)
       end
     end
 
@@ -77,7 +81,7 @@ RSpec.describe Payments::SetPaymentMethodService do
         expect { result }.not_to change(PaymentMethod, :count)
 
         expect(payment.reload.payment_method).to eq(payment_method)
-        expect(payment_method.reload.details).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+        expect(payment_method.reload.details).to eq(card_details)
       end
     end
 
@@ -133,7 +137,7 @@ RSpec.describe Payments::SetPaymentMethodService do
 
         expect(result).to be_success
         expect(payment.reload.payment_method).to eq(payment_method)
-        expect(payment_method.reload.details).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+        expect(payment_method.reload.details).to eq(card_details)
       end
     end
   end
@@ -212,7 +216,7 @@ RSpec.describe Payments::SetPaymentMethodService do
         provider_method_type: "card",
         is_default: true
       )
-      expect(payment_method.details).to include("type" => "card", "brand" => "visa", "last4" => "4242")
+      expect(payment_method.details).to eq(card_details)
     end
 
     context "when the customer already has a default payment method" do
