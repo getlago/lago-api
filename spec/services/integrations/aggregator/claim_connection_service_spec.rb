@@ -1,0 +1,157 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Integrations::Aggregator::ClaimConnectionService do
+  subject(:result) { described_class.call(integration:, dry_run:, check_shared:) }
+
+  let(:organization) { create(:organization) }
+  let(:integration) { build(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
+  let(:connection_id) { "xero-connection-1" }
+  let(:dry_run) { false }
+  let(:check_shared) { true }
+  let(:connection_url) { "https://api.nango.dev/connections/#{connection_id}?provider_config_key=xero" }
+  let(:tags) { {} }
+  let(:log_output) { StringIO.new }
+  let!(:patch_stub) { stub_nango_connection(connection_id:, provider_config_key: "xero", tags:) }
+
+  before do
+    allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+  end
+
+  shared_examples "a refused claim" do |reason|
+    it "refuses the connection without writing its tags" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("connection_not_owned")
+      expect(patch_stub).not_to have_been_requested
+      expect(log_output.string).to include("Nango connection claim refused", reason)
+      expect(log_output.string).not_to include(connection_id)
+    end
+  end
+
+  context "when the connection has no organization tag" do
+    let(:tags) { {"end_user_id" => "someone"} }
+
+    it "tags it with the organization, keeping the other tags" do
+      expect(result).to be_success
+      expect(result.claimed).to eq(true)
+      expect(
+        a_request(:patch, connection_url).with(
+          body: {tags: {"end_user_id" => "someone", "organization_id" => organization.id}}.to_json,
+          headers: {"Authorization" => "Bearer #{ENV["NANGO_SECRET_KEY"]}"}
+        )
+      ).to have_been_made.once
+    end
+
+    context "with dry_run" do
+      let(:dry_run) { true }
+
+      it "reports the claim without writing the tag" do
+        expect(result).to be_success
+        expect(result.claimed).to eq(true)
+        expect(patch_stub).not_to have_been_requested
+      end
+    end
+  end
+
+  context "when the connection is tagged with the organization" do
+    let(:tags) { {"organization_id" => organization.id} }
+
+    it "accepts it without writing" do
+      expect(result).to be_success
+      expect(result.claimed).to eq(false)
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the connection is tagged with another organization" do
+    let(:tags) { {"organization_id" => create(:organization).id} }
+
+    it_behaves_like "a refused claim", "tagged_with_another_organization"
+  end
+
+  context "when another organization already has an integration with the connection id" do
+    let(:tags) { {"organization_id" => organization.id} }
+
+    before { create(:netsuite_integration, secrets: {connection_id:, client_secret: "secret"}.to_json) }
+
+    it_behaves_like "a refused claim", "used_by_another_organization"
+
+    it "does not ask Nango" do
+      result
+
+      expect(a_request(:get, connection_url)).not_to have_been_made
+    end
+
+    context "with check_shared: false" do
+      let(:check_shared) { false }
+
+      it "only relies on the Nango tag" do
+        expect(result).to be_success
+      end
+    end
+  end
+
+  context "when an integration of the same organization uses the connection id" do
+    let(:tags) { {"organization_id" => organization.id} }
+
+    before { create(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
+
+    it "accepts it" do
+      expect(result).to be_success
+    end
+  end
+
+  context "when Nango does not know the connection" do
+    before { stub_request(:get, connection_url).to_return(status: 404, body: {error: "not found"}.to_json) }
+
+    it "returns a third party failure" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_code).to eq("connection_not_found")
+    end
+  end
+
+  context "when Nango fails" do
+    before { stub_request(:get, connection_url).to_return(status: 500, body: "fake-access-token") }
+
+    it "returns a lookup failure without the Nango body" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_lookup_failed")
+      expect(result.error.message).not_to include("fake-access-token")
+      expect(log_output.string).not_to include("fake-access-token")
+      expect(log_output.string).not_to include(connection_id)
+    end
+  end
+
+  context "when the connection cannot be reached" do
+    before { stub_request(:get, connection_url).to_raise(Errno::ECONNREFUSED) }
+
+    it "returns a lookup failure" do
+      expect(result.error.error_code).to eq("connection_lookup_failed")
+    end
+  end
+
+  context "when the tag cannot be written" do
+    before { stub_request(:patch, connection_url).to_return(status: 500, body: "") }
+
+    it "returns a lookup failure" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_lookup_failed")
+    end
+  end
+
+  context "with a sandbox QuickBooks integration flagged with a realm id mismatch" do
+    let(:integration) do
+      build(:quickbooks_integration, organization:, secrets: {connection_id:}.to_json,
+        settings: {sandbox: true, realm_id: "1", realm_id_mismatch: true})
+    end
+    let!(:patch_stub) { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox") }
+
+    it "still checks the connection with the sandbox provider config key" do
+      expect(result).to be_success
+      expect(patch_stub).to have_been_requested.once
+    end
+  end
+end

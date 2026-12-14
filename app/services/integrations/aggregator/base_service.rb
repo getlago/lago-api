@@ -26,6 +26,34 @@ module Integrations
         *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
       ].uniq.freeze
 
+      # The integrations that authorize through Nango, by Organization::INTEGRATIONS name.
+      NANGO_INTEGRATION_TYPES = {
+        "anrok" => "Integrations::AnrokIntegration",
+        "avalara" => "Integrations::AvalaraIntegration",
+        "hubspot" => "Integrations::HubspotIntegration",
+        "netsuite" => "Integrations::NetsuiteIntegration",
+        "quickbooks" => "Integrations::QuickbooksIntegration",
+        "xero" => "Integrations::XeroIntegration"
+      }.freeze
+
+      # The Nango provider config key of an integration type. sandbox only applies to QuickBooks.
+      def self.provider_config_key(integration_type, sandbox: false)
+        case integration_type
+        when "Integrations::NetsuiteIntegration"
+          "netsuite-tba"
+        when "Integrations::XeroIntegration"
+          "xero"
+        when "Integrations::AnrokIntegration"
+          "anrok"
+        when "Integrations::AvalaraIntegration"
+          Rails.env.production? ? "avalara" : "avalara-sandbox"
+        when "Integrations::HubspotIntegration"
+          "hubspot"
+        when "Integrations::QuickbooksIntegration"
+          sandbox ? "quickbooks-sandbox" : "quickbooks"
+        end
+      end
+
       def self.retryable_errors
         [
           BadGatewayError, RequestLimitError, OutOfMemoryError,
@@ -109,20 +137,9 @@ module Integrations
       # The Nango provider config key, which can differ from Integrations::BaseIntegration#provider_key
       # (netsuite-tba for NetSuite, quickbooks-sandbox for a sandbox QuickBooks integration).
       def provider_key
-        case integration.type
-        when "Integrations::NetsuiteIntegration"
-          "netsuite-tba"
-        when "Integrations::XeroIntegration"
-          "xero"
-        when "Integrations::AnrokIntegration"
-          "anrok"
-        when "Integrations::AvalaraIntegration"
-          Rails.env.production? ? "avalara" : "avalara-sandbox"
-        when "Integrations::HubspotIntegration"
-          "hubspot"
-        when "Integrations::QuickbooksIntegration"
-          integration.sandbox? ? "quickbooks-sandbox" : "quickbooks"
-        end
+        sandbox = integration.is_a?(::Integrations::QuickbooksIntegration) && integration.sandbox?
+
+        Integrations::Aggregator::BaseService.provider_config_key(integration.type, sandbox:)
       end
 
       def throttle!(*providers)

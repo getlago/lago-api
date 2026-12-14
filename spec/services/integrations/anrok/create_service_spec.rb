@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe Integrations::Anrok::CreateService do
   include_context "with mocked security logger"
 
+  before { stub_nango_connections }
+
   let(:service) { described_class.new(membership.user) }
 
   let_it_be(:membership) { create(:membership) }
@@ -70,6 +72,21 @@ RSpec.describe Integrations::Anrok::CreateService do
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages[:name]).to eq(["value_is_mandatory"])
         end
+      end
+    end
+
+    context "when the Nango connection belongs to another organization", :premium do
+      before do
+        stub_nango_connections(tags: {"organization_id" => create(:organization).id})
+      end
+
+      it "refuses the connection without creating the integration" do
+        result = nil
+
+        expect { result = service_call }.not_to change(Integrations::BaseIntegration, :count)
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("connection_not_owned")
       end
     end
   end
