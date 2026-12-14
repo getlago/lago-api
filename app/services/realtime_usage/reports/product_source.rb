@@ -45,18 +45,23 @@ module RealtimeUsage
         ProductDimensionKey.build(organization:, matched_filter_ids:)
       end
 
-      # An event lands in every product of its contract that reads its metric. A single product is
-      # read per contract, metric and bucket: the one splitting the usage the finest, then the
-      # smallest id. A product swapped or added within the window keeps the buckets it was read on.
+      # An event lands in every product of its contract that reads its metric, so one product is
+      # read per contract, metric and bucket. Products are ranked over the whole window, the one
+      # splitting the usage the finest first, then the smallest id, so a bucket only moves to
+      # another product when the first one has no rows there: a product swapped or added within
+      # the window keeps the buckets it was read on. A rank per bucket would move ties between
+      # products, splitting the same usage under other dimensions and adding up their maxes.
       def read_items_condition(metric_scope)
-        per_product = metric_scope
-          .group(:bucket, :code, :contract_id, :product_id)
-          .select("bucket, code, contract_id, product_id, uniqExact(matched_filter_ids, grouped_by) AS dimensions")
+        ranks = metric_scope
+          .group(:code, :contract_id, :product_id)
+          .select("code, contract_id, product_id, uniqExact(matched_filter_ids, grouped_by) AS dimensions")
           .to_sql
+        present = metric_scope.group(:bucket, :code, :contract_id, :product_id).select("bucket, code, contract_id, product_id").to_sql
 
         read_products = <<~SQL.squish
           SELECT bucket, code, contract_id, argMin(product_id, (-toInt64(dimensions), product_id))
-          FROM (#{per_product})
+          FROM (#{present}) AS present
+          INNER JOIN (#{ranks}) AS ranks USING (code, contract_id, product_id)
           GROUP BY bucket, code, contract_id
         SQL
 

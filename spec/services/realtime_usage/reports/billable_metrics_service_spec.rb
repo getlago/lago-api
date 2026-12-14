@@ -418,6 +418,28 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
       end
     end
 
+    context "with a max metric on two products tied in a bucket" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+      let(:us) { product_filter(product, region => "us") }
+      let(:product) { create(:product, id: "ffffffff-ffff-4fff-bfff-ffffffffffff", organization:, billable_metric:) }
+      let(:unfiltered_product) { create(:product, id: "00000000-0000-4000-8000-000000000001", organization:, billable_metric:) }
+
+      before do
+        insert_product_bucket(bucket: "09:30", units: 10, product_filters: [region_eu])
+        insert_product_bucket(bucket: "09:30", units: 10, product: unfiltered_product)
+        insert_product_bucket(bucket: "10:00", units: 3, product_filters: [region_eu])
+        insert_product_bucket(bucket: "10:00", units: 5, product_filters: [us])
+        insert_product_bucket(bucket: "10:00", units: 5, product: unfiltered_product)
+      end
+
+      it "reads the product ranked on the whole window in every bucket" do
+        report = result.billable_metrics.sole
+
+        expect(report.units).to eq(15) # eu max 10 + us max 5, all read on the filtered product
+        expect(report.dimensions.map { |dimension| [dimension.name, dimension.units.to_f] }).to eq([["eu", 10.0], ["us", 5.0]])
+      end
+    end
+
     context "with the external id of a subscription" do
       let(:external_subscription_id) { subscription.external_id }
 
