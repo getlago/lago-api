@@ -104,7 +104,10 @@ RSpec.describe Resolvers::CreditNoteResolver do
     end
 
     context "when the invoice snapshotted the avalara connection" do
-      before { create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: avalara_customer) }
+      before do
+        membership.organization.enable_feature_flag!(:multi_connection)
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: avalara_customer)
+      end
 
       it "returns the external id of the credit note in the snapshotted connection" do
         expect(execute_credit_note_query.dig("data", "creditNote")).to eq("taxProviderId" => "avalara-id")

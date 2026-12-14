@@ -1649,7 +1649,26 @@ RSpec.describe Customer do
       end
     end
 
-    context "with several tax integrations" do
+    context "when the tax integration is not the default" do
+      let(:anrok_customer) { create(:anrok_customer, customer:, is_default: false) }
+
+      before { anrok_customer }
+
+      it "returns it" do
+        expect(customer.tax_customer).to eq(anrok_customer)
+      end
+
+      context "with multi_connection" do
+        let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
+
+        it "returns nil" do
+          expect(customer.tax_customer).to be_nil
+        end
+      end
+    end
+
+    context "with several tax integrations and multi_connection" do
+      let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
       let(:anrok_customer) { create(:anrok_customer, customer:, is_default:) }
       # Only one tax connection passes validation until several are allowed per customer.
       let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }

@@ -1357,6 +1357,8 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         end
 
         context "when the subscription skips the tax connection" do
+          let(:organization) { billing_entity.organization.tap { it.enable_feature_flag!(:multi_connection) } }
+
           before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
 
           it "applies local taxes eagerly" do

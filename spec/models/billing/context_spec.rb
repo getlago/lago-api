@@ -65,7 +65,8 @@ RSpec.describe Billing::Context do
   end
 
   describe "#tax_integration_customer" do
-    let(:customer) { create(:customer) }
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:) }
     let(:anrok_customer) { create(:anrok_customer, customer:) }
 
     before { anrok_customer }
@@ -73,7 +74,7 @@ RSpec.describe Billing::Context do
     context "with a subscription" do
       subject(:context) { described_class.from(subscription:) }
 
-      let(:subscription) { create(:subscription, customer:) }
+      let(:subscription) { create(:subscription, customer:, organization:) }
 
       it "returns the customer's tax connection" do
         expect(context.tax_integration_customer).to eq(anrok_customer)
@@ -84,6 +85,14 @@ RSpec.describe Billing::Context do
 
         it "returns nil" do
           expect(context.tax_integration_customer).to be_nil
+        end
+
+        context "without multi_connection" do
+          let(:organization) { create(:organization) }
+
+          it "returns the customer's tax connection" do
+            expect(context.tax_integration_customer).to eq(anrok_customer)
+          end
         end
       end
     end

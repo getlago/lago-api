@@ -146,6 +146,8 @@ RSpec.describe Invoices::ComputeTaxesAndTotalsService do
       end
 
       context "when the invoice skipped the tax connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
         before do
           create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
         end

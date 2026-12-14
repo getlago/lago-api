@@ -251,6 +251,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         end
 
         context "when the subscription skips the tax connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
           before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
 
           it "applies Lago taxes instead of the customer's tax connection" do

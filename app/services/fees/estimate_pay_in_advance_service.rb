@@ -132,7 +132,7 @@ module Fees
     end
 
     def apply_taxes(fees)
-      integration_customer = subscriptions.first.effective_tax_connection
+      integration_customer = Billing::Context.from(subscription: subscriptions.first).tax_integration_customer
 
       if integration_customer.present?
         Fees::ApplyProviderTaxesToStandaloneFeesService.call!(

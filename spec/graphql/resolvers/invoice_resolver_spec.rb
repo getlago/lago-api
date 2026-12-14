@@ -539,7 +539,20 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
 
     context "when the invoice snapshotted the avalara connection" do
+      let(:flagged_organization) { Organization.find(organization.id).tap { it.enable_feature_flag!(:multi_connection) } }
+
       before { create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: avalara_customer) }
+
+      # The shared organization is frozen, and the resolver reads the flag through the current organization.
+      def execute_invoice_query
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: flagged_organization,
+          permissions: required_permission,
+          query:,
+          variables: {id: invoice.id}
+        )
+      end
 
       it "returns the external id of the invoice in the snapshotted connection" do
         expect(execute_invoice_query.dig("data", "invoice")).to eq("taxProviderId" => "avalara-id")

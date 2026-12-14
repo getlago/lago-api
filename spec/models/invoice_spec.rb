@@ -4115,6 +4115,7 @@ RSpec.describe Invoice do
       end
 
       context "when the customer has several tax connections" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
         let(:anrok_customer) { create(:anrok_customer, customer:) }
 
         before do
@@ -4128,7 +4129,21 @@ RSpec.describe Invoice do
       end
     end
 
+    context "without multi_connection" do
+      let(:anrok_customer) { create(:anrok_customer, customer:, is_default: false) }
+
+      before do
+        anrok_customer
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "returns the customer's tax connection, ignoring the default and the snapshot" do
+        expect(method_call).to eq(anrok_customer)
+      end
+    end
+
     context "with a snapshot" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:anrok_customer) { create(:anrok_customer, customer:) }
       let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
 

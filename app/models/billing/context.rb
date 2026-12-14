@@ -144,8 +144,11 @@ module Billing
       end
     end
 
+    # Without multi_connection, the customer's tax link, as before per-subscription connections.
     def tax_integration_customer
-      if subscription?
+      if !organization.feature_flag_enabled?(:multi_connection)
+        customer.tax_customer
+      elsif subscription?
         record.effective_tax_connection
       else
         customer.integration_connection(:tax)

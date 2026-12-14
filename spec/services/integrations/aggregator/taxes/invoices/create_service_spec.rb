@@ -411,6 +411,8 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
     end
 
     context "when the invoice skipped the tax connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
       let(:body) { "" }
 
       before do
@@ -427,6 +429,7 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
     end
 
     context "when the invoice snapshotted another tax connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:integration_customer) { create(:avalara_customer, customer:) }
       let(:body) do
         path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")

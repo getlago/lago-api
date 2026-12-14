@@ -417,8 +417,13 @@ class Customer < ApplicationRecord
     update!(awaiting_wallet_refresh: true)
   end
 
+  # Without multi_connection, the customer's only tax link, as before default connections.
   def tax_customer
-    integration_connection(:tax)
+    if organization.feature_flag_enabled?(:multi_connection)
+      integration_connection(:tax)
+    else
+      anrok_customer || avalara_customer
+    end
   end
 
   def payment_connection(code = nil)

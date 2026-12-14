@@ -649,8 +649,12 @@ class Invoice < ApplicationRecord
     I18n.t("invoice.document_name")
   end
 
+  # Without multi_connection, the customer's tax link, as before the invoice snapshots. It is read from the
+  # loaded links, as a previewed customer holds them in memory only.
   def tax_integration_customer
-    if tax_connection
+    if !organization.feature_flag_enabled?(:multi_connection)
+      customer.integration_customers.find(&:tax_kind?)
+    elsif tax_connection
       tax_connection.integration_customer
     else
       customer.integration_connection(:tax)
