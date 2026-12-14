@@ -97,15 +97,6 @@ module IntegrationThrottleKey
     integration_id if type == "IntegrationCustomers::QuickbooksCustomer"
   end
 
-  def self.multi_connection?(organization_id)
-    Organization.where(id: organization_id).pick(:feature_flags)&.include?("multi_connection") || false
-  end
-
-  def self.first_accounting_integration(customer_id)
-    IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
-      .order(:id).pick(:type, :integration_id)
-  end
-
   def self.invoice_reference(klass, id)
     record = klass.unscoped.where(id:)
 
@@ -132,6 +123,10 @@ module IntegrationThrottleKey
     end
   end
 
+  def self.multi_connection?(organization_id)
+    Organization.where(id: organization_id).pick(:feature_flags)&.include?("multi_connection") || false
+  end
+
   def self.accounting_integration(customer_id, invoice_id)
     snapshot = InvoiceConnection.accounting
       .where(invoice_id:)
@@ -145,6 +140,11 @@ module IntegrationThrottleKey
     IntegrationCustomers::BaseCustomer.accounting
       .where(customer_id:, is_default: true)
       .pick(:type, :integration_id)
+  end
+
+  def self.first_accounting_integration(customer_id)
+    IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
+      .order(:created_at, :id).pick(:type, :integration_id)
   end
 
   private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
