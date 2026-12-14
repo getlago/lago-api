@@ -8,6 +8,7 @@ module IntegrationCustomers
     TAX_INTEGRATION_TYPES = %w[
       IntegrationCustomers::AnrokCustomer
       IntegrationCustomers::AvalaraCustomer
+      IntegrationCustomers::FonoaCustomer
     ].freeze
 
     # Accepted `integration_type` values of the customer APIs.
@@ -32,6 +33,7 @@ module IntegrationCustomers
     CATEGORY_BY_TYPE = {
       "IntegrationCustomers::AnrokCustomer" => CATEGORIES[:tax],
       "IntegrationCustomers::AvalaraCustomer" => CATEGORIES[:tax],
+      "IntegrationCustomers::FonoaCustomer" => CATEGORIES[:tax],
       "IntegrationCustomers::NetsuiteCustomer" => CATEGORIES[:accounting],
       "IntegrationCustomers::XeroCustomer" => CATEGORIES[:accounting],
       "IntegrationCustomers::QuickbooksCustomer" => CATEGORIES[:accounting],

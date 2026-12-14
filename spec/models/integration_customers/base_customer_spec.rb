@@ -62,6 +62,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     it "returns the connection category of the given customer type" do
       expect(described_class.category_for("IntegrationCustomers::AnrokCustomer")).to eq("tax")
       expect(described_class.category_for("IntegrationCustomers::AvalaraCustomer")).to eq("tax")
+      expect(described_class.category_for("IntegrationCustomers::FonoaCustomer")).to eq("tax")
       expect(described_class.category_for("IntegrationCustomers::NetsuiteCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::XeroCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::QuickbooksCustomer")).to eq("accounting")
@@ -271,6 +272,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       end
     end
 
+    context "with fonoa integration" do
+      let(:integration) { create(:fonoa_integration) }
+      let(:type) { "IntegrationCustomers::FonoaCustomer" }
+
+      it "returns true" do
+        expect(integration_customer).to be_tax_kind
+      end
+    end
+
     context "without tax integration" do
       it "returns false" do
         expect(integration_customer).not_to be_tax_kind
@@ -351,6 +361,29 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
           it "is invalid for a different tax integration" do
             expect(integration_customer).not_to be_valid
             expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+          end
+        end
+
+        context "with a fonoa link requested" do
+          let(:integration) { create(:fonoa_integration, organization:) }
+          let(:type) { "IntegrationCustomers::FonoaCustomer" }
+
+          context "with existing anrok integration" do
+            before { create(:anrok_customer, customer:) }
+
+            it "is invalid" do
+              expect(integration_customer).not_to be_valid
+              expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+            end
+          end
+
+          context "with existing avalara integration" do
+            before { create(:avalara_customer, customer:) }
+
+            it "is invalid" do
+              expect(integration_customer).not_to be_valid
+              expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+            end
           end
         end
 

@@ -44902,6 +44902,12 @@
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
+            },
+            {
+              "name": "fonoa",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
             }
           ],
           "possibleTypes": null
@@ -65989,6 +65995,12 @@
             },
             {
               "name": "scim",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "fonoa",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null

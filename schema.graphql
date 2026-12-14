@@ -8656,6 +8656,7 @@ enum IntegrationTypeEnum {
   custom_roles
   entra_id
   events_targeting_wallets
+  fonoa
   forecasted_usage
   from_email
   granular_lifetime_usage
@@ -13167,6 +13168,7 @@ enum PremiumIntegrationTypeEnum {
   custom_roles
   entra_id
   events_targeting_wallets
+  fonoa
   forecasted_usage
   from_email
   granular_lifetime_usage
