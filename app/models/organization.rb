@@ -286,6 +286,7 @@ class Organization < ApplicationRecord
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
   validate :validate_activation_status, if: :activation_status_pending_payment_method?
   validate :validate_wallet_stamping_events_store
+  validate :validate_wallet_stamping_realtime_usage
 
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
@@ -484,6 +485,17 @@ class Organization < ApplicationRecord
     return if clickhouse_events_store? && (sandbox_organization.nil? || sandbox_organization.clickhouse_events_store?)
 
     errors.add(:feature_flags, :requires_clickhouse_events_store)
+  end
+
+  # Realtime usage would make the wallet refresh read usage buckets, which carry no stamp.
+  def validate_wallet_stamping_realtime_usage
+    added = feature_flags - feature_flags_was
+
+    if added.include?("top_prio_wallet_stamping") && feature_flags.include?("realtime_usage")
+      errors.add(:feature_flags, :incompatible_with_realtime_usage)
+    elsif added.include?("realtime_usage") && feature_flags.include?("top_prio_wallet_stamping")
+      errors.add(:feature_flags, :incompatible_with_wallet_stamping)
+    end
   end
 
   def validate_premium_integrations
