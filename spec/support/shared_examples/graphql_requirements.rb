@@ -93,4 +93,19 @@ RSpec.shared_examples "requires a customer portal user" do
   it "requires a customer portal user" do
     expect(described_class.ancestors).to include(AuthenticableCustomerPortalUser)
   end
+
+  context "with an organization pending deletion" do
+    let(:closed_portal_customer) do
+      create(:customer, organization: create(:organization, deletion_requested_at: Time.current))
+    end
+
+    it "refuses it with organization_pending_deletion" do
+      portal_context = GraphQL::Query.new(LagoApiSchema, "{ __typename }", context: {customer_portal_user: closed_portal_customer}).context
+      operation = described_class.new(object: nil, context: portal_context, field: nil)
+
+      expect { operation.send(:ready?) }.to raise_error(GraphQL::ExecutionError) { |error|
+        expect(error.extensions).to include(status: 403, code: "organization_pending_deletion")
+      }
+    end
+  end
 end
