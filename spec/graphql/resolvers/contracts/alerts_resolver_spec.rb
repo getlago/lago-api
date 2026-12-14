@@ -13,7 +13,7 @@ RSpec.describe Resolvers::Contracts::AlertsResolver do
     )
   end
 
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:membership) { create(:membership, organization:) }
   let_it_be(:contract) { create(:contract, organization:, customer: create(:customer, organization:)) }
   let_it_be(:older_alert) do

@@ -15,6 +15,7 @@ module IntegrationCollectionMappings
       credit_note
       account
       currencies
+      refund_account
     ].freeze
 
     self.table_name = "integration_collection_mappings"

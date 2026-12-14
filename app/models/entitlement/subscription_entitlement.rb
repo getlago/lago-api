@@ -21,6 +21,12 @@ module Entitlement
     # The contract of a contract read: its own rows only carry its id, and the plan rows none.
     attr_accessor :contract
 
+    # Catalog plan values removed for a contract, never part of `privileges`, filled only by the contract read.
+    attr_writer :removed_privileges
+
+    # `privileges` and `removed_privileges` merged in the privilege order of the read, set by the query.
+    attr_writer :values_with_removed
+
     def self.for_subscription(subscription)
       SubscriptionEntitlementQuery.call(
         organization: subscription.organization,
@@ -46,6 +52,10 @@ module Entitlement
     def self.for_contract_feature(contract, feature)
       for_contract(contract).find { it.entitlement_feature_id == feature.id }
     end
+
+    def removed_privileges = @removed_privileges || []
+
+    def values_with_removed = @values_with_removed || privileges || []
 
     def to_h
       h = attributes

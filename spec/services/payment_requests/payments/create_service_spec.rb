@@ -246,6 +246,42 @@ RSpec.describe PaymentRequests::Payments::CreateService do
         expect(invoice_2.reload.total_paid_amount_cents).to eq(invoice_2.total_amount_cents)
       end
 
+      context "when the customer syncs payments to QuickBooks" do
+        before do
+          integration = create(:quickbooks_integration, organization:, sync_payments: true)
+          create(:quickbooks_customer, integration:, customer:)
+          invoices.each { |invoice| invoice.update!(status: :finalized) }
+
+          allow(provider_service).to receive(:call!) do
+            payment_request.payments.last.update!(payable_payment_status: :succeeded)
+            service_result
+          end
+        end
+
+        it "sends the payment to QuickBooks" do
+          result = create_service.call
+
+          expect(Integrations::Aggregator::Payments::CreateJob).to have_been_enqueued.with(payment: result.payment)
+        end
+      end
+
+      context "when the customer syncs payments to Xero" do
+        before do
+          integration = create(:xero_integration, organization:, sync_payments: true)
+          create(:xero_customer, integration:, customer:)
+          invoices.each { |invoice| invoice.update!(status: :finalized) }
+
+          allow(provider_service).to receive(:call!) do
+            payment_request.payments.last.update!(payable_payment_status: :succeeded)
+            service_result
+          end
+        end
+
+        it "does not send the payment" do
+          expect { create_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Payments::CreateJob)
+        end
+      end
+
       it "does not send a payment requested email" do
         expect { create_service.call }
           .not_to have_enqueued_mail(PaymentRequestMailer, :requested)

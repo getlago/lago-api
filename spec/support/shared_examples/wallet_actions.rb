@@ -570,6 +570,30 @@ RSpec.shared_examples "a wallet create endpoint" do
     end
   end
 
+  context "with add_on fee type limitation" do
+    let(:create_params) do
+      {
+        external_customer_id: customer.external_id,
+        rate_amount: "1",
+        name: "Wallet1",
+        currency: "EUR",
+        paid_credits: "10",
+        granted_credits: "10",
+        expiration_at:,
+        applies_to: {
+          fee_types: %w[add_on]
+        }
+      }
+    end
+
+    it "returns a validation error and creates no wallet" do
+      expect { subject }.not_to change(Wallet, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details]).to eq(applies_to: ["invalid_limitations"])
+    end
+  end
+
   context "with invoice_custom_section" do
     let(:invoice_custom_section) { nil }
     let(:create_params) do
@@ -1058,6 +1082,26 @@ RSpec.shared_examples "a wallet update endpoint" do
       expect(json[:wallet][:applies_to][:billable_metric_codes]).to eq([bm.code])
 
       expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
+    end
+  end
+
+  context "with add_on fee type limitation" do
+    let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[charge]) }
+    let(:update_params) do
+      {
+        name: "wallet1",
+        applies_to: {
+          fee_types: %w[add_on]
+        }
+      }
+    end
+
+    it "returns a validation error and keeps the wallet limitations" do
+      subject
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details]).to eq(allowed_fee_types: ["invalid_fee_types"])
+      expect(wallet.reload.allowed_fee_types).to eq(%w[charge])
     end
   end
 

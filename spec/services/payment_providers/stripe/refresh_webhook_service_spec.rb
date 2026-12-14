@@ -63,6 +63,22 @@ RSpec.describe PaymentProviders::Stripe::RefreshWebhookService do
       end
     end
 
+    context "when the key may not update webhook endpoints" do
+      before do
+        allow(::Stripe::WebhookEndpoint).to receive(:update).and_raise(::Stripe::PermissionError.new("Restricted key"))
+      end
+
+      it "delivers an error webhook" do
+        expect(provider_service.call).to be_success
+
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "payment_provider.error",
+          payment_provider,
+          provider_error: {source: "stripe", action: "payment_provider.register_webhook", message: "Restricted key", code: nil}
+        )
+      end
+    end
+
     context "when the webhook limit is reached" do
       before do
         allow(::Stripe::WebhookEndpoint)

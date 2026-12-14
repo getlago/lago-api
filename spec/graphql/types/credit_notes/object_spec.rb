@@ -52,4 +52,65 @@ RSpec.describe Types::CreditNotes::Object do
     expect(subject).to have_field(:external_integration_id).of_type("String")
     expect(subject).to have_field(:integration_syncable).of_type("Boolean!")
   end
+
+  describe "#integration_syncable" do
+    subject(:integration_syncable) { described_class.authorized_new(credit_note, context).integration_syncable }
+
+    let(:context) { GraphQL::Query::Context.new(query: GraphQL::Query.new(LagoApiSchema), values: {}) }
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:credit_note) { create(:credit_note, customer:, organization:) }
+
+    before do
+      integration.update!(sync_credit_notes: true)
+      create(:quickbooks_customer, integration:, customer:)
+    end
+
+    it { is_expected.to be(true) }
+
+    context "when a refunded credit note has its QuickBooks refund receipt" do
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 0, refund_amount_cents: 120) }
+
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when only the credit memo of a split credit note is synced" do
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 60, refund_amount_cents: 60) }
+
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when both documents of a split credit note are synced" do
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 60, refund_amount_cents: 60) }
+
+      before do
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note)
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt)
+      end
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with a Xero customer whose refunded credit note is synced" do
+      let(:customer) { create(:customer, organization:) }
+      let(:xero_integration) { create(:xero_integration, organization:) }
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 60, refund_amount_cents: 60) }
+
+      before do
+        IntegrationCustomers::BaseCustomer.where(customer:).destroy_all
+        xero_integration.update!(sync_credit_notes: true)
+        create(:xero_customer, integration: xero_integration, customer:)
+        create(:integration_resource, integration: xero_integration, syncable: credit_note, resource_type: :credit_note)
+      end
+
+      it "needs only the one document Xero syncs" do
+        expect(integration_syncable).to be(false)
+      end
+    end
+  end
 end

@@ -112,7 +112,7 @@ describe ContractWallets::UpdateService do
   context "when the wallet has paid invoices" do
     let(:inbound) { create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, remaining_credit_amount_cents: 7_000) }
     let(:consumption) { create(:catalog_wallet_consumption, organization:, inbound_transaction: inbound, credit_amount_cents: 3_000) }
-    let(:params) { {priority: 20, applies_to: {include: [{type: "product", code: "api_calls"}]}} }
+    let(:params) { {priority: 20, scope: [{type: "contract", product_code: "api_calls"}]} }
 
     before do
       create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet)
@@ -130,7 +130,7 @@ describe ContractWallets::UpdateService do
 
   context "with taxes, a scope and metadata" do
     let(:params) do
-      {tax_codes: ["vat_20"], applies_to: {include: [{type: "product", code: "api_calls"}]}, metadata: {team: "growth"}}
+      {tax_codes: ["vat_20"], scope: [{type: "contract", product_code: "api_calls"}], metadata: {team: "growth"}}
     end
 
     before do
@@ -151,7 +151,7 @@ describe ContractWallets::UpdateService do
 
     {
       tax_codes: ["vat_20"],
-      applies_to: {include: [{type: "product", code: "api_calls"}]},
+      scope: [{type: "contract", product_code: "api_calls"}],
       metadata: {team: "growth"}
     }.each do |key, value|
       context "when only #{key} is sent" do
@@ -167,7 +167,7 @@ describe ContractWallets::UpdateService do
     end
 
     context "when they are emptied" do
-      let(:params) { {tax_codes: [], applies_to: {include: []}, metadata: nil} }
+      let(:params) { {tax_codes: [], scope: [], metadata: nil} }
 
       it "removes them" do
         expect(result).to be_success
@@ -188,12 +188,21 @@ describe ContractWallets::UpdateService do
       end
     end
 
+    context "when the scope is null" do
+      let(:params) { {scope: nil} }
+
+      it "leaves the selectors as they were" do
+        expect(result).to be_success
+        expect(contract_wallet.reload.selectors.map(&:selector_type)).to eq(["fee_type"])
+      end
+    end
+
     context "when a selector is refused" do
-      let(:params) { {priority: 20, tax_codes: [], applies_to: {include: [{type: "product", code: "unknown"}]}} }
+      let(:params) { {priority: 20, tax_codes: [], scope: [{type: "contract", product_code: "unknown"}]} }
 
       it "fails on that entry and changes nothing" do
         expect(result).not_to be_success
-        expect(result.error.messages).to eq({"applies_to.include[0].code": ["product_not_found"]})
+        expect(result.error.messages).to eq({"scope[0].product_code": ["product_not_found"]})
         expect(contract_wallet.reload).to have_attributes(priority: 10, updated_at: be < 1.hour.ago)
         expect(contract_wallet.taxes.count).to eq(1)
       end
@@ -237,7 +246,7 @@ describe ContractWallets::UpdateService do
       ["a metadata value that is not a string", {metadata: {seats: 5}}, {metadata: ["value_is_invalid"]}],
       ["tax codes that are not a list", {tax_codes: "vat_20"}, {tax_codes: ["value_is_invalid"]}],
       ["a top-up maximum below the minimum", {top_up_min_amount_cents: 1000, top_up_max_amount_cents: 999}, {top_up_max_amount_cents: ["value_is_out_of_range"]}, {top_up_max_amount_cents: {min: 1000}}],
-      ["an excluded scope", {applies_to: {exclude: []}}, {"applies_to.exclude": ["not_supported"]}]
+      ["a scope that is not a list", {scope: {}}, {scope: ["value_is_invalid"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
         let(:params) { {name: "Credits"}.merge(overrides) }

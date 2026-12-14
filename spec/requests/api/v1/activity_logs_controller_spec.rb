@@ -167,6 +167,39 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
         end
       end
 
+      context "with an invalid from_date" do
+        let(:params) { {from_date: "nope", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
+      context "with an invalid to_date" do
+        let(:params) { {from_date: activity_log.logged_at.iso8601, to_date: "nope"} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(to_date: ["invalid_date"])
+        end
+      end
+
+      context "with an empty from_date" do
+        let(:params) { {from_date: "", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
       context "with pagination" do
         let(:params) { {page: 1, per_page: 1} }
 

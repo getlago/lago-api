@@ -93,14 +93,62 @@ RSpec.describe V2::ContractAppliedRateCardSerializer do
   end
 
   context "with rate phases" do
+    let(:rate_override) { create(:rate_override, organization:, rate_properties: {"amount" => "8"}, min_amount_cents: 100) }
+    let(:second_phase) { create(:rate_phase, :contract_level, organization:, contract_rate_card:, code: "second", position: 2, rate_override:) }
+    let(:first_phase) do
+      create(:rate_phase, :contract_level, organization:, contract_rate_card:, code: "first", position: 1, billing_interval_cycle_count: 3)
+    end
+
+    # Created out of position order, next to a deleted phase and another card's phase.
     before do
-      create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 1)
-      create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 2)
+      second_phase
+      first_phase
       create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 3, deleted_at: Time.current)
+      create(:rate_phase, :contract_level, organization:, position: 4)
     end
 
     it "renders no count of them" do
       expect(payload).to eq(flat_payload)
+    end
+
+    context "when the phases are expanded" do
+      subject(:payload) { described_class.new(contract_rate_card, includes: %i[rate_phases]).serialize }
+
+      it "embeds the card's kept phases in position order, with their overrides" do
+        expect(payload).to eq(
+          flat_payload.merge(
+            rate_phases: [
+              {
+                lago_id: first_phase.id,
+                code: "first",
+                position: 1,
+                name: nil,
+                billing_interval_cycle_count: 3,
+                rate_override: nil,
+                deleted_at: nil
+              },
+              {
+                lago_id: second_phase.id,
+                code: "second",
+                position: 2,
+                name: nil,
+                billing_interval_cycle_count: nil,
+                rate_override: {
+                  lago_id: rate_override.id,
+                  rate_model: "standard",
+                  rate_properties: {"amount" => "8"},
+                  min_amount_cents: 100,
+                  billing_interval_count: nil,
+                  billing_interval_unit: nil,
+                  pricing_unit_conversion_rate: nil,
+                  deleted_at: nil
+                },
+                deleted_at: nil
+              }
+            ]
+          )
+        )
+      end
     end
   end
 

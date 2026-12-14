@@ -162,6 +162,19 @@ class Contract < ApplicationRecord
     }
   end
 
+  # A product priced per filter has one billing segment per filter, all asking for the same set.
+  def priced_product_filter_ids(product_id:, date_range:)
+    @priced_product_filter_ids ||= {}
+    @priced_product_filter_ids[[product_id, date_range]] ||= applied_rate_cards
+      .joins(:rate_card)
+      .where(effective_date: date_range)
+      .where(rate_cards: {product_id:})
+      .where.not(rate_cards: {product_filter_id: nil})
+      .pluck("rate_cards.product_filter_id")
+      .to_set
+      .freeze
+  end
+
   private
 
   def validate_code_unchanged

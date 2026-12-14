@@ -176,6 +176,52 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
           expect(entitlement_value.reload).not_to be_discarded
         end
       end
+
+      context "with missing_value_resource entitlement_value" do
+        subject(:result) { described_class.call(entitlement:, privilege_code:, missing_value_resource: "entitlement_value") }
+
+        it "discards the value and returns the entitlement" do
+          expect(result).to be_success
+          expect(entitlement_value.reload).to be_discarded
+          expect(result.entitlement).to eq(entitlement)
+          expect(result.entitlement.values.map(&:id)).to eq([entitlement_value2.id])
+        end
+
+        context "when the plan sets no value for the privilege" do
+          let(:privilege_code) { "label" }
+
+          before { create(:privilege, organization:, feature:, code: "label") }
+
+          it "returns a not found entitlement_value failure and sends no webhook" do
+            expect { result }.not_to have_enqueued_job(SendWebhookJob)
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::NotFoundFailure)
+            expect(result.error.resource).to eq("entitlement_value")
+            expect(result.error.error_code).to eq("entitlement_value_not_found")
+          end
+        end
+
+        context "when the feature lacks the privilege" do
+          let(:privilege_code) { "nonexistent" }
+
+          it "returns a not found privilege failure and removes nothing" do
+            expect { result }.not_to change(Entitlement::EntitlementValue.kept, :count)
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::NotFoundFailure)
+            expect(result.error.resource).to eq("privilege")
+          end
+        end
+
+        context "when the service is called again with the same entitlement" do
+          before { described_class.call!(entitlement:, privilege_code:) }
+
+          it "returns a not found entitlement_value failure" do
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::NotFoundFailure)
+            expect(result.error.resource).to eq("entitlement_value")
+          end
+        end
+      end
     end
 
     context "when entitlement is nil" do
@@ -222,10 +268,10 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
       # Frees a lock holder left waiting by a failed expectation.
       after { release << ->(_) {} }
 
-      def destroy(entitlement_id)
+      def destroy(entitlement_id, missing_value_resource: "privilege")
         Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
-            described_class.call(entitlement: Entitlement::Entitlement.find(entitlement_id), privilege_code:)
+            described_class.call(entitlement: Entitlement::Entitlement.find(entitlement_id), privilege_code:, missing_value_resource:)
           end
         end
       end
@@ -276,6 +322,24 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
         expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan).once
       end
 
+      it "answers not found entitlement_value to the second of two concurrent v2 deletes" do
+        holder = hold_plan_lock(plan.id)
+        locked.pop
+
+        destroyers = Array.new(2) { destroy(entitlement.id, missing_value_resource: "entitlement_value") }
+        expect(destroyers.map { it.join(0.5).nil? }).to eq([true, true])
+
+        release << ->(_) {}
+        holder.join
+        results = destroyers.map(&:value)
+
+        expect(results.count(&:success?)).to eq(1)
+        failure = results.find(&:failure?)
+        expect(failure.error).to be_a(BaseService::NotFoundFailure)
+        expect(failure.error.resource).to eq("entitlement_value")
+        expect(Entitlement::EntitlementValue.where(entitlement:).pluck(:id)).to eq([entitlement_value2.id])
+      end
+
       it "refuses a delete on a plan discarded while it waits for the lock" do
         holder = hold_plan_lock(plan.id)
         locked.pop
@@ -304,11 +368,11 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
       after { release << ->(_) {} }
 
       # Under the query cache, as a request runs: the reads under the lock must not come from it.
-      def destroy(entitlement_id)
+      def destroy(entitlement_id, missing_value_resource: "privilege")
         Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
             ApplicationRecord.cache do
-              described_class.call(entitlement: Entitlement::Entitlement.find(entitlement_id), privilege_code:)
+              described_class.call(entitlement: Entitlement::Entitlement.find(entitlement_id), privilege_code:, missing_value_resource:)
             end
           end
         end
@@ -358,6 +422,24 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
         expect(Entitlement::EntitlementValue.where(entitlement:).pluck(:id)).to eq([entitlement_value2.id])
       end
 
+      it "answers not found entitlement_value to a v2 delete whose value was removed while it waited for the lock" do
+        holder = hold_catalog_plan_lock(catalog_plan.id)
+        locked.pop
+
+        destroyer = destroy(entitlement.id, missing_value_resource: "entitlement_value")
+        expect(destroyer.join(0.5)).to be_nil
+
+        release << ->(_) { Entitlement::EntitlementValue.where(id: entitlement_value.id).update_all(deleted_at: Time.current, updated_at: Time.current) } # rubocop:disable Rails/SkipsModelValidations
+        holder.join
+        result = destroyer.value
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.resource).to eq("entitlement_value")
+        expect(result.entitlement).to be_nil
+        expect(Entitlement::EntitlementValue.where(entitlement:).pluck(:id)).to eq([entitlement_value2.id])
+      end
+
       it "answers not found privilege to a delete whose entitlement was removed while it waited for the lock" do
         holder = hold_catalog_plan_lock(catalog_plan.id)
         locked.pop
@@ -385,6 +467,15 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
       it "returns not found failure" do
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("privilege_not_found")
+      end
+
+      context "with missing_value_resource entitlement_value" do
+        subject(:result) { described_class.call(entitlement:, privilege_code:, missing_value_resource: "entitlement_value") }
+
+        it "returns a not found entitlement_value failure" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("entitlement_value_not_found")
+        end
       end
     end
   end

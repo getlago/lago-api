@@ -183,5 +183,95 @@ RSpec.describe Entitlement::SubscriptionFeaturePrivilegeRemoveService do
         expect(Entitlement::SubscriptionFeatureRemoval.where(subscription:, privilege:).count).to eq(1)
       end
     end
+
+    context "when the feature or the privilege is deleted while the removal waits for it", transaction: false do
+      let(:locked) { Queue.new }
+      let(:release) { Queue.new }
+
+      # Committed before the threads start, which only read them.
+      before do
+        privilege
+        create(:entitlement, feature:, plan:)
+        subscription
+      end
+
+      # Frees the lock holder left waiting by a failed expectation.
+      after { release << true }
+
+      def remove_while_deleting(resource)
+        deleter = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.transaction do
+              yield(Entitlement::Feature.lock.find(feature.id))
+              locked << true
+              release.pop
+            end
+          end
+        end
+        locked.pop
+
+        remover = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call(owner: Subscription.find(subscription.id), feature_code:, privilege_code:)
+          end
+        end
+        # The removal found the feature and the privilege before the delete committed, then waits on the feature lock.
+        expect(remover.join(0.5)).to be_nil
+
+        release << true
+        deleter.join
+
+        expect(remover.value.error.resource).to eq(resource)
+        expect(Entitlement::SubscriptionFeatureRemoval.unscoped.where(subscription_id: subscription.id)).to be_empty
+        expect(SendWebhookJob).not_to have_been_enqueued.with("subscription.updated", anything)
+      end
+
+      it "fails with a feature not found when the feature is deleted, and stores no removal" do
+        remove_while_deleting("feature") { |feature| feature.discard! }
+      end
+
+      it "fails with a privilege not found when the privilege is deleted, and stores no removal" do
+        remove_while_deleting("privilege") { Entitlement::Privilege.find(privilege.id).discard! }
+      end
+    end
+
+    context "when the privilege is deleted while the removal holds its feature", transaction: false do
+      before do
+        privilege
+        create(:entitlement, feature:, plan:)
+        subscription
+      end
+
+      # The removal holds the feature lock when it stores the removal. The privilege delete starts there and must
+      # wait for the removal to commit, then discards the removal it stored.
+      it "makes the delete wait, then discards the removal" do
+        privilege_id = privilege.id
+        deleter = nil
+        blocked = Queue.new
+
+        allow(Entitlement::SubscriptionFeatureRemoval).to receive(:insert_all).and_wrap_original do |original, *args, **kwargs|
+          deleter ||= Thread.new do
+            ActiveRecord::Base.connection_pool.with_connection do
+              Entitlement::PrivilegeDestroyService.call(privilege: Entitlement::Privilege.find(privilege_id))
+            end
+          end
+          blocked << deleter.join(0.5).nil?
+          original.call(*args, **kwargs)
+        end
+
+        remover = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call(owner: Subscription.find(subscription.id), feature_code:, privilege_code:)
+          end
+        end
+        expect(remover.join(5)).to eq(remover)
+        expect(deleter.join(5)).to eq(deleter)
+
+        expect(blocked.pop(timeout: 1)).to be(true)
+        expect(remover.value).to be_success
+        expect(deleter.value).to be_success
+        expect(Entitlement::SubscriptionFeatureRemoval.unscoped.where(subscription_id: subscription.id).sole).to be_discarded
+      end
+    end
   end
 end

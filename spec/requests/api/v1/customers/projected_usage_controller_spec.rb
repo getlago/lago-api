@@ -177,6 +177,55 @@ RSpec.describe Api::V1::Customers::ProjectedUsageController, :premium do
           end
         end
       end
+
+      context "when the anrok provider fails" do
+        let(:integration) { create(:anrok_integration, organization:) }
+        let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
+
+        before { integration_customer }
+
+        context "with a transient error" do
+          before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
+
+          it "returns a third party error naming the provider" do
+            travel_to(Time.parse("2025-07-03T10:00:00Z")) do
+              subject
+
+              expect(response).to have_http_status(:unprocessable_content)
+              expect(json[:code]).to eq("third_party_error")
+              expect(json[:error_details]).to eq(third_party: "anrok", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
+            end
+          end
+        end
+
+        context "with a timeout" do
+          before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
+
+          it "returns a third party error naming the provider" do
+            travel_to(Time.parse("2025-07-03T10:00:00Z")) do
+              subject
+
+              expect(response).to have_http_status(:unprocessable_content)
+              expect(json[:code]).to eq("third_party_error")
+              expect(json[:error_details]).to eq(third_party: "anrok", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
+            end
+          end
+        end
+
+        context "with an exceeded request limit" do
+          before { stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError) }
+
+          it "returns a too many provider requests error naming the provider" do
+            travel_to(Time.parse("2025-07-03T10:00:00Z")) do
+              subject
+
+              expect(response).to have_http_status(:too_many_requests)
+              expect(json[:code]).to eq("too_many_provider_requests")
+              expect(json[:error_details]).to eq(provider_name: "anrok", message: "Service anrok is not available. Try again later.")
+            end
+          end
+        end
+      end
     end
 
     context "with filters" do

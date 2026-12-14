@@ -23,7 +23,7 @@ module Entitlement
 
       ActiveRecord::Base.transaction do
         lock_contract!(contract)
-        lock_feature_for_contract_removal!(feature)
+        lock_feature_for_removal!(feature)
         find_contract_entitlement!
         delete_contract_entitlement_if_exists
         delete_privilege_removals_if_exists

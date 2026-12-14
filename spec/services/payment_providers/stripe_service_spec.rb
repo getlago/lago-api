@@ -158,8 +158,40 @@ RSpec.describe PaymentProviders::StripeService do
         expect(result.stripe_provider.name).to eq(name)
         expect(result.stripe_provider.success_redirect_url).to eq(success_redirect_url)
         expect(result.stripe_provider.seller_profile).to eq("profile_test_123")
-
         expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "creates nothing for an unknown id sent with a new code" do
+        result = stripe_service.create_or_update(
+          id: SecureRandom.uuid,
+          organization_id: organization.id,
+          code: "new_code",
+          name:,
+          secret_key: "sk_test_new"
+        )
+
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.error_code).to eq("stripe_provider_not_found")
+        expect(organization.stripe_payment_providers.pluck(:id)).to eq([stripe_provider.id])
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "finds the provider by an uppercase id" do
+        result = stripe_service.create_or_update(id: stripe_provider.id.upcase, organization_id: organization.id, name: "Renamed")
+
+        expect(result).to be_success
+        expect(stripe_provider.reload.name).to eq("Renamed")
+      end
+
+      it "leaves the provider of the code unchanged for an unknown id" do
+        result = stripe_service.create_or_update(id: SecureRandom.uuid, organization_id: organization.id, code:, secret_key: "sk_test_new")
+
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(stripe_provider.reload.secret_key).to eq("secret")
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
       end
 
       it "clears a blank seller profile" do
@@ -181,6 +213,85 @@ RSpec.describe PaymentProviders::StripeService do
             success_redirect_url:
           )
         end
+      end
+    end
+
+    context "when the secret key is rotated on an existing provider" do
+      let(:stripe_provider) do
+        create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old")
+      end
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: code) }
+      let(:stripe_customer) { create(:stripe_customer, payment_provider: stripe_provider, customer:, provider_customer_id: "cus_123") }
+
+      before { stripe_customer }
+
+      def update(**args)
+        stripe_service.create_or_update(id: stripe_provider.id, organization_id: organization.id, **args)
+      end
+
+      it "stores the new key on the same provider and keeps the customer links" do
+        result = update(secret_key: "sk_test_new")
+
+        expect(result).to be_success
+        expect(result.stripe_provider.id).to eq(stripe_provider.id)
+        expect(stripe_provider.reload.secret_key).to eq("sk_test_new")
+        expect(customer.reload.payment_provider_code).to eq(code)
+        expect(stripe_customer.reload).to have_attributes(payment_provider_id: stripe_provider.id, provider_customer_id: "cus_123")
+      end
+
+      it "hands the webhook endpoint to the key rotation job once the key is committed" do
+        expect { update(secret_key: "sk_test_new") }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(stripe_provider)
+
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+      end
+
+      it "hands the webhook endpoint to the key rotation job only when the code changes too" do
+        expect { update(secret_key: "sk_test_new", code: "code_2") }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(stripe_provider)
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+        expect(stripe_provider.reload).to have_attributes(secret_key: "sk_test_new", code: "code_2")
+        expect(customer.reload.payment_provider_code).to eq("code_2")
+      end
+
+      it "keeps the stored key when no key is sent" do
+        expect(update(name: "Renamed")).to be_success
+
+        expect(stripe_provider.reload).to have_attributes(secret_key: "sk_test_old", name: "Renamed")
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "ignores a masked key" do
+        expect(update(secret_key: "#{Types::ObfuscatedStringType::PREFIX}old")).to be_success
+
+        expect(stripe_provider.reload.secret_key).to eq("sk_test_old")
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "does not register a webhook endpoint when the stored key is sent again" do
+        expect(update(secret_key: "sk_test_old")).to be_success
+
+        expect(stripe_provider.reload.secret_key).to eq("sk_test_old")
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "refuses an empty key and keeps the stored one" do
+        result = update(secret_key: "")
+
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(secret_key: ["value_is_mandatory"])
+        expect(stripe_provider.reload.secret_key).to eq("sk_test_old")
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+      end
+
+      it "refreshes the webhook endpoint when only the code changes" do
+        expect { update(code: "code_2") }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
       end
     end
 
@@ -241,6 +352,7 @@ RSpec.describe PaymentProviders::StripeService do
         expect(connect("rk_live_123").error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
         expect(sandbox.payment_providers).to be_empty
         expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
       end
 
       it "refuses a key that does not prove test mode" do
@@ -253,14 +365,46 @@ RSpec.describe PaymentProviders::StripeService do
         expect(connect("rk_test_123", code: "code_2")).to be_success
       end
 
-      it "refuses an update of a live connection, whose key an update cannot change" do
+      it "refuses an update of a connection whose stored key is live" do
         provider = create(:stripe_provider, organization: sandbox, code:, name:, secret_key: "sk_live_123")
 
         result = described_class.new(membership.user).create_or_update(id: provider.id, organization_id: sandbox.id, code:, name: "Renamed")
 
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.name).to eq(name)
+      end
+
+      it "refuses a connection by code whose stored key is live, as no key sent there replaces it" do
+        provider = create(:stripe_provider, organization: sandbox, code:, name:, secret_key: "sk_live_123")
+
+        result = connect("sk_test_456")
+
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
         expect(result.error.code).to eq("payment_provider_unavailable_in_sandbox")
-        expect(provider.reload.name).to eq(name)
+        expect(provider.reload.secret_key).to eq("sk_live_123")
+      end
+
+      it "saves a test key sent to a connection whose stored key is live" do
+        provider = create(:stripe_provider, organization: sandbox, code:, name:, secret_key: "sk_live_123")
+
+        expect do
+          result = described_class.new(membership.user).create_or_update(id: provider.id, organization_id: sandbox.id, secret_key: "sk_test_456")
+          expect(result).to be_success
+        end.to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(provider)
+
+        expect(provider.reload.secret_key).to eq("sk_test_456")
+      end
+
+      it "refuses a live key sent to a connection whose stored key is a test key" do
+        provider = create(:stripe_provider, organization: sandbox, code:, name:, secret_key: "sk_test_123")
+
+        result = described_class.new(membership.user).create_or_update(id: provider.id, organization_id: sandbox.id, secret_key: "sk_live_456")
+
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.secret_key).to eq("sk_test_123")
+        expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
       end
     end
 

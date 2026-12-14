@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::TrackContractActivityService, :premium do
   subject(:result) { described_class.call(contract:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:) }
 
   let(:contract) { create(:contract, organization:, customer:) }
@@ -113,9 +113,9 @@ RSpec.describe UsageMonitoring::TrackContractActivityService, :premium do
     end
   end
 
-  context "without the contract_alerts flag" do
+  context "when the organization is not on the product catalog" do
     let(:contract) do
-      other_organization = create(:organization, feature_flags: %w[product_catalog])
+      other_organization = create(:organization, feature_flags: [])
       create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization))
     end
 

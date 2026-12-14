@@ -9,12 +9,16 @@ module Entitlement
 
     Result = BaseResult[:entitlements, :failed_field]
 
-    def initialize(organization:, plan:, entitlements_params:, partial:, send_webhook: true)
+    # NOTE: replace_values replaces the values of each feature of the body, dropping the privileges left out (all of
+    #       them on an empty map), while a partial call keeps the other features of the plan: one feature is edited
+    #       at a time without touching the others.
+    def initialize(organization:, plan:, entitlements_params:, partial:, send_webhook: true, replace_values: false)
       @organization = organization
       @plan = plan
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
       @partial = partial
       @send_webhook = send_webhook
+      @replace_values = replace_values
       super
     end
 
@@ -32,6 +36,7 @@ module Entitlement
     def call
       ActiveRecord::Base.transaction do
         lock_plan!(plan)
+        @features_by_code = lock_features!(entitlements_params.keys)
         baseline = catalog_plan_counts if catalog_plan?
         refuse_oversized_replace!(baseline) if catalog_plan? && !partial?
         stored_before = stored_values_by_entitlement_id if catalog_plan?
@@ -62,8 +67,9 @@ module Entitlement
 
     private
 
-    attr_reader :organization, :plan, :entitlements_params, :partial, :send_webhook
+    attr_reader :organization, :plan, :entitlements_params, :partial, :send_webhook, :features_by_code, :replace_values
     alias_method :partial?, :partial
+    alias_method :replace_values?, :replace_values
 
     def catalog_plan?
       plan.is_a?(CatalogPlan)
@@ -196,19 +202,17 @@ module Entitlement
       missing.discard_all!
     end
 
+    # A full replace keeps the values of a feature given without any, as it always did; replace_values drops them.
     def delete_missing_entitlement_values(entitlement, privilege_values)
-      return if privilege_values.blank?
-
-      entitlement.values.joins(:privilege).where.not(privilege: {code: privilege_values.keys}).discard_all!
+      if privilege_values.blank?
+        entitlement.values.discard_all! if replace_values?
+      else
+        entitlement.values.joins(:privilege).where.not(privilege: {code: privilege_values.keys}).discard_all!
+      end
     end
 
     def update_entitlements
       return if entitlements_params.blank?
-
-      features_by_code = organization.features
-        .where(code: entitlements_params.keys)
-        .includes(:privileges)
-        .index_by(&:code)
 
       entitlements_by_feature_id = plan.entitlements
         .where(entitlement_feature_id: features_by_code.values.map(&:id))
@@ -225,7 +229,7 @@ module Entitlement
 
         if entitlement.nil?
           entitlement = Entitlement.create!(organization:, feature:, **owner_attributes)
-        elsif !partial?
+        elsif !partial? || replace_values?
           delete_missing_entitlement_values(entitlement, privilege_values)
         end
 
@@ -250,7 +254,10 @@ module Entitlement
         value = validate_value(value, privilege, path:)
         entitlement_value = entitlement.values.find { it.entitlement_privilege_id == privilege.id }
 
-        save_value_at!(path) do
+        # GraphQL clients of a catalog plan read every value failure on <privilege>_privilege_value, as validate_value
+        # names it. A legacy plan keeps privilege.value for v1 and the plan mutations.
+        value_field = :"#{privilege.code}_privilege_value" if catalog_plan?
+        save_value_at!(path, value_field:) do
           if entitlement_value
             # A value equal once cast keeps its stored form: rewriting a legacy "t" as "true" would be a change.
             unless Utils::Entitlement.same_value?(privilege.value_type, entitlement_value.read_attribute(:value), value)

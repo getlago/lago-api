@@ -92,12 +92,24 @@ class BillableMetric < ApplicationRecord
     AGGREGATION_TYPES_PAYABLE_IN_ADVANCE.include?(aggregation_type.to_sym)
   end
 
+  # Ingestion accepts any property value, so a pay-in-advance sum skips a value that is not a
+  # number, as the in-arrears aggregation does.
+  def pay_in_advance_value_valid?(properties)
+    value = (properties || {})[field_name]
+    !sum_agg? || value.nil? || BigDecimal(value.to_s, exception: false)&.finite? || false
+  end
+
   # NOTE: Replaces billable_metric.plans.exists?
   #       to force planner to use Index Scan (index_charges_on_billable_metric_id) instead of Seq Scan on charges
   def attached_to_plan?
     charges
       .where("EXISTS (SELECT 1 FROM plans WHERE plans.id = charges.plan_id AND plans.deleted_at IS NULL)")
       .exists?
+  end
+
+  # A discarded product still counts, so deleting the product never unlocks the metric's fields.
+  def attached_to_product?
+    Product.with_discarded.where(organization_id:, billable_metric_id: id).exists?
   end
 
   private

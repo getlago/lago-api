@@ -3,6 +3,7 @@
 module Entitlement
   module Concerns
     # Serializes the entitlement writes of one plan, subscription or contract. Call a helper first, inside the transaction.
+    # Lock order: the owner (plan, subscription or contract) first, then its features ordered by id. Never lock an owner after a feature.
     module OwnerLockConcern
       extend ActiveSupport::Concern
 
@@ -56,6 +57,14 @@ module Entitlement
         return if Contract::LIVE_STATUSES.include?(contract.status)
 
         result.single_validation_failure!(field: :base, error_code: "contract_not_editable").raise_if_error!
+      end
+
+      # A locked SELECT re-checks deleted_at on the version committed by the feature and privilege services, which
+      # lock the feature FOR UPDATE. FOR SHARE locks do not block each other, so writes on other owners do not wait.
+      # includes runs a separate query after the lock: a JOIN would lock the privileges too.
+      # Returns the live features by code: the caller answers not found for a code that is missing.
+      def lock_features!(codes)
+        organization.features.where(code: codes).order(:id).lock("FOR SHARE").includes(:privileges).index_by(&:code)
       end
     end
   end

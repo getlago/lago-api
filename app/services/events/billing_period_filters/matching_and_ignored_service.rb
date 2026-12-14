@@ -22,26 +22,17 @@ module Events
 
       attr_reader :target_filter
 
-      def other_filters
-        @other_filters ||= target_filter.filters.reject { it.id == target_filter.selected_filter.id }
-      end
-
       # An event matching several filters is billed on the one EventMatchingService picks, so the
       # selected filter ignores every overlapping filter taking precedence over it.
       def preceding_filters
-        selected_precedence = target_filter.filter_precedence(target_filter.selected_filter)
+        selected_filter = target_filter.selected_filter
+        selected_precedence = target_filter.filter_precedence(selected_filter)
 
-        other_filters.filter_map do |filter|
-          next unless (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
+        # Overlap first: a segment's precedence is a new array per call, and few filters overlap.
+        target_filter.filter_index.overlapping_filters(result.matching_filters).filter_map do |filter|
+          next if filter.id == selected_filter.id
 
-          child = target_filter.filter_values(filter)
-          child if overlapping?(child)
-        end
-      end
-
-      def overlapping?(child)
-        child.all? do |key, values|
-          !result.matching_filters.key?(key) || values.intersect?(result.matching_filters[key])
+          target_filter.filter_values(filter) if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
         end
       end
     end

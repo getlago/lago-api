@@ -1116,6 +1116,20 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           expect(fee.presentation_breakdowns).to all(have_attributes(organization_id: organization.id))
         end
       end
+
+      context "when the event value is not a number" do
+        let(:event_properties) { {"units" => "test_001"} }
+
+        it "creates no fee and no cached aggregation" do
+          result = nil
+
+          expect { result = fee_service.call }
+            .to not_change(Fee, :count)
+            .and not_change(CachedAggregation, :count)
+          expect(result).to be_success
+          expect(result.fees).to eq([])
+        end
+      end
     end
 
     context "with sum aggregation and presentation_group_keys" do

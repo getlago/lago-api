@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
   subject(:result) { described_class.call(organization:, contract:, params:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:product) { create(:product, organization:) }
   let_it_be(:product_filter) { create(:product_filter, organization:, product:) }
@@ -270,22 +270,6 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
   end
 
   context "without a premium license", premium: false do
-    it "returns a forbidden failure" do
-      expect(result).to be_failure
-      expect(result.error).to be_a(BaseService::ForbiddenFailure)
-      expect(result.error.code).to eq("feature_unavailable")
-    end
-
-    it "does not track the contract" do
-      result
-      expect(UsageMonitoring::ContractActivity.count).to eq(0)
-    end
-  end
-
-  context "without the contract_alerts flag" do
-    let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
-    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:)) }
-
     it "returns a forbidden failure" do
       expect(result).to be_failure
       expect(result.error).to be_a(BaseService::ForbiddenFailure)

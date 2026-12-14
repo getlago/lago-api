@@ -19,16 +19,25 @@ module PaymentProviders
 
         params = webhook_endpoint_shared_params
         params[:api_version] = version
+        registered_with = api_key
 
         stripe_webhook = ::Stripe::WebhookEndpoint.create(
           params,
-          {api_key:}
+          {api_key: registered_with}
         )
 
-        payment_provider.update!(
-          webhook_id: stripe_webhook.id,
-          webhook_secret: stripe_webhook.secret
-        )
+        # The row is locked and reloaded so a settings change saved during the Stripe call is kept, and a key saved
+        # meanwhile wins: its own job registers on its account, and this endpoint must not overwrite it.
+        key_kept = payment_provider.with_lock do
+          next false if payment_provider.secret_key != registered_with
+
+          payment_provider.update!(webhook_id: stripe_webhook.id, webhook_secret: stripe_webhook.secret)
+        end
+        unless key_kept
+          delete_orphan_endpoint(stripe_webhook.id, registered_with)
+          return result
+        end
+
         # The first call with the key: Stripe tells whether it is live, whatever the key looks like.
         PaymentProviders::Stripe::DisconnectLiveModeService.call!(payment_provider) if stripe_webhook[:livemode] && organization.sandbox?
 
@@ -49,6 +58,17 @@ module PaymentProviders
       private
 
       attr_reader :version
+
+      # Nothing refers to an endpoint made with a key replaced meanwhile, and its events would fail the signature
+      # check, so it is deleted with the key that made it. An endpoint already gone or a key Stripe refuses has nothing
+      # left to delete; other errors raise.
+      def delete_orphan_endpoint(webhook_id, key)
+        ::Stripe::WebhookEndpoint.delete(webhook_id, {}, {api_key: key})
+      rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError
+        nil
+      rescue ::Stripe::InvalidRequestError => e
+        raise unless e.http_status == 404
+      end
     end
   end
 end

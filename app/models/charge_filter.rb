@@ -54,6 +54,44 @@ class ChargeFilter < ApplicationRecord
     "#{base_code}_#{suffix}"
   end
 
+  # Maps the sorted values of the given filters to their id, to pair filters across two sets (a plan
+  # and its override, a filter and its recreation). Many filters have no code to match on. Values
+  # shared by several filters are left out, so no filter hides another. With discarded filters, a
+  # live filter is keyed by its kept values and a discarded one by the values it had when discarded.
+  def self.unique_ids_by_values(charge_filter_ids, with_discarded: false)
+    filters = (with_discarded ? self.with_discarded : all)
+      .where(id: charge_filter_ids.uniq)
+      .includes(values: :billable_metric_filter)
+      .to_a
+    discarded_values = values_at_discard(filters.select(&:discarded?))
+
+    filters.group_by { (it.discarded? ? discarded_values.fetch(it.id, {}) : it.to_h).transform_values(&:sort) }
+      .filter_map { |values, matches| [values, matches.sole.id] if values.present? && matches.one? }
+      .to_h
+  end
+
+  # A discarded filter is keyed by the value rows that were live or discarded with it: rows discarded
+  # up to 1 second before the filter, as older code discarded values one by one. A row removed
+  # earlier, while the filter stayed live, is left out.
+  def self.values_at_discard(discarded_filters)
+    return {} if discarded_filters.empty?
+
+    discarded_at_by_id = discarded_filters.to_h { [it.id, it.deleted_at] }
+
+    ChargeFilterValue.with_discarded
+      .where(charge_filter_id: discarded_at_by_id.keys)
+      .includes(:billable_metric_filter)
+      .group_by(&:charge_filter_id)
+      .to_h do |charge_filter_id, rows|
+        window_start = discarded_at_by_id.fetch(charge_filter_id) - 1.second
+        values = rows.select { it.deleted_at.nil? || it.deleted_at >= window_start }
+          .each_with_object({}) { |row, result| result[row.billable_metric_filter.key] = row.values }
+
+        [charge_filter_id, values]
+      end
+  end
+  private_class_method :values_at_discard
+
   def display_name(separator: ", ")
     invoice_display_name.presence || (values.map do |value|
       next value.billable_metric_filter.key if value.values == [ChargeFilterValue::ALL_FILTER_VALUES]

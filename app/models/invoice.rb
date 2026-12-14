@@ -112,6 +112,10 @@ class Invoice < ApplicationRecord
   has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
   has_many :credits
   has_many :wallet_transactions
+  has_one :purchased_catalog_wallet_transaction,
+    -> { inbound.where(purchase_amount_cents: 1..) },
+    class_name: "CatalogWalletTransaction",
+    inverse_of: :invoice
   has_many :invoice_subscriptions
   has_many :billing_operations
   has_many :contracts, -> { distinct }, through: :contract_fees
@@ -527,8 +531,31 @@ class Invoice < ApplicationRecord
     open? && subscriptions.any?(&:gated?)
   end
 
+  # Kept open until it is paid: a gated subscription invoice or a credit purchase.
+  def gated?
+    (open? && credit_purchase?) || subscription_gated?
+  end
+
+  # One-offs and credit purchases are paid in full, so no credit note or wallet credit reduces them.
+  def applies_customer_credits?
+    !one_off? && !credit_purchase?
+  end
+
   def subscription_payment_gated?
     open? && subscriptions.any?(&:payment_gated?)
+  end
+
+  def credit_purchase_awaiting_taxes?
+    credit_purchase? && open? && tax_pending?
+  end
+
+  # The finalization step creates a purchase's receipt once the real number exists.
+  def receipt_awaits_finalization?
+    credit_purchase? && !finalized?
+  end
+
+  def credit_purchase_settles_at_finalization?
+    credit_purchase? && purchased_catalog_wallet_transaction&.settles_at_finalization? == true
   end
 
   def voidable?
@@ -882,6 +909,7 @@ class Invoice < ApplicationRecord
     status_changed?(from: "draft", to: "finalized") ||
       status_changed?(from: "generating", to: "finalized") ||
       status_changed?(from: "open", to: "finalized") ||
+      (credit_purchase? && status_changed?(from: "closed", to: "finalized")) ||
       status_changed?(from: "failed", to: "finalized") ||
       status_changed?(from: "pending", to: "finalized")
   end

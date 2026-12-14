@@ -63,6 +63,7 @@ module Invoices
       SendWebhookJob.perform_later("invoice.voided", result.invoice)
       Invoices::ProviderTaxes::VoidJob.perform_later(invoice:)
       Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_later(invoice:) if invoice.should_update_hubspot_invoice?
+      Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if void_quickbooks_invoice?
 
       result
     rescue AASM::InvalidTransition => _e
@@ -78,6 +79,12 @@ module Invoices
     def generate_credit_note_allowed?
       return true unless generate_credit_note
       License.premium?
+    end
+
+    # Integrations::Aggregator::Invoices::VoidService decides whether the QuickBooks invoice is voided.
+    def void_quickbooks_invoice?
+      invoice.integration_resources.joins(:integration)
+        .exists?(resource_type: :invoice, integrations: {type: "Integrations::QuickbooksIntegration"})
     end
 
     def flag_lifetime_usage_for_refresh

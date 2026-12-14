@@ -23,6 +23,7 @@ require:
   - ./dev/cops/stub_perform_all_later_cop.rb
   - ./dev/cops/no_expect_receive_on_job_cop.rb
   - ./dev/cops/v2_timestamp_format_cop.rb
+  - ./dev/cops/perform_later_in_transaction_cop.rb
   - ./dev/cops/model_settings_after_constants_cop.rb
   - ./dev/cops/validate_method_prefix_cop.rb
   - ./dev/cops/update_all_updated_at_cop.rb
@@ -99,6 +100,7 @@ Lago/NoDropColumnOrTable:
     - "db/migrate/20260910151708_drop_enriched_store_migration_tables.rb"
     - "db/migrate/20260921154906_replace_attribution_key_with_attribution_keys.rb"
     - "db/migrate/20260925110807_drop_ended_date_from_contract_rate_cards.rb"
+    - "db/migrate/20261210171758_drop_product_category_from_catalog_wallet_selectors.rb"
 
 # Existing migrations are immutable; enforce these requirements on migrations dated September 30, 2026 or later.
 Lago/MigrationsConcurrentIndex:

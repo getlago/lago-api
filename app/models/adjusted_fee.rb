@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 class AdjustedFee < ApplicationRecord
+  # Caps the digits before any multiplication. The bigint bound below then follows the currency.
+  MAX_UNIT_PRECISE_AMOUNT_EXPONENT = 15
+  # unit_amount_cents and the fee amount_cents are bigint columns.
+  MAX_AMOUNT_CENTS = (2**63) - 1
+
   ADJUSTED_FEE_TYPES = [
     :adjusted_units,
     :adjusted_amount
@@ -37,6 +42,23 @@ class AdjustedFee < ApplicationRecord
       .where("(properties->>'charges_from_datetime')::timestamptz = ?", boundaries.charges_from_datetime&.iso8601(3))
       .where("(properties->>'charges_to_datetime')::timestamptz = ?", boundaries.charges_to_datetime&.iso8601(3))
   }
+
+  # Unparsable input keeps the zero price `.to_f` gave, including "NaN" and "Infinity", which `to_d` keeps.
+  def self.parse_unit_precise_amount(value)
+    parsed = value.to_s.to_d
+    parsed.finite? ? parsed : 0.to_d
+  end
+
+  # True when the unit amount, or the fee amount of units times it, does not fit the bigint columns in that currency.
+  # The exponent cap comes first: "1e200000000" is finite, and rounding it builds an Integer of millions of digits.
+  def self.unit_precise_amount_out_of_range?(value, currency:, units: nil)
+    parsed = parse_unit_precise_amount(value)
+    return true if parsed.exponent > MAX_UNIT_PRECISE_AMOUNT_EXPONENT
+
+    unit_cents = (parsed * Money::Currency.new(currency).subunit_to_unit).abs
+    amount_cents = unit_cents * [parse_unit_precise_amount(units).abs, 1].max
+    amount_cents.round > MAX_AMOUNT_CENTS
+  end
 
   def adjusted_display_name?
     adjusted_units.blank? && adjusted_amount.blank?

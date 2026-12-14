@@ -25,6 +25,13 @@ module Integrations
         discard_on BaseService::NonRetryableFailure do |job, _error|
           job.lock_strategy.unlock(resource: job.lock_key)
         end
+        # NOTE: A QuickBooks invoice waits for the credit memos of the credit notes it uses, synced by their own job.
+        # Once the retries run out, the error webhook is sent and the lock released, as for a discarded run.
+        retry_on Integrations::Aggregator::BasePayload::Failure, wait: :polynomially_longer, attempts: 10 do |job, _error|
+          Integrations::Aggregator::Invoices::CreateService.new(invoice: job.arguments.first[:invoice])
+            .deliver_credit_note_missing_webhook
+          job.lock_strategy.unlock(resource: job.lock_key)
+        end
 
         # NOTE: `executions_for` and `determine_delay` are ActiveJob internals used by `retry_on`,
         # not part of its public API. We reuse them so the per-exception execution counter and jitter

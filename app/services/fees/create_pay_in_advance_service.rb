@@ -19,6 +19,12 @@ module Fees
       fees = []
       result.cached_aggregations = []
 
+      # Jobs enqueued before Events::PayInAdvanceService skipped such values can still carry one.
+      unless billable_metric.pay_in_advance_value_valid?(event.properties)
+        result.fees = []
+        return result
+      end
+
       with_advance_state_lock do
         ActiveRecord::Base.transaction(**isolation_mode) do
           metered_item.pricing_buckets.each do |selected_metered_item|

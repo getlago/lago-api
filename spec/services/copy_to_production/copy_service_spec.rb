@@ -649,8 +649,11 @@ RSpec.describe CopyToProduction::CopyService do
         top_up_max_amount_cents: 50_000,
         taxes: [production.taxes.find_by!(code: "gst")]
       )
-      expect(live_wallet.selectors.map { [it.selector_type, it.fee_type, it.with_product_filters, it.product_category&.code] })
-        .to contain_exactly(["fee_type", "fixed", false, nil], ["product_category", nil, false, "compute"])
+      expect(V2::WalletScope.entries(live_wallet.selectors)).to eq([
+        {type: "contract", fee_types: ["fixed"]},
+        {type: "contract", product_code: "seat", with_product_filters: false}
+      ])
+      expect(V2::WalletScope.entries(live_wallet.selectors)).to eq(V2::WalletScope.entries(wallet.selectors))
       expect(live_wallet.metadata.value).to eq("tier" => "gold")
       expect(live_wallet.credit_allocations.sole).to have_attributes(
         code: "monthly",
@@ -723,11 +726,17 @@ RSpec.describe CopyToProduction::CopyService do
       end
 
       context "with wallet selectors and a credit allocation on the product and its filter" do
+        let(:us) { create(:product_filter, organization: sandbox, product: api, code: "us") }
+
         before do
+          create(:product_filter_value, organization: sandbox, product_filter: us,
+            billable_metric_filter: calls.filters.find_by!(key: "region"), value: "us")
           create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet, selector_type: "product",
-            fee_type: nil, product: api, with_product_filters: true)
+            fee_type: nil, product: api, with_product_filters: true, created_at: 1.minute.ago)
           create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet,
-            selector_type: "product_filters", fee_type: nil, product_filter: eu)
+            selector_type: "product_filters", fee_type: nil, product_filter: eu, created_at: 30.seconds.ago)
+          create(:catalog_wallet_selector, :plan_level, organization: sandbox, plan_wallet: wallet,
+            selector_type: "product_filters", fee_type: nil, product_filter: us, created_at: 15.seconds.ago)
           create(:plan_wallet_credit_allocation, organization: sandbox, plan_wallet: wallet, product: nil, product_filter: eu,
             code: "eu_monthly")
         end
@@ -739,7 +748,14 @@ RSpec.describe CopyToProduction::CopyService do
           live_wallet = production.catalog_plans.find_by!(code: "pro").wallets.sole
           expect(live_wallet.selectors.where(selector_type: %w[product product_filters])
             .map { [it.selector_type, it.product&.code, it.product_filter&.code, it.with_product_filters] })
-            .to contain_exactly(["product", "api", nil, true], ["product_filters", nil, "eu", false])
+            .to contain_exactly(["product", "seat", nil, false], ["product", "api", nil, true],
+              ["product_filters", nil, "eu", false], ["product_filters", nil, "us", false])
+          expect(V2::WalletScope.entries(live_wallet.selectors)).to eq([
+            {type: "contract", fee_types: ["fixed"]},
+            {type: "contract", product_code: "seat", with_product_filters: false},
+            {type: "contract", product_code: "api", with_product_filters: true},
+            {type: "contract", product_code: "api", product_filter_codes: %w[eu us]}
+          ])
           expect(live_wallet.credit_allocations.find_by!(code: "eu_monthly").product_filter)
             .to eq(live_api.filters.find_by!(code: "eu"))
         end
