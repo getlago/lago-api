@@ -769,7 +769,7 @@ RSpec.describe Fees::ChargeService do
     end
 
     context "with a weighted sum cached aggregation closing an earlier period, snapshots off" do
-      let(:organization) { create(:organization) }
+      let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
       let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
 
       def close_month(card, month_start)
