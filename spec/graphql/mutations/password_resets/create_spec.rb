@@ -73,6 +73,70 @@ RSpec.describe Mutations::PasswordResets::Create do
     expect(result["data"]["createPasswordReset"]["id"]).not_to eq(PasswordReset.last.id)
   end
 
+  context "without a reCAPTCHA key" do
+    it "does not call Google and needs no captcha token" do
+      expect { request_reset(email) }.to have_enqueued_job(PasswordResets::CreateJob).with(email)
+
+      expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).not_to have_been_made
+    end
+  end
+
+  context "with a reCAPTCHA key" do
+    let(:request) { instance_double(ActionDispatch::Request, remote_ip: "203.0.113.10") }
+
+    before { stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::PASSWORD_RESET) }
+
+    def request_reset(email, captcha_token: "captcha-token")
+      execute_graphql(query: mutation, request:, variables: {input: {email:, captchaToken: captcha_token}})
+    end
+
+    def error_code(result)
+      result["errors"].first.dig("extensions", "code")
+    end
+
+    it "verifies the captcha and enqueues the password reset job" do
+      expect { request_reset(email) }.to have_enqueued_job(PasswordResets::CreateJob).with(email)
+
+      expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).to have_been_made.once
+    end
+
+    it "refuses a request without a captcha token and does not call Google" do
+      result = nil
+      expect { result = request_reset(email, captcha_token: nil) }.not_to have_enqueued_job(PasswordResets::CreateJob)
+
+      expect(error_code(result)).to eq("captcha_failed")
+      expect(a_request(:post, Signups::VerifyCaptchaService::SITEVERIFY_URL)).not_to have_been_made
+    end
+
+    it "refuses a low score" do
+      stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::PASSWORD_RESET, score: 0.1)
+
+      result = nil
+      expect { result = request_reset(email) }.not_to have_enqueued_job(PasswordResets::CreateJob)
+      expect(error_code(result)).to eq("captcha_failed")
+    end
+
+    it "refuses a token issued for another action" do
+      stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::SIGNUP)
+
+      expect(error_code(request_reset(email))).to eq("captcha_failed")
+    end
+
+    it "does not count refused captchas against the email limit" do
+      stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::PASSWORD_RESET, score: 0.1)
+      5.times { request_reset(email) }
+
+      stub_recaptcha_siteverify(action: Signups::VerifyCaptchaService::PASSWORD_RESET)
+      expect { request_reset(email) }.to have_enqueued_job(PasswordResets::CreateJob)
+    end
+
+    it "still allows 3 requests per email per hour once the captcha passes" do
+      expect { 3.times { request_reset(email) } }.to have_enqueued_job(PasswordResets::CreateJob).exactly(3).times
+
+      expect(error_code(request_reset(email))).to eq("too_many_requests")
+    end
+  end
+
   context "with attempts throttling" do
     it "allows 3 requests per email per hour" do
       expect { 3.times { request_reset(email) } }.to have_enqueued_job(PasswordResets::CreateJob).exactly(3).times

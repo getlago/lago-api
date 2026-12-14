@@ -8,7 +8,8 @@ module Signups
     SIGNUP_GOOGLE = "signup_google"
     SIGNUP_RESEND = "signup_resend"
     SIGNUP_CONFIRM = "signup_confirm"
-    ACTIONS = [SIGNUP, SIGNUP_GOOGLE, SIGNUP_RESEND, SIGNUP_CONFIRM].freeze
+    PASSWORD_RESET = "password_reset"
+    ACTIONS = [SIGNUP, SIGNUP_GOOGLE, SIGNUP_RESEND, SIGNUP_CONFIRM, PASSWORD_RESET].freeze
 
     SITEVERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"
     DEFAULT_MIN_SCORE = 0.5
@@ -24,6 +25,10 @@ module Signups
 
     # Whether a token would be sent to Google at all: the guard counts only those against the Google budget.
     def self.sendable?(token) = token.present? && token.length <= MAX_TOKEN_LENGTH
+
+    # Whether this install has a reCAPTCHA key. Flows open to self-hosted installs, which have none, ask for a captcha
+    # only when this is true.
+    def self.configured? = ENV["LAGO_RECAPTCHA_SECRET_KEY"].present?
 
     def initialize(token:, action:, remote_ip: nil)
       @token = token

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 # Public self-serve signup endpoints call signup_guard_error right after the self-serve gate, before any other work.
+# Password reset calls it too, without that gate, when this install has a reCAPTCHA key.
 # GUARDS holds each endpoint's rules, narrowest first, and reCAPTCHA action, so endpoints declare none of their own.
 module GuardsSignupAttempts
   extend ActiveSupport::Concern
@@ -32,7 +33,9 @@ module GuardsSignupAttempts
     signup_verification: Guard.new(captcha_action: nil, rules: %i[signup_verification_per_ip signup_lookup_per_ip_block]),
     signup_status: Guard.new(captcha_action: nil, rules: %i[signup_status_per_ip signup_lookup_per_ip_block]),
     exchange_signup_secret: Guard.new(captcha_action: nil, rules: %i[signup_exchange_per_ip signup_lookup_per_ip_block]),
-    signup_email_check: Guard.new(captcha_action: nil, rules: %i[signup_email_check_per_ip signup_lookup_per_ip_block])
+    signup_email_check: Guard.new(captcha_action: nil, rules: %i[signup_email_check_per_ip signup_lookup_per_ip_block]),
+    # The mutation keeps counting its own per IP and per email limits, once the captcha passes.
+    password_reset: Guard.new(captcha_action: Signups::VerifyCaptchaService::PASSWORD_RESET, rules: [])
   }.freeze
 
   class_methods do
