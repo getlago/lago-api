@@ -157,6 +157,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           .to change(invoice.error_details.tax_error, :count).from(1).to(0)
       end
 
+      it "enqueues no contract snapshot cleanup for a subscription invoice" do
+        described_class.call(invoice:)
+
+        expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).not_to have_been_enqueued
+      end
+
       context "with a non-recurring invoice" do
         let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
 
@@ -324,11 +330,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
               allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
             end
 
-            it "finalizes the invoice, sends what follows and leaves the cleanup to its job" do
-              expect(pull_taxes_service.call.invoice).to be_finalized
+            it "finalizes the invoice, sends what follows and leaves the cleanup to a job enqueued after the commit" do
+              expect { described_class.call(invoice:) }
+                .to have_enqueued_job_after_commit(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).with(invoice)
+              expect(invoice.reload).to be_finalized
               expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
               expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(hash_including(invoice:))
-              expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).to have_been_enqueued.with(invoice)
             end
           end
 

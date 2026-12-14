@@ -78,7 +78,7 @@ module Invoices
           invoice.save!
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
-          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) unless invoice.draft?
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
           Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
           customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
           invoice.reload
