@@ -617,10 +617,9 @@ class Invoice < ApplicationRecord
     !self_billed && finalized? && syncs_to_accounting?(:sync_invoices) && !product_catalog?
   end
 
-  # Without multi_connection, the customer's first accounting link, as before the invoice snapshots.
   def accounting_integration_customer
     if !organization.feature_flag_enabled?(:multi_connection)
-      customer.integration_customers.accounting_kind.first
+      customer.legacy_accounting_customer
     elsif accounting_connection
       accounting_connection.integration_customer
     else
@@ -628,17 +627,12 @@ class Invoice < ApplicationRecord
     end
   end
 
-  # Without multi_connection, any accounting link of the customer with the setting turned on.
-  def syncs_to_accounting?(setting)
-    if organization.feature_flag_enabled?(:multi_connection)
-      accounting_integration&.public_send(setting) == true
-    else
-      customer.integration_customers.accounting_kind.any? { it.integration.public_send(setting) }
-    end
-  end
-
   def accounting_integration
     accounting_integration_customer&.integration
+  end
+
+  def syncs_to_accounting?(setting)
+    accounting_integration&.public_send(setting) == true
   end
 
   def should_sync_hubspot_invoice?
