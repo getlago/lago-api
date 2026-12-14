@@ -3664,7 +3664,7 @@ type Coupon {
   description: String
   expiration: CouponExpiration!
   expirationAt: ISO8601DateTime
-  feeTypes: [FeeTypesEnum!]!
+  feeTypes: [CouponLimitationFeeTypesEnum!]!
   frequency: CouponFrequency!
   frequencyDuration: Int
   id: ID!
@@ -3705,6 +3705,12 @@ enum CouponFrequency {
   forever
   once
   recurring
+}
+
+enum CouponLimitationFeeTypesEnum {
+  charge
+  fixed_charge
+  subscription
 }
 
 enum CouponStatusEnum {
@@ -9051,7 +9057,7 @@ input JoinOrganizationInput {
 
 input LimitationInput {
   billableMetricIds: [ID!]
-  feeTypes: [FeeTypesEnum!]
+  feeTypes: [CouponLimitationFeeTypesEnum!]
   planIds: [ID!]
 }
 

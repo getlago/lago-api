@@ -15330,7 +15330,7 @@
                     "name": null,
                     "ofType": {
                       "kind": "ENUM",
-                      "name": "FeeTypesEnum",
+                      "name": "CouponLimitationFeeTypesEnum",
                       "ofType": null
                     }
                   }
@@ -15653,6 +15653,35 @@
             },
             {
               "name": "forever",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "possibleTypes": null
+        },
+        {
+          "kind": "ENUM",
+          "name": "CouponLimitationFeeTypesEnum",
+          "description": null,
+          "fields": null,
+          "inputFields": null,
+          "interfaces": null,
+          "enumValues": [
+            {
+              "name": "subscription",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "charge",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "fixed_charge",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
@@ -48018,7 +48047,7 @@
                   "name": null,
                   "ofType": {
                     "kind": "ENUM",
-                    "name": "FeeTypesEnum",
+                    "name": "CouponLimitationFeeTypesEnum",
                     "ofType": null
                   }
                 }
