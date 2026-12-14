@@ -668,11 +668,42 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
 
       before do
         stale_wallet
-        wallet.update!(ongoing_balance_cents: 400)
+        # Moves the balance once the alert is locked, so a read before the lock would still see 600
+        allow(alert).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          original.call(*args) do
+            wallet.update!(ongoing_balance_cents: 400)
+            block.call
+          end
+        end
       end
 
       it "evaluates the balance read under the lock" do
         expect { result }.not_to change(UsageMonitoring::TriggeredAlert, :count)
+        expect(alert.reload.previous_value).to eq(400)
+      end
+    end
+
+    context "with a catalog wallet loaded before its balance moved" do
+      subject(:result) { described_class.call(alert:, alertable: stale_wallet, current_metrics: stale_wallet) }
+
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, balance_cents: 600) }
+      let(:stale_wallet) { CatalogWallet.find(catalog_wallet.id) }
+      let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet:, previous_value: 600) }
+
+      before do
+        create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: alert, value: 500)
+        stale_wallet
+        # Moves the balance once the alert is locked, so a read before the lock would still see 600
+        allow(alert).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          original.call(*args) do
+            catalog_wallet.update!(balance_cents: 400)
+            block.call
+          end
+        end
+      end
+
+      it "triggers on the balance read under the lock" do
+        expect { result }.to change(UsageMonitoring::CatalogWalletTriggeredAlert, :count).by(1)
         expect(alert.reload.previous_value).to eq(400)
       end
     end

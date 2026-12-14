@@ -163,6 +163,12 @@ RSpec.describe UsageMonitoring::ContractAlert do
     end
   end
 
+  describe "#watches_wallet?" do
+    it "is false, keeping the default of an alert evaluated on usage" do
+      expect(alert.watches_wallet?).to be(false)
+    end
+  end
+
   describe "#find_thresholds_crossed" do
     let(:alert) do
       create(
