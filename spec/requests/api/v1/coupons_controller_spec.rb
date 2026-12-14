@@ -97,6 +97,56 @@ RSpec.describe Api::V1::CouponsController do
           expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
         end
       end
+
+      context "when fee_types is null" do
+        let(:create_params) do
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 123,
+            amount_currency: "EUR",
+            expiration: "no_expiration",
+            applies_to: {
+              fee_types: nil
+            }
+          }
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(organization.coupons.find_by(code: "coupon1_code")).to be_nil
+        end
+      end
+
+      context "when fee_types is not a list" do
+        let(:create_params) do
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 123,
+            amount_currency: "EUR",
+            expiration: "no_expiration",
+            applies_to: {
+              fee_types: "subscription"
+            }
+          }
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(organization.coupons.find_by(code: "coupon1_code")).to be_nil
+        end
+      end
     end
   end
 
@@ -149,6 +199,32 @@ RSpec.describe Api::V1::CouponsController do
       it "returns unprocessable_entity error" do
         subject
         expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "when fee_types is null" do
+      let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+      let(:update_params) { {applies_to: {fee_types: nil}} }
+
+      it "returns a validation error and keeps the limitation" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+        expect(coupon.reload.allowed_fee_types).to eq(["subscription"])
+      end
+    end
+
+    context "when fee_types is not a list" do
+      let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+      let(:update_params) { {applies_to: {fee_types: "charge"}} }
+
+      it "returns a validation error and keeps the limitation" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+        expect(coupon.reload.allowed_fee_types).to eq(["subscription"])
       end
     end
   end

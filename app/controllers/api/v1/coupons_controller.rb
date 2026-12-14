@@ -5,7 +5,7 @@ module Api
     class CouponsController < Api::V1::BaseController
       def create
         result = Coupons::CreateService.call(
-          input_params.merge(organization_id: current_organization.id).to_h
+          input_params.merge(organization_id: current_organization.id)
         )
 
         if result.success?
@@ -20,7 +20,7 @@ module Api
 
         result = Coupons::UpdateService.call(
           coupon:,
-          params: input_params.to_h
+          params: input_params
         )
 
         if result.success?
@@ -77,7 +77,7 @@ module Api
       private
 
       def input_params
-        params.require(:coupon).permit(
+        permitted = params.require(:coupon).permit(
           :name,
           :code,
           :description,
@@ -95,7 +95,21 @@ module Api
             billable_metric_codes: [],
             fee_types: []
           ]
-        )
+        ).to_h
+
+        # Strong params silently drop a null or non-list fee_types, which must
+        # reach the validation instead of passing as "no limitation".
+        raw_applies_to = params.require(:coupon)[:applies_to]
+        if raw_applies_to.is_a?(ActionController::Parameters) && raw_applies_to.key?(:fee_types)
+          permitted[:applies_to] = (permitted[:applies_to] || {})
+            .merge(fee_types: raw_fee_types(raw_applies_to[:fee_types]))
+        end
+
+        permitted
+      end
+
+      def raw_fee_types(value)
+        value.is_a?(ActionController::Parameters) ? value.to_unsafe_h : value
       end
 
       def render_coupon(coupon)
