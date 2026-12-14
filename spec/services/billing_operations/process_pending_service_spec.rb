@@ -69,6 +69,16 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
   end
 
+  it "shortens a pending increase at termination even when the renewal was already billed" do
+    renewal = described_class.call!(customer:, timestamp: renewal_at).invoices.sole
+    contract.update!(status: :terminated, terminated_at: timestamp)
+    BillingOperations::TerminateService.call!(contract:, timestamp:)
+
+    expect(result.invoices.sole.total_amount_cents).to eq(1_000) # 2 extra units for 5 days.
+    expect(change.reload.segments.sole).to have_attributes(started_at: change_time, ended_at: timestamp)
+    expect(renewal.reload.total_amount_cents).to eq(24_800)
+  end
+
   context "when a renewal and an adjustment share an invoice date" do
     let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: true) }
     let(:change_time) { cursor + 12.hours }
