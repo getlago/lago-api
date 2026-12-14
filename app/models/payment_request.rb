@@ -82,9 +82,10 @@ class PaymentRequest < ApplicationRecord
   private
 
   def connection_invoice
-    return unless organization.feature_flag_enabled?(:multi_connection)
+    return @connection_invoice if defined?(@connection_invoice)
 
-    invoices.order(:issuing_date, :created_at, :id).first
+    @connection_invoice =
+      (invoices.order(:issuing_date, :created_at, :id).first if organization.feature_flag_enabled?(:multi_connection))
   end
 end
 
