@@ -20,6 +20,23 @@ RSpec.describe Organizations::CreateService do
         end
       end
 
+      context "with the ClickHouse events store and a flag that cannot be stamped" do
+        let(:clickhouse_events_store) { true }
+
+        {"realtime_usage" => "incompatible_with_realtime_usage", "product_catalog" => "incompatible_with_product_catalog"}.each do |other, error|
+          context "with #{other}" do
+            let(:params) { super().merge(feature_flags: ["top_prio_wallet_stamping", other]) }
+
+            it "refuses the organization" do
+              expect { service_result }.not_to change(Organization, :count)
+
+              expect(service_result).not_to be_success
+              expect(service_result.error.messages[:feature_flags]).to eq([error])
+            end
+          end
+        end
+      end
+
       context "with the ClickHouse events store" do
         let(:clickhouse_events_store) { true }
 
