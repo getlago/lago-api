@@ -49,4 +49,29 @@ RSpec.describe Integrations::Aggregator::BasePayload do
       expect(payload.product_item(fee)).to eq(fallback_mapping)
     end
   end
+
+  describe "Fonoa mapping lookup" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+    let(:billable_metric) { create(:billable_metric, organization:) }
+    let(:fee) { instance_double(Fee, billable_metric:) }
+
+    it "returns the Billing Entity mapping over the organization mapping" do
+      create(:fonoa_mapping, integration:, organization:, mappable: billable_metric)
+      entity_mapping = create(:fonoa_mapping, integration:, organization:, billing_entity:, mappable: billable_metric)
+
+      expect(payload.billable_metric_item(fee)).to eq(entity_mapping)
+    end
+
+    it "returns the organization mapping when no Billing Entity mapping exists" do
+      mapping = create(:fonoa_mapping, integration:, organization:, mappable: billable_metric)
+
+      expect(payload.billable_metric_item(fee)).to eq(mapping)
+    end
+
+    it "returns the organization fallback when the billable metric has no mapping" do
+      fallback_mapping = create(:fonoa_collection_mapping, integration:, organization:, mapping_type: :fallback_item)
+
+      expect(payload.billable_metric_item(fee)).to eq(fallback_mapping)
+    end
+  end
 end
