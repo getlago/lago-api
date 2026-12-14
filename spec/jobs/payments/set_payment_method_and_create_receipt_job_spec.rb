@@ -64,4 +64,20 @@ RSpec.describe Payments::SetPaymentMethodAndCreateReceiptJob do
       expect { perform }.to have_enqueued_job(described_class)
     end
   end
+
+  [
+    Stripe::APIConnectionError.new("Connection refused"),
+    Stripe::APIError.new("Internal error"),
+    Stripe::RateLimitError.new("Too many requests")
+  ].each do |error|
+    context "when setting the payment method raises #{error.class}" do
+      before do
+        allow(Payments::SetPaymentMethodService).to receive(:call!).and_raise(error)
+      end
+
+      it "retries the job instead of dying" do
+        expect { perform }.to have_enqueued_job(described_class)
+      end
+    end
+  end
 end
