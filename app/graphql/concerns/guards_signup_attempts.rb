@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Public self-serve signup endpoints call signup_guard_error right after the self-serve gate, before any other work.
-# Password reset calls it too, without that gate, when this install has a reCAPTCHA key.
+# Password reset calls it too, without that gate, when its enforcement switch is on.
 # GUARDS holds each endpoint's rules, narrowest first, and reCAPTCHA action, so endpoints declare none of their own.
 module GuardsSignupAttempts
   extend ActiveSupport::Concern
@@ -11,6 +11,8 @@ module GuardsSignupAttempts
 
   # Counted for each token that will reach Google, once the business limits pass, to bound those calls.
   CAPTCHA_RULES = %i[signup_captcha_per_ip signup_captcha_per_ip_block].freeze
+  # Password reset has its own Google budget so a reset scanner cannot starve the signup one.
+  PASSWORD_RESET_CAPTCHA_RULES = %i[password_reset_captcha_per_ip password_reset_captcha_per_ip_block].freeze
   SIGNUP_RULES = %i[signup_per_ip signup_per_ip_daily signup_per_ip_block].freeze
 
   GUARDS = {
@@ -34,8 +36,8 @@ module GuardsSignupAttempts
     signup_status: Guard.new(captcha_action: nil, rules: %i[signup_status_per_ip signup_lookup_per_ip_block]),
     exchange_signup_secret: Guard.new(captcha_action: nil, rules: %i[signup_exchange_per_ip signup_lookup_per_ip_block]),
     signup_email_check: Guard.new(captcha_action: nil, rules: %i[signup_email_check_per_ip signup_lookup_per_ip_block]),
-    # The mutation keeps counting its own per IP and per email limits, once the captcha passes.
-    password_reset: Guard.new(captcha_action: Signups::VerifyCaptchaService::PASSWORD_RESET, rules: [])
+    # Stops a network already over the per-IP reset limit before calling Google; the mutation keeps the per-email limit.
+    password_reset: Guard.new(captcha_action: Signups::VerifyCaptchaService::PASSWORD_RESET, rules: %i[password_reset_per_ip])
   }.freeze
 
   class_methods do
@@ -59,7 +61,8 @@ module GuardsSignupAttempts
   # that bounds those calls.
   def signup_captcha_error(guard, captcha_token)
     return too_many_attempts_error if signup_rules_at_limit?(guard.rules)
-    if Signups::VerifyCaptchaService.sendable?(captcha_token) && signup_rules_over_limit?(CAPTCHA_RULES)
+    captcha_budget = (guard.captcha_action == Signups::VerifyCaptchaService::PASSWORD_RESET) ? PASSWORD_RESET_CAPTCHA_RULES : CAPTCHA_RULES
+    if Signups::VerifyCaptchaService.sendable?(captcha_token) && signup_rules_over_limit?(captcha_budget)
       return too_many_attempts_error
     end
 

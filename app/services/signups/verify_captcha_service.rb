@@ -26,9 +26,16 @@ module Signups
     # Whether a token would be sent to Google at all: the guard counts only those against the Google budget.
     def self.sendable?(token) = token.present? && token.length <= MAX_TOKEN_LENGTH
 
+    def self.secret_key = ENV["LAGO_RECAPTCHA_SECRET_KEY"]
+
     # Whether this install has a reCAPTCHA key. Flows open to self-hosted installs, which have none, ask for a captcha
     # only when this is true.
-    def self.configured? = ENV["LAGO_RECAPTCHA_SECRET_KEY"].present?
+    def self.configured? = secret_key.present?
+
+    # Password-reset captcha enforcement is an explicit switch, not tied to the key's presence, so the rollout can go:
+    # deploy the API (accepts captcha_token, enforcement off), deploy the front (sends it), then flip this on. The key
+    # must be set when this is on, or every reset fails closed (captcha_unavailable).
+    def self.password_reset_enforced? = ENV["LAGO_RECAPTCHA_PASSWORD_RESET"].to_s.strip == "true"
 
     def initialize(token:, action:, remote_ip: nil)
       @token = token
@@ -69,7 +76,7 @@ module Signups
     attr_reader :token, :action, :remote_ip
 
     def secret_key
-      ENV["LAGO_RECAPTCHA_SECRET_KEY"]
+      self.class.secret_key
     end
 
     # A malformed value never lowers the bar: it refuses every token instead.
