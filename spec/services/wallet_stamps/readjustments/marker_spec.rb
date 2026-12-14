@@ -17,6 +17,39 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     expect(described_class.read(create(:customer))).to eq({})
   end
 
+  describe "the skip" do
+    it "is kept apart from the marker" do
+      described_class.write_skip(customer, overflow:)
+
+      expect(described_class.read_skip(customer)).to eq({overflow:})
+      expect(described_class.read(customer)).to eq({})
+    end
+
+    it "is forgotten after an hour, so the guard is asked again" do
+      described_class.write_skip(customer, overflow:)
+
+      travel(59.minutes) { expect(described_class.read_skip(customer)).to eq({overflow:}) }
+      travel(61.minutes) { expect(described_class.read_skip(customer)).to eq({}) }
+    end
+
+    it "goes with the marker when it is cleared" do
+      described_class.write(customer, overflow:)
+      described_class.write_skip(customer, overflow:)
+      described_class.clear(customer)
+
+      expect(described_class.read_skip(customer)).to eq({})
+    end
+
+    it "can be cleared alone" do
+      described_class.write(customer, overflow:)
+      described_class.write_skip(customer, overflow:)
+      described_class.clear_skip(customer)
+
+      expect(described_class.read_skip(customer)).to eq({})
+      expect(described_class.read(customer)).to eq({overflow:})
+    end
+  end
+
   describe ".meaningful_change?" do
     let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
 

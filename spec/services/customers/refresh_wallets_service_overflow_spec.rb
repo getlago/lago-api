@@ -24,6 +24,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
   end
   let(:period) { Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true).charges_from_datetime.iso8601 }
   let(:marker) { WalletStamps::Readjustments::Marker.read(customer) }
+  let(:skipped) { WalletStamps::Readjustments::Marker.read_skip(customer) }
   let(:key) { [subscription.id, period, billable_metric.id, "wallet_a"] }
   let(:usage_result) { Invoices::CustomerUsageService::Result.new.tap { it.invoice = instance_double(Invoice, fees: []) } }
 
@@ -194,19 +195,41 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the customer has another active subscription" do
-      before do
-        create(:subscription, customer:, organization:, plan: create(:plan, organization:))
-        allow(Rails.logger).to receive(:info)
-      end
+      let!(:other_subscription) { create(:subscription, customer:, organization:, plan: create(:plan, organization:)) }
 
-      it "enqueues nothing, logs the skip and records the overflow so it logs once" do
+      before { allow(Rails.logger).to receive(:info) }
+
+      it "enqueues nothing, logs the skip and remembers it apart from the marker, so it logs once" do
         expect { result }.not_to change { enqueued_count }
         expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=several_subscriptions", "customer_id=#{customer.id}")).once
-        expect(marker[:overflow]).to eq({key => 500})
+        expect(marker).to eq({})
+        expect(skipped[:overflow]).to eq({key => 500})
 
         described_class.call(customer:)
 
         expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=several_subscriptions")).once
+      end
+
+      context "when the reason goes away and the overflow stays the same" do
+        before do
+          described_class.call(customer:)
+          other_subscription.update!(status: :terminated, terminated_at: Time.current)
+        end
+
+        it "asks again once the skip is older than an hour, and arms" do
+          expect { described_class.call(customer:) }.not_to change { enqueued_count }
+
+          travel(61.minutes)
+
+          expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+          expect(skipped).to eq({})
+        end
+
+        it "asks again at once when the overflow moves by a unit" do
+          split[wallet_b][subscription.id][period]["#{billable_metric.id}/wallet_a"] = 700
+
+          expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+        end
       end
     end
 
@@ -265,7 +288,8 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       it "arms nothing, logs the skip once and records the overflow, so a move of it does not run a refresh to skip again" do
         expect { result }.not_to change { enqueued_count }
         expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=progressive_invoice_in_period", "invoice_id=#{invoice.id}", "charge_id=#{charge.id}")).once
-        expect(marker[:overflow]).to eq({key => 500})
+        expect(skipped[:overflow]).to eq({key => 500})
+        expect(marker).to eq({})
       end
     end
 
@@ -334,14 +358,18 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
   end
 
   context "when a refresh finds no overflow while the marker holds one" do
-    before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
+    before do
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
+      WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {key => 500})
+    end
 
-    it "clears the marker, so an overflow that comes back arms again" do
+    it "clears the marker and the skip, so an overflow that comes back arms again" do
       split[wallet_b] = {}
 
       result
 
       expect(marker).to eq({})
+      expect(skipped).to eq({})
     end
   end
 end

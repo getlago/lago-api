@@ -80,22 +80,38 @@ module Customers
       arm_readjustment(overflow) if arm
     end
 
-    # Only enqueues. The marker is the job's to write once it planned, so an enqueue that is dropped or
-    # a job that dies leaves the overflow unplanned instead of looking planned.
+    # Only enqueues: the marker is the job's to write once it planned, so an enqueue that is dropped or a
+    # job that dies leaves the overflow unplanned instead of looking planned. What a refresh records itself
+    # is a skip, apart from the marker and for an hour, so a reason that goes away is asked about again.
     def arm_readjustment(overflow)
       marker = WalletStamps::Readjustments::Marker
 
       if overflow.empty?
         after_commit { marker.clear(customer) }
-      elsif marker.meaningful_change?(previous: marker.read(customer)[:overflow] || {}, current: overflow)
+      elsif unplanned?(overflow) && unskipped?(overflow)
         eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow:, subscriptions: subscription_usages.map { it[:subscription] })
 
         if eligibility.plannable
-          after_commit { WalletStamps::ReadjustJob.arm(customer) }
+          after_commit do
+            marker.clear_skip(customer)
+            WalletStamps::ReadjustJob.arm(customer)
+          end
         else
-          after_commit { marker.write(customer, overflow:) }
+          after_commit { marker.write_skip(customer, overflow:) }
         end
       end
+    end
+
+    def unplanned?(overflow)
+      marker = WalletStamps::Readjustments::Marker
+
+      marker.meaningful_change?(previous: marker.read(customer)[:overflow] || {}, current: overflow)
+    end
+
+    def unskipped?(overflow)
+      marker = WalletStamps::Readjustments::Marker
+
+      marker.meaningful_change?(previous: marker.read_skip(customer)[:overflow] || {}, current: overflow)
     end
 
     def recompute_wallet_stamps

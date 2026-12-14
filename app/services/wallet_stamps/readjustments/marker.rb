@@ -2,13 +2,19 @@
 
 module WalletStamps
   module Readjustments
-    # The overflow per (subscription, period, metric, code) the last run of a customer planned against, or a
-    # refresh decided to skip. Only a run writes it, after its plan: an overflow whose run never happened or
-    # died is still unplanned here. Losing it costs one empty run.
+    # What a customer's arming refreshes compare an overflow with, per (subscription, period, metric, code).
+    #
+    # The marker is the overflow the last run planned against: only the readjustment job writes it, after
+    # its plan, so an overflow whose run never happened or died is still unplanned here. The skip is the
+    # overflow a refresh found no run could plan (several subscriptions, an unsupported metric, a period
+    # with a progressive invoice...). It lives apart and for an hour only, so that once the reason is gone
+    # the guard is asked again even when the overflow has not moved. Losing either costs one empty run.
     class Marker
       TTL = 30.days
-      # What an event can cost is not known to a refresh, so a move of the overflow smaller than a
-      # currency unit is taken for the rounding of the allocator's running total.
+      SKIP_TTL = 1.hour
+      # What an event can cost is not known to a refresh, so a move of the overflow smaller than 100 subunits
+      # (a cent of USD, a unit of a zero-decimal currency) is taken for the rounding of the allocator's
+      # running total.
       MEANINGFUL_CHANGE_CENTS = 100
 
       def self.read(customer)
@@ -19,8 +25,21 @@ module WalletStamps
         Rails.cache.write(key(customer), {overflow:}, expires_in: TTL)
       end
 
+      def self.read_skip(customer)
+        Rails.cache.read(skip_key(customer)) || {}
+      end
+
+      def self.write_skip(customer, overflow:)
+        Rails.cache.write(skip_key(customer), {overflow:}, expires_in: SKIP_TTL)
+      end
+
+      def self.clear_skip(customer)
+        Rails.cache.delete(skip_key(customer))
+      end
+
       def self.clear(customer)
         Rails.cache.delete(key(customer))
+        clear_skip(customer)
       end
 
       def self.meaningful_change?(previous:, current:)
@@ -29,6 +48,10 @@ module WalletStamps
 
       def self.key(customer)
         "wallet_stamps/readjustments/marker/#{customer.id}"
+      end
+
+      def self.skip_key(customer)
+        "wallet_stamps/readjustments/skip/#{customer.id}"
       end
     end
   end
