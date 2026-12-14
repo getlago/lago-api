@@ -136,6 +136,29 @@ RSpec.describe Integrations::Fonoa::Client do
         expect(result.error.error_message).to eq("Fonoa answered HTTP 404")
       end
     end
+
+    context "when Fonoa answers 202 without a body" do
+      before { stub_request(:post, calculations_url).to_return(status: 202, body: "") }
+
+      it "returns an unexpected error" do
+        expect(result).to be_failure
+        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_message).to eq("Fonoa answered HTTP 202 with a body that is not a JSON object")
+      end
+    end
+
+    [Net::WriteTimeout, Errno::EPIPE].each do |error_class|
+      context "when sending the body fails with #{error_class}" do
+        before { stub_request(:post, calculations_url).to_raise(error_class) }
+
+        it "raises a TransientError without cause" do
+          expect { result }.to raise_error(Integrations::Fonoa::TransientError) do |error|
+            expect(error.message).to eq("Fonoa did not answer POST /tax/v2/calculations: #{error_class.name}")
+            expect(error.cause).to be_nil
+          end
+        end
+      end
+    end
   end
 
   describe "#commit" do
@@ -170,21 +193,6 @@ RSpec.describe Integrations::Fonoa::Client do
       end
     end
 
-    context "when the GET that follows reads the status" do
-      before do
-        stub_request(:get, calculation_url)
-          .to_return(status: 200, body: '{"data": {"id": "calc_1", "status": "commited"}}', headers: json_headers)
-      end
-
-      it "returns the committed calculation" do
-        expect(result).to be_success
-
-        read_back = client.get_calculation(calculation_id)
-        expect(read_back).to be_success
-        expect(read_back.calculation["data"]["status"]).to eq("commited")
-      end
-    end
-
     context "when Fonoa answers 404" do
       before { stub_request(:post, commit_url).to_return(status: 404, body: '{"message": "Not found"}') }
 
@@ -213,10 +221,11 @@ RSpec.describe Integrations::Fonoa::Client do
 
     before { stub_request(:get, calculation_url).to_return(status:, body:, headers: json_headers) }
 
-    it "sends the API key" do
+    it "sends the API key and the JSON content type" do
       result
 
-      expect(WebMock).to have_requested(:get, calculation_url).with(headers: {"Ocp-Apim-Subscription-Key" => api_key})
+      expect(WebMock).to have_requested(:get, calculation_url)
+        .with(headers: {"Ocp-Apim-Subscription-Key" => api_key, "Content-Type" => "application/json"})
     end
 
     it "returns the calculation with BigDecimal amounts" do
@@ -233,6 +242,25 @@ RSpec.describe Integrations::Fonoa::Client do
         expect(result).to be_failure
         expect(result.error.code).to eq("unexpected_error")
         expect(result.error.error_message).to eq("Fonoa answered HTTP 200 with a body that is not a JSON object")
+      end
+    end
+
+    context "when the success body is empty" do
+      let(:body) { "" }
+
+      it "returns an unexpected error" do
+        expect(result).to be_failure
+        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_message).to eq("Fonoa answered HTTP 200 with a body that is not a JSON object")
+      end
+    end
+
+    context "when the calculation id is blank" do
+      let(:calculation_id) { "" }
+
+      it "raises an ArgumentError without calling Fonoa" do
+        expect { result }.to raise_error(ArgumentError, "calculation_id is blank")
+        expect(WebMock).not_to have_requested(:get, /fonoa/)
       end
     end
 
@@ -280,6 +308,15 @@ RSpec.describe Integrations::Fonoa::Client do
         end
       end
 
+      context "with errors that are not objects" do
+        let(:body) { '{"errors": ["bad"], "message": "Invalid request"}' }
+
+        it "uses the top-level message" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq("Invalid request")
+        end
+      end
+
       context "with a body that is not JSON" do
         let(:body) { "Bad Request" }
 
@@ -321,7 +358,10 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { "" }
 
         it "raises a ThrottlingError" do
-          expect { result }.to raise_error(BaseService::ThrottlingError) { |error| expect(error.provider_name).to eq("fonoa") }
+          expect { result }.to raise_error(BaseService::ThrottlingError) do |error|
+            expect(error.provider_name).to eq("fonoa")
+            expect(error.cause).to be_nil
+          end
         end
       end
     end
@@ -334,6 +374,7 @@ RSpec.describe Integrations::Fonoa::Client do
         it "raises a TransientError" do
           expect { result }.to raise_error(Integrations::Fonoa::TransientError) do |error|
             expect(error.http_status).to eq(transient_status)
+            expect(error.cause).to be_nil
             expect(error.message).to eq("Fonoa answered HTTP #{transient_status} on GET /tax/v2/calculations/calc_1")
           end
         end
@@ -359,6 +400,7 @@ RSpec.describe Integrations::Fonoa::Client do
         it "raises a TransientError" do
           expect { result }.to raise_error(Integrations::Fonoa::TransientError) do |error|
             expect(error.http_status).to be_nil
+            expect(error.cause).to be_nil
             expect(error.message).to eq("Fonoa did not answer GET /tax/v2/calculations/calc_1: #{error_class.name}")
           end
         end
@@ -392,7 +434,7 @@ RSpec.describe Integrations::Fonoa::Client do
       outcome = yield
       messages << outcome.error&.message << outcome.error.try(:error_message)
     rescue => e
-      messages << e.message
+      messages << e.message << e.cause&.message
     end
 
     before do
