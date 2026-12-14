@@ -116,6 +116,56 @@ RSpec.describe PaymentRequest do
     end
   end
 
+  describe "#accounting_integration_customer" do
+    subject(:method_call) { payment_request.accounting_integration_customer }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:payment_request) { create(:payment_request, organization:, customer:, invoices:) }
+    let(:invoices) { create_list(:invoice, 2, organization:, customer:) }
+    let(:xero_customer) { create(:xero_customer, customer:) }
+    let(:quickbooks_customer) { create(:quickbooks_customer, customer:, is_default: false) }
+
+    context "without multi_connection" do
+      before do
+        xero_customer
+        create(:invoice_connection, invoice: invoices.first, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "returns the customer's accounting connection, ignoring the snapshots" do
+        expect(method_call).to eq(xero_customer)
+      end
+    end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      context "when every invoice shares the same accounting connection" do
+        before do
+          xero_customer
+          invoices.each do |invoice|
+            create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+          end
+        end
+
+        it "returns that connection rather than the customer default" do
+          expect(method_call).to eq(quickbooks_customer)
+        end
+      end
+
+      context "when the invoices use different accounting connections" do
+        before do
+          xero_customer
+          create(:invoice_connection, invoice: invoices.first, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+        end
+
+        it "returns nil" do
+          expect(method_call).to be_nil
+        end
+      end
+    end
+  end
+
   describe "#subscription_payment_gated?" do
     it "returns false because a payment request settles finalized invoices" do
       expect(payment_request.subscription_payment_gated?).to eq(false)
