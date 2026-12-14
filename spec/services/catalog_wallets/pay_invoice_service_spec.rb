@@ -60,6 +60,18 @@ describe CatalogWallets::PayInvoiceService do
       expect(wallet.reload.balance_cents).to eq(0)
     end
 
+    context "when another wallet of the contract got credit since" do
+      let(:second_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100, priority: 20) }
+
+      before { create(:catalog_wallet_transaction, organization:, catalog_wallet: second_wallet, credit_amount_cents: 100) }
+
+      it "returns the first payment and leaves that wallet alone" do
+        expect { result }.not_to change(CatalogWalletTransaction.outbound, :count)
+        expect(result.prepaid_credit_amount_cents).to eq(160)
+        expect(second_wallet.reload.balance_cents).to eq(100)
+      end
+    end
+
     context "when the wallet that paid was terminated and deleted since" do
       before { wallet.update!(terminated_at: Time.current, deleted_at: Time.current) }
 

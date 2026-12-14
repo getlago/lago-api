@@ -61,7 +61,7 @@ module Invoices
 
         # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure here
         # would fail a finalization that already committed.
-        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_later(invoice)
+        RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_later(invoice) if invoice.contract?
       end
 
       result
