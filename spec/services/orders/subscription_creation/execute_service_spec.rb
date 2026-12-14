@@ -675,6 +675,41 @@ RSpec.describe Orders::SubscriptionCreation::ExecuteService, :premium do
             expect(customer.wallets.count).to eq(1)
           end
 
+          context "with a coupon as well" do
+            let(:coupon) { create(:coupon, organization:, amount_cents: 20_000, amount_currency: "EUR") }
+            let(:billing_items) do
+              super().merge(
+                "coupons" => [
+                  {
+                    "id" => coupon.id,
+                    "localId" => "ba54903c-7bd5-4d40-8d51-45a5157005ff",
+                    "type" => "coupon",
+                    "payload" => {"code" => coupon.code, "type" => "fixed_amount", "amountCents" => 20_000},
+                    "overrides" => {"amountCents" => 15_000}
+                  }
+                ]
+              )
+            end
+
+            before do
+              allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+                calls << [:lock, kwargs[:scope]]
+                original.call(**kwargs, &block)
+              end
+            end
+
+            it "is taken after the coupon lock, the order invoicing uses" do
+              Organization.where(id: organization.id).update_all(feature_flags: ["top_prio_wallet_stamping"]) # rubocop:disable Rails/SkipsModelValidations
+              customer.reload
+
+              expect(execute_service.call).to be_success
+
+              expect(calls).to include([:lock, :coupon], [:lock, :wallet_stamp])
+              expect(calls.index([:lock, :coupon])).to be < calls.index([:lock, :wallet_stamp])
+              expect(calls.index([:lock, :wallet_stamp])).to be < calls.index(:subscription)
+            end
+          end
+
           it "is not taken without the flag when the customer has no stamps" do
             execute_service.call
 

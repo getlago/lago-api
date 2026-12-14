@@ -11,8 +11,8 @@ module Orders
       # then reuse. No invoice_id: a subscription is invoiced later by BillSubscriptionJob, and only
       # when the plan is paid in advance.
       def create_records
-        with_wallet_stamp_lock do
-          with_coupon_lock do
+        with_coupon_lock do
+          with_wallet_stamp_lock do
             subscriptions = create_subscriptions
             applied_coupons = apply_coupons
             wallets = create_wallets
@@ -27,7 +27,8 @@ module Orders
       end
 
       # Wallets::CreateService takes this lock for customers with stamps and then writes the customer row, while
-      # Subscriptions::CreateService locks the row first: the lock comes before the customer row here too.
+      # Subscriptions::CreateService locks the row first: the lock comes before the customer row here too, and
+      # after the coupon lock, the order invoicing takes them in.
       def with_wallet_stamp_lock(&block)
         return yield if wallet_credit_items.empty?
 
