@@ -2,7 +2,7 @@
 
 module DunningCampaigns
   class ProcessAttemptService < BaseService
-    Result = BaseResult[:customer, :payment_requests]
+    Result = BaseResult[:customer, :payment_request, :payment_requests]
 
     def initialize(customer:, dunning_campaign_threshold:, billing_entity:)
       @customer = customer
@@ -32,6 +32,7 @@ module DunningCampaigns
         end
 
         result.customer = customer
+        result.payment_request = result.payment_requests.first
       end
 
       result
@@ -78,7 +79,8 @@ module DunningCampaigns
       overdue_invoices
         .order(:issuing_date, :id)
         .includes(:organization, :customer, accounting_connection: :integration_customer)
-        .group_by(&:accounting_integration_customer)
+        .group_by { [it.accounting_integration_customer, it.payment_provider_customer] }
+        .reject { |connection, _| connection&.manual? }
         .values
         .map { |invoices| invoices.map(&:id) }
     end
