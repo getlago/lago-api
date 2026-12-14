@@ -4,11 +4,12 @@ module Types
   module Organizations
     class ActivationStatusEnum < Types::BaseEnum
       graphql_name "OrganizationActivationStatusEnum"
-      description "Whether an organization is open, or a self-serve production organization waiting for a payment method"
+      description "Whether an organization is open, waiting for a payment method, or deactivated by Lago"
 
       DESCRIPTIONS = {
         pending_payment_method: "Waiting for a payment method before it opens",
-        active: "Open"
+        active: "Open",
+        deactivated: "Deactivated by Lago"
       }.freeze
 
       Organization::ACTIVATION_STATUSES.each do |key, status|

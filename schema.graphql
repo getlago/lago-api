@@ -847,6 +847,16 @@ enum AdminActionEnum {
   org_created
 
   """
+  Organization was deactivated
+  """
+  org_deactivated
+
+  """
+  Organization was reactivated
+  """
+  org_reactivated
+
+  """
   Change was rolled back
   """
   rollback
@@ -13217,13 +13227,18 @@ type Organization {
 }
 
 """
-Whether an organization is open, or a self-serve production organization waiting for a payment method
+Whether an organization is open, waiting for a payment method, or deactivated by Lago
 """
 enum OrganizationActivationStatusEnum {
   """
   Open
   """
   active
+
+  """
+  Deactivated by Lago
+  """
+  deactivated
 
   """
   Waiting for a payment method before it opens
