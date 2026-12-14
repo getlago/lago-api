@@ -24,8 +24,8 @@ module Integrations
 
         def integration_customer
           @integration_customer ||=
-            if invoice.is_a?(Invoice)
-              invoice&.accounting_integration_customer
+            if invoice.is_a?(Invoice) || invoice.is_a?(PaymentRequest)
+              invoice.accounting_integration_customer
             else
               customer&.accounting_integration_customer
             end

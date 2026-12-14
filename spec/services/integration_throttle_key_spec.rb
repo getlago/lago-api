@@ -210,6 +210,22 @@ RSpec.describe IntegrationThrottleKey do
             end
           end
 
+          context "when a payment request pays an invoice snapshotted to QuickBooks" do
+            let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
+            let(:payment_request) { create(:payment_request, organization:, customer:, invoices: [invoice]) }
+            let(:payment) { create(:payment, payable: payment_request) }
+
+            before do
+              netsuite_customer
+              create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+            end
+
+            it "returns the limit and the QuickBooks company digest rather than the customer default" do
+              expect(resolve(payment_args)).to eq([3, quickbooks_suffix])
+            end
+          end
+
           context "when the snapshot skipped the accounting connection" do
             before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil) }
 

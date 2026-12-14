@@ -84,7 +84,7 @@ module Types
           .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
           .where(syncable_type: "CreditNote")
           .pluck(:resource_type)
-        accounting_integration = object.customer.integration_customers.accounting_kind.first&.integration
+        accounting_integration = object.invoice.accounting_integration
         expected_types = accounting_integration.is_a?(::Integrations::QuickbooksIntegration) ? object.quickbooks_resource_types : %w[credit_note]
 
         (expected_types - linked_types).any?

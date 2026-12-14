@@ -48,12 +48,7 @@ module Integrations
           end
 
           def integration_customer
-            @integration_customer ||=
-              if invoice.is_a?(Invoice)
-                invoice&.accounting_integration_customer
-              else
-                invoice.customer&.accounting_integration_customer
-              end
+            @integration_customer ||= invoice.accounting_integration_customer
           end
         end
       end
