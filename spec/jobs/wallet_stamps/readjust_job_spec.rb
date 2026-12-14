@@ -56,6 +56,25 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
 
       expect { described_class.perform_now(customer) }.to change { enqueued_readjustments.size }.by(1) # rubocop:disable RSpec/ExpectChange
     end
+
+    it "drops a second perform while the first holds the runtime lock, so two runs never overlap" do
+      calls = 0
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        calls += 1
+        described_class.perform_now(customer) if calls == 1
+        refresh_result
+      end
+
+      described_class.perform_now(customer)
+
+      expect(Customers::RefreshWalletsService).to have_received(:call!).once
+    end
+
+    it "frees the runtime lock when the run ends" do
+      2.times { described_class.perform_now(customer) }
+
+      expect(Customers::RefreshWalletsService).to have_received(:call!).twice
+    end
   end
 
   it "refreshes without arming, then plans with the watermark and the split of that refresh" do

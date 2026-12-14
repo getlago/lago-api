@@ -13,8 +13,15 @@ module WalletStamps
       )
     end
 
-    # Released when the job starts, so a refresh that sees the overflow move during a run can queue the next one.
-    unique :until_executing, on_conflict: :log, lock_ttl: 2.hours
+    # The enqueue lock is released when a run starts, so a refresh that sees the overflow move can queue
+    # the next one; the runtime lock drops a run that starts while another executes, so the writers
+    # built on this never see two plans for one customer. The marker changes only after a plan, and the
+    # running job's rearm_if_moved and the next refresh queue the dropped work again. 15 minutes is far
+    # above a refresh and a walk, and bounds the wait when a worker dies holding the lock.
+    unique :until_and_while_executing,
+      on_conflict: :log,
+      lock_ttl: 2.hours,
+      runtime_lock_ttl: 15.minutes
 
     retry_on BaseService::LockAcquisitionFailure,
       BaseLockService::FailedToAcquireLock,
