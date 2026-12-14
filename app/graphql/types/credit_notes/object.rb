@@ -53,6 +53,9 @@ module Types
 
       field :error_details, [Types::ErrorDetails::Object], null: true
       field :external_integration_id, String, null: true
+      field :external_integration_resource_type, Types::CreditNotes::ExternalIntegrationResourceTypeEnum, null: true do
+        description "Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt"
+      end
       field :integration_syncable, GraphQL::Types::Boolean, null: false
       field :metadata, [Types::Metadata::Object], null: true
       field :tax_provider_id, String, null: true
@@ -92,14 +95,12 @@ module Types
         object.error_details.tax_error.any?
       end
 
-      # The credit memo, or the QuickBooks refund receipt of a credit note that only refunds.
       def external_integration_id
-        integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+        external_integration_resource&.external_id
+      end
 
-        return nil unless integration_customer
-
-        resources = IntegrationResource.where(integration: integration_customer.integration, syncable: object)
-        (resources.find_by(resource_type: :credit_note) || resources.find_by(resource_type: :refund_receipt))&.external_id
+      def external_integration_resource_type
+        external_integration_resource&.resource_type
       end
 
       def tax_provider_id
@@ -107,6 +108,20 @@ module Types
         return nil unless integration_customer
 
         object.integration_resources.where(integration_id: integration_customer.integration_id).last&.external_id
+      end
+
+      private
+
+      # The credit memo, or the QuickBooks refund receipt of a credit note that only refunds.
+      def external_integration_resource
+        @external_integration_resource ||= begin
+          integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+
+          if integration_customer
+            resources = IntegrationResource.where(integration: integration_customer.integration, syncable: object)
+            resources.find_by(resource_type: :credit_note) || resources.find_by(resource_type: :refund_receipt)
+          end
+        end
       end
     end
   end
