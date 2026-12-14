@@ -3,7 +3,7 @@
 module Entitlement
   # Grants one feature, with its privilege values, to a catalog plan and keeps its other features. A feature already
   # granted is refused. The write, its limits and its events are those of the merge: a grant gets a
-  # plan_entitlement.created activity log and webhook with the entitlement_events flag, and nothing without it.
+  # plan_entitlement.created activity log and webhook.
   class PlanEntitlementGrantService < BaseService
     include ::Entitlement::Concerns::OwnerLockConcern
 

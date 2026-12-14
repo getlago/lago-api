@@ -51,22 +51,8 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
       let(:other_value) { create(:entitlement_value, entitlement: other_entitlement, privilege:, organization:, value: entitlement_value.value) }
 
       before do
-        # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-        organization.enable_feature_flag!(:entitlement_events)
         other_value
         allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      end
-
-      context "without the entitlement_events flag" do
-        before { organization.disable_feature_flag!(:entitlement_events) }
-
-        it "discards the entitlement, logs nothing and sends no webhook" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(entitlement.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
       end
 
       it "discards the entitlement and its value, and keeps those of another catalog plan" do
@@ -215,7 +201,6 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
         let(:entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:) }
 
         it "answers success to the first of two concurrent deletes and not found to the second, with one event" do
-          organization.enable_feature_flag!(:entitlement_events)
           allow(Utils::ActivityLog).to receive(:produce).and_call_original
           holder = hold_plan_lock(catalog_plan.id, model: CatalogPlan)
           locked.pop

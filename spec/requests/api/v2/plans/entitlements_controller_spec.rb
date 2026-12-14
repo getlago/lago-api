@@ -409,8 +409,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       value
       other_value
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      # The per-entitlement events are behind the entitlement_events flag, see "without the entitlement_events flag".
-      organization.enable_feature_flag!(:entitlement_events)
     end
 
     shared_examples "a refused remove" do
@@ -444,18 +442,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         expect(json[:plan_entitlement][:deleted_at]).to be_present
         expect(entitlement.reload).to be_discarded
         expect(value.reload).to be_discarded
-      end
-    end
-
-    context "without the entitlement_events flag" do
-      before { organization.disable_feature_flag!(:entitlement_events) }
-
-      it "removes the entitlement, logs nothing and sends no webhook" do
-        expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-        expect(response).to have_http_status(:success)
-        expect(entitlement.reload).to be_discarded
-        expect(Utils::ActivityLog).not_to have_received(:produce)
       end
     end
 
@@ -675,7 +661,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      organization.enable_feature_flag!(:entitlement_events)
     end
 
     it "answers the missing plan parameter of the plan update" do
@@ -696,7 +681,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      organization.enable_feature_flag!(:entitlement_events)
     end
 
     it "reads the path as an unknown feature code" do
@@ -714,7 +698,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      organization.enable_feature_flag!(:entitlement_events)
     end
 
     %i[put patch].each do |http_method|
@@ -802,9 +785,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
-    context "with the entitlement_events flag" do
+    context "with activity logs available" do
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
       end
 
@@ -839,13 +821,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           expect(Utils::ActivityLog).not_to have_received(:produce)
         end
       end
-    end
-
-    it "sends nothing without the entitlement_events flag" do
-      expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-      expect(response).to have_http_status(:success)
-      expect(Utils::ActivityLog).not_to have_received(:produce)
     end
 
     context "with codes containing a dot and a slash" do
@@ -1089,9 +1064,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       expect(other_value.reload).not_to be_discarded
     end
 
-    context "with the entitlement_events flag" do
+    context "with activity logs available" do
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
       end
 
@@ -1112,13 +1086,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         ).once
         expect(Utils::ActivityLog).to have_received(:produce).once
       end
-    end
-
-    it "sends nothing without the entitlement_events flag" do
-      expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-      expect(response).to have_http_status(:success)
-      expect(Utils::ActivityLog).not_to have_received(:produce)
     end
 
     context "when the value was already removed" do
@@ -1704,9 +1671,8 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
-    context "with the entitlement_events flag and a webhook endpoint" do
+    context "with a webhook endpoint" do
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         create(:webhook_endpoint, organization:)
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
       end
@@ -1735,13 +1701,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           expect(Utils::ActivityLog).to have_received(:produce).once
         end
       end
-    end
-
-    it "sends nothing without the entitlement_events flag" do
-      expect { request }.not_to have_enqueued_job(SendWebhookJob)
-
-      expect(response).to have_http_status(:success)
-      expect(Utils::ActivityLog).not_to have_received(:produce)
     end
 
     context "without the product catalog", product_catalog: false do

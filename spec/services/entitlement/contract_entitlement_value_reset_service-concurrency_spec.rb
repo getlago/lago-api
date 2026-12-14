@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Entitlement::ContractEntitlementValueResetService, transaction: false do
   # The organization factory also creates a webhook endpoint.
-  let(:organization) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }

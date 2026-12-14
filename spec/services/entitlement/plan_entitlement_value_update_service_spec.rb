@@ -133,11 +133,10 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
         end
       end
 
-      context "with the entitlement_events flag" do
+      context "with activity logs available" do
         let(:other_value) { create(:entitlement_value, organization:, entitlement:, privilege: string_privilege, value: "gold") }
 
         before do
-          organization.enable_feature_flag!(:entitlement_events)
           allow(Utils::ActivityLog).to receive(:available?).and_return(true)
           other_value
         end
@@ -168,8 +167,6 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
       context "with the same value once cast" do
         let(:value) { "10" }
 
-        before { organization.enable_feature_flag!(:entitlement_events) }
-
         it "writes nothing, keeps updated_at and sends nothing" do
           updated_at = entitlement.reload.updated_at
 
@@ -198,7 +195,6 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
       let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:, privilege: boolean_privilege, value: "t") }
 
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         entitlement_value
       end
 
@@ -210,11 +206,10 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
       end
     end
 
-    context "with the entitlement_events flag" do
+    context "with activity logs available" do
       let(:other_value) { create(:entitlement_value, organization:, entitlement:, privilege: string_privilege, value: "gold") }
 
       before do
-        organization.enable_feature_flag!(:entitlement_events)
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
         other_value
       end
@@ -263,18 +258,6 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
           expect(result).not_to be_success
           expect(Utils::ActivityLog).not_to have_received(:produce)
         end
-      end
-    end
-
-    context "without the entitlement_events flag" do
-      before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
-
-      it "writes the value, logs nothing and sends no webhook" do
-        expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-        expect(result).to be_success
-        expect(stored_value(integer_privilege)).to eq("60")
-        expect(Utils::ActivityLog).not_to have_received(:produce)
       end
     end
 

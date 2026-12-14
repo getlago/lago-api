@@ -15,8 +15,7 @@ module Entitlement
       super
     end
 
-    # A catalog plan gets no plan.updated event: with the entitlement_events flag, it gets a plan_entitlement.updated
-    # activity log and webhook, and without it nothing is sent.
+    # A catalog plan gets no plan.updated event: it gets a plan_entitlement.updated activity log and webhook instead.
     activity_loggable(
       action: "plan.updated",
       record: -> { entitlement && owner },
@@ -65,14 +64,13 @@ module Entitlement
         entitlement_before = reload_plan_entitlement(entitlement.id)
         result.not_found_failure!(resource: missing_value_resource).raise_if_error! unless locked_value && entitlement_before
 
-        events = catalog_plan_entitlement_events?(entitlement.organization)
-        values_before = render_plan_entitlement_values(entitlement_before) if events
+        values_before = render_plan_entitlement_values(entitlement_before)
         locked_value.discard!
         # Its values are its content: its updated_at tells API and webhook clients they changed.
         Entitlement.where(id: entitlement.id).touch_all # rubocop:disable Rails/SkipsModelValidations
 
         result.entitlement = reload_plan_entitlement(entitlement.id)
-        send_plan_entitlement_updated_events(result.entitlement, values_before) if events
+        send_plan_entitlement_updated_events(result.entitlement, values_before)
       end
     end
 

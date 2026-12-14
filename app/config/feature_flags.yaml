@@ -106,10 +106,6 @@ contract_alerts:
   description: "Show usage alerts on contracts (alerts v2) in the app. The API no longer reads it: every product_catalog organization has them"
   owners: ["@lovrocolic"]
 
-entitlement_events:
-  description: "Send per-entitlement activity logs and webhooks (plan_entitlement.*, contract_entitlement.*) for catalog plans and contracts"
-  owners: ["@groyoh"]
-
 omit_large_invoice_webhook_fees:
   description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]

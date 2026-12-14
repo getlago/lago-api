@@ -6,7 +6,7 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
   subject(:result) { described_class.call(contract:, feature_code:, values:) }
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
   let_it_be(:seats) { create(:feature, organization:, code: "seats") }
@@ -431,17 +431,6 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
           expect(result.error).to be_a(BaseService::NotFoundFailure)
           expect(result.error.resource).to eq("contract")
         end
-      end
-    end
-
-    context "without the entitlement_events flag" do
-      before { organization.update!(feature_flags: []) }
-
-      it "grants the feature and sends no event" do
-        expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-        expect(result).to be_success
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
       end
     end
   end
