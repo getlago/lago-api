@@ -213,10 +213,18 @@ module WalletStamps
           timestamp: entry.timestamp,
           from_code:,
           to_code:,
-          kind: entry.moved ? :rewrite : :move,
+          kind: move_kind(entry, repair),
           value: entry.value,
           price_bucket: entry.price_bucket
         )
+      end
+
+      # A rewrite of a pair whose reversal is stale (the client re-sent the original with another value) is
+      # its own kind: the writer has to produce the reversal again as well as the replacement.
+      def move_kind(entry, repair)
+        return :move unless entry.moved
+
+        repair ? :rewrite_repair : :rewrite
       end
 
       def skip(reason, **context)

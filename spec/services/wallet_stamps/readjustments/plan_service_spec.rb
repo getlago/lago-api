@@ -500,8 +500,23 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       create_wallet("wallet_c", 3, "wallet_b" => 300)
     end
 
-    it "plans one rewrite of it, in place of the repair" do
-      expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite]])
+    it "plans one move of it that keeps the repair: the stale reversal is still there to re-produce with the replacement" do
+      expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite_repair]])
+      expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"))
+    end
+
+    context "when the pair only moves on, with its reversal still the exact negation" do
+      let(:rows) do
+        events("e", 10) + [
+          row("e-11", 11, value: 3),
+          row("e-11-wallet-readjustment-reversal", 11, value: -3),
+          row("e-11-wallet-readjustment-replacement", 11, value: 3, code: "wallet_b")
+        ]
+      end
+
+      it "plans a plain rewrite" do
+        expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite]])
+      end
     end
   end
 
