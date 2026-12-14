@@ -21,7 +21,7 @@ module Organizations
     def initialize(organization:, time_budget:, batch_size: nil)
       @organization = organization
       @time_budget = time_budget
-      @batch_size = batch_size
+      @batch_size_override = batch_size
       super
     end
 
@@ -43,7 +43,7 @@ module Organizations
 
     private
 
-    attr_reader :organization, :time_budget, :deadline
+    attr_reader :organization, :time_budget, :batch_size_override, :deadline
 
     # Returns whether the organization is gone.
     def purge
@@ -150,7 +150,9 @@ module Organizations
     end
 
     # The versions of rows the app deleted before the purge: a `destroy` version outlives its row, and its snapshot is
-    # the only link left to the organization. Reads `versions` by id ranges, from where the last run stopped.
+    # the only link left to the organization. Reads `versions` by id ranges, from where the last run stopped, and takes
+    # every version of a matched item along: a `create` version written before its table had `organization_id` does not
+    # name the organization.
     def purge_detached_versions
       last_id = in_batch_transaction { connection.select_value("SELECT max(id) FROM versions").to_i }
       cursor = Rails.cache.read(versions_cursor_key).to_i
@@ -162,8 +164,11 @@ module Organizations
         deleted = in_batch_transaction do
           connection.exec_delete(<<~SQL, "Organizations::Purge", [organization.id, cursor, upper])
             DELETE FROM versions
-            WHERE id > $2 AND id <= $3
-              AND (object ->> 'organization_id' = $1 OR object_changes -> 'organization_id' ->> 1 = $1)
+            WHERE (item_type, item_id) IN (
+              SELECT item_type, item_id FROM versions
+              WHERE id > $2 AND id <= $3
+                AND (object ->> 'organization_id' = $1 OR object_changes -> 'organization_id' ->> 1 = $1)
+            )
           SQL
         end
         count("versions", deleted)
@@ -238,7 +243,7 @@ module Organizations
     end
 
     def batch_size(table)
-      Integer(@batch_size || ((table == Purge::ROOT) ? Purge::Plan::DEFAULT_BATCH_SIZE : plan.batch_size(table)))
+      Integer(batch_size_override || ((table == Purge::ROOT) ? Purge::Plan::DEFAULT_BATCH_SIZE : plan.batch_size(table)))
     end
 
     def versions_cursor_key

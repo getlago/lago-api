@@ -134,6 +134,116 @@ RSpec.describe Organizations::PurgeService do
     end
   end
 
+  # The `create` version of a row written before its table had `organization_id` names no organization: only the
+  # `destroy` version of the same row does.
+  context "with a deleted row whose older version does not name the organization" do
+    let(:other_organization) { create(:organization) }
+    let(:version_ids) { insert_versions(organization) }
+    let(:other_version_ids) { insert_versions(other_organization) }
+
+    before do
+      version_ids
+      other_version_ids
+    end
+
+    it "deletes every version of the row and keeps those of the other organization" do
+      expect(result.finished).to be(true)
+      expect(PaperTrail::Version.where(id: version_ids)).to be_empty
+      expect(PaperTrail::Version.where(id: other_version_ids).count).to eq(2)
+    end
+
+    def insert_versions(organization)
+      item_id = SecureRandom.uuid
+      versions = [
+        {event: "create", object: nil, object_changes: {"id" => [nil, item_id], "tax_id" => [nil, SecureRandom.uuid]}},
+        {event: "destroy", object: {"id" => item_id, "organization_id" => organization.id}, object_changes: nil}
+      ]
+      versions.map { PaperTrail::Version.create!(item_type: "Customer::AppliedTax", item_id:, **it).id }
+    end
+  end
+
+  context "when deleting a row of a late table writes a row of an earlier one", transaction: false do
+    let(:add_on) { create(:add_on, organization:) }
+
+    before do
+      add_on
+      ActiveRecord::Base.connection.execute(<<~SQL)
+        CREATE FUNCTION purge_spec_late_row() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO webhook_endpoints (organization_id, webhook_url, created_at, updated_at)
+          VALUES (OLD.organization_id, 'https://late.example.com', now(), now());
+          RETURN OLD;
+        END
+        $$;
+        CREATE TRIGGER purge_spec_late_row AFTER DELETE ON add_ons FOR EACH ROW EXECUTE FUNCTION purge_spec_late_row();
+      SQL
+    end
+
+    after do
+      ActiveRecord::Base.connection.execute(<<~SQL)
+        DROP TRIGGER IF EXISTS purge_spec_late_row ON add_ons;
+        DROP FUNCTION IF EXISTS purge_spec_late_row();
+      SQL
+    end
+
+    it "walks the plan again and deletes that row" do
+      plan = Organizations::Purge::Plan.new
+      expect(plan.tables.index("webhook_endpoints")).to be < plan.tables.index("add_ons")
+
+      expect(result.finished).to be(true)
+      expect(result.deleted_counts).to include("add_ons" => 1)
+      expect(WebhookEndpoint.where(webhook_url: "https://late.example.com")).to be_empty
+      expect(Organization.exists?(organization.id)).to be(false)
+    end
+  end
+
+  context "when the time budget ends in the middle of a table", transaction: false do
+    subject(:result) { described_class.call(organization:, time_budget:, batch_size: 1) }
+
+    let(:customers) { create_pair(:customer, organization:) }
+    let(:clock) { {now: 0.0} }
+    # The clock passes the budget of the first call once it deletes a customer, and stays there.
+    let(:subscriber) do
+      ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+        clock[:now] = 1.hour.to_f if payload[:sql].include?('DELETE FROM "customers"')
+      end
+    end
+
+    before do
+      customers
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { clock[:now] }
+      subscriber
+    end
+
+    after { ActiveSupport::Notifications.unsubscribe(subscriber) }
+
+    it "stops with a customer left, and a later call finishes the purge" do
+      expect(result.finished).to be(false)
+      expect(result.deleted_counts).to include("customers" => 1)
+      expect(Customer.where(id: customers.map(&:id)).count).to eq(1)
+
+      resumed = described_class.call(organization:, time_budget:, batch_size: 1)
+
+      expect(resumed.finished).to be(true)
+      expect(resumed.deleted_counts).to include("customers" => 1)
+      expect(Customer.where(id: customers.map(&:id))).to be_empty
+      expect(Organization.exists?(organization.id)).to be(false)
+    end
+  end
+
+  context "with the deletion request of the organization" do
+    let(:deletion_request) { create(:organization_deletion_request, organization:) }
+
+    before { deletion_request }
+
+    it "keeps it" do
+      expect(result.finished).to be(true)
+      expect(Organization.exists?(organization.id)).to be(false)
+      expect(OrganizationDeletionRequest.exists?(deletion_request.id)).to be(true)
+    end
+  end
+
   # Every purged table holds a row of both organizations, built from its factory. The first one is purged one row per
   # batch, so every self reference and every deferred tombstone crosses a batch boundary.
   context "with a row of two organizations in every purged table", :versioning, transaction: false do
