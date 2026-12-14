@@ -143,46 +143,43 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
     end
   end
 
-  context "when the alert has no baseline", :sentry do
+  it "takes no lock that holds off a balance change when every alert has its baseline" do
+    statements = capture_sql { result }
+
+    expect(statements).not_to include(a_string_matching(/FOR NO KEY UPDATE/))
+  end
+
+  context "when the alert has no baseline" do
     let(:previous_value) { nil }
     let(:last_processed_at) { nil }
-    let(:report) do
-      ["[alerts] catalog wallet alert without a baseline", :warning, {alert_id: alert.id, catalog_wallet_id: catalog_wallet.id, organization_id: organization.id}]
-    end
 
-    before { allow(Rails.logger).to receive(:warn) }
-
-    def reported
-      sentry_events.map { [it.message, it.level, it.extra] }
-    end
-
-    it "skips it and reports the missed hook, since the wallet holds credit" do
-      expect { result }.not_to change { alert.reload.attributes }
-
-      expect(alert.all_triggered_alerts).to be_empty
-      expect(Rails.logger).to have_received(:warn).with(
-        "[alerts] catalog wallet alert without a baseline alert_id=#{alert.id} catalog_wallet_id=#{catalog_wallet.id} organization_id=#{organization.id}"
-      )
-      expect(reported).to eq([report])
-    end
-
-    context "with another alert that has its baseline" do
-      # The alert without a baseline sorts first, so a run that stopped at it would skip the other one
-      let(:alert) do
-        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000001", organization:, catalog_wallet:, alert_type: "balance", code: "low_balance", previous_value:, last_processed_at:)
-      end
-      let(:ongoing_alert) do
-        create(:catalog_wallet_alert, id: "00000000-0000-4000-8000-000000000002", organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
-      end
-
-      before { create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000) }
-
-      it "still evaluates the other one" do
+    it "starts it from the committed balance, seeding the lines already past without announcing them" do
+      freeze_time do
         result
+
+        expect(alert.reload).to have_attributes(previous_value: 1_500, last_processed_at: Time.current)
+        expect(alert.all_triggered_alerts.sole).to have_attributes(kind: "seeded", current_value: 1_500)
+        expect(alert.all_triggered_alerts.sole.crossed_thresholds.pluck("code")).to match_array(%w[low critical])
+        expect(SendWebhookJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when starting it raises" do
+      let(:ongoing_alert) do
+        create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value: 12_000, last_processed_at: 1.hour.ago)
+      end
+
+      before do
+        create(:catalog_wallet_alert_threshold, organization:, catalog_wallet_alert: ongoing_alert, value: 2_000)
+        allow(UsageMonitoring::CatalogWalletAlerts::BaselineService).to receive(:call!).and_raise(ActiveRecord::StatementInvalid, "boom")
+      end
+
+      it "still evaluates the alerts that have a baseline, then raises" do
+        expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
         expect(ongoing_alert.reload.previous_value).to eq(1_500)
         expect(ongoing_alert.all_triggered_alerts.count).to eq(1)
-        expect(reported).to eq([report])
+        expect(alert.reload.previous_value).to be_nil
       end
     end
 
@@ -208,10 +205,9 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         end
       end
 
-      it "evaluates it from that baseline instead of reporting it" do
+      it "evaluates it from that baseline" do
         result
 
-        expect(reported).to be_empty
         expect(alert.all_triggered_alerts.sole.crossed_thresholds.pluck("code")).to eq(["critical"])
         expect(alert.reload.previous_value).to eq(1_500)
       end
@@ -230,22 +226,20 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
         end
       end
 
-      it "reports the missed hook on the balance read under the lock" do
+      it "starts it from the balance read under the lock" do
         result
 
-        expect(reported).to eq([report])
+        expect(alert.reload.previous_value).to eq(1_500)
       end
     end
 
     context "when the wallet is empty" do
       let(:balance_cents) { 0 }
 
-      it "skips it quietly, since it waits for the first credit" do
+      it "leaves it waiting for the first credit" do
         expect { result }.not_to change { alert.reload.attributes }
 
         expect(alert.all_triggered_alerts).to be_empty
-        expect(Rails.logger).not_to have_received(:warn)
-        expect(reported).to be_empty
       end
 
       context "with an ongoing balance alert" do
@@ -253,10 +247,11 @@ RSpec.describe UsageMonitoring::ProcessCatalogWalletAlertsService do
           create(:catalog_wallet_alert, organization:, catalog_wallet:, alert_type: "ongoing_balance", code: "low_ongoing", previous_value:, last_processed_at:)
         end
 
-        it "reports the missed hook, since an ongoing balance alert starts even at 0" do
-          expect { result }.not_to change { alert.reload.attributes }
+        it "starts it, since an ongoing balance alert starts even at 0, with nothing seeded" do
+          result
 
-          expect(reported).to eq([report])
+          expect(alert.reload.previous_value).to eq(0)
+          expect(alert.all_triggered_alerts).to be_empty
         end
       end
     end

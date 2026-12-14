@@ -20,6 +20,8 @@ module CatalogWallets
         wallet.save!
 
         after_commit { CatalogWallets::ThresholdTopUpService.call(wallet:) }
+        # Only dispatched, as in v1: an alert never fails or rolls back a balance change
+        UsageMonitoring::DispatchCatalogWalletAlertsService.call!(catalog_wallet: wallet)
       end
     end
   end
