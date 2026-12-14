@@ -4839,7 +4839,7 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with the snapshot_backfill context" do
-      let(:organization) { create_default(:organization) }
+      let(:organization) { create_default(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
       let(:context) { :snapshot_backfill }
       let(:invoice) { nil }
 
@@ -4847,7 +4847,7 @@ RSpec.describe Fees::ChargeService, :premium do
         create(:charge_fee, invoice: nil, organization:, subscription:, charge:, properties: boundaries.to_h)
       end
 
-      it "persists the snapshots without the flag, saving no fee" do
+      it "persists the snapshots even when opted out, saving no fee" do
         expect { charge_subscription_service.call }.not_to change(Fee, :count)
 
         expect(snapshots.sole).to have_attributes(

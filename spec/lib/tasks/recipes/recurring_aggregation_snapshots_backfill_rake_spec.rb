@@ -152,7 +152,6 @@ RSpec.describe "recipes:recurring_aggregation_snapshots:backfill" do # rubocop:d
   end
 
   context "with backfillable contracts" do
-    let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
     let(:contract) { create(:contract, organization:, customer:) }
     let(:contract_ids) { "" }
 

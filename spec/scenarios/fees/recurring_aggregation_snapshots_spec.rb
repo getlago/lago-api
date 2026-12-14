@@ -150,7 +150,7 @@ describe "Recurring aggregation snapshots", transaction: false do
     end
 
     context "with the skip_recurring_aggregation_snapshots feature flag" do
-      let(:feature_flags) { %w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots persisted_recurring_values] }
+      let(:feature_flags) { %w[skip_recurring_aggregation_snapshots] }
 
       it "bills from the full history without writing snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
@@ -219,8 +219,6 @@ describe "Recurring aggregation snapshots", transaction: false do
     include_examples "bills the same with every snapshot flag"
 
     context "with a snapshot edited after it was written" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
-
       # A read that ignores the stored values bills the full history, as every other example expects
       def change_catalog
         RecurringAggregationSnapshot.where(organization:).sole.update!(units: 115, events_count: 4)
@@ -250,7 +248,6 @@ describe "Recurring aggregation snapshots", transaction: false do
 
   describe "with an event re-sent after the snapshot that holds it", clickhouse: true do
     let(:clickhouse_events_store) { true }
-    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
 
     # events_raw keeps each insert, events_enriched the latest one
     def send_event(amount, at:, timestamp: at, transaction_id: SecureRandom.uuid)
@@ -303,7 +300,6 @@ describe "Recurring aggregation snapshots", transaction: false do
   end
 
   describe "with more billed periods than kept snapshots" do
-    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
     let(:may_snapshot) { Time.utc(2026, 5, 31).end_of_day.floor(6) }
     let(:june_snapshot) { Time.utc(2026, 6, 30).end_of_day.floor(6) }
 
@@ -469,7 +465,6 @@ describe "Recurring aggregation snapshots", transaction: false do
     let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "amount") }
     let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
     let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1"}).tap { region } }
-    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
 
     def send_event(amount, **)
       super(amount, region: "us", **)
@@ -539,7 +534,6 @@ describe "Recurring aggregation snapshots", transaction: false do
     include_context "with pricing group keys removed after a snapshot"
 
     let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "amount") }
-    let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
 
     # Without snapshots, the cached rows are grouped and an ungrouped read finds none
     it "starts April from the sum of the March group levels" do
