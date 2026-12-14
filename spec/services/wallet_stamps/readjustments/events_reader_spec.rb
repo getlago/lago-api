@@ -19,11 +19,12 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
   let(:sqls) { [] }
   let(:connection) { instance_double(ActiveRecord::ConnectionAdapters::AbstractAdapter) }
   let(:sql) { sqls.sole }
+  let(:clickhouse_rows) { [] }
 
   before do
     allow(connection).to receive(:select_all) do |statement|
       sqls << statement
-      []
+      clickhouse_rows
     end
     allow(Events::Stores::Utils::ClickhouseConnection).to receive(:connection_with_retry).and_yield(connection)
   end
@@ -49,6 +50,30 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
 
     expect(sql).to include("FROM events_enriched FINAL")
     expect(sql).to include("ORDER BY timestamp ASC, transaction_id ASC")
+  end
+
+  context "with the row ClickHouse returns" do
+    let(:clickhouse_rows) do
+      [{"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => BigDecimal("1.5"), "wallet_code" => "wallet_a", "price_bucket" => 1}]
+    end
+
+    it "turns the timestamp, which comes back as a string, into a UTC time" do
+      expect(rows.sole).to have_attributes(
+        transaction_id: "a-1",
+        timestamp: Time.utc(2026, 12, 14, 10, 0, 1.25r),
+        value: BigDecimal("1.5"),
+        wallet_code: "wallet_a",
+        price_bucket: 1
+      )
+      expect(rows.sole.timestamp).to be_a(Time).or be_a(ActiveSupport::TimeWithZone)
+    end
+  end
+
+  it "keeps the deduplication of FINAL to the main read: the set of originals needs none" do
+    rows
+
+    expect(sql.scan("FINAL").size).to eq(1)
+    expect(sql).to include("FROM events_enriched FINAL WHERE")
   end
 
   it "reads no wallet code that is empty" do

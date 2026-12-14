@@ -33,7 +33,7 @@ module WalletStamps
           connection.select_all(sql).map do |row|
             Row.new(
               transaction_id: row["transaction_id"],
-              timestamp: row["timestamp"],
+              timestamp: ActiveSupport::TimeZone["UTC"].parse(row["timestamp"].to_s),
               value: BigDecimal(row["decimal_value"].to_s),
               wallet_code: row["wallet_code"],
               price_bucket: row["price_bucket"].to_i
@@ -83,7 +83,7 @@ module WalletStamps
       def originals_of_readjustments_sql
         <<~SQL.squish
           SELECT replaceRegexpOne(transaction_id, '-wallet-readjustment-(reversal|replacement)$', '')
-          FROM events_enriched FINAL
+          FROM events_enriched
           WHERE #{scope_conditions.join(" AND ")} AND #{READJUSTMENT_ROWS}
         SQL
       end
