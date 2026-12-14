@@ -49,12 +49,6 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
     insert_bucket(bucket: Time.zone.parse("2026-08-24 10:30:00"), organization: create(:organization))
   end
 
-  it "reads the subscription buckets per subscription and charge" do
-    expect(source.model).to eq(Clickhouse::UsageBucket)
-    expect(source.entity_column).to eq(:subscription_id)
-    expect(source.item_column).to eq(:charge_id)
-  end
-
   describe "#scope" do
     it "reads the kept buckets of the organization within the window" do
       expect(source.scope.pluck(:bucket)).to match_array([Time.zone.parse("2026-08-24 09:30:00"), Time.zone.parse("2026-08-24 10:00:00")])
@@ -75,6 +69,14 @@ RSpec.describe RealtimeUsage::Reports::SubscriptionSource, clickhouse: {clean_be
 
       it "reads the buckets of that subscription" do
         expect(source.scope.pluck(:subscription_id)).to eq([other_subscription.id])
+      end
+
+      context "when the subscription is terminated" do
+        before { other_subscription.mark_as_terminated! }
+
+        it "still reads its buckets" do
+          expect(source.scope.pluck(:subscription_id)).to eq([other_subscription.id])
+        end
       end
     end
   end

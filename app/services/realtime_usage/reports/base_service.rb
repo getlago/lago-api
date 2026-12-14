@@ -94,11 +94,11 @@ module RealtimeUsage
         end
       end
 
-      # Billing reads every subscription on its own, so the buckets are aggregated in two steps:
-      # each subscription as its metric aggregates (a max of maxes, the latest of the latest
-      # values), then the subscriptions, which add up. The series fold last, so a folded max is
-      # still the sum of real maxes. A single item is read per metric of a subscription, as the
-      # source picks it.
+      # Billing reads every entity (a subscription) on its own, so the buckets are aggregated in
+      # two steps: each entity as its metric aggregates (a max of maxes, the latest of the latest
+      # values), then the entities, which add up. The series fold last, so a folded max is still
+      # the sum of real maxes. Only the items the source picks are read, so an event is counted
+      # once per entity and metric.
       #
       # Returns the SQL of [code, (period,) series, units] rows.
       def usage_sql(billable_metrics:, dimension_key:, dimension_keys: nil, keys: nil, by_period: false, series_sql: "dimension")

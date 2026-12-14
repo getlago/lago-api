@@ -36,9 +36,9 @@ module RealtimeUsage
         value if value.to_i.positive?
       end
 
-      # An event lands in the bucket of every item reading its metric on the entity, as every
-      # charge of a plan charging the same metric twice, so adding them up would count it twice.
-      # Within a bucket, the items of one metric read the same events, which the max keeps once.
+      # An event lands in the bucket of every item reading its metric on the entity, so a plan
+      # charging the same metric twice would count it twice. Within a bucket, the items of one
+      # metric read the same events, which the max keeps once.
       def fetch_counts
         entity = bucket_source.entity_column
         per_item = base_scope
