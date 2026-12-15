@@ -99,7 +99,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     it "returns the overflow, the split and the watermark the job plans with" do
-      expect(result.overflow).to eq({key => 500})
+      expect(result.overflow).to eq({key => {"wallet_b" => 500}})
       expect(result.billable_metric_amounts).to eq(split)
       expect(result.watermark).to eq(Time.current)
     end
@@ -140,16 +140,16 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the marker holds the overflow" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}}) }
 
       it "enqueues nothing and keeps the marker" do
         expect { result }.not_to change { enqueued_count }
-        expect(marker[:overflow]).to eq({key => 500})
+        expect(marker[:overflow]).to eq({key => {"wallet_b" => 500}})
       end
     end
 
     context "when the overflow is a cent off the marker" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 501}) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 501}}) }
 
       it "enqueues nothing" do
         expect { result }.not_to change { enqueued_count }
@@ -157,11 +157,11 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
     end
 
     context "when the overflow moved a currency unit off the marker" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 200}) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 200}}) }
 
       it "enqueues, and leaves the marker to the job" do
         expect { result }.to change { enqueued_count }.by(1)
-        expect(marker[:overflow]).to eq({key => 200})
+        expect(marker[:overflow]).to eq({key => {"wallet_b" => 200}})
       end
     end
 
@@ -175,8 +175,8 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
 
       before do
-        WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
-        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+        WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}})
+        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => {"wallet_b" => 700}})
       end
 
       it "enqueues nothing: a refresh does not arm every time for the keys a run skipped" do
@@ -194,15 +194,15 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         }
       end
 
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}}) }
 
       it "asks the guard about the other key alone, and arms nothing while it is still skipped" do
         allow(WalletStamps::Readjustments::Eligibility).to receive(:call!).and_call_original
 
         expect { result }.not_to change { enqueued_count }
-        expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {other_key => 700}))
-        expect(skipped).to eq({overflow: {other_key => 700}})
-        expect(marker).to eq({overflow: {key => 500}})
+        expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {other_key => {"wallet_b" => 700}}))
+        expect(skipped).to eq({overflow: {other_key => {"wallet_b" => 700}}})
+        expect(marker).to eq({overflow: {key => {"wallet_b" => 500}}})
       end
 
       context "when a skipped key was carried forward by the skip of another, past the hour of its own" do
@@ -220,10 +220,10 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
           now = Time.current
 
           travel_to(now - 61.minutes)
-          marker.write_skip(customer, overflow: {other_key => 700})
+          marker.write_skip(customer, overflow: {other_key => {"wallet_b" => 700}})
           travel_to(now - 30.minutes)
           known = marker.known(customer)
-          marker.write_skip(customer, overflow: known[:skipped].merge(third_key => 300), skipped_at: known[:skipped_at])
+          marker.write_skip(customer, overflow: known[:skipped].merge(third_key => {"wallet_b" => 300}), skipped_at: known[:skipped_at])
           travel_to(now)
 
           invoice = create(:invoice, :draft, customer:, organization:)
@@ -246,7 +246,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         end
 
         before do
-          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => {"wallet_b" => 700}})
           allow(Rails.logger).to receive(:info)
           allow(WalletStamps::Readjustments::Eligibility).to receive(:call!).and_call_original
         end
@@ -254,9 +254,9 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         it "asks the guard about the new one only, arms nothing, logs its skip once and keeps both skipped" do
           expect { result }.not_to change { enqueued_count }
 
-          expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {third_key => 300})).once
+          expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {third_key => {"wallet_b" => 300}})).once
           expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=period_not_open", "period_start=#{third_period}")).once
-          expect(skipped).to eq({overflow: {other_key => 700, third_key => 300}})
+          expect(skipped).to eq({overflow: {other_key => {"wallet_b" => 700}, third_key => {"wallet_b" => 300}}})
         end
       end
 
@@ -273,7 +273,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         before do
           now = Time.current
           travel_to(now - 30.minutes)
-          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => {"wallet_b" => 700}})
           travel_to(now)
         end
 
@@ -290,7 +290,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         before do
           now = Time.current
           travel_to(now - 30.minutes)
-          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 300})
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => {"wallet_b" => 300}})
           travel_to(now)
         end
 
@@ -314,8 +314,73 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when the same total is paid by another wallet, as when B is drained and C takes the bucket" do
+      let(:wallet_c) { create(:wallet, customer:, organization:, code: "wallet_c", priority: 3, balance_cents: 10_000, ongoing_balance_cents: 10_000, credits_balance: 100, credits_ongoing_balance: 100) }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {},
+          wallet_c => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}}}
+        }
+      end
+
+      before do
+        wallet_c
+        WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}})
+      end
+
+      it "arms, as the events of the bucket have to move again" do
+        expect { result }.to change { enqueued_count }.by(1)
+        expect(result.overflow).to eq({key => {"wallet_c" => 500}})
+      end
+
+      context "when only under 100 subunits moved between payers the key already had" do
+        let(:split) do
+          {
+            wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+            wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 250}}},
+            wallet_c => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 250}}}
+          }
+        end
+
+        before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 300, "wallet_c" => 200}}) }
+
+        it "enqueues nothing" do
+          expect { result }.not_to change { enqueued_count }
+        end
+      end
+    end
+
+    context "when a key stops overflowing while another one still does" do
+      let(:other_period) { "2026-10-01T00:00:00Z" }
+      let(:other_key) { [subscription.id, other_period, billable_metric.id, "wallet_a"] }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {other_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {subscription.id => {other_period => {"#{billable_metric.id}/wallet_a" => 900}}}
+        }
+      end
+
+      before do
+        invoice = create(:invoice, :draft, customer:, organization:)
+        create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: Time.zone.parse(other_period), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59.999999"))
+        WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}, other_key => {"wallet_b" => 700}})
+      end
+
+      it "drops it from the marker on the arming refresh, so it arms when it comes back at the amount it had" do
+        expect { result }.to change { enqueued_count }.by(1)
+        expect(marker).to eq({overflow: {other_key => {"wallet_b" => 700}}})
+
+        split[wallet_a][subscription.id][period] = {"#{billable_metric.id}/wallet_a" => 1000}
+        split[wallet_b][subscription.id][period] = {"#{billable_metric.id}/wallet_a" => 500}
+        split[wallet_b][subscription.id][other_period] = {"#{billable_metric.id}/wallet_a" => 700}
+
+        expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+      end
+    end
+
     context "when the marker holds another key" do
-      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => 500}) }
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => {"wallet_b" => 500}}) }
 
       it "enqueues for the new key" do
         expect { result }.to change { enqueued_count }.by(1)
@@ -328,7 +393,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       it "enqueues nothing, writes no marker and still returns the overflow" do
         expect { result }.not_to change { enqueued_count }
         expect(marker).to eq({})
-        expect(result.overflow).to eq({key => 500})
+        expect(result.overflow).to eq({key => {"wallet_b" => 500}})
       end
     end
 
@@ -352,7 +417,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         expect { result }.not_to change { enqueued_count }
         expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=several_subscriptions", "customer_id=#{customer.id}")).once
         expect(marker).to eq({})
-        expect(skipped[:overflow]).to eq({key => 500})
+        expect(skipped[:overflow]).to eq({key => {"wallet_b" => 500}})
 
         described_class.call(customer:)
 
@@ -438,7 +503,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       it "arms nothing, logs the skip once and records the overflow, so a move of it does not run a refresh to skip again" do
         expect { result }.not_to change { enqueued_count }
         expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=progressive_invoice_in_period", "invoice_id=#{invoice.id}", "charge_id=#{charge.id}")).once
-        expect(skipped[:overflow]).to eq({key => 500})
+        expect(skipped[:overflow]).to eq({key => {"wallet_b" => 500}})
         expect(marker).to eq({})
       end
     end
@@ -509,8 +574,8 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
 
   context "when a refresh finds no overflow while the marker holds one" do
     before do
-      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
-      WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {key => 500})
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}})
+      WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {key => {"wallet_b" => 500}})
     end
 
     it "clears the marker and the skip, so an overflow that comes back arms again" do

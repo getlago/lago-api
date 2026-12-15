@@ -73,8 +73,28 @@ module WalletStamps
         changed(previous:, current:).any?
       end
 
+      # The keys of current that are new or whose payers changed: a payer that is new to the key, one that
+      # moved by MEANINGFUL_CHANGE_CENTS or more, or one that disappeared with that much. The total of a key
+      # can stay the same while another wallet takes the bucket, which is a change.
       def self.changed(previous:, current:)
-        current.select { |key, cents| !previous.key?(key) || (cents - previous[key]).abs >= MEANINGFUL_CHANGE_CENTS }
+        current.select { |key, payers| moved?(previous[key], payers) }
+      end
+
+      def self.moved?(before, after)
+        return true unless before
+
+        after.any? { |code, cents| !before.key?(code) || (cents - before[code]).abs >= MEANINGFUL_CHANGE_CENTS } ||
+          before.any? { |code, cents| !after.key?(code) && cents >= MEANINGFUL_CHANGE_CENTS }
+      end
+
+      # Drops the keys that are not in keys from both entries, so a key that stopped overflowing does not
+      # stay known at its old amount.
+      def self.prune(customer, keys:)
+        entries = known(customer)
+        return if (entries[:planned].keys + entries[:skipped].keys - keys).empty?
+
+        write(customer, overflow: entries[:planned].slice(*keys)) if entries[:planned].any?
+        write_skip(customer, overflow: entries[:skipped].slice(*keys), skipped_at: entries[:skipped_at]) if entries[:skipped].any?
       end
 
       def self.key(customer)

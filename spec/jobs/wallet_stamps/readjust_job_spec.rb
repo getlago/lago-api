@@ -6,7 +6,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
   let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }
   let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
-  let(:overflow) { {key => 500} }
+  let(:overflow) { {key => {"wallet_b" => 500}} }
   let(:watermark) { Time.zone.parse("2026-12-14 10:00:00") }
   let(:amounts) { {"split" => true} }
   let(:refresh_result) do
@@ -121,15 +121,15 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
 
   context "when the plan skipped one of the keys it was given" do
     let(:skipped_key) { ["sub", "2026-10-01T00:00:00Z", "bm2", "wallet_a"] }
-    let(:overflow) { {key => 500, skipped_key => 700} }
+    let(:overflow) { {key => {"wallet_b" => 500}, skipped_key => {"wallet_b" => 700}} }
     let(:stored_overflow) { overflow }
     let(:skipped) { [{reason: :draft_with_coupons, subscription_id: "sub", period_start: "2026-10-01T00:00:00Z", billable_metric_id: "bm2", charge_id: "ch", invoice_id: "inv"}] }
 
     it "writes the planned keys into the marker and the skipped ones into the skip entry, so a reason that goes away is asked about again" do
       described_class.perform_now(customer)
 
-      expect(marker).to eq({overflow: {key => 500}})
-      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {skipped_key => 700}})
+      expect(marker).to eq({overflow: {key => {"wallet_b" => 500}}})
+      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {skipped_key => {"wallet_b" => 700}}})
     end
 
     it "leaves no entry to compare against that the next refresh would find moved by 100 subunits" do
@@ -143,7 +143,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
       let(:skipped) { [] }
 
       it "clears a skip entry that held it" do
-        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {skipped_key => 700})
+        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {skipped_key => {"wallet_b" => 700}})
         allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(plan_result)
 
         described_class.perform_now(customer)
@@ -156,13 +156,13 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
 
   describe "#remember" do
     let(:other_code_key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
-    let(:overflow) { {key => 500, other_code_key => 700} }
+    let(:overflow) { {key => {"wallet_b" => 500}, other_code_key => {"wallet_b" => 700}} }
 
     it "puts the left out keys, at the grain of the overflow, into the skip entry and the others into the marker" do
       described_class.new(customer).send(:remember, customer, overflow, [other_code_key])
 
-      expect(marker).to eq({overflow: {key => 500}})
-      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {other_code_key => 700}})
+      expect(marker).to eq({overflow: {key => {"wallet_b" => 500}}})
+      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {other_code_key => {"wallet_b" => 700}}})
     end
   end
 
@@ -170,7 +170,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     let(:overflow) { {} }
 
     it "clears the marker" do
-      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
+      WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}})
 
       described_class.perform_now(customer)
 
@@ -187,7 +187,7 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
   end
 
   context "when the overflow moved while it ran" do
-    let(:stored_overflow) { {key => 900} }
+    let(:stored_overflow) { {key => {"wallet_b" => 900}} }
 
     it "enqueues another run, delayed like the arming refresh" do
       described_class.perform_now(customer)
@@ -197,8 +197,18 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     end
   end
 
+  context "when another wallet took the bucket while it ran, the total staying the same" do
+    let(:stored_overflow) { {key => {"wallet_c" => 500}} }
+
+    it "enqueues another run" do
+      described_class.perform_now(customer)
+
+      expect(enqueued_readjustments.size).to eq(1)
+    end
+  end
+
   context "when a cent of rounding moved the overflow while it ran" do
-    let(:stored_overflow) { {key => 501} }
+    let(:stored_overflow) { {key => {"wallet_b" => 501}} }
 
     it "enqueues nothing" do
       described_class.perform_now(customer)

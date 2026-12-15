@@ -91,6 +91,9 @@ module Customers
       changed = marker.changed(previous: known[:planned].merge(known[:skipped]), current: overflow)
       return if changed.empty?
 
+      gone = (known[:planned].keys + known[:skipped].keys).uniq - overflow.keys
+      after_commit { marker.prune(customer, keys: overflow.keys) } if gone.any?
+
       eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow: changed, subscriptions: subscription_usages.map { it[:subscription] })
 
       if eligibility.plannable

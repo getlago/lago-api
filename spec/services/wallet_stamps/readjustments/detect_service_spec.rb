@@ -29,7 +29,15 @@ RSpec.describe WalletStamps::Readjustments::DetectService do
       expect(result.items).to contain_exactly(
         described_class::Item.new(subscription_id: "sub", period_start: period, billable_metric_id: "bm", code: "wallet_a", share: 1000, payers: [["wallet_b", 500]])
       )
-      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => 500})
+      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => {"wallet_b" => 500}})
+    end
+  end
+
+  context "when two wallets after the stamped one cover its key" do
+    let(:amounts) { {wallet_a => split("bm/wallet_a" => 1000), wallet_b => split("bm/wallet_a" => 300), wallet_c => split("bm/wallet_a" => 200)} }
+
+    it "reports the overflow of the key per payer, so a payer that takes the bucket of another is seen" do
+      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => {"wallet_b" => 300, "wallet_c" => 200}})
     end
   end
 
@@ -92,7 +100,7 @@ RSpec.describe WalletStamps::Readjustments::DetectService do
     end
 
     it "reports each key apart" do
-      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => 500, ["other", period, "bm", "wallet_a"] => 7})
+      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => {"wallet_b" => 500}, ["other", period, "bm", "wallet_a"] => {"wallet_b" => 7}})
     end
   end
 
@@ -105,7 +113,7 @@ RSpec.describe WalletStamps::Readjustments::DetectService do
     end
 
     it "reads the split the wallets store" do
-      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => 500})
+      expect(result.overflow).to eq({["sub", period, "bm", "wallet_a"] => {"wallet_b" => 500}})
     end
 
     it "leaves out a terminated wallet" do

@@ -7,6 +7,7 @@ module WalletStamps
     # wallets after it cover the rest. A code no active wallet carries is not targeted (the allocator
     # treats the fee as untargeted) and never shows up here.
     class DetectService < BaseService
+      # overflow: {key => {payer code => cents}}, per (subscription id, period start, metric id, code).
       Result = BaseResult[:items, :overflow]
 
       Item = Data.define(:subscription_id, :period_start, :billable_metric_id, :code, :share, :payers) do
@@ -36,7 +37,7 @@ module WalletStamps
 
       def call
         result.items = covered_keys.filter_map { |subscription_id, period_start, key| item(subscription_id, period_start, key) }
-        result.overflow = result.items.to_h { [it.key, it.overflow] }
+        result.overflow = result.items.to_h { [it.key, it.payers.to_h] }
         result
       end
 

@@ -38,7 +38,7 @@ RSpec.describe Customers::RefreshWalletsService, :premium, cache: :memory, click
   it "finds the overflow of real stamped usage and enqueues the readjustment, writing no marker" do
     result
 
-    expect(result.overflow).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => 500})
+    expect(result.overflow).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => {"wallet_b" => 500}})
     expect(ActiveJob::Base.queue_adapter.enqueued_jobs.count { it["job_class"] == "WalletStamps::ReadjustJob" }).to eq(1)
     expect(WalletStamps::Readjustments::Marker.read(customer)).to eq({})
   end
@@ -47,6 +47,6 @@ RSpec.describe Customers::RefreshWalletsService, :premium, cache: :memory, click
     moves = WalletStamps::ReadjustJob.perform_now(customer).moves
 
     expect(moves.map { [it.transaction_id, it.from_code, it.to_code, it.kind] }).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
-    expect(WalletStamps::Readjustments::Marker.read(customer)[:overflow]).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => 500})
+    expect(WalletStamps::Readjustments::Marker.read(customer)[:overflow]).to eq({[subscription.id, period_start, billable_metric.id, "wallet_a"] => {"wallet_b" => 500}})
   end
 end

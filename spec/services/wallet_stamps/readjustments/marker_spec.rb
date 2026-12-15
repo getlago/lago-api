@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
   let(:customer) { create(:customer) }
-  let(:overflow) { {["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] => 500} }
+  let(:overflow) { {["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] => {"wallet_b" => 500}} }
 
   it "reads nothing before a write" do
     expect(described_class.read(customer)).to eq({})
@@ -58,29 +58,47 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     end
 
     it "is true for a key the marker does not hold" do
-      expect(change?({}, {key => 1})).to be(true)
+      expect(change?({}, {key => {"wallet_b" => 1}})).to be(true)
     end
 
     it "is false for the same overflow" do
-      expect(change?({key => 500}, {key => 500})).to be(false)
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500}})).to be(false)
     end
 
     it "is false for a move of a cent, which the running-total rounding of the allocator causes" do
-      expect(change?({key => 500}, {key => 501})).to be(false)
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 501}})).to be(false)
     end
 
     it "is false for a move of 99 subunits, the largest the 100 subunit rule keeps quiet" do
-      expect(change?({key => 500}, {key => 599})).to be(false)
-      expect(change?({key => 599}, {key => 500})).to be(false)
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 599}})).to be(false)
+      expect(change?({key => {"wallet_b" => 599}}, {key => {"wallet_b" => 500}})).to be(false)
     end
 
     it "is true for a move of 100 subunits either way" do
-      expect(change?({key => 500}, {key => 600})).to be(true)
-      expect(change?({key => 600}, {key => 500})).to be(true)
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 600}})).to be(true)
+      expect(change?({key => {"wallet_b" => 600}}, {key => {"wallet_b" => 500}})).to be(true)
+    end
+
+    it "is true when the total is the same but a payer took the bucket of another" do
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_c" => 500}})).to be(true)
+      expect(change?({key => {"wallet_b" => 500, "wallet_c" => 200}}, {key => {"wallet_b" => 300, "wallet_c" => 400}})).to be(true)
+    end
+
+    it "is false for a shift under 100 subunits between payers the key already had" do
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 200}}, {key => {"wallet_b" => 250, "wallet_c" => 250}})).to be(false)
+    end
+
+    it "is true when a payer disappears with 100 subunits or more, and false under that" do
+      expect(change?({key => {"wallet_b" => 500, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(true)
+      expect(change?({key => {"wallet_b" => 50, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(false)
+    end
+
+    it "is true for a payer that is new to the key, whatever it covers" do
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500, "wallet_c" => 1}})).to be(true)
     end
 
     it "is false when the overflow only lost a key" do
-      expect(change?({key => 500}, {})).to be(false)
+      expect(change?({key => {"wallet_b" => 500}}, {})).to be(false)
     end
   end
 
@@ -92,17 +110,17 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     it "reads what was planned and what is skipped, empty when there is nothing" do
       expect(described_class.known(customer)).to eq({planned: {}, skipped: {}, skipped_at: {}})
 
-      described_class.write(customer, overflow: {key => 500})
-      described_class.write_skip(customer, overflow: {key => 700})
+      described_class.write(customer, overflow: {key => {"wallet_b" => 500}})
+      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}})
 
-      expect(described_class.known(customer)).to eq({planned: {key => 500}, skipped: {key => 700}, skipped_at: {key => Time.current}})
+      expect(described_class.known(customer)).to eq({planned: {key => {"wallet_b" => 500}}, skipped: {key => {"wallet_b" => 700}}, skipped_at: {key => Time.current}})
     end
 
     it "carries a key with the time it was skipped, and gives a new one the time of the write" do
       other = ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"]
       earlier = 30.minutes.ago
 
-      described_class.write_skip(customer, overflow: {key => 700, other => 100}, skipped_at: {key => earlier})
+      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}, other => {"wallet_b" => 100}}, skipped_at: {key => earlier})
 
       expect(described_class.known(customer)[:skipped_at]).to eq({key => earlier, other => Time.current})
     end
@@ -110,10 +128,10 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     it "drops a key skipped more than an hour ago, though a later write kept the entry alive" do
       other = ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"]
 
-      described_class.write_skip(customer, overflow: {key => 700, other => 100}, skipped_at: {key => 61.minutes.ago})
+      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}, other => {"wallet_b" => 100}}, skipped_at: {key => 61.minutes.ago})
 
-      expect(described_class.known(customer)).to include(skipped: {other => 100})
-      expect(described_class.read_skip(customer)).to eq({overflow: {other => 100}})
+      expect(described_class.known(customer)).to include(skipped: {other => {"wallet_b" => 100}})
+      expect(described_class.read_skip(customer)).to eq({overflow: {other => {"wallet_b" => 100}}})
     end
 
     it "is one cache round trip" do
@@ -132,7 +150,7 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     let(:other) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
 
     it "keeps the keys that are new or moved by 100 subunits, with their current amount" do
-      expect(described_class.changed(previous: {key => 500, other => 500}, current: {key => 501, other => 700, "new" => 1})).to eq({other => 700, "new" => 1})
+      expect(described_class.changed(previous: {key => {"wallet_b" => 500}, other => {"wallet_b" => 500}}, current: {key => {"wallet_b" => 501}, other => {"wallet_b" => 700}, "new" => {"wallet_b" => 1}})).to eq({other => {"wallet_b" => 700}, "new" => {"wallet_b" => 1}})
     end
   end
 
@@ -143,6 +161,44 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     expect(described_class.key(customer)).to include("v#{described_class::VERSION}")
     expect(described_class.skip_key(customer)).to include("v#{described_class::VERSION}")
     expect(Rails.cache.read(described_class.key(customer))).to eq({overflow:})
+  end
+
+  it "makes the entries of an older version unreadable when a writer bumps it" do
+    described_class.write(customer, overflow:)
+    described_class.write_skip(customer, overflow:)
+
+    stub_const("WalletStamps::Readjustments::Marker::VERSION", 2)
+
+    expect(described_class.read(customer)).to eq({})
+    expect(described_class.read_skip(customer)).to eq({})
+    expect(described_class.known(customer)).to eq({planned: {}, skipped: {}, skipped_at: {}})
+  end
+
+  describe ".prune" do
+    let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
+    let(:other) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
+
+    around { |example| freeze_time { example.run } }
+
+    it "keeps the keys of both entries that are asked for, with the time they were skipped" do
+      earlier = 30.minutes.ago
+      described_class.write(customer, overflow: {key => {"wallet_b" => 500}, other => {"wallet_b" => 100}})
+      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}, other => {"wallet_b" => 100}}, skipped_at: {key => earlier})
+
+      described_class.prune(customer, keys: [other])
+
+      expect(described_class.read(customer)).to eq({overflow: {other => {"wallet_b" => 100}}})
+      expect(described_class.known(customer)).to include(skipped: {other => {"wallet_b" => 100}}, skipped_at: {other => Time.current})
+    end
+
+    it "writes nothing when no key has gone" do
+      described_class.write(customer, overflow: {key => {"wallet_b" => 500}})
+      allow(Rails.cache).to receive(:write).and_call_original
+
+      described_class.prune(customer, keys: [key, other])
+
+      expect(Rails.cache).not_to have_received(:write)
+    end
   end
 
   it "clears" do
