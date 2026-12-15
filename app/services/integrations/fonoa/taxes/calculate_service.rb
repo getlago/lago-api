@@ -1,0 +1,67 @@
+# frozen_string_literal: true
+
+module Integrations
+  module Fonoa
+    module Taxes
+      # Asks Fonoa for the taxes of an invoice and maps them to one TaxResult per line.
+      class CalculateService < BaseService
+        Result = BaseResult[:fees, :calculation_id]
+
+        def initialize(invoice:, fees:, finalized:)
+          @invoice = invoice
+          @fees = fees
+          @finalized = finalized
+
+          super
+        end
+
+        def call
+          if taxable_fees.empty?
+            result.fees = []
+            return result
+          end
+
+          unless payload.lines.sum(&:amount_cents) == invoice.sub_total_excluding_taxes_amount_cents
+            return result.service_failure!(code: "amount_mismatch", message: "Fonoa lines do not add up to the invoice subtotal")
+          end
+
+          client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
+          return result.fail_with_error!(client_result.error) unless client_result.success?
+
+          calculation = client_result.calculation
+          result.fees = ResponseMapper.new(payload:, calculation:).call
+          result.calculation_id = calculation.dig("data", "id")
+          result
+        rescue Integrations::Fonoa::Taxes::Error => e
+          result.service_failure!(code: e.code, message: e.message)
+        end
+
+        private
+
+        attr_reader :invoice, :fees, :finalized
+
+        def integration_customer
+          @integration_customer ||= invoice.customer.fonoa_customer
+        end
+
+        def integration
+          integration_customer.integration
+        end
+
+        def payload
+          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees, finalized:)
+        end
+
+        def taxable_fees
+          @taxable_fees ||= ordered_fees.select(&:taxable?).presence || Array(ordered_fees.first)
+        end
+
+        def ordered_fees
+          @ordered_fees ||= fees.sort_by.with_index do |fee, index|
+            [fee.created_at || Time.at(0).utc, fee.id.to_s, index]
+          end
+        end
+      end
+    end
+  end
+end

@@ -44,7 +44,8 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyJob do
       [Integrations::Aggregator::TaskExpiredError.new, 6],
       [Integrations::Aggregator::OrchestratorFailureError.new, 6],
       [Integrations::Aggregator::ServerContentionError.new, 6],
-      [Integrations::Aggregator::TimeoutError.new, 6]
+      [Integrations::Aggregator::TimeoutError.new, 6],
+      [Integrations::Fonoa::TransientError.new("Fonoa answered HTTP 503", http_status: 503), 6]
     ].each do |error, attempts|
       error_class = error.class
 
