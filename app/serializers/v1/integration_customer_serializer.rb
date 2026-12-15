@@ -7,14 +7,13 @@ module V1
         lago_id: model.id,
         external_customer_id: model.external_customer_id,
         type:,
-        integration_code: model&.integration&.code,
+        integration_code: model.integration.code,
         code: model.code,
         is_default: model.is_default,
         category: model.category
       }
 
-      # The Fonoa tax ID check results are internal and not part of the API.
-      base_response.merge!((model&.settings || {}).except("lookup_status", "lookup_validation_id"))
+      base_response.merge!(model.public_settings)
     end
 
     private

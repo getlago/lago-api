@@ -84,6 +84,11 @@ module IntegrationCustomers
       CATEGORY_BY_TYPE[customer_type]
     end
 
+    # The settings the API renders.
+    def public_settings
+      settings
+    end
+
     def tax_kind?
       TAX_INTEGRATION_TYPES.include?(type)
     end
