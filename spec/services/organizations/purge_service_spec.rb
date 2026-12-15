@@ -27,6 +27,19 @@ RSpec.describe Organizations::PurgeService do
       expect(result.error.code).to eq("sandbox_not_purged")
       expect(Customer.exists?(customer.id)).to be(true)
     end
+
+    it "purges the sandbox, then the production" do
+      sandbox = organization.sandbox_organization
+      sandbox_result = described_class.call(organization: sandbox, time_budget:)
+
+      expect(sandbox_result.finished).to be(true)
+      expect(Organization.exists?(sandbox.id)).to be(false)
+      expect(Organization.exists?(organization.id)).to be(true)
+      expect(Customer.exists?(customer.id)).to be(true)
+
+      expect(result.finished).to be(true)
+      expect(Organization.exists?(organization.id)).to be(false)
+    end
   end
 
   context "when the time budget is spent" do
@@ -289,12 +302,21 @@ RSpec.describe Organizations::PurgeService do
       other_attachment_ids = owned_ids(other_organization, :attachment_types, ActiveStorage::Attachment, :record_type, :record_id)
       other_blobs = ActiveStorage::Attachment.where(id: other_attachment_ids).map(&:blob)
       other_counts = counts(other_organization)
+      purged_counts = counts(organization).select { |_, count| count.positive? }
 
       expect(version_ids).not_to be_empty
       expect(detached_version_ids.size).to eq(2) # the create and destroy versions of the applied tax
       expect(attachment_ids.size).to eq(2) # the invoice file and the organization logo
 
       expect(result.finished).to be(true)
+      # The purge writes the tombstones of `record_deletions` as it goes.
+      expect(result.deleted_counts.except("record_deletions")).to eq(
+        purged_counts.except("record_deletions").merge(
+          "versions" => version_ids.size + detached_version_ids.size,
+          "active_storage_attachments" => 2,
+          "active_storage_blobs" => 2
+        )
+      )
       expect(counts(organization).values.uniq).to eq([0])
       expect(Organization.exists?(organization.id)).to be(false)
       expect(PaperTrail::Version.where(id: version_ids + detached_version_ids)).to be_empty

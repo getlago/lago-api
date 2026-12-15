@@ -2,7 +2,8 @@
 
 module Organizations
   # How each table is purged when an organization is deleted. Every table of the database is declared here, in
-  # TABLES or in KEPT, with no default: a new table fails the declarations spec until it says how it is purged.
+  # TABLES, PURGED_BY_OWNER or KEPT, with no default: a new table fails the declarations spec until it says how it is
+  # purged.
   # The order is not declared: Plan computes it from the foreign keys.
   module Purge
     # The organization row itself, deleted last by Organizations::PurgeService once every table is empty.
@@ -188,10 +189,17 @@ module Organizations
       "x402_sign_in_nonces" => {}
     }.freeze
 
-    KEPT = {
+    # Tables without a column that names the organization, whose rows Organizations::PurgeService deletes with the rows
+    # that own them.
+    PURGED_BY_OWNER = {
       "active_storage_attachments" => "polymorphic: deleted before their owner rows",
       "active_storage_blobs" => "deleted with their file and their last attachment",
       "active_storage_variant_records" => "deleted with their blob",
+      "versions" => "polymorphic: deleted in the batch of their owner row, or by the organization_id of their snapshot"
+    }.freeze
+
+    # Tables whose rows outlive the organization, with the reason they stay.
+    KEPT = {
       "ar_internal_metadata" => "internal to Rails",
       "organization_deletion_requests" => "the record of the deletion, which outlives the organization",
       "password_resets" => "user accounts outlive their organizations",
@@ -199,8 +207,7 @@ module Organizations
       "pending_signups" => "signups are written before any organization exists",
       "schema_migrations" => "internal to Rails",
       "user_devices" => "user accounts outlive their organizations",
-      "users" => "user accounts outlive their organizations",
-      "versions" => "polymorphic: deleted in the batch of their owner row, or by the organization_id of their snapshot"
+      "users" => "user accounts outlive their organizations"
     }.freeze
   end
 end
