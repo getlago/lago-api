@@ -415,7 +415,10 @@ describe Api::V2::ContractWallets::CreditAllocationsController do
       {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, billing_cycles: nil}
     end
 
-    before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current) }
+    before do
+      create(:rate_card_rate, organization:, rate_card:)
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current)
+    end
 
     include_examples "requires API permission", "contract_wallet", "write"
     include_examples "requires the catalog_wallets flag"
@@ -548,6 +551,18 @@ describe Api::V2::ContractWallets::CreditAllocationsController do
       before { allocation }
 
       include_examples "refuses the credit allocation", "value_already_exist", "code"
+    end
+
+    context "with a code above 255 characters" do
+      let(:create_params) { super().merge(code: "a" * 256) }
+
+      it "returns a validation error on code and creates nothing" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_too_long", field: "code", meta: {max_length: 255}}])
+        expect(contract_wallet.credit_allocations).to be_empty
+      end
     end
 
     context "when the credit_allocation parameter is a string" do

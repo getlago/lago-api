@@ -21,7 +21,7 @@ module CreditAllocationRule
 
     enum :trigger, TRIGGERS, validate: true
 
-    validates :code, presence: true
+    validates :code, presence: true, length: {maximum: 255}
     validates :credit_amount_cents, numericality: {only_integer: true, greater_than: 0}
     validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
     validates :billing_cycles, numericality: {only_integer: true, greater_than: 0}, allow_nil: true
