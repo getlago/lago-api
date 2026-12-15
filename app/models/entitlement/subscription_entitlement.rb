@@ -50,28 +50,12 @@ module Entitlement
       ).each { it.contract = contract }
     end
 
-    # The row that grants each feature listed by `for_contract`, whose date and id order that list: the catalog plan
-    # row unless the contract removed its feature, else the contract's own row for a feature the catalog plan lacks.
-    def self.granting_entitlements(contract)
-      scope = Entitlement.where(organization_id: contract.organization_id)
-      plan_rows = contract.catalog_plan_id ? scope.where(catalog_plan_id: contract.catalog_plan_id) : Entitlement.none
-      removed_feature_ids = SubscriptionFeatureRemoval
-        .where(organization_id: contract.organization_id, contract_id: contract.id)
-        .where.not(entitlement_feature_id: nil)
-        .select(:entitlement_feature_id)
-      contract_rows = scope.where(contract_id: contract.id).where.not(entitlement_feature_id: plan_rows.select(:entitlement_feature_id))
-
-      granting = scope.joins(:feature)
-      granting.where(id: plan_rows.where.not(entitlement_feature_id: removed_feature_ids).select(:id))
-        .or(granting.where(id: contract_rows.select(:id)))
-    end
-
-    # The entitlements of the features granted by `entitlements`, rows of `granting_entitlements`, in their order.
+    # The entitlements of the features granted by `entitlements`, rows of `ContractEntitlementsQuery`, in their order.
     def self.for_contract_entitlements(contract, entitlements)
       return [] if entitlements.empty?
 
       by_granting_id = for_contract(contract, feature_ids: entitlements.map(&:entitlement_feature_id))
-        .index_by { it.plan_entitlement_id || it.sub_entitlement_id }
+        .index_by(&:granting_entitlement_id)
       entitlements.filter_map { by_granting_id[it.id] }
     end
 
@@ -79,6 +63,9 @@ module Entitlement
     def self.for_contract_feature(contract, feature)
       for_contract(contract).find { it.entitlement_feature_id == feature.id }
     end
+
+    # The row that grants the feature: the plan row, else the subscription or contract row.
+    def granting_entitlement_id = plan_entitlement_id || sub_entitlement_id
 
     def removed_privileges = @removed_privileges || []
 

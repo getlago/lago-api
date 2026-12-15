@@ -64,55 +64,6 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
     end
   end
 
-  describe ".granting_entitlements" do
-    let(:organization) { create(:organization) }
-    let(:catalog_plan) { create(:catalog_plan, organization:) }
-    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
-    let(:seats) { create(:feature, organization:) }
-    let(:sso) { create(:feature, organization:) }
-    let(:storage) { create(:feature, organization:) }
-    let(:discarded) { create(:feature, organization:) }
-    let(:seats_plan_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
-    let(:storage_contract_row) { create(:entitlement, :contract, organization:, contract:, feature: storage) }
-
-    context "with a catalog plan" do
-      before do
-        seats_plan_row
-        storage_contract_row
-        # The contract overrides seats: the catalog plan row still grants it.
-        create(:entitlement, :contract, organization:, contract:, feature: seats)
-        # The contract removed sso.
-        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso)
-        create(:subscription_feature_removal, :contract, organization:, contract:, feature: sso)
-        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: discarded)
-        discarded.discard!
-        # Rows of another catalog plan and another contract.
-        create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: storage)
-        other_contract = create(:contract, organization:, customer: contract.customer, catalog_plan:)
-        create(:entitlement, :contract, organization:, contract: other_contract, feature: sso)
-      end
-
-      it "returns the row granting each feature that applies to the contract, as the contract read does" do
-        expect(described_class.granting_entitlements(contract)).to match_array([seats_plan_row, storage_contract_row])
-        expect(described_class.for_contract(contract).map { it.plan_entitlement_id || it.sub_entitlement_id })
-          .to match_array([seats_plan_row.id, storage_contract_row.id])
-      end
-    end
-
-    context "with a contract without a catalog plan" do
-      let(:catalog_plan) { nil }
-
-      before do
-        storage_contract_row
-        create(:entitlement, :catalog_plan, organization:, catalog_plan: create(:catalog_plan, organization:), feature: seats)
-      end
-
-      it "returns only the contract rows" do
-        expect(described_class.granting_entitlements(contract)).to eq([storage_contract_row])
-      end
-    end
-  end
-
   describe ".for_contract_entitlements" do
     let(:organization) { create(:organization) }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
@@ -167,6 +118,13 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
       it "returns nil" do
         expect(described_class.for_contract_feature(contract, feature)).to be_nil
       end
+    end
+  end
+
+  describe "#granting_entitlement_id" do
+    it "returns the plan row, else the subscription or contract row" do
+      expect(described_class.new(plan_entitlement_id: "plan", sub_entitlement_id: "sub").granting_entitlement_id).to eq("plan")
+      expect(described_class.new(sub_entitlement_id: "sub").granting_entitlement_id).to eq("sub")
     end
   end
 

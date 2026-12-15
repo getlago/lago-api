@@ -9,15 +9,24 @@ module Api
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         cursor_paginated_index(::Entitlement::Entitlement)
+        date_range_filtered_index(:created_at)
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!, except: :index
         before_action :find_catalog_plan
 
-        # Newest first. The join drops the entitlements of a discarded feature, as v1 does.
         def index
-          entitlements = catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege)
-          render_plan_entitlements(::CursorPagination::Keyset.apply(entitlements, cursor))
+          result = ::Entitlement::PlanEntitlementsQuery.call(
+            organization: current_organization,
+            pagination: cursor,
+            filters: {catalog_plan_id: catalog_plan.id, **date_range_filters}
+          )
+
+          if result.success?
+            render_plan_entitlements(result.entitlements)
+          else
+            render_error_response(result)
+          end
         end
 
         def show

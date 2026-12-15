@@ -11,6 +11,7 @@ module Api
         serializable_with ::V2::ContractEntitlementSerializer, root: :contract_entitlement, expand_on: []
 
         cursor_paginated_index(::Entitlement::Entitlement)
+        date_range_filtered_index(:created_at)
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!, except: :index
@@ -19,10 +20,18 @@ module Api
         # Pages on the plan or contract row that grants each feature, newest first, then renders the effective
         # entitlement of the features of the page.
         def index
-          granting = ::Entitlement::SubscriptionEntitlement.granting_entitlements(contract)
+          result = ::Entitlement::ContractEntitlementsQuery.call(
+            organization: current_organization,
+            pagination: cursor,
+            filters: {contract_id: contract.id, **date_range_filters}
+          )
 
-          render_contract_entitlements(::CursorPagination::Keyset.apply(granting, cursor)) do |entitlements|
-            ::Entitlement::SubscriptionEntitlement.for_contract_entitlements(contract, entitlements)
+          if result.success?
+            render_contract_entitlements(result.entitlements) do |entitlements|
+              ::Entitlement::SubscriptionEntitlement.for_contract_entitlements(contract, entitlements)
+            end
+          else
+            render_error_response(result)
           end
         end
 

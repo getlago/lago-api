@@ -590,6 +590,36 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
         end
       end
 
+      context "with entitlement_feature_ids" do
+        subject do
+          described_class.call(
+            organization:,
+            filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_ids: feature_ids}
+          )
+        end
+
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(contract:, feature: storage)
+        end
+
+        context "with a feature id" do
+          let(:feature_ids) { [seats.id] }
+
+          it "returns only the entitlements of these features" do
+            expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          end
+        end
+
+        context "with an empty list" do
+          let(:feature_ids) { [] }
+
+          it "returns an empty list" do
+            expect(subject).to eq([])
+          end
+        end
+      end
+
       context "when other owners have rows for the same feature" do
         before do
           create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
