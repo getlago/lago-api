@@ -128,6 +128,17 @@ RSpec.describe Scim::BaseController do
       end
     end
 
+    context "when the organization is pending deletion", :premium do
+      let(:organization) { create(:organization, premium_integrations: ["scim"], deletion_requested_at: Time.current) }
+
+      it "answers 403 and does not count a use of the token" do
+        get("/scim/v2/Users", headers:)
+
+        expect_scim_error(403, "Forbidden")
+        expect(scim_token.reload.last_used_at).to be_nil
+      end
+    end
+
     context "with a sandbox organization", :premium do
       let(:organization) { create(:organization, :sandbox, premium_integrations: ["scim"]) }
 

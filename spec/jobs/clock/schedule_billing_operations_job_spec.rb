@@ -46,9 +46,9 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
         billing_at: 1.minute.ago)
     end
 
-    it "schedules the customers of the other organizations only" do
+    it "still schedules its customers, whose final coverage is left to bill" do
       expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(customer.id).once
-      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued.with(closed_customer.id)
+      expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(closed_customer.id).once
     end
   end
 

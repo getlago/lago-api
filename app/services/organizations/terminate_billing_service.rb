@@ -3,8 +3,8 @@
 module Organizations
   # Ends everything that bills for an organization pending deletion: its subscriptions, billed now so their final
   # invoices are issued, its contracts, then its wallets, whose recurring top-ups would bill again. Each record is
-  # terminated through its own service, and a failure does not stop the others: the run fails with the first error
-  # once all were tried, and a rerun only finds what is still live.
+  # terminated through its own service, and a failure, failed result or exception, does not stop the others: the run
+  # fails or raises with the first error once all were tried, and a rerun only finds what is still live.
   class TerminateBillingService < BaseService
     Result = BaseResult
 
@@ -22,16 +22,19 @@ module Organizations
 
       SUBSCRIPTION_STATUSES.each do |status|
         organization.subscriptions.where(status:).find_each do |subscription|
-          track(Subscriptions::TerminateService.call(subscription:, async: false))
+          attempt { Subscriptions::TerminateService.call(subscription:, async: false) }
         end
       end
-      organization.contracts.live.find_each { track(Contracts::TerminateService.call(contract: it)) }
-      organization.wallets.active.find_each { track(Wallets::TerminateService.call(wallet: it)) }
+      organization.contracts.live.find_each { |contract| attempt { Contracts::TerminateService.call(contract:) } }
+      organization.wallets.active.find_each { |wallet| attempt { Wallets::TerminateService.call(wallet:) } }
 
-      if failures.any?
-        result.fail_with_error!(failures.first)
-      else
+      first_failure = failures.first
+      if first_failure.nil?
         result
+      elsif first_failure.is_a?(BaseService::FailedResult)
+        result.fail_with_error!(first_failure)
+      else
+        raise first_failure
       end
     end
 
@@ -39,8 +42,12 @@ module Organizations
 
     attr_reader :organization, :failures
 
-    def track(record_result)
+    def attempt
+      record_result = yield
       failures << record_result.error if record_result.failure?
+    rescue => e
+      # Any record can raise (a stale row, a provider call): the others are still terminated, and the job retries.
+      failures << e
     end
   end
 end

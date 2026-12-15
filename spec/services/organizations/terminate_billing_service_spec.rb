@@ -78,4 +78,23 @@ RSpec.describe Organizations::TerminateBillingService do
       expect(wallet.reload).to be_terminated
     end
   end
+
+  context "when a termination raises" do
+    before do
+      allow(Subscriptions::TerminateService).to receive(:call).and_wrap_original do |original, subscription:, **kwargs|
+        raise ActiveRecord::StaleObjectError if subscription == active_subscription
+
+        original.call(subscription:, **kwargs)
+      end
+    end
+
+    it "terminates the others, then raises its error" do
+      expect { result }.to raise_error(ActiveRecord::StaleObjectError)
+
+      expect(active_subscription.reload).to be_active
+      expect(pending_subscription.reload).to be_canceled
+      expect(active_contract.reload).to be_terminated
+      expect(wallet.reload).to be_terminated
+    end
+  end
 end

@@ -55,7 +55,7 @@ RSpec.describe Organizations::TerminateBillingJob do
 
     it "raises once the retries are spent" do
       job = described_class.new(organization)
-      job.exception_executions = {[BaseService::FailedResult, LagoHttpClient::HttpError].to_s => 14}
+      job.exception_executions = {[StandardError].to_s => 14}
 
       expect { job.perform_now }.to raise_error(BaseService::ValidationFailure)
     end
