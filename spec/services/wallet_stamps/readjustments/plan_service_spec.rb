@@ -155,6 +155,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         original_code: "wallet_a",
         kind: :move,
         draft_invoice_id: nil,
+        charge_filter_id: nil,
         subscription_id: subscription.id,
         period_start:,
         billable_metric_id: billable_metric.id,
@@ -433,9 +434,10 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
   context "with a charge filter priced apart" do
     let(:rows) { [row("m-1", 1, bucket: 1), row("m-2", 2), row("m-3", 3, bucket: 1)] }
 
+    let(:charge_filter) { create(:charge_filter, charge:, properties: {amount: "5"}) }
+
     before do
       filter = create(:billable_metric_filter, billable_metric:, key: "model", values: %w[pro])
-      charge_filter = create(:charge_filter, charge:, properties: {amount: "5"})
       create(:charge_filter_value, charge_filter:, billable_metric_filter: filter, values: %w[pro])
       create_wallet("wallet_a", 1, "wallet_a" => 600)
       create_wallet("wallet_b", 2, "wallet_a" => 600)
@@ -443,6 +445,10 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "prices the matching events with the filter's amount" do
       expect(moves.map(&:first)).to eq(%w[m-3])
+    end
+
+    it "carries the filter the event was priced with" do
+      expect(result.moves.sole.charge_filter_id).to eq(charge_filter.id)
     end
   end
 

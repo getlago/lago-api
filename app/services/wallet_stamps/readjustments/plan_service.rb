@@ -25,9 +25,10 @@ module WalletStamps
       #                    to_code is the code of the replacement that exists: produce the reversal again.
       #   :rewrite_repair  both: the reversal is stale under original_code, and the replacement under
       #                    from_code has to move on to to_code.
-      # draft_invoice_id is the draft invoice the period is bound to, nil for the open period.
+      # draft_invoice_id is the draft invoice the period is bound to, nil for the open period. charge_filter_id
+      # is the charge filter the event is priced with, nil for the charge's own price.
       Move = Data.define(
-        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :draft_invoice_id,
+        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :draft_invoice_id, :charge_filter_id,
         :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents,
         :charges_from_datetime, :charges_to_datetime
       )
@@ -35,14 +36,18 @@ module WalletStamps
       # What one metric of one period is planned with: the subscription the split names, the prices, and the
       # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
       # the bounds are what the fees and the invoice subscriptions of the period carry.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id) do
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
 
+        def charge_filter_id(price_bucket)
+          charge_filter_ids[price_bucket]
+        end
+
         def move(transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:)
           Move.new(
-            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, draft_invoice_id:,
+            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, draft_invoice_id:, charge_filter_id: charge_filter_id(price_bucket),
             subscription_id: subscription.id,
             period_start:,
             billable_metric_id:,
@@ -101,7 +106,7 @@ module WalletStamps
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id)
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids])
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
 
         group.each { walk(it, entries, scope) }
@@ -122,7 +127,11 @@ module WalletStamps
           store.filters_condition_sql(matching_filters: matching_and_ignored.matching_filters, ignored_filters: matching_and_ignored.ignored_filters)
         end
 
-        {conditions:, amounts: [charge.properties["amount"], *filters.map { it.properties["amount"].presence || charge.properties["amount"] }]}
+        {
+          conditions:,
+          amounts: [charge.properties["amount"], *filters.map { it.properties["amount"].presence || charge.properties["amount"] }],
+          filter_ids: [nil, *filters.map(&:id)]
+        }
       end
 
       def read(subscription, billable_metric, (from, to), prices, wallet_codes)
