@@ -423,6 +423,23 @@ describe CatalogWalletCreditAllocations::UpdateService do
       expect(payload.fetch("activity_object_changes")).to eq({"credit_amount" => ["100.00", "250.50"]})
     end
 
+    context "when another request changed the credit allocation after it was loaded" do
+      let(:params) { {credit_amount: "250.5"} }
+
+      before do
+        credit_allocation
+        CatalogWalletCreditAllocation.find(credit_allocation.id).update!(priority: 20)
+      end
+
+      it "leaves out the change of the other request" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.priority).to eq(20)
+
+        changes = JSON.parse(kafka_messages.sole.fetch(:payload)).fetch("activity_object_changes")
+        expect(changes).to eq({"credit_amount" => ["100.00", "250.50"]})
+      end
+    end
+
     context "when the update is refused" do
       let(:contract) { create(:contract, :terminated, organization:, customer:) }
 

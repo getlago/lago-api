@@ -9,11 +9,6 @@ module ContractWallets
     # The code addresses the wallet, and its credit was bought in its currency under its tax mode.
     IMMUTABLE_ATTRIBUTES = %i[code currency tax_application].freeze
 
-    activity_loggable(
-      action: "contract_wallet.updated",
-      record: -> { contract_wallet }
-    )
-
     def initialize(contract_wallet:, params:)
       @contract_wallet = contract_wallet
       @params = params.to_h.with_indifferent_access
@@ -39,16 +34,21 @@ module ContractWallets
         contract_wallet.lock!
         return result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
-        contract_wallet.assign_attributes(params.slice(*(ATTRIBUTES - IMMUTABLE_ATTRIBUTES)))
-        # Taxes, scope and metadata are part of the wallet's body, so their edit dates it too.
-        contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
-        contract_wallet.save!
+        # Opened under the lock: a change another request saved before it stays out of this log.
+        Utils::ActivityLog.produce_after_commit(contract_wallet, "contract_wallet.updated") do
+          contract_wallet.assign_attributes(params.slice(*(ATTRIBUTES - IMMUTABLE_ATTRIBUTES)))
+          # Taxes, scope and metadata are part of the wallet's body, so their edit dates it too.
+          contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
+          contract_wallet.save!
 
-        replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
-        replace_taxes_and_scope!(contract_wallet)
+          replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
+          replace_taxes_and_scope!(contract_wallet)
+
+          result.contract_wallet = contract_wallet
+          result
+        end
       end
 
-      result.contract_wallet = contract_wallet
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)

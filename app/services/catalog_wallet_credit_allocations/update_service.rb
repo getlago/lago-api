@@ -4,11 +4,6 @@ module CatalogWalletCreditAllocations
   class UpdateService < BaseService
     Result = BaseResult[:credit_allocation]
 
-    activity_loggable(
-      action: "contract_wallet_credit_allocation.updated",
-      record: -> { credit_allocation }
-    )
-
     def initialize(credit_allocation:, params:)
       @credit_allocation = credit_allocation
       @params = params.to_h.with_indifferent_access
@@ -31,11 +26,15 @@ module CatalogWalletCreditAllocations
         credit_allocation.lock!
         return result.not_found_failure!(resource: "credit_allocation") if credit_allocation.discarded?
 
-        credit_allocation.update!(validation.attributes)
-        if credit_allocation.saved_change_to_billing_cycles? && credit_allocation.organization.catalog_wallets_enabled?
-          recompute_next_grant_at
+        # Opened under the lock: a change another request saved before it stays out of this log.
+        Utils::ActivityLog.produce_after_commit(credit_allocation, "contract_wallet_credit_allocation.updated") do
+          credit_allocation.update!(validation.attributes)
+          if credit_allocation.saved_change_to_billing_cycles? && credit_allocation.organization.catalog_wallets_enabled?
+            recompute_next_grant_at
+          end
+          result.credit_allocation = credit_allocation
+          result
         end
-        result.credit_allocation = credit_allocation
       end
 
       result
