@@ -134,6 +134,19 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
     end
   end
 
+  context "when the invoice is voided while the job waits for the lock" do
+    before do
+      invoice
+      Invoice.where(id: invoice.id).update_all(status: :voided) # rubocop:disable Rails/SkipsModelValidations
+    end
+
+    it "sends no request" do
+      expect(invoice).to be_finalized
+      expect(result).to be_success
+      expect(WebMock).not_to have_requested(:any, /fonoa/)
+    end
+  end
+
   context "when the invoice has no stored calculation" do
     before { IntegrationResource.delete_all }
 

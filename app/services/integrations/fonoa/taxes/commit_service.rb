@@ -30,6 +30,9 @@ module Integrations
         attr_reader :invoice
 
         def commit
+          # The invoice may have been voided while the job waited for the lock.
+          return unless invoice.reload.finalized?
+
           current = client.get_calculation(calculation_id)
           return record_failure(current) unless current.success?
           return clear_failure if committed?(current)
