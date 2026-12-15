@@ -6,7 +6,57 @@ module WalletStamps
     # run plan it? Answers with what the plan needs (the subscription, the metric, the charge and the bounds
     # of the period), or the first reason it cannot, so a refresh never arms a run that the plan skips.
     class Guard < BaseService
-      Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :draft_invoice_id, :skip]
+      Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :draft_invoice_id, :cut, :skip]
+
+      # What a wallet-expiration invoice of a period billed: per fee (charge, charge filter, wallet code),
+      # the time cut, the ingestion cut and the units it billed.
+      Cut = Data.define(:invoice_id, :groups)
+      CutGroup = Data.define(:charge_id, :charge_filter_id, :code, :time_cut, :ingestion_cut, :units)
+      PeriodCheck = Data.define(:skip, :cut)
+
+      # Whether the progressive billing invoices of a period let it be planned: the skip, or the cut of the
+      # latest wallet-expiration invoice (nil when there is none). Public, so a writer can run it again
+      # inside its own lock right before writing, and drop the moves an invoice finalized since has billed.
+      def self.period_check(subscription:, charges_from_datetime:)
+        from = charges_from_datetime
+        invoices = Invoice
+          .where(status: %i[finalized failed])
+          .progressive_billing
+          .joins(:invoice_subscriptions)
+          .merge(InvoiceSubscription.where(subscription:, charges_from_datetime: from...(from + 1.second)))
+          .order("invoices.created_at")
+          .to_a
+        # A usage-threshold invoice's fees carry the period end, so no cut tells what it billed.
+        threshold = invoices.reject(&:triggered_by_wallet_expiration?).first
+        return PeriodCheck.new(skip: {reason: :progressive_invoice_in_period, invoice_id: threshold.id}, cut: nil) if threshold
+
+        expiration = invoices.last
+        return PeriodCheck.new(skip: nil, cut: nil) unless expiration
+
+        cut = cut_of(expiration, subscription)
+        return PeriodCheck.new(skip: {reason: :billed_set_not_provable, invoice_id: expiration.id}, cut: nil) unless cut
+
+        PeriodCheck.new(skip: nil, cut:)
+      end
+
+      def self.cut_of(invoice, subscription)
+        fees = invoice.fees.charge.where(subscription:).to_a
+        return if fees.empty?
+
+        times = fees.map { |fee| [fee.properties["charges_to_datetime"], fee.properties["timestamp"]] }
+        return if times.flatten.any?(&:blank?)
+
+        groups = fees.group_by { [it.charge_id, it.charge_filter_id, it.grouped_by["target_wallet_code"]] }.map do |(charge_id, charge_filter_id, code), group|
+          CutGroup.new(
+            charge_id:, charge_filter_id:, code:,
+            time_cut: Time.zone.parse(group.first.properties["charges_to_datetime"]),
+            ingestion_cut: Time.zone.parse(group.first.properties["timestamp"]),
+            units: group.sum(&:units)
+          )
+        end
+
+        Cut.new(invoice_id: invoice.id, groups:)
+      end
 
       # subscription: when the caller already holds it. period_cache: shared by the calls of one caller, so the
       # part that depends on the subscription and the period only is looked up once for all its metrics.
@@ -48,6 +98,7 @@ module WalletStamps
         outcome = (period_cache[[subscription_id, period_start]] ||= look_up_period)
         result.bounds = outcome[:bounds]
         result.draft_invoice_id = outcome[:draft_invoice_id]
+        result.cut = outcome[:cut]
         skip = outcome[:skip]
 
         refuse(skip[:reason], {charge_id:, **skip.except(:reason)}) if skip
@@ -62,6 +113,7 @@ module WalletStamps
 
         if dates.charges_from_datetime && dates.charges_from_datetime.to_i == started.to_i
           bounds = [dates.charges_from_datetime, dates.charges_to_datetime]
+          return {bounds: nil, skip: {reason: :active_coupon_in_open_period}} if customer.applied_coupons.active.exists?
         else
           draft = InvoiceSubscription
             .joins(:invoice)
@@ -75,20 +127,9 @@ module WalletStamps
           bounds = [draft.charges_from_datetime, draft.charges_to_datetime]
         end
 
-        progressive = progressive_invoice(bounds.first)
+        check = self.class.period_check(subscription:, charges_from_datetime: bounds.first)
 
-        {bounds:, draft_invoice_id: draft&.invoice_id, skip: progressive && {reason: :progressive_invoice_in_period, invoice_id: progressive.id}}
-      end
-
-      # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries of
-      # the whole open period, so the events it billed cannot be told apart by time, and the split after
-      # it is not proved to hold the share of the code. Failed ones count: the allocator nets them too.
-      def progressive_invoice(from)
-        InvoiceSubscription
-          .joins(:invoice)
-          .merge(Invoice.where(status: %i[finalized failed]).progressive_billing)
-          .where(subscription: result.subscription, charges_from_datetime: from...(from + 1.second))
-          .first&.invoice
+        {bounds:, draft_invoice_id: draft&.invoice_id, cut: check.cut, skip: check.skip}
       end
 
       def refuse(reason, context)

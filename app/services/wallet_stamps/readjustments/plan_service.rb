@@ -40,7 +40,7 @@ module WalletStamps
       # What one metric of one period is planned with: the subscription the split names, the prices, and the
       # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
       # the bounds are what the fees and the invoice subscriptions of the period carry.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids, :overflow_keys) do
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids, :overflow_keys, :billed_cents) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
@@ -114,8 +114,15 @@ module WalletStamps
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids], overflow_keys: group.to_h { [it.code, it.key] })
-        entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
+        billed = billed_set(guard.cut, charge, prices)
+        return skip(:billed_set_not_provable, invoice_id: guard.cut.invoice_id, charge_id: charge.id, billable_metric_id:, subscription_id:, period_start:) if billed == :unknown
+
+        unless billed_units_proved?(billed, subscription, billable_metric, bounds, prices)
+          return skip(:billed_units_mismatch, invoice_id: guard.cut.invoice_id, charge_id: charge.id, billable_metric_id:, subscription_id:, period_start:)
+        end
+
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids], overflow_keys: group.to_h { [it.code, it.key] }, billed_cents: billed_cents(billed, prices, subscription))
+        entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq, billed.map { it.except(:units) }), scope)
 
         group.each { walk(it, entries, scope) }
       end
@@ -142,7 +149,44 @@ module WalletStamps
         }
       end
 
-      def read(subscription, billable_metric, (from, to), prices, wallet_codes)
+      # The billed set of the wallet-expiration invoice for this charge: per charge filter and wallet code, the
+      # cuts and the units billed. :unknown when a fee names a charge filter the charge no longer has.
+      def billed_set(cut, charge, prices)
+        return [] unless cut
+
+        groups = cut.groups.select { it.charge_id == charge.id }
+        buckets = groups.map { prices[:filter_ids].index(it.charge_filter_id) }
+        return :unknown if buckets.any?(&:nil?)
+
+        groups.zip(buckets).map { |group, bucket| {price_bucket: bucket, wallet_code: group.code, time_cut: group.time_cut, ingestion_cut: group.ingestion_cut, units: group.units} }
+      end
+
+      def billed_units_proved?(billed, subscription, billable_metric, (from, to), prices)
+        return true if billed.empty?
+
+        sums = BilledUnitsReader.call!(
+          organization_id: customer.organization_id,
+          code: billable_metric.code,
+          external_subscription_id: subscription.external_id,
+          from:,
+          to:,
+          billed: billed.map { it.except(:units) },
+          price_bucket_conditions: prices[:conditions]
+        ).sums
+
+        billed.zip(sums).all? { |group, sum| sum == group[:units] }
+      end
+
+      # What the billed events cost, per wallet code: they already used that much of the code's share.
+      def billed_cents(billed, prices, subscription)
+        subunits = subscription.plan.amount.currency.subunit_to_unit
+
+        billed.group_by { it[:wallet_code].to_s }.transform_values do |groups|
+          groups.sum { |group| group[:units] * BigDecimal(prices[:amounts].fetch(group[:price_bucket])) * subunits }
+        end
+      end
+
+      def read(subscription, billable_metric, (from, to), prices, wallet_codes, billed)
         EventsReader.call!(
           organization_id: customer.organization_id,
           code: billable_metric.code,
@@ -151,7 +195,8 @@ module WalletStamps
           from:,
           to:,
           watermark:,
-          price_bucket_conditions: prices[:conditions]
+          price_bucket_conditions: prices[:conditions],
+          billed:
         ).rows
       end
 
@@ -161,7 +206,11 @@ module WalletStamps
       # but not the wallet's split) means the client re-sent the original: the pair is planned again as a repair.
       def entries_of(rows, scope)
         rows.group_by { base_id(it.transaction_id) }.flat_map do |base_id, group|
-          original = group.find { it.transaction_id == base_id }
+          originals = group.select { it.transaction_id == base_id }
+          original = originals.first
+          if originals.size > 1
+            Rails.logger.warn("[wallet_stamps] readjustment duplicate transaction id, the first row is walked customer_id=#{customer.id} transaction_id=#{base_id} rows=#{originals.size}")
+          end
           reversal = group.find { it.transaction_id.end_with?(ReadjustmentIds::REVERSAL_SUFFIX) }
           replacement = group.find { it.transaction_id.end_with?(ReadjustmentIds::REPLACEMENT_SUFFIX) }
           next [] unless original
@@ -198,7 +247,7 @@ module WalletStamps
       def walk(item, entries, scope)
         cost = ->(entry) { scope.cost_cents(entry.value, entry.price_bucket) }
 
-        kept_total = 0
+        kept_total = scope.billed_cents.fetch(item.code, 0)
         kept = 0
         past = []
         entries.select { it.code == item.code }.sort_by { [it.timestamp, it.base_id] }.each do |entry|

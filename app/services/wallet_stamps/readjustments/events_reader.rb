@@ -8,14 +8,14 @@ module WalletStamps
     # carry another code: the walk of a code needs the events moved to it as well. `price_bucket` is the
     # position of the charge filter that bills the event, 0 for the charge's own price.
     class EventsReader < BaseService
-      include Events::Stores::Utils::ClickhouseSqlHelpers
+      include BilledSql
 
       Result = BaseResult[:rows]
 
       Row = Data.define(:transaction_id, :timestamp, :value, :wallet_code, :price_bucket)
 
-      # watermark: only rows enriched up to it count.
-      def initialize(organization_id:, code:, external_subscription_id:, wallet_codes:, from:, to:, watermark: nil, price_bucket_conditions: [])
+      # watermark: only rows enriched up to it count. billed: the billed set of a wallet-expiration invoice, left out.
+      def initialize(organization_id:, code:, external_subscription_id:, wallet_codes:, from:, to:, watermark: nil, price_bucket_conditions: [], billed: [])
         @organization_id = organization_id
         @code = code
         @external_subscription_id = external_subscription_id
@@ -24,6 +24,7 @@ module WalletStamps
         @to = to
         @watermark = watermark
         @price_bucket_conditions = price_bucket_conditions
+        @billed = billed
 
         super
       end
@@ -46,7 +47,7 @@ module WalletStamps
 
       private
 
-      attr_reader :organization_id, :code, :external_subscription_id, :wallet_codes, :from, :to, :watermark, :price_bucket_conditions
+      attr_reader :organization_id, :code, :external_subscription_id, :wallet_codes, :from, :to, :watermark, :price_bucket_conditions, :billed
 
       READJUSTMENT_ROWS = "transaction_id LIKE '#{ReadjustmentIds::LIKE_PATTERN}'"
 
@@ -71,6 +72,7 @@ module WalletStamps
           sanitize_clickhouse_sql(["timestamp >= ? AND timestamp <= ?", from, to])
         ]
         conditions << sanitize_clickhouse_sql(["enriched_at <= ?", watermark]) if watermark
+        conditions << "NOT (#{billed_condition})" if billed.any?
         conditions
       end
 
@@ -86,13 +88,6 @@ module WalletStamps
           FROM events_enriched
           WHERE #{scope_conditions.join(" AND ")} AND #{READJUSTMENT_ROWS}
         SQL
-      end
-
-      def price_bucket_sql
-        return "0" if price_bucket_conditions.empty?
-
-        branches = price_bucket_conditions.each_with_index.map { |condition, index| "#{condition}, #{index + 1}" }
-        "multiIf(#{branches.join(", ")}, 0)"
       end
     end
   end

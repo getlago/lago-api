@@ -37,6 +37,13 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
     expect(sql).to include("transaction_id IN (SELECT replaceRegexpOne(transaction_id")
   end
 
+  it "leaves the billed set out of the rows and of the originals it looks the readjustments up from" do
+    described_class.call!(**params, billed: [{price_bucket: 0, wallet_code: "wallet_a", time_cut: Time.zone.parse("2026-12-14 10:00:05"), ingestion_cut: Time.zone.parse("2026-12-14 10:01:00")}]).rows
+
+    condition = "NOT ((0 = 0 AND properties['target_wallet_code'] = 'wallet_a' AND timestamp <= '2026-12-14 10:00:05' AND enriched_at <= '2026-12-14 10:01:00'))"
+    expect(sql.scan(condition).size).to eq(2)
+  end
+
   it "bounds every read by the organization, the metric, the subscription, the period and the watermark" do
     rows
 

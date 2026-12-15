@@ -40,6 +40,16 @@ RSpec.describe WalletStamps::Readjustments::EventsReader, clickhouse: {clean_bef
     )
   end
 
+  it "leaves out the billed set: dated up to the time cut and enriched up to the ingestion cut, a late-enriched one is read" do
+    create_event("a-1", 1, enriched_at: base_time)
+    create_event("a-2", 5, enriched_at: base_time)
+    create_event("a-3", 6, enriched_at: base_time)
+    create_event("a-4", 2, enriched_at: base_time + 2.minutes)
+    billed = [{price_bucket: 0, wallet_code: "wallet_a", time_cut: base_time + 5, ingestion_cut: base_time + 1.minute}]
+
+    expect(described_class.call!(**params, billed:).rows.map(&:transaction_id)).to eq(%w[a-4 a-3])
+  end
+
   it "reads no row that carries no wallet code" do
     create_event("a-1", 1)
     create_event("none-1", 2, code: nil)

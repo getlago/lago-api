@@ -464,9 +464,8 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       allow(Rails.logger).to receive(:warn)
     end
 
-    it "logs it for the writer's ledger, naming the missing reversal" do
-      result
-
+    it "walks the event as unmoved, and logs it for the writer's ledger, naming the missing reversal" do
+      expect(moves).to eq([["e-11", "wallet_a", "wallet_b", :move]])
       expect(Rails.logger).to have_received(:warn).with(a_string_including("reversal missing", "transaction_id=e-11", "writer's ledger"))
     end
   end
@@ -668,12 +667,132 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       end
     end
 
-    context "when the invoice is a wallet expiration one" do
+    context "when the invoice is a wallet expiration one without fees to read the cut from" do
       let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      it "skips the period, as nothing proves what it billed" do
+        expect(result.skipped).to include(hash_including(reason: :billed_set_not_provable, invoice_id: invoice.id))
+      end
+    end
+  end
+
+  context "when a wallet expiration invoice of the period exists" do
+    let(:cut_time) { base_time + 5.seconds }
+    let(:ingestion_time) { base_time + 1.minute }
+    let(:rows) { (6..15).map { row("e-#{it}", it) } }
+    let(:billed_units) { 5 }
+    let(:billed_sums) { [BigDecimal(5)] }
+    let(:billed_group) { {price_bucket: 0, wallet_code: "wallet_a", time_cut: cut_time, ingestion_cut: ingestion_time} }
+
+    def expiration_invoice(cut: cut_time, ingested: ingestion_time, units: billed_units, created_at: Time.current)
+      invoice = create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration, created_at:)
+      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: base_time.to_i, invoicing_reason: :progressive_billing)
+      create(
+        :charge_fee,
+        invoice:, subscription:, charge:, units:, organization:, amount_currency: "USD",
+        grouped_by: {"target_wallet_code" => "wallet_a"},
+        properties: {"charges_to_datetime" => cut.iso8601(3), "timestamp" => ingested.iso8601(3)}
+      )
+      invoice
+    end
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:info)
+      allow(WalletStamps::Readjustments::BilledUnitsReader).to receive(:call!) do
+        WalletStamps::Readjustments::BilledUnitsReader::Result.new.tap { it.sums = billed_sums }
+      end
+    end
+
+    context "with one invoice cut at T, 5 events before it and 10 after, A short by 5 after T" do
+      before { expiration_invoice }
+
+      it "moves only the last 5: the billed ones used 5 of A's 10, and are not read" do
+        expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+        expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(billed: [billed_group]))
+      end
+
+      it "proves the billed set against the units of the fee before reading" do
+        result
+
+        expect(WalletStamps::Readjustments::BilledUnitsReader).to have_received(:call!).with(hash_including(billed: [billed_group], code: "tokens"))
+      end
+    end
+
+    context "with two invoices, the later one cut after the first" do
+      let(:later_cut) { base_time + 8.seconds }
+      let(:billed_group) { {price_bucket: 0, wallet_code: "wallet_a", time_cut: later_cut, ingestion_cut: ingestion_time} }
+      let(:billed_units) { 8 }
+      let(:billed_sums) { [BigDecimal(8)] }
+
+      before do
+        expiration_invoice(cut: cut_time, units: 5, created_at: 2.hours.ago)
+        expiration_invoice(cut: later_cut, units: 8, created_at: 1.hour.ago)
+      end
+
+      it "takes the later cut" do
+        result
+
+        expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(billed: [billed_group]))
+      end
+    end
+
+    context "when the billed set does not add up to the units of the fee" do
+      let(:billed_sums) { [BigDecimal(4)] }
+
+      before { expiration_invoice }
+
+      it "skips the period and logs it, reading no event" do
+        expect(moves).to eq([])
+        expect(result.skipped).to include(hash_including(reason: :billed_units_mismatch, charge_id: charge.id))
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=billed_units_mismatch", "charge_id=#{charge.id}"))
+        expect(WalletStamps::Readjustments::EventsReader).not_to have_received(:call!)
+      end
+    end
+
+    context "when a usage threshold invoice is also there" do
+      before do
+        expiration_invoice
+        threshold = create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing)
+        Invoices::CreateInvoiceSubscriptionService.call!(invoice: threshold, subscriptions: [subscription], timestamp: base_time.to_i, invoicing_reason: :progressive_billing)
+      end
 
       it "skips the period" do
         expect(result.skipped).to include(hash_including(reason: :progressive_invoice_in_period))
       end
+    end
+  end
+
+  context "with two codes in one group, C paying B's key and B paying A's" do
+    let(:key_a) { [subscription.id, period_start, billable_metric.id, "wallet_a"] }
+    let(:key_b) { [subscription.id, period_start, billable_metric.id, "wallet_b"] }
+    let(:rows) { events("e", 12) + (1..3).map { row("k-#{it}", it, code: "wallet_b") } }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 200, "wallet_b" => 100)
+      create_wallet("wallet_c", 3, "wallet_b" => 200)
+    end
+
+    it "gives each move the key of the code it was walked for" do
+      expect(result.moves.to_h { [it.transaction_id, it.overflow_key] }).to eq("e-11" => key_a, "e-12" => key_a, "k-2" => key_b, "k-3" => key_b)
+    end
+  end
+
+  context "when a transaction id has two originals" do
+    let(:rows) { events("e", 10) + [row("e-11", 11), row("e-11", 12)] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:warn)
+    end
+
+    it "walks the first and logs it, so a wrong walk is visible" do
+      result
+
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("duplicate transaction id", "transaction_id=e-11", "rows=2"))
     end
   end
 
@@ -744,6 +863,12 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       it "skips the customer, naming the subscription, the metric and the charge" do
         expect_skipped(:several_subscriptions, subscription_id: subscription.id, billable_metric_id: billable_metric.id, charge_id: charge.id)
       end
+    end
+
+    context "with an active coupon applied to the customer and the period open" do
+      before { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), organization:) }
+
+      it { expect_skipped(:active_coupon_in_open_period) }
     end
 
     context "when the period is not open and has no draft invoice" do

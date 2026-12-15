@@ -76,6 +76,22 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
       expect(Customers::RefreshWalletsService).to have_received(:call!).once
     end
 
+    it "keeps the lock of the run queued while it ran when it gives up on throttling" do
+      error = BaseService::TooManyProviderRequestsFailure.new(BaseService::Result.new, provider_name: :anrok, error: StandardError.new("too many requests"))
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        described_class.perform_later(customer)
+        raise error
+      end
+      allow(Rails.logger).to receive(:warn)
+      job = described_class.new(customer)
+      job.exception_executions = {"[BaseService::TooManyProviderRequestsFailure]" => 9}
+
+      expect { job.perform_now }.not_to raise_error
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("reached max throttling retry attempts"))
+      expect { described_class.perform_later(customer) }.not_to change { enqueued_readjustments.size } # rubocop:disable RSpec/ExpectChange
+      expect(enqueued_readjustments.size).to eq(1)
+    end
+
     it "frees the runtime lock when the run ends" do
       2.times { described_class.perform_now(customer) }
 
