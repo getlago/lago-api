@@ -3,7 +3,7 @@
 module Integrations
   module Fonoa
     module Taxes
-      # Serializes every Fonoa call that changes the calculation of one invoice (commit now, revert later).
+      # Serializes every Fonoa sync of one invoice: the calculation at finalization and the commit (the revert later).
       # It holds no transaction, so no database transaction stays open during the HTTP calls.
       class InvoiceLockService < BaseLockService
         def initialize(invoice:, timeout_seconds: ACQUIRE_LOCK_TIMEOUT, transaction: false)
