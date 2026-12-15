@@ -153,6 +153,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         from_code: "wallet_a",
         to_code: "wallet_b",
         original_code: "wallet_a",
+        overflow_key: [subscription.id, period_start, billable_metric.id, "wallet_a"],
         kind: :move,
         draft_invoice_id: nil,
         charge_filter_id: nil,
@@ -253,6 +254,12 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       it "plans a repair of the pair: the reversal nets the total but not the wallet's split" do
         expect(moves).to eq([["e-11", "wallet_c", "wallet_b", :repair]])
         expect(result.moves.sole.original_code).to eq("wallet_c")
+      end
+
+      it "gives the repair an overflow key the writer can hand back, though the original's code is not one" do
+        overflow = WalletStamps::Readjustments::DetectService.call!(wallets: customer.wallets.active.in_application_order.to_a, amounts:).overflow
+
+        expect(overflow.keys).to include(result.moves.sole.overflow_key)
       end
     end
   end
@@ -442,9 +449,25 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       allow(Rails.logger).to receive(:warn)
     end
 
-    it "logs it for the writer's read-back and plans no move for that id" do
-      expect(result.moves.map(&:transaction_id)).not_to include("e-11")
-      expect(Rails.logger).to have_received(:warn).with(a_string_including("lost replacement", "transaction_id=e-11", "read-back"))
+    it "logs it for the writer's ledger and plans no move for that id, the others moving as usual" do
+      expect(moves).to eq((12..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("replacement missing", "transaction_id=e-11", "writer's ledger"))
+    end
+  end
+
+  context "when a replacement has no reversal" do
+    let(:rows) { events("e", 10) + [row("e-11", 11), row("e-11-wallet-readjustment-replacement", 11, code: "wallet_b")] }
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:warn)
+    end
+
+    it "logs it for the writer's ledger, naming the missing reversal" do
+      result
+
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("reversal missing", "transaction_id=e-11", "writer's ledger"))
     end
   end
 

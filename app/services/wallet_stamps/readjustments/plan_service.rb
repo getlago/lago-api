@@ -25,10 +25,14 @@ module WalletStamps
       #                    to_code is the code of the replacement that exists: produce the reversal again.
       #   :rewrite_repair  both: the reversal is stale under original_code, and the replacement under
       #                    from_code has to move on to to_code.
+      # overflow_key is the key of the overflow (subscription, period, metric, code) the plan walked the move
+      # for: a writer hands the keys it left undone back at that grain. For a standalone repair, whose
+      # original code need not be an overflow key, it is the key of the metric's item of that code, or the
+      # first item of the metric.
       # draft_invoice_id is the draft invoice the period is bound to, nil for the open period. charge_filter_id
       # is the charge filter the event is priced with, nil for the charge's own price.
       Move = Data.define(
-        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :draft_invoice_id, :charge_filter_id,
+        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :overflow_key, :draft_invoice_id, :charge_filter_id,
         :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents,
         :charges_from_datetime, :charges_to_datetime
       )
@@ -36,7 +40,7 @@ module WalletStamps
       # What one metric of one period is planned with: the subscription the split names, the prices, and the
       # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
       # the bounds are what the fees and the invoice subscriptions of the period carry.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids) do
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids, :overflow_keys) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
@@ -45,9 +49,13 @@ module WalletStamps
           charge_filter_ids[price_bucket]
         end
 
-        def move(transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:)
+        def overflow_key_for(code)
+          overflow_keys.fetch(code) { overflow_keys.values.first }
+        end
+
+        def move(transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:, overflow_key: overflow_key_for(from_code))
           Move.new(
-            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, draft_invoice_id:, charge_filter_id: charge_filter_id(price_bucket),
+            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, overflow_key:, draft_invoice_id:, charge_filter_id: charge_filter_id(price_bucket),
             subscription_id: subscription.id,
             period_start:,
             billable_metric_id:,
@@ -106,7 +114,7 @@ module WalletStamps
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids])
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids], overflow_keys: group.to_h { [it.code, it.key] })
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
 
         group.each { walk(it, entries, scope) }
@@ -159,11 +167,15 @@ module WalletStamps
           next [] unless original
 
           unless reversal
+            if replacement
+              Rails.logger.warn("[wallet_stamps] readjustment reversal missing, replacement left to the writer's ledger customer_id=#{customer.id} transaction_id=#{base_id}")
+            end
+
             next [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, original_code: original.wallet_code, moved: false)]
           end
 
           unless replacement
-            Rails.logger.warn("[wallet_stamps] readjustment lost replacement, left to the writer's read-back customer_id=#{customer.id} transaction_id=#{base_id}")
+            Rails.logger.warn("[wallet_stamps] readjustment replacement missing, reversal left to the writer's ledger customer_id=#{customer.id} transaction_id=#{base_id}")
             next []
           end
 
@@ -199,7 +211,7 @@ module WalletStamps
         end
 
         planned = assign(past, item.payers, cost)
-        planned.each { |entry, to_code| replace_repair(entry, item.code, to_code, scope) }
+        planned.each { |entry, to_code| replace_repair(entry, item, to_code, scope) }
 
         Rails.logger.info(
           "[wallet_stamps] readjustment plan customer_id=#{customer.id} subscription_id=#{scope.subscription.id} period_start=#{scope.period_start} " \
@@ -221,18 +233,19 @@ module WalletStamps
         end
       end
 
-      def replace_repair(entry, from_code, to_code, scope)
+      def replace_repair(entry, item, to_code, scope)
         repair = @repairs.delete(entry.base_id)
         result.moves.delete(repair) if repair
         result.moves << scope.move(
           transaction_id: entry.base_id,
           timestamp: entry.timestamp,
-          from_code:,
+          from_code: item.code,
           original_code: entry.original_code,
           to_code:,
           kind: move_kind(entry, repair),
           value: entry.value,
-          price_bucket: entry.price_bucket
+          price_bucket: entry.price_bucket,
+          overflow_key: item.key
         )
       end
 
