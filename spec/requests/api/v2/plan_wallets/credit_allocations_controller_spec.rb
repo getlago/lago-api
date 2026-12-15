@@ -129,6 +129,21 @@ describe Api::V2::PlanWallets::CreditAllocationsController do
       end
     end
 
+    %w[applied_rate_cards entitlements].each do |other_resource|
+      context "when the wallet is coded #{other_resource}" do
+        let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: other_resource, currency: "USD") }
+
+        before { allocation }
+
+        it "returns the credit allocations of the wallet" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:credit_allocations].sole).to include(code: "monthly_credits", wallet_code: other_resource)
+        end
+      end
+    end
+
     context "when the wallet has no credit allocation" do
       it "returns an empty list" do
         subject
