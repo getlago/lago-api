@@ -243,6 +243,27 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       end
     end
 
+    context "with a credit note spread over each fee's own rounded tax" do
+      let(:credit) { 1_500 }
+      let(:segment_count) { 2 }
+      let(:unit_amount) { "10.03" }
+
+      before do
+        create(:rate_card_applied_tax, organization:, rate_card:, tax: plan_tax)
+        create(:credit_note, customer:, invoice: create(:invoice, customer:, currency: "USD"), balance_amount_cents: 2_400,
+          balance_amount_currency: "USD", total_amount_currency: "USD", credit_amount_currency: "USD")
+      end
+
+      it "pays what the credit note leaves on the invoice" do
+        expect(result.invoice).to have_attributes(
+          taxes_amount_cents: 401, # 20% of 2 x 1,003, rounded once, while each fee's own tax rounds to 201
+          credit_notes_amount_cents: 2_400,
+          prepaid_credit_after_tax_amount_cents: (2 * 1_003) + 401 - 2_400, # the fees and the invoice's tax, less the credit note
+          total_amount_cents: 0
+        )
+      end
+    end
+
     context "when computing a draft" do
       let(:context) { :draft }
 
