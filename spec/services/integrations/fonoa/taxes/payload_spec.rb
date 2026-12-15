@@ -147,6 +147,22 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       end
     end
 
+    context "with a charge fee whose billable metric has its own mapping" do
+      let(:charge) { create(:standard_charge, billable_metric: create(:billable_metric, organization:)) }
+      let(:charge_fee) do
+        build(:charge_fee, invoice:, organization:, billing_entity:, charge:, invoice_display_name: "Charge", amount_cents: 2_000)
+      end
+      let(:fees) { [build(:fee, invoice:, organization:, billing_entity:, invoice_display_name: "Fee", amount_cents: 1_000), charge_fee] }
+
+      before do
+        create(:fonoa_mapping, integration:, mappable: charge_fee.billable_metric, settings: {external_id: "fs_0101000000", external_name: "Metric"})
+      end
+
+      it "sends the tax category code of each fee" do
+        expect(body[:transaction][:items].pluck(:tax_category_code)).to eq([tax_code, "fs_0101000000"])
+      end
+    end
+
     describe "date in the customer timezone" do
       let(:issuing_date) { Date.new(2026, 3, 29) }
 
@@ -180,6 +196,22 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
           expect { calculate_with_client }
             .to raise_error(Integrations::Fonoa::Taxes::Error) { |error| expect(error.code).to eq("tax_category_code_missing") }
           expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when only one fee has no mapping" do
+        let(:charge) { create(:standard_charge, billable_metric: create(:billable_metric, organization:)) }
+        let(:charge_fee) { build(:charge_fee, invoice:, organization:, billing_entity:, charge:, amount_cents: 2_000) }
+        let(:fees) { [charge_fee, build(:fee, invoice:, organization:, billing_entity:, amount_cents: 1_000)] }
+
+        before do
+          IntegrationCollectionMappings::BaseCollectionMapping.delete_all
+          create(:fonoa_mapping, integration:, mappable: charge_fee.billable_metric)
+        end
+
+        it "raises tax_category_code_missing" do
+          expect { payload.body }
+            .to raise_error(Integrations::Fonoa::Taxes::Error) { |error| expect(error.code).to eq("tax_category_code_missing") }
         end
       end
 
