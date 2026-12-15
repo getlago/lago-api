@@ -113,7 +113,7 @@ module Credits
           invoice.fees
         end
 
-        scope = scope.where(fee_type: coupon.allowed_fee_types) if coupon.limited_fee_types?
+        scope = scope.select { coupon.allowed_fee_types.include?(it.fee_type.to_s) } if coupon.limited_fee_types?
         scope
       end
     end

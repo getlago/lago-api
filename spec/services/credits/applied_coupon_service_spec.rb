@@ -545,6 +545,15 @@ RSpec.describe Credits::AppliedCouponService do
           expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
         end
 
+        it "refreshes the invoice fees already loaded by the caller" do
+          invoice.fees.reload.to_a
+
+          credit_service.call
+
+          expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(12)
+          expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(0)
+        end
+
         context "when coupon is percentage" do
           let(:coupon) { create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"]) }
           let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 100.00) }
