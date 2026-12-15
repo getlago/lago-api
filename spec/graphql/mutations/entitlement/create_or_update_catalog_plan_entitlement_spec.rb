@@ -13,19 +13,19 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     )
   end
 
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
+  let_it_be(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer", created_at: 2.days.ago) }
+  let_it_be(:privilege2) { create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer", created_at: 1.day.ago) }
+  let_it_be(:other_feature) { create(:feature, organization:, code: "sso") }
+  let_it_be(:other_privilege) { create(:privilege, organization:, feature: other_feature, code: "provider", value_type: "string") }
+
   let(:required_permission) { "plans:update" }
-  let(:organization) { create(:organization, feature_flags:) }
-  let(:feature_flags) { %w[product_catalog] }
-  let(:membership) { create(:membership, organization:) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
-  let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer", created_at: 2.days.ago) }
-  let(:privilege2) { create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer", created_at: 1.day.ago) }
   let(:select_privilege) do
     create(:privilege, organization:, feature:, code: "reset", value_type: "select", config: {select_options: %w[email slack]})
   end
-  let(:other_feature) { create(:feature, organization:, code: "sso") }
-  let(:other_privilege) { create(:privilege, organization:, feature: other_feature, code: "provider", value_type: "string") }
   let(:other_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: other_feature) }
   let(:other_value) { create(:entitlement_value, organization:, entitlement: other_entitlement, privilege: other_privilege, value: "okta") }
   let(:privileges) { [{privilegeCode: "max", value: "50"}, {privilegeCode: "max_admins", value: "3"}] }
@@ -52,8 +52,6 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   end
 
   before do
-    privilege
-    privilege2
     other_value
     allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
@@ -287,7 +285,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    let(:feature_flags) { [] }
+    before { organization.update!(feature_flags: []) }
 
     it "returns a feature unavailable error and writes nothing" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")

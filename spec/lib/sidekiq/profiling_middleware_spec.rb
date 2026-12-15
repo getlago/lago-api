@@ -25,9 +25,13 @@ RSpec.describe Sidekiq::ProfilingMiddleware do
   end
 
   around do |example|
+    # Vernier and StackProf both install a sampling signal handler.
+    profiler = TestProf::StackProf.config if defined?(TestProf::StackProf) && defined?(StackProf) && StackProf.running?
+    StackProf.stop if profiler
     FileUtils.rm_rf(test_dir)
     example.run
   ensure
+    StackProf.start(mode: profiler.mode, raw: profiler.raw?) if profiler
     FileUtils.rm_rf(test_dir)
   end
 

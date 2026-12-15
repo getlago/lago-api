@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: true} do
+RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: true do
   subject(:scan) { described_class.new(charge: loaded_charge) }
 
   let(:organization) { create(:organization) }
@@ -62,8 +62,8 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: tru
       end
     end
 
-    events.each_with_index do |(properties, value), index|
-      Clickhouse::EventsEnriched.create!(
+    rows = events.map.with_index do |(properties, value), index|
+      {
         transaction_id: "tr_#{index}",
         organization_id: organization.id,
         external_subscription_id: subscription.external_id,
@@ -73,8 +73,9 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: tru
         value: value.to_s,
         decimal_value: value.to_d,
         enriched_at: Time.current
-      )
+      }
     end
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   # The store Fees::ChargeService gives the aggregator of each filter.

@@ -13,17 +13,17 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
     )
   end
 
-  let(:required_permission) { "contracts:update" }
   # The organization factory also creates a webhook endpoint.
-  let(:organization) { create(:organization, feature_flags:) }
-  let(:feature_flags) { %w[product_catalog] }
-  let(:membership) { create(:membership, organization:) }
-  let(:customer) { create(:customer, organization:) }
-  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:seats) { create(:feature, organization:, code: "seats", name: "Seats", description: "Users") }
+  let_it_be(:max) { create(:privilege, organization:, feature: seats, code: "max", name: "Max", value_type: "integer", created_at: 2.days.ago) }
+  let_it_be(:admins) { create(:privilege, organization:, feature: seats, code: "admins", name: nil, value_type: "integer", created_at: 1.day.ago) }
+
+  let(:required_permission) { "contracts:update" }
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
-  let(:seats) { create(:feature, organization:, code: "seats", name: "Seats", description: "Users") }
-  let(:max) { create(:privilege, organization:, feature: seats, code: "max", name: "Max", value_type: "integer", created_at: 2.days.ago) }
-  let(:admins) { create(:privilege, organization:, feature: seats, code: "admins", name: nil, value_type: "integer", created_at: 1.day.ago) }
   let(:feature_code) { "seats" }
   let(:privileges) { [{privilegeCode: "max", value: "60"}] }
 
@@ -49,11 +49,6 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   def effective_values
     Entitlement::SubscriptionEntitlement.for_contract(contract).find { it.code == "seats" }
       &.privileges&.to_h { [it.code, it.value] }
-  end
-
-  before do
-    max
-    admins
   end
 
   it_behaves_like "requires current user"
@@ -269,7 +264,7 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    let(:feature_flags) { [] }
+    before { organization.update!(feature_flags: []) }
 
     it "returns a feature unavailable error" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")

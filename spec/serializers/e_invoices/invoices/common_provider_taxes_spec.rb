@@ -3,6 +3,12 @@
 require "rails_helper"
 
 RSpec.describe EInvoices::Invoices::Common do
+  before_all do
+    create_default(:organization)
+    create_default(:customer)
+    create_default(:plan)
+  end
+
   {
     ubl: [EInvoices::Invoices::Ubl::Builder, "//cac:TaxSubtotal/cbc:TaxAmount", "//cac:TaxTotal/cbc:TaxAmount"],
     cii: [EInvoices::Invoices::Cii::Builder, "//ram:ApplicableHeaderTradeSettlement/ram:ApplicableTradeTax/ram:CalculatedAmount",

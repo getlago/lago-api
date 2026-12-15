@@ -173,6 +173,7 @@ Business logic, and every create, update or delete of a model, lives in a servic
 
 [TestProf](https://test-prof.evilmartians.io) helpers create shared records once per example group.
 
+- Profile a category with `lago exec api ci/profile_specs.sh requests` (see [profiling specs](docs/profiling.md#profiling-specs)). Use FactoryProf to find association cascades and RSpecDissect to find repeated setup. Compare the same examples and seed before and after a change.
 - Use `let_it_be` for records that examples read and do not change (organization, customer, plan, billable metric). A `let_it_be` block cannot read a `let`.
 - `let_it_be` records are frozen (`spec/spec_helper.rb`). When an example or the code under test updates one, add `refind: true` to that record only. It loads a fresh copy before each example, while `reload: true` reloads the shared instance in place.
 - Use `before_all` for setup that only needs to exist, such as `before_all { create_default(:billable_metric) }`.

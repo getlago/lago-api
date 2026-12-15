@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::Customers::PaymentsController do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+  let_it_be(:organization, refind: true) { create_default(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:invoice) { create(:invoice, organization:, customer:) }
   let(:payment) { create(:payment, payable: invoice) }
@@ -113,7 +113,7 @@ RSpec.describe Api::V2::Customers::PaymentsController do
     end
 
     context "when the organization is not on the product catalog", product_catalog: false do
-      let(:organization) { create(:organization) }
+      before { organization.update!(feature_flags: []) }
 
       it "returns a forbidden error" do
         subject
