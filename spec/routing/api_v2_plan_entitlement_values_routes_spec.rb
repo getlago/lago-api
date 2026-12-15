@@ -37,26 +37,31 @@ RSpec.describe "API v2 plan entitlement value routes" do
     )
   end
 
-  # The phase 1 privilege destroy is drawn first: a privilege code starting with values/ stays a privilege removal.
-  it "keeps routing a phase 1 privilege DELETE with a privilege code starting with values/ to the legacy controller" do
+  it "routes a DELETE whose feature code ends in /privileges to the value destroy" do
     expect(recognize("/api/v2/plans/p/entitlements/seats/privileges/values/max", :delete)).to eq(
-      controller: "api/v2/plans/legacy_entitlements", action: "destroy_privilege",
-      plan_code: "p", code: "seats", privilege_code: "values/max"
+      controller: "api/v2/plans/entitlements", action: "destroy_value",
+      plan_code: "p", feature_code: "seats/privileges", privilege_code: "max"
     )
   end
 
-  # Documented trade-offs of drawing the phase 1 privilege destroy first.
-  it "routes a DELETE whose feature code contains /privileges/ and ends in /values/x to the legacy privilege destroy" do
+  it "routes a DELETE whose feature code contains /privileges/ to the value destroy" do
     expect(recognize("/api/v2/plans/p/entitlements/a/privileges/b/values/max", :delete)).to eq(
-      controller: "api/v2/plans/legacy_entitlements", action: "destroy_privilege",
-      plan_code: "p", code: "a", privilege_code: "b/values/max"
+      controller: "api/v2/plans/entitlements", action: "destroy_value",
+      plan_code: "p", feature_code: "a/privileges/b", privilege_code: "max"
     )
   end
 
-  it "routes a DELETE whose privilege code contains privileges/ to the legacy privilege destroy" do
+  it "routes a DELETE whose privilege code contains privileges/ to the value destroy" do
     expect(recognize("/api/v2/plans/p/entitlements/seats/values/privileges/max", :delete)).to eq(
-      controller: "api/v2/plans/legacy_entitlements", action: "destroy_privilege",
-      plan_code: "p", code: "seats/values", privilege_code: "max"
+      controller: "api/v2/plans/entitlements", action: "destroy_value",
+      plan_code: "p", feature_code: "seats", privilege_code: "privileges/max"
+    )
+  end
+
+  # The privilege destroy is gone: the greedy feature code of the feature DELETE takes the whole path.
+  it "routes a DELETE of a privilege to the feature destroy" do
+    expect(recognize("/api/v2/plans/p/entitlements/seats/privileges/max", :delete)).to eq(
+      controller: "api/v2/plans/entitlements", action: "destroy", plan_code: "p", code: "seats/privileges/max"
     )
   end
 
@@ -73,8 +78,8 @@ RSpec.describe "API v2 plan entitlement value routes" do
     )
   end
 
-  # The greedy :plan_code would otherwise read these paths as the phase 1 merge or the plan wallets.
-  it "routes a PATCH with the privilege code entitlements to the value, not to the merge" do
+  # The greedy plan code would otherwise read these paths as a plan update or the plan wallets.
+  it "routes a PATCH with the privilege code entitlements to the value, not to the plan update" do
     expect(recognize("/api/v2/plans/p/entitlements/f/values/entitlements", :patch)).to eq(
       controller: "api/v2/plans/entitlements", action: "update_value",
       plan_code: "p", feature_code: "f", privilege_code: "entitlements"
@@ -95,9 +100,42 @@ RSpec.describe "API v2 plan entitlement value routes" do
     )
   end
 
-  it "keeps routing the phase 1 merge" do
+  describe "POST of the collection" do
+    it "routes to the plan entitlements controller, without a feature code" do
+      expect(recognize("/api/v2/plans/premium/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "premium"
+      )
+    end
+
+    it "keeps the dots of the plan code" do
+      expect(recognize("/api/v2/plans/a.b/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "a.b"
+      )
+    end
+
+    it "reads a plan code ending in entitlements greedily" do
+      expect(recognize("/api/v2/plans/x/entitlements/entitlements", :post)).to eq(
+        controller: "api/v2/plans/entitlements", action: "create", plan_code: "x/entitlements"
+      )
+    end
+
+    it "keeps routing the applied rate cards create" do
+      expect(recognize("/api/v2/plans/p/entitlements/applied_rate_cards", :post)).to eq(
+        controller: "api/v2/plan_rate_cards", action: "create", plan_code: "p/entitlements"
+      )
+    end
+
+    it "keeps routing the plan wallets create" do
+      expect(recognize("/api/v2/plans/p/wallets", :post)).to eq(
+        controller: "api/v2/plan_wallets", action: "create", plan_code: "p"
+      )
+    end
+  end
+
+  # Without the merge, the greedy plan code reads the collection as a plan code ending in /entitlements.
+  it "routes a PATCH of the collection to the plan update" do
     expect(recognize("/api/v2/plans/p/entitlements", :patch)).to eq(
-      controller: "api/v2/plans/legacy_entitlements", action: "update", plan_code: "p"
+      controller: "api/v2/plans", action: "update", code: "p/entitlements"
     )
   end
 end

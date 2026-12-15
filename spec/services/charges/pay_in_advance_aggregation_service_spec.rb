@@ -580,8 +580,8 @@ RSpec.describe Charges::PayInAdvanceAggregationService do
           expect(agg_service.call.aggregation).to eq(100 + 7 + 5)
         end
 
-        context "without the persisted_recurring_values feature flag" do
-          before { organization.disable_feature_flag!(:persisted_recurring_values) }
+        context "with the skip_recurring_aggregation_snapshots feature flag" do
+          before { organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots) }
 
           it "reads the full history" do
             expect(agg_service.call.aggregation).to eq(10 + 7 + 5)

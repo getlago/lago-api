@@ -1563,7 +1563,9 @@ RSpec.describe BillingOperations::ProcessService do
       let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
 
       before do
-        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)))
+        # The January close, which the February one starts from
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:,
+          to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), units: 3, events_count: 1)
         other_contract_snapshot
       end
 
@@ -1626,7 +1628,9 @@ RSpec.describe BillingOperations::ProcessService do
           expect(invoice).to be_draft
           expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
-          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+            Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          end
 
           expect(invoice.reload).to be_finalized
           expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])

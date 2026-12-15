@@ -157,6 +157,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           .to change(invoice.error_details.tax_error, :count).from(1).to(0)
       end
 
+      it "enqueues no contract snapshot cleanup for a subscription invoice" do
+        described_class.call(invoice:)
+
+        expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).not_to have_been_enqueued
+      end
+
       context "with a non-recurring invoice" do
         let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
 
@@ -313,17 +319,125 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
 
           it "deletes the contract's recurring snapshots once the invoice is finalized" do
-            expect(pull_taxes_service.call.invoice).to be_finalized
+            perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+              expect(pull_taxes_service.call.invoice).to be_finalized
+            end
             expect(ContractRecurringAggregationSnapshot.where(contract:)).to be_empty
+          end
+
+          context "when the cleanup fails" do
+            before do
+              allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
+            end
+
+            it "finalizes the invoice, sends what follows and leaves the cleanup to a job enqueued after the commit" do
+              expect { described_class.call(invoice:) }
+                .to have_enqueued_job_after_commit(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).with(invoice)
+              expect(invoice.reload).to be_finalized
+              expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
+              expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(hash_including(invoice:))
+            end
           end
 
           context "when the invoice is a draft" do
             before { invoice.update!(status: :draft) }
 
             it "keeps them for its refreshes" do
-              pull_taxes_service.call
+              perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { pull_taxes_service.call }
 
               expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+            end
+          end
+        end
+
+        context "with a contract wallet" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+          let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR") }
+          let(:contract) { create(:contract, organization:, customer:) }
+          let(:fixed_product_fee) { create_contract_fee(fixed_rate, 2_000) }
+          let(:usage_product_fee) { create_contract_fee(usage_rate, 1_000) }
+          let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 3_000) }
+          let(:v1_wallet) do
+            create(:wallet, :with_inbound_transaction, organization:, customer:, balance_cents: 10_000, credits_balance: 100.0)
+          end
+
+          def create_contract_fee(rate, amount)
+            contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card: rate.rate_card)
+            create(:product_fee, invoice:, subscription: nil, contract:, contract_rate_card:, rate_card_rate: rate,
+              amount_cents: amount, precise_amount_cents: amount, amount_currency: "EUR",
+              properties: {"from_datetime" => started_at.iso8601})
+          end
+
+          before do
+            invoice.update!(invoice_type: :contract)
+            create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 3_000)
+            v1_wallet
+          end
+
+          it "pays the invoice from the contract wallet once the provider's taxes are in, not from v1 wallets" do
+            result = pull_taxes_service.call
+
+            expect(result.invoice).to be_finalized
+            expect(result.invoice).to have_attributes(
+              prepaid_credit_after_tax_amount_cents: 3_000,
+              prepaid_credit_amount_cents: 0,
+              total_amount_cents: (2_000 + 200) + (1_000 + 150) - 3_000 # fees plus the provider's taxes, minus the wallet
+            )
+            expect(fixed_product_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(2_000 + 200) # largest first
+            expect(usage_product_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(3_000 - 2_200)
+            expect(wallet.reload.balance_cents).to eq(0)
+            expect(v1_wallet.reload.balance_cents).to eq(10_000)
+          end
+
+          context "when the invoice is a draft" do
+            before { invoice.update!(status: :draft) }
+
+            it "pays nothing until it finalizes" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 3_350)
+              expect(wallet.reload.balance_cents).to eq(3_000)
+            end
+          end
+
+          context "when a wallet alert write holds the terminated contract", transaction: false do
+            let(:contract) { create(:contract, :terminated, organization:, customer:) }
+
+            before do
+              create(:billing_operation, organization:, customer:, contract_rate_card: fixed_product_fee.contract_rate_card, invoice:,
+                action_type: "close_metered_arrears", processed_at: Time.current)
+            end
+
+            it "finalizes the invoice while the write holds the contract" do
+              alert_connection = ApplicationRecord.connection_pool.checkout
+              service = nil
+              service_result = nil
+
+              begin
+                # The lock order of UsageMonitoring::CatalogWalletAlerts::BaseService#lock_wallet: the contract, then the wallet
+                alert_connection.transaction do
+                  alert_connection.execute("SELECT 1 FROM contracts WHERE id = #{alert_connection.quote(contract.id)} FOR SHARE")
+                  service = Thread.new do
+                    ApplicationRecord.connection_pool.with_connection { described_class.call(invoice: Invoice.find(invoice.id)) }
+                  end
+                  service_result = Timeout.timeout(10) { service.value }
+                  alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
+                end
+              ensure
+                ApplicationRecord.connection_pool.checkin(alert_connection)
+                service&.join(10)
+              end
+
+              expect(service_result.invoice.reload).to have_attributes(
+                status: "finalized", prepaid_credit_after_tax_amount_cents: 3_000
+              )
+            end
+          end
+
+          context "without the catalog_wallets flag" do
+            let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+            it "keeps paying it from v1 wallets" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, prepaid_credit_amount_cents: 3_350)
+              expect(wallet.reload.balance_cents).to eq(3_000)
             end
           end
         end
@@ -479,7 +593,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService)
-              .to have_received(:call).with(invoice:, fees: invoice.fees)
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
             expect(result.invoice).to have_attributes(
               status: "finalized",
@@ -528,7 +642,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService)
-              .to have_received(:call).with(invoice:, fees: invoice.fees)
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
             expect(result.invoice).to have_attributes(
               prepaid_credit_amount_cents: 500,
               total_amount_cents: 2_850, # 2000 + 1000 fees + 350 provider taxes - 500 wallet

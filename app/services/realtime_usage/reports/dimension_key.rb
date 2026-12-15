@@ -35,7 +35,7 @@ module RealtimeUsage
         filter_part = if filter_parts.empty?
           "''"
         else
-          "transform(charge_filter_id, [#{quote_list(filter_parts.keys)}], [#{quote_list(filter_parts.values)}], '')"
+          "transform(#{column}, [#{quote_list(filter_parts.keys)}], [#{quote_list(filter_parts.values)}], '')"
         end
 
         "concat(#{filter_part}, char(31), if(grouped_by IN ('', '{}'), '', grouped_by))"
@@ -52,6 +52,10 @@ module RealtimeUsage
 
       attr_reader :filter_parts
 
+      def column
+        "charge_filter_id"
+      end
+
       def parse(part)
         part.present? ? JSON.parse(part) : {}
       end
@@ -67,7 +71,7 @@ module RealtimeUsage
       end
 
       def quote_list(values)
-        values.map { |value| Clickhouse::UsageBucket.connection.quote(value) }.join(", ")
+        values.map { |value| Clickhouse::BaseRecord.connection.quote(value) }.join(", ")
       end
     end
   end

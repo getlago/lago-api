@@ -62,22 +62,8 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
       let(:other_value) { create(:entitlement_value, entitlement: other_entitlement, privilege:, organization:) }
 
       before do
-        # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-        organization.enable_feature_flag!(:entitlement_events)
         other_value
         allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      end
-
-      context "without the entitlement_events flag" do
-        before { organization.disable_feature_flag!(:entitlement_events) }
-
-        it "discards the value, logs nothing and sends no webhook" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(entitlement_value.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-        end
       end
 
       it "discards the value, keeps the entitlement and the value of another catalog plan" do

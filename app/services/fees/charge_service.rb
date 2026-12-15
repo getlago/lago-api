@@ -648,7 +648,7 @@ module Fees
       # Units stopped at max_timestamp do not close the period written under its end
       return false if options.advance_renewal? || selected_metered_item.boundaries.max_timestamp
       # A backfill is run by hand on the organizations its caller picked
-      return false unless options.snapshot_backfill? || RecurringAggregationSnapshots.write_enabled?(billing_context.organization)
+      return false unless options.snapshot_backfill? || RecurringAggregationSnapshots.enabled?(billing_context.organization)
 
       # A progressive billing invoice stops mid-period, its units do not close the period
       # Only the subscription and the one following it read its snapshots: the invoice deletes them instead

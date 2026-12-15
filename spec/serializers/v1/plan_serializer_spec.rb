@@ -200,6 +200,21 @@ RSpec.describe ::V1::PlanSerializer do
         "rate" => tax.rate
       })
     end
+
+    it "does not query add-ons and taxes once per fixed charge" do
+      count_queries = lambda do
+        plan.reload
+        queries = 0
+        counter = ->(*, payload) { queries += 1 if payload[:sql].match?(/FROM "(add_ons|taxes)"/) }
+        ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { serializer.to_json }
+        queries
+      end
+
+      single = count_queries.call
+      2.times { create(:fixed_charge_applied_tax, fixed_charge: create(:fixed_charge, plan:), tax:) }
+
+      expect(count_queries.call).to eq(single)
+    end
   end
 
   context "when applicable_usage_thresholds is included" do

@@ -55,10 +55,7 @@ module Auth
 
       ActiveRecord::Base.transaction do
         Organizations::SandboxLockService.call!(organization:)
-        membership = result.user.memberships.find_or_create_by!(organization_id: organization.id)
-        next unless membership.previously_new_record?
-
-        Memberships::SyncSandboxService.call!(organization:, user: result.user, actor: result.user)
+        result.user.memberships.find_or_create_by!(organization_id: organization.id)
       end
     end
   end
