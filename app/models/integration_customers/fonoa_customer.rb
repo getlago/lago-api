@@ -4,6 +4,11 @@ module IntegrationCustomers
   class FonoaCustomer < BaseCustomer
     settings_accessors :lookup_status, :lookup_validation_id
 
+    # The tax ID check results are internal and not part of the API.
+    def public_settings
+      settings.except("lookup_status", "lookup_validation_id")
+    end
+
     # Follows the tax identification number, as the Anrok and Avalara payloads do, until the
     # tax ID check (Lookup) decides it from lookup_status.
     def fonoa_taxable?
