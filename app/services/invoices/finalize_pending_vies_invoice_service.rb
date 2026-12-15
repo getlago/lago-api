@@ -23,10 +23,17 @@ module Invoices
       finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
 
       ActiveRecord::Base.transaction do
+        if invoice.contract?
+          invoice.lock!
+          next unless invoice.pending? && invoice.tax_pending?
+
+          payment = Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
+          clear_covered_fee_taxes if payment.prepaid_credit_amount_cents.positive?
+        end
         invoice.issuing_date = invoice.issuing_date_on_finalization
         invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
 
-        Invoices::ComputeAmountsFromFees.call(invoice:)
+        Invoices::ComputeAmountsFromFees.call!(invoice:)
         # The purchase builder applied the contract's sections; this service only adds more.
         Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
@@ -46,6 +53,8 @@ module Invoices
 
         result.invoice = invoice
       end
+
+      return result unless result.invoice
 
       if invoice.gated?
         # A purchase finalized before its payment requests it once finalized.
@@ -69,6 +78,13 @@ module Invoices
     private
 
     attr_reader :invoice
+
+    # Older workers saved fee taxes before waiting for VIES. Recompute those rows on the reduced base.
+    def clear_covered_fee_taxes
+      covered = invoice.fees.select { it.precise_wallet_coverage_before_tax_amount_cents.positive? }
+      ActiveRecord::Associations::Preloader.new(records: covered, associations: :applied_taxes).call
+      covered.each { |fee| fee.applied_taxes.destroy_all if fee.applied_taxes.any? }
+    end
 
     def skip_payment_gating_for_zero_amount
       gated = invoice.subscriptions.find(&:payment_gated?)

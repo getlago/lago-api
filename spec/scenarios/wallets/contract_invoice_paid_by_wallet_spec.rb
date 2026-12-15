@@ -8,6 +8,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
   let(:wallet_path) { "/api/v2/contracts/wallet-contract/wallets/ai_credits" }
   let(:started_at) { Time.zone.parse("2026-09-01 00:00:00") }
+  let(:tax_application) { "tax_on_consumption" }
   let(:top_up_credit) { "60" }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
@@ -54,7 +55,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
     api_call do
       post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
-        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10
+        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10, tax_application:
       }})
     end
 
@@ -130,6 +131,23 @@ describe "A contract invoice paid by its contract wallet", :premium do
 
   context "with a grace period" do
     let(:grace_period) { 2 }
+
+    context "when the credit was taxed on purchase" do
+      let(:tax_application) { "tax_on_purchase" }
+
+      it "waits for finalization and debits against the refreshed fee" do
+        invoice = customer.invoices.sole
+        expect(invoice).to have_attributes(status: "draft", prepaid_credit_before_tax_amount_cents: 0)
+        expect(wallet_transactions("invoice_application")).to be_empty
+
+        travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+        expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 6_000,
+          prepaid_credit_amount_cents: 0, total_amount_cents: 4_000)
+        expect(invoice.fees.sole.precise_wallet_coverage_before_tax_amount_cents).to eq(6_000)
+        expect(wallet_transactions("invoice_application").size).to eq(1)
+      end
+    end
 
     it "pays nothing on the draft and pays when the grace period ends" do
       expect(customer.invoices.sole).to have_attributes(status: "draft", prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 10_000)
