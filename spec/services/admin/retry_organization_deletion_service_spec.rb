@@ -28,6 +28,15 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
     )
   end
 
+  context "when the purge failed on its last temporary failure in a row" do
+    let(:last_error) { {"class" => "ActiveRecord::LockWaitTimeout", "temporary_failures" => 5} }
+
+    it "keeps the last error without its count, so the retry gets the full count" do
+      expect(result).to be_success
+      expect(deletion_request.reload.last_error).to eq({"class" => "ActiveRecord::LockWaitTimeout"})
+    end
+  end
+
   it "audits the retry and notifies Slack once, after commit" do
     expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob)
 

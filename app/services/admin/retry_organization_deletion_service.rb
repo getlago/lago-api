@@ -3,8 +3,9 @@
 module Admin
   # Sets a failed organization deletion request back to pending, for a CS admin: the hourly clock then starts its purge
   # again. The request keeps its `deleted_counts`, so the purge disconnects the integrations again only when no row was
-  # deleted yet, and its `last_error` until the purge starts again. `failed_at` is cleared, so the request shows only
-  # its current attempt: the `deletion_retried` audit log keeps the history.
+  # deleted yet, and its `last_error` until the purge starts again, without its count of temporary failures, so the
+  # retry gets the full count. `failed_at` is cleared, so the request shows only its current attempt: the
+  # `deletion_retried` audit log keeps the history.
   #
   # The `organizations:retry_deletion` rake task of self-hosted instances calls it without an actor: nothing is audited.
   class RetryOrganizationDeletionService < ::BaseService
@@ -25,7 +26,8 @@ module Admin
         deletion_request.lock!
         next result.single_validation_failure!(field: :status, error_code: "deletion_request_not_failed") unless deletion_request.failed?
 
-        deletion_request.update!(status: :pending, failed_at: nil)
+        last_error = deletion_request.last_error&.except("temporary_failures")
+        deletion_request.update!(status: :pending, failed_at: nil, last_error:)
         create_audit_logs! if actor
 
         result.deletion_request = deletion_request
