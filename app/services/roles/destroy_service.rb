@@ -21,6 +21,7 @@ module Roles
         role.reload
         return result.not_found_failure!(resource: "role") if role.discarded?
         return result.forbidden_failure!(code: "role_assigned_to_members") if role.active_memberships.exists?
+        return result.forbidden_failure!(code: "role_assigned_to_scim_groups") if role.organization.scim_group_roles.exists?(role:)
 
         role.discard!
         after_commit { register_security_log }

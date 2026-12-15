@@ -693,8 +693,8 @@ RSpec.describe BillingOperations::ProcessService do
 
   context "when billing produces no fees" do
     before do
-      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |billing_segments:, **|
-        double(outputs: billing_segments.index_with { [] })
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |segments_by_operation:, **|
+        double(outputs: segments_by_operation.values.flatten(1).index_with { [] })
       end
     end
 
@@ -1627,7 +1627,9 @@ RSpec.describe BillingOperations::ProcessService do
           expect(invoice).to be_draft
           expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
-          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+            Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          end
 
           expect(invoice.reload).to be_finalized
           expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])

@@ -20,7 +20,11 @@ describe CatalogWallets::SpendingRules::StageAmount do
   let(:tax_application) { "tax_on_consumption" }
   let(:invoice_total) { 1_000_000 }
   let(:invoice_taxes) { 0 }
-  let(:invoice) { create(:invoice, organization:, customer:, total_amount_cents: invoice_total, taxes_amount_cents: invoice_taxes) }
+  let(:invoice_credit_notes) { 0 }
+  let(:invoice) do
+    create(:invoice, organization:, customer:, total_amount_cents: invoice_total, taxes_amount_cents: invoice_taxes,
+      credit_notes_amount_cents: invoice_credit_notes)
+  end
   let(:rows) do
     {
       "Support" => {code: "support", amount: 90, tax: 18},
@@ -131,6 +135,15 @@ describe CatalogWallets::SpendingRules::StageAmount do
 
     it "adds the fee's own tax" do
       expect(labelled_amounts).to eq([["Support", 100 + 20]])
+    end
+
+    context "with a credit note on the invoice" do
+      let(:invoice_credit_notes) { 10 }
+      let(:rows) { {"Support" => {code: "support", amount: 100, tax: 20, credit_notes: 10, saved: false}} }
+
+      it "keeps the fee's own credit note share" do
+        expect(labelled_amounts).to eq([["Support", 100 + 20 - 10]])
+      end
     end
   end
 
@@ -260,6 +273,108 @@ describe CatalogWallets::SpendingRules::StageAmount do
       it "gives the same order and amounts" do
         expect(labelled_amounts).to eq(expected_amounts)
       end
+    end
+  end
+
+  context "with a credit note spread over each fee's own rounded tax" do
+    let(:invoice_total) { (2 * 1_003) + 401 }
+    let(:invoice_taxes) { 401 } # 20% of 2,006, rounded once, while each fee's own tax rounds to 201
+    let(:invoice_credit_notes) { 2_000 }
+    let(:rows) do
+      # As Credits::CreditNoteService spreads it: 2,000 over each fee with its own tax, divided by the invoice's 2,407
+      share = BigDecimal(2_000 * (1_003 + 201)) / 2_407
+      {
+        "Support" => {code: "support", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.65"), credit_notes: share},
+        "Data exports" => {code: "data_exports", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.55"), credit_notes: share}
+      }
+    end
+
+    it "scales the shares to the invoice's credit notes, so the fees owe what the invoice does" do
+      # Each fee: its amount, plus the part of the invoice's 401 booked for it, less half of the 2,000 credited
+      expect(labelled_amounts).to eq([["Support", 1_003 + 201 - 1_000], ["Data exports", 1_003 + 200 - 1_000]])
+    end
+  end
+
+  context "with a credit note that leaves a fee half a cent" do
+    let(:invoice_total) { (2 * 1_002) + 401 }
+    let(:invoice_taxes) { 401 } # 20% of 2,004, rounded once, while each fee's own tax rounds to 200
+    let(:invoice_credit_notes) { 2_001 }
+    let(:rows) do
+      # As Credits::CreditNoteService spreads it: 2,001 over each fee with its own tax, divided by the invoice's 2,405
+      share = BigDecimal(2_001 * (1_002 + 200)) / 2_405
+      {
+        "Support" => {code: "support", amount: 1_002, tax: 200, exact_tax: BigDecimal("200.45"), credit_notes: share},
+        "Data exports" => {code: "data_exports", amount: 1_002, tax: 200, exact_tax: BigDecimal("200.35"), credit_notes: share}
+      }
+    end
+
+    it "keeps the half cent exact, so the first fee rounds it up" do
+      # Support owes 1,002 + 201 - 1,000.5 = 202.5 and Data exports 1,002 + 200 - 1,000.5 = 201.5, on a running total of 404
+      expect(labelled_amounts).to eq([["Support", 203], ["Data exports", 201]])
+    end
+  end
+
+  context "with a credit note over fees of different amounts" do
+    let(:invoice_total) { 1_002 + 2_002 + 601 }
+    let(:invoice_taxes) { 601 } # 20% of 3,004, rounded once, while the fees' own taxes round to 200 and 400
+    let(:invoice_credit_notes) { 901 }
+    let(:rows) do
+      # As Credits::CreditNoteService spreads it: 901 over each fee with its own tax, divided by the invoice's 3,605
+      {
+        "Support" => {code: "support", amount: 1_002, tax: 200, exact_tax: BigDecimal("200.4"),
+                      credit_notes: BigDecimal(901 * (1_002 + 200)) / 3_605},
+        "Data exports" => {code: "data_exports", amount: 2_002, tax: 400, exact_tax: BigDecimal("400.4"),
+                           credit_notes: BigDecimal(901 * (2_002 + 400)) / 3_605}
+      }
+    end
+
+    it "spreads the invoice's credit by each fee's amount after tax, so a half cent stays exact" do
+      # 901 over amounts after tax of 1,202 and 2,402 gives 300.5 and 600.5: Data exports owes 2,002 + 401 - 600.5 = 1,802.5
+      # and Support 1,002 + 200 - 300.5 = 901.5, on a running total of 2,704
+      expect(labelled_amounts).to eq([["Data exports", 1_803], ["Support", 901]])
+    end
+  end
+
+  context "with a credit note over fees taxed at different rates" do
+    let(:invoice_total) { 1_000 + 1_000 + 200 }
+    let(:invoice_taxes) { 200 }
+    let(:invoice_credit_notes) { 600 }
+    let(:rows) do
+      {
+        "Support" => {code: "support", amount: 1_000, credit_notes: BigDecimal("272.72727")},
+        "Data exports" => {code: "data_exports", amount: 1_000, tax: 200, credit_notes: BigDecimal("327.27273")}
+      }
+    end
+
+    it "spreads the invoice's credit by each fee's amount with its tax" do
+      # 600 over 1,000 and 1,200: Data exports owes 1,200 - 327.27 = 872.73 and Support 1,000 - 272.73 = 727.27
+      expect(labelled_amounts).to eq([["Data exports", 873], ["Support", 727]])
+    end
+  end
+
+  context "with a credited fee left out of the inputs" do
+    let(:invoice_credit_notes) { 500 }
+    let(:rows) do
+      {
+        "Support" => {code: "support", amount: 1_000, credit_notes: 101},
+        "Data exports" => {code: "data_exports", amount: 3_000, credit_notes: 303},
+        "Storage" => {code: "storage", amount: 1_000, credit_notes: 101}
+      }
+    end
+    let(:input_order) { ["Support", "Data exports"] }
+
+    it "spreads the invoice's credit over every fee of the invoice" do
+      # 500 over the 5,000 of all three fees after tax: 300 for Data exports and 100 for Support
+      expect(labelled_amounts).to eq([["Data exports", 3_000 - 300], ["Support", 1_000 - 100]])
+    end
+  end
+
+  context "with a credit on an invoice whose fees owe nothing" do
+    let(:invoice_credit_notes) { 10 }
+    let(:rows) { {"Support" => {code: "support", amount: 0}} }
+
+    it "leaves the fee out" do
+      expect(labelled_amounts).to eq([])
     end
   end
 

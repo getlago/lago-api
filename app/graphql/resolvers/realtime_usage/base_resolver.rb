@@ -9,6 +9,7 @@ module Resolvers
 
       REQUIRED_PERMISSION = "analytics:view"
 
+      argument :external_contract_id, String, required: false
       argument :external_customer_id, String, required: false
       argument :external_subscription_id, String, required: false
       argument :from_datetime, GraphQL::Types::ISO8601DateTime, required: false
@@ -16,8 +17,8 @@ module Resolvers
 
       private
 
-      def report_filters(external_customer_id: nil, external_subscription_id: nil, from_datetime: nil, to_datetime: nil)
-        {organization: current_organization, external_customer_id:, external_subscription_id:, from_datetime:, to_datetime:}
+      def report_filters(external_contract_id: nil, external_customer_id: nil, external_subscription_id: nil, from_datetime: nil, to_datetime: nil)
+        {organization: current_organization, external_contract_id:, external_customer_id:, external_subscription_id:, from_datetime:, to_datetime:}
       end
     end
   end

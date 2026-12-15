@@ -28,6 +28,7 @@ module PlanRateCards
         end
 
         plan_rate_card.units = params[:units] if params.key?(:units)
+        plan_rate_card.assign_attributes(params.slice(:billing_scope).compact)
         plan_rate_card.save!
 
         SendWebhookJob.perform_after_commit("plan_rate_card.updated", plan_rate_card)

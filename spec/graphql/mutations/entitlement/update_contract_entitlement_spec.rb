@@ -129,8 +129,7 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
       end
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    context "with every plan privilege sent" do
       let(:privileges) { [{privilegeCode: "max", value: "60"}, {privilegeCode: "admins", value: "3"}] }
 
       it "sends one contract_entitlement.updated webhook" do
@@ -186,14 +185,10 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
       expect(contract.entitlements.reload.map(&:feature)).to eq([seats])
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    it "sends one contract_entitlement.created webhook" do
+      execution
 
-      it "sends one contract_entitlement.created webhook" do
-        execution
-
-        expect(sent_webhooks).to eq(["contract_entitlement.created"])
-      end
+      expect(sent_webhooks).to eq(["contract_entitlement.created"])
     end
   end
 
