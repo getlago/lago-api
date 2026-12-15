@@ -6,7 +6,7 @@ module WalletStamps
     # run plan it? Answers with what the plan needs (the subscription, the metric, the charge and the bounds
     # of the period), or the first reason it cannot, so a refresh never arms a run that the plan skips.
     class Guard < BaseService
-      Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :skip]
+      Result = BaseResult[:subscription, :billable_metric, :charge, :bounds, :draft_invoice_id, :skip]
 
       # subscription: when the caller already holds it. period_cache: shared by the calls of one caller, so the
       # part that depends on the subscription and the period only is looked up once for all its metrics.
@@ -47,6 +47,7 @@ module WalletStamps
       def check_period(charge_id)
         outcome = (period_cache[[subscription_id, period_start]] ||= look_up_period)
         result.bounds = outcome[:bounds]
+        result.draft_invoice_id = outcome[:draft_invoice_id]
         skip = outcome[:skip]
 
         refuse(skip[:reason], {charge_id:, **skip.except(:reason)}) if skip
@@ -56,6 +57,8 @@ module WalletStamps
         started = Time.zone.parse(period_start)
         subscription = result.subscription
         dates = Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
+
+        draft = nil
 
         if dates.charges_from_datetime && dates.charges_from_datetime.to_i == started.to_i
           bounds = [dates.charges_from_datetime, dates.charges_to_datetime]
@@ -74,7 +77,7 @@ module WalletStamps
 
         progressive = progressive_invoice(bounds.first)
 
-        {bounds:, skip: progressive && {reason: :progressive_invoice_in_period, invoice_id: progressive.id}}
+        {bounds:, draft_invoice_id: draft&.invoice_id, skip: progressive && {reason: :progressive_invoice_in_period, invoice_id: progressive.id}}
       end
 
       # A progressive billing invoice (usage threshold or wallet expiration) is built with the boundaries of

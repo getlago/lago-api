@@ -14,8 +14,20 @@ module WalletStamps
     class PlanService < BaseService
       Result = BaseResult[:moves, :skipped]
 
+      # One event to put under another wallet. original_code is the code of the original event, the one its
+      # reversal nets; to_code is the wallet the usage goes to. What from_code and the writer's work are
+      # depends on kind:
+      #   :move            from_code = original_code: reverse the original, add the replacement under to_code.
+      #   :rewrite         from_code is the code of the replacement that exists (the original is under
+      #                    original_code): replace it with one under to_code.
+      #   :repair          from_code = original_code; the pair was moved but its reversal no longer nets the
+      #                    original (the client re-sent it with another value), and to_code is the code of the
+      #                    replacement that exists: produce the reversal again.
+      #   :rewrite_repair  both: the reversal is stale under original_code, and the replacement under
+      #                    from_code has to move on to to_code.
+      # draft_invoice_id is the draft invoice the period is bound to, nil for the open period.
       Move = Data.define(
-        :transaction_id, :timestamp, :from_code, :to_code, :kind,
+        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :draft_invoice_id,
         :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents,
         :charges_from_datetime, :charges_to_datetime
       )
@@ -23,14 +35,14 @@ module WalletStamps
       # What one metric of one period is planned with: the subscription the split names, the prices, and the
       # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
       # the bounds are what the fees and the invoice subscriptions of the period carry.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime) do
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
 
-        def move(transaction_id:, timestamp:, from_code:, to_code:, kind:, value:, price_bucket:)
+        def move(transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:)
           Move.new(
-            transaction_id:, timestamp:, from_code:, to_code:, kind:, value:,
+            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, draft_invoice_id:,
             subscription_id: subscription.id,
             period_start:,
             billable_metric_id:,
@@ -42,7 +54,7 @@ module WalletStamps
         end
       end
 
-      Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :moved)
+      Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :original_code, :moved)
 
       REVERSAL_SUFFIX = "-wallet-readjustment-reversal"
       REPLACEMENT_SUFFIX = "-wallet-readjustment-replacement"
@@ -94,7 +106,7 @@ module WalletStamps
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last)
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id)
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq), scope)
 
         group.each { walk(it, entries, scope) }
@@ -143,7 +155,7 @@ module WalletStamps
           next [] unless original
 
           unless reversal
-            next [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, moved: false)]
+            next [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, original_code: original.wallet_code, moved: false)]
           end
 
           unless replacement
@@ -153,13 +165,13 @@ module WalletStamps
 
           if reversal.value != -original.value
             @repairs[base_id] = scope.move(
-              transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, to_code: replacement.wallet_code,
+              transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, original_code: original.wallet_code, to_code: replacement.wallet_code,
               kind: :repair, value: original.value, price_bucket: original.price_bucket
             )
             result.moves << @repairs[base_id]
           end
 
-          [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, moved: true)]
+          [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, original_code: original.wallet_code, moved: true)]
         end
       end
 
@@ -212,6 +224,7 @@ module WalletStamps
           transaction_id: entry.base_id,
           timestamp: entry.timestamp,
           from_code:,
+          original_code: entry.original_code,
           to_code:,
           kind: move_kind(entry, repair),
           value: entry.value,

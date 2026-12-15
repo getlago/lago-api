@@ -148,7 +148,9 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         transaction_id: "e-11",
         from_code: "wallet_a",
         to_code: "wallet_b",
+        original_code: "wallet_a",
         kind: :move,
+        draft_invoice_id: nil,
         subscription_id: subscription.id,
         period_start:,
         billable_metric_id: billable_metric.id,
@@ -230,7 +232,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
       it "plans a repair of the pair, and nothing else" do
         expect(moves).to eq([["e-11", "wallet_a", "wallet_b", :repair]])
-        expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"))
+        expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"), original_code: "wallet_a")
       end
     end
   end
@@ -392,6 +394,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "rewrites the replacements past B's share to C, and never plans a move back to A" do
       expect(moves).to eq([["e-12", "wallet_b", "wallet_c", :rewrite], ["e-13", "wallet_b", "wallet_c", :rewrite]])
+      expect(result.moves.map(&:original_code)).to eq(%w[wallet_a wallet_a])
     end
   end
 
@@ -502,7 +505,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "plans one move of it that keeps the repair: the stale reversal is still there to re-produce with the replacement" do
       expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite_repair]])
-      expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"))
+      expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"), from_code: "wallet_b", original_code: "wallet_a")
     end
 
     context "when the pair only moves on, with its reversal still the exact negation" do
@@ -516,6 +519,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
       it "plans a plain rewrite" do
         expect(moves).to eq([["e-11", "wallet_b", "wallet_c", :rewrite]])
+        expect(result.moves.sole.original_code).to eq("wallet_a")
       end
     end
   end
@@ -708,6 +712,30 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
   end
 
+  context "with two metrics stamped wallet_a in a period that has a finalized progressive invoice" do
+    let(:second_metric) { create(:sum_billable_metric, organization:, code: "images", field_name: "images") }
+    let(:second_charge) { create(:standard_charge, organization:, plan:, billable_metric: second_metric, accepts_target_wallet: true, properties: {amount: "1"}) }
+    let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing) }
+
+    before do
+      second_charge
+      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: base_time.to_i, invoicing_reason: :progressive_billing)
+      [["wallet_a", 1, 1000], ["wallet_b", 2, 500]].each do |code, priority, cents|
+        split = {"#{billable_metric.id}/wallet_a" => cents, "#{second_metric.id}/wallet_a" => cents}
+        create(:wallet, customer:, organization:, code:, priority:, ongoing_billable_metric_amounts: {subscription.id => {period_start => split}})
+      end
+    end
+
+    it "skips each metric with its own charge, the period being looked up once" do
+      expect(result.skipped.map { [it[:billable_metric_id], it[:charge_id], it[:reason], it[:invoice_id]] }).to match_array(
+        [
+          [billable_metric.id, charge.id, :progressive_invoice_in_period, invoice.id],
+          [second_metric.id, second_charge.id, :progressive_invoice_in_period, invoice.id]
+        ]
+      )
+    end
+  end
+
   context "when the split holds the draft of a terminated subscription" do
     let(:old_subscription) do
       create(:subscription, :terminated, organization:, customer:, plan:, external_id: "ovf_old", started_at: Time.zone.parse("2026-09-01"), terminated_at: Time.zone.parse("2026-11-01"))
@@ -718,7 +746,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     before do
       subscription
       invoice = create(:invoice, :draft, customer:, organization:)
-      create(:invoice_subscription, invoice:, subscription: old_subscription, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59"))
+      create(:invoice_subscription, invoice:, subscription: old_subscription, organization:, charges_from_datetime: Time.zone.parse("2026-10-01"), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59.999999"))
       create(:wallet, customer:, organization:, code: "wallet_a", priority: 1, ongoing_billable_metric_amounts: {old_subscription.id => {old_period => {"#{billable_metric.id}/wallet_a" => 1000}}})
       create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, ongoing_billable_metric_amounts: {old_subscription.id => {old_period => {"#{billable_metric.id}/wallet_a" => 500}}})
     end
@@ -727,6 +755,14 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
       expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(external_subscription_id: "ovf_old"))
       expect(result.moves.map(&:subscription_id).uniq).to eq([old_subscription.id])
+    end
+
+    it "carries the draft's own bounds and its invoice id, for a writer that has to tell the period is a draft" do
+      draft = InvoiceSubscription.find_by!(subscription: old_subscription)
+
+      expect(result.moves.map { [it.charges_from_datetime, it.charges_to_datetime, it.draft_invoice_id] }.uniq).to eq(
+        [[Time.zone.parse("2026-10-01"), Time.zone.parse("2026-10-31 23:59:59.999999"), draft.invoice_id]]
+      )
     end
   end
 
