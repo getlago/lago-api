@@ -85,6 +85,106 @@ describe CatalogWalletCreditAllocations::UpdateService do
     end
   end
 
+  context "with a rate on the rate card" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+    let(:billing_cycles) { 2 }
+    let(:next_grant_at) { Time.utc(2026, 4, 1) }
+    let(:credit_allocation) do
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, code: "monthly_credits",
+        billing_cycles:, next_grant_at:)
+    end
+    let(:params) { {billing_cycles: 4} }
+
+    around { |example| travel_to(Time.utc(2026, 4, 1, 0, 5)) { example.run } }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
+        billing_interval_count: 1, billing_interval_unit: "month")
+      create(:contract_rate_card, organization:, contract:, rate_card:,
+        effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      [Time.utc(2026, 1, 1), Time.utc(2026, 2, 1)].each do |source_cycle_started_at|
+        create(:catalog_wallet_transaction, :billing_cycle_grant, organization:, catalog_wallet:, credit_allocation:,
+          source_cycle_started_at:)
+      end
+    end
+
+    it "keeps the grant date" do
+      expect(result).to be_success
+      expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+      let(:customer) { create(:customer, organization:, currency: "USD") }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+
+      it "resumes at the next cycle start after the limit was reached" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+      end
+
+      context "with the limit removed" do
+        let(:params) { {billing_cycles: nil} }
+
+        it "resumes at the next cycle start after the limit was reached" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+        end
+      end
+
+      context "with billing cycles left" do
+        let(:billing_cycles) { 3 }
+
+        it "keeps the date of the due grant" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+        end
+
+        context "with the limit lowered to the grants made" do
+          let(:params) { {billing_cycles: 2} }
+
+          it "passes the due grant" do
+            expect(result).to be_success
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+          end
+        end
+
+        context "without a grant date" do
+          let(:next_grant_at) { nil }
+
+          it "starts at the next cycle start" do
+            expect(result).to be_success
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+          end
+        end
+      end
+
+      context "with another field" do
+        let(:params) { {priority: 20} }
+
+        it "keeps the grant date" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+        end
+      end
+
+      context "when the grant date cannot be computed" do
+        let(:failure) { BaseService::Result.new.service_failure!(code: "invalid_billing_schedule", message: "invalid") }
+
+        before do
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_raise(failure.error)
+        end
+
+        it "fails and keeps the credit allocation" do
+          expect(result).not_to be_success
+          expect(result.error.code).to eq("invalid_billing_schedule")
+          expect(credit_allocation.reload.billing_cycles).to eq(2)
+        end
+      end
+    end
+  end
+
   context "with the priority" do
     let(:params) { {priority: 20} }
 
