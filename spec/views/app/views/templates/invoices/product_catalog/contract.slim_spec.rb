@@ -107,6 +107,18 @@ RSpec.describe "templates/invoices/product_catalog/contract.slim" do
     end
   end
 
+  context "with contract wallet payments at both stages" do
+    let(:invoice) do
+      create(:invoice, organization:, billing_entity:, customer:, invoice_type:, fees_amount_cents: 2_800,
+        prepaid_credit_before_tax_amount_cents: 800, sub_total_excluding_taxes_amount_cents: 2_000,
+        prepaid_credit_after_tax_amount_cents: 500, total_amount_cents: 1_500)
+    end
+
+    it "deducts the first credit before the subtotal and the second before the total" do
+      expect(rendered_text).to match(/Prepaid credits before tax -\S+8\.00 Subtotal .*20\.00 Prepaid credits after tax -\S+5\.00 Total .*15\.00/)
+    end
+  end
+
   context "when the invoice is partly paid with prepaid credits" do
     let(:prepaid_credit_amount_cents) { 500 }
 
