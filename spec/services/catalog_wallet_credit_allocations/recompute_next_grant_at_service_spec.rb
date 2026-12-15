@@ -92,6 +92,86 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
     end
   end
 
+  context "with an exclusive bound" do
+    subject(:result) { described_class.call(credit_allocation:, after:) }
+
+    let(:after) { Time.utc(2026, 3, 1) }
+
+    context "with a failed grant at the stored date" do
+      let(:stored) { Time.utc(2026, 3, 1) }
+
+      before { grant(Time.utc(2026, 3, 1), :failed) }
+
+      it "starts at the cycle after the bound" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+      end
+    end
+
+    context "with cycles passed at the billing_cycles limit" do
+      let(:billing_cycles) { 2 }
+      let(:stored) { Time.utc(2026, 3, 1) }
+      let(:after) { Time.utc(2026, 4, 15) }
+
+      before do
+        grant(Time.utc(2026, 1, 1))
+        grant(Time.utc(2026, 2, 1))
+      end
+
+      it "starts at the first priced cycle start after the bound" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+      end
+    end
+
+    context "with a bound at a cycle start" do
+      let(:stored) { Time.utc(2026, 4, 1) }
+      let(:after) { Time.utc(2026, 4, 1) }
+
+      it "skips that cycle start" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+      end
+    end
+
+    context "with a bound before the last grant" do
+      let(:after) { Time.utc(2026, 1, 1) }
+
+      before { grant(Time.utc(2026, 3, 1)) }
+
+      it "starts at the cycle after the last grant" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+      end
+    end
+
+    context "with a stored date after the bound" do
+      let(:stored) { Time.utc(2026, 6, 1) }
+
+      it "keeps the stored date" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 6, 1))
+      end
+    end
+
+    context "with a floor after the bound" do
+      subject(:result) { described_class.call(credit_allocation:, floor:, after:) }
+
+      let(:floor) { Time.utc(2026, 3, 15) }
+      let(:after) { Time.utc(2026, 1, 1) }
+
+      it "starts at the floor" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+      end
+    end
+  end
+
   context "with a grant of another credit allocation on the wallet" do
     let(:other_credit_allocation) do
       create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product: create(:product, organization:))
@@ -121,6 +201,42 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
       result
 
       expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 6, 1))
+    end
+
+    context "with a floor before a passed cycle" do
+      let(:floor) { Time.utc(2026, 3, 31, 23, 59) }
+
+      it "starts at the first cycle start after now" do
+        result
+
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+      end
+    end
+  end
+
+  context "with a rate change adding cycle starts at the billing_cycles limit" do
+    subject(:result) { described_class.call(credit_allocation:, floor:, timestamp:) }
+
+    let(:timestamp) { Time.utc(2026, 4, 1, 10, 5) }
+    let(:billing_cycles) { 2 }
+    let(:stored) { Time.utc(2026, 7, 1) }
+    let(:floor) { Time.utc(2026, 4, 1, 10) }
+    let(:rates) do
+      [
+        {effective_from: Time.utc(2026, 1, 1), billing_interval_count: 3},
+        {effective_from: Time.utc(2026, 4, 1)}
+      ]
+    end
+
+    before do
+      grant(Time.utc(2026, 1, 1))
+      grant(Time.utc(2026, 4, 1))
+    end
+
+    it "starts at the first cycle start after the timestamp" do
+      result
+
+      expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
     end
   end
 
