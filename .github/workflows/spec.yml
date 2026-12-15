@@ -35,6 +35,7 @@ jobs:
         ci_node_index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     env:
+      PDFCPU_VERSION: v0.16.1
       RAILS_ENV: test
       DATABASE_URL: "postgres://lago:lago@localhost:5432/lago"
       LAGO_REDIS_CACHE_URL: "redis://localhost:6379"
@@ -86,15 +87,23 @@ jobs:
         run: bin/rails db:schema:load:primary
       - name: Set up Clickhouse database schema
         run: bin/rails db:migrate:clickhouse
+      - name: Cache pdfcpu
+        id: pdfcpu
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/pdfcpu-bin/pdfcpu
+          key: pdfcpu-${{ runner.os }}-${{ runner.arch }}-${{ env.PDFCPU_VERSION }}
       - name: Set up Go
+        if: steps.pdfcpu.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
       - name: Install pdfcpu
-        run: |
-          go install github.com/pdfcpu/pdfcpu/cmd/pdfcpu@v0.16.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        if: steps.pdfcpu.outputs.cache-hit != 'true'
+        run: GOBIN="$RUNNER_TEMP/pdfcpu-bin" go install "github.com/pdfcpu/pdfcpu/cmd/pdfcpu@$PDFCPU_VERSION"
+      - name: Add pdfcpu to PATH
+        run: echo "$RUNNER_TEMP/pdfcpu-bin" >> "$GITHUB_PATH"
       - name: Run tests
         run: |
           if [[ -z "$KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC" ]]; then

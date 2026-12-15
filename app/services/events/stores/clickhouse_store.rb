@@ -925,16 +925,27 @@ module Events
       # An event is left out when it matches every key of one of the ignored filters.
       def ignored_filters_sql(ignored_filters = self.ignored_filters)
         conditions = ignored_filters.filter_map do |filters|
-          next if filters.empty?
+          properties, windows = BillingPeriodFilters::IgnoredFilter.split(filters)
 
-          clause = filters.filter_map do |key, values|
+          clause = properties.filter_map do |key, values|
             next if values.empty?
 
             sanitize_clickhouse_sql(
               ["(coalesce(events_enriched.properties[?], '') IN (?))", key.to_s, values.map(&:to_s)]
             )
-          end.join(" AND ")
-          clause.presence
+          end
+          next if clause.empty?
+
+          if windows
+            clause << windows.map do |from, to|
+              if to
+                sanitize_clickhouse_sql(["(events_enriched.timestamp >= ? AND events_enriched.timestamp < ?)", from, to])
+              else
+                sanitize_clickhouse_sql(["(events_enriched.timestamp >= ?)", from])
+              end
+            end.join(" OR ").then { "(#{it})" }
+          end
+          clause.join(" AND ")
         end
 
         conditions.map { "(#{it})" }.join(" OR ").presence
