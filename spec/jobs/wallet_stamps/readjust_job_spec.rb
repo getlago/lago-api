@@ -254,6 +254,26 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     end
   end
 
+  context "when the flag is turned off between the check and the refresh" do
+    let(:refresh_result) { Customers::RefreshWalletsService::Result.new }
+
+    it "plans nothing and writes no marker" do
+      described_class.perform_now(customer)
+
+      expect(WalletStamps::Readjustments::PlanService).not_to have_received(:call!)
+      expect(marker).to eq({})
+      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({})
+    end
+  end
+
+  describe "#lock_key_arguments" do
+    it "keys the uniqueness on the customer only, whatever arguments a writer adds" do
+      job = described_class.new(customer, "another argument")
+
+      expect(job.lock_key_arguments).to eq([customer])
+    end
+  end
+
   context "when the flag is off" do
     let(:organization) { create(:organization) }
 

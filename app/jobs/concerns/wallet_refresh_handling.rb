@@ -34,10 +34,11 @@ module WalletRefreshHandling
     )
   end
 
-  # Called when a retry gives up without raising. Releasing the uniqueness lock stays with the job that
-  # needs it (RefreshWalletJob overrides this): under until_and_while_executing the enqueue lock was
-  # released when the run started, so an unlock here could delete the lock of the run queued after it.
-  # Any other retry of this concern that gives up by swallowing the error calls it the same way.
+  # Called when a retry gives up without raising: the lock is not released then, since the job's
+  # after_perform is skipped. On a raising exit the gem's death handler unlocks the job's keys anyway.
+  # Releasing the lock stays with the job that needs it (RefreshWalletJob overrides this): under
+  # until_and_while_executing the enqueue lock was released when the run started, so an unlock here
+  # could delete the lock of the run queued after it.
   def release_uniqueness_lock
   end
 

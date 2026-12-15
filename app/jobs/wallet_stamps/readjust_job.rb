@@ -34,11 +34,16 @@ module WalletStamps
       set(wait: WalletStamps::RecomputeService.delay + 30.seconds).perform_later(customer)
     end
 
+    def lock_key_arguments
+      [arguments.first]
+    end
+
     def perform(customer)
       return unless customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
       return if customer.error_details.tax_error.exists?
 
       refresh = Customers::RefreshWalletsService.call!(customer:, arm: false)
+      return unless refresh.overflow
       plan = WalletStamps::Readjustments::PlanService.call!(customer:, watermark: refresh.watermark, amounts: refresh.billable_metric_amounts)
 
       remember(customer, refresh.overflow, plan.skipped)
