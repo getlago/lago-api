@@ -4,7 +4,6 @@ require "rails_helper"
 
 describe "Contract wallet billing cycle credit allocations granted by the clock" do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
-  let(:credit_allocation) { CatalogWalletCreditAllocation.where(organization:).find_by!(code: "monthly-grant") }
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:billing_cycles) { nil }
 
@@ -40,6 +39,23 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       post_with_token(organization, "/api/v2/plans/grants-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "grants-card"}})
     end
 
+    api_call do
+      post_with_token(organization, "/api/v2/plans/grants-plan/wallets", {plan_wallet: {
+        code: "grants", name: "Grants", currency: "USD", priority: 10
+      }})
+    end
+
+    # Stand-in until the credit allocation API exists: the factory creates the plan wallet credit allocation.
+    create(
+      :plan_wallet_credit_allocation,
+      organization:,
+      plan_wallet: PlanWallet.where(organization:).find_by!(code: "grants"),
+      product: organization.products.find_by!(code: "grants-product"),
+      code: "monthly-grant",
+      credit_amount_cents: 10_000,
+      billing_cycles:
+    )
+
     travel_to(january + 5.minutes) do
       api_call do
         post_with_token(organization, "/api/v2/contracts", {contract: {
@@ -47,24 +63,6 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
           plan_code: "grants-plan", started_at: january.iso8601
         }})
       end
-      api_call do
-        post_with_token(organization, "/api/v2/contracts/grants-contract/wallets", {contract_wallet: {
-          code: "grants", name: "Grants", currency: "USD", priority: 10
-        }})
-      end
-
-      # Stand-ins until the credit allocation API and the activation hook exist: the factory creates the
-      # credit allocation and the recompute sets its first next_grant_at.
-      allocation = create(
-        :catalog_wallet_credit_allocation,
-        organization:,
-        catalog_wallet: CatalogWallet.where(organization:).find_by!(code: "grants"),
-        product: organization.products.find_by!(code: "grants-product"),
-        code: "monthly-grant",
-        credit_amount_cents: 10_000,
-        billing_cycles:
-      )
-      CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation: allocation)
     end
   end
 
@@ -89,8 +87,9 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
     }
   end
 
-  it "grants every missed billing cycle once, then the next cycle when it starts" do
-    expect(credit_allocation.next_grant_at).to eq(january)
+  it "grants the first cycle at activation, every missed cycle once, then the next cycle when it starts" do
+    expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry])
+    expect(wallet_json[:balance_cents]).to eq(10_000)
 
     tick(Time.zone.parse("2027-03-15 00:12"))
 
