@@ -26,7 +26,9 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
           "country" => customer.country,
           "state" => customer.state,
           "email" => customer.email,
-          "phone" => customer.phone
+          "phone" => customer.phone,
+          "address_line_1" => customer.address_line1,
+          "address_line_2" => customer.address_line2
         }.merge(contact_names)
       ]
     end
@@ -81,7 +83,9 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
           "country" => customer.country,
           "state" => customer.state,
           "email" => customer.email,
-          "phone" => customer.phone
+          "phone" => customer.phone,
+          "address_line_1" => customer.address_line1,
+          "address_line_2" => customer.address_line2
         }.merge(contact_names)
       ]
     end
