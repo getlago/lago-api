@@ -18,9 +18,10 @@ module CatalogWallets
       }
     }.freeze
 
-    def initialize(invoice:, tax_application:)
+    def initialize(invoice:, tax_application:, full_coverage_only: false)
       @invoice = invoice
       @tax_application = tax_application
+      @full_coverage_only = full_coverage_only
       super
 
       raise ArgumentError, "Unsupported tax_application: #{tax_application}" unless STAGE_COLUMNS.key?(tax_application)
@@ -52,7 +53,7 @@ module CatalogWallets
 
     private
 
-    attr_reader :invoice, :tax_application
+    attr_reader :invoice, :tax_application, :full_coverage_only
 
     # A periodic fee carries no window, as billing starts none after the contract's end. A fee priced from an event
     # keeps its own start: the event can come after the end, before the contract is terminated.
@@ -83,7 +84,13 @@ module CatalogWallets
     end
 
     def spend
-      SpendingRules::ComputeService.call!(fee_inputs:, tax_application:).wallet_spends.map { debit(it) }
+      spends = SpendingRules::ComputeService.call!(fee_inputs:, tax_application:).wallet_spends
+      # A partial payment waits for the tax job, which must be able to roll it back.
+      if full_coverage_only && spends.sum(&:amount_cents) != fee_inputs.sum { it.fee.sub_total_excluding_taxes_amount_cents }
+        return []
+      end
+
+      spends.map { debit(it) }
     end
 
     def debit(wallet_spend)

@@ -17,74 +17,22 @@ module Invoices
         return result unless invoice.pending? || invoice.draft? || invoice.gated?
         return result unless invoice.tax_pending?
 
-        invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
-        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-        taxes_result = if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
-          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
-        else
-          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
-        end
-
-        unless taxes_result.success?
-          if invoice.credit_purchase?
-            Invoices::CloseCreditPurchaseService.call!(
-              invoice:,
-              error_code: taxes_result.error.code,
-              error_message: taxes_result.error.error_message,
-              notify_customer: true
-            )
-            return result
-          end
-
-          Invoices::ProviderTaxes::RecordTaxErrorService.call!(
-            invoice:,
-            code: taxes_result.error.code,
-            message: taxes_result.error.error_message
-          )
-          invoice.tax_status = "failed"
-          invoice.status = "failed" unless invoice.draft?
-          invoice.save!
-
-          notify_ready_to_finalize
-          return result
-        end
-
-        provider_taxes = taxes_result.fees
         settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
+        if invoice.contract? && invoice.pending? && invoice.organization.catalog_wallets_enabled?
+          invoice.with_lock do
+            next unless invoice.pending? && invoice.tax_pending?
 
-        ActiveRecord::Base.transaction do
-          invoice.reload
-          return result if invoice.finalized? || invoice.voided? || invoice.closed?
-
-          old_total_amount_cents = invoice.total_amount_cents
-
-          unless invoice.draft?
-            invoice.issuing_date = issuing_date
-            invoice.payment_due_date = payment_due_date
+            clear_tax_errors
+            finalize_contract
           end
+        else
+          clear_tax_errors
+          taxes_result = fetch_taxes
+          return record_failure(taxes_result.error) unless taxes_result.success?
 
-          Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
-
-          create_credit_note_credit if should_create_credit_note_credit?
-          create_applied_prepaid_credit if should_create_applied_prepaid_credit?
-
-          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
-          invoice.tax_status = "succeeded"
-
-          skip_payment_gating_for_zero_amount if invoice.subscription_payment_gated? && invoice.total_amount_cents.zero?
-
-          Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
-
-          invoice.save!
-          # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
-          # would skip the finalized invoice's webhook, documents and payment below.
-          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
-          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
-          invoice.reload
-
-          result.invoice = invoice
+          apply_taxes(taxes_result.fees, settles_at_finalization:)
         end
+        return result unless result.invoice
 
         if invoice.gated?
           # A purchase that settles at finalization requests its payment once finalized.
@@ -114,6 +62,99 @@ module Invoices
       private
 
       attr_accessor :invoice
+
+      # A failed request must leave the original fees and wallet entries available for a retry.
+      # Keep the invoice lock while recording the failure, but roll the payment back first.
+      def finalize_contract
+        taxes_result = nil
+        ActiveRecord::Base.transaction(requires_new: true) do
+          paid = Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
+          unless paid.prepaid_credit_amount_cents.positive? && invoice.fees.none?(&:taxable?)
+            taxes_result = fetch_taxes
+            taxes_result.raise_if_error!
+          end
+
+          apply_taxes(taxes_result ? taxes_result.fees : [], settles_at_finalization: false, locked: true)
+        end
+      rescue BaseService::FailedResult
+        raise unless taxes_result&.failure?
+
+        invoice.reload
+        record_failure(taxes_result.error)
+      end
+
+      def clear_tax_errors
+        invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
+      end
+
+      def fetch_taxes
+        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
+        if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
+          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+        else
+          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+        end
+      end
+
+      def record_failure(error)
+        if invoice.credit_purchase?
+          Invoices::CloseCreditPurchaseService.call!(
+            invoice:,
+            error_code: error.code,
+            error_message: error.error_message,
+            notify_customer: true
+          )
+          return result
+        end
+
+        Invoices::ProviderTaxes::RecordTaxErrorService.call!(
+          invoice:,
+          code: error.code,
+          message: error.error_message
+        )
+        invoice.tax_status = "failed"
+        invoice.status = "failed" unless invoice.draft?
+        invoice.save!
+
+        notify_ready_to_finalize
+        result
+      end
+
+      def apply_taxes(provider_taxes, settles_at_finalization:, locked: false)
+        ActiveRecord::Base.transaction do
+          invoice.reload unless locked
+          next if invoice.finalized? || invoice.voided? || invoice.closed?
+
+          old_total_amount_cents = invoice.total_amount_cents
+
+          unless invoice.draft?
+            invoice.issuing_date = issuing_date
+            invoice.payment_due_date = payment_due_date
+          end
+
+          Invoices::ComputeAmountsFromFees.call!(invoice:, provider_taxes:)
+
+          create_credit_note_credit if should_create_credit_note_credit?
+          create_applied_prepaid_credit if should_create_applied_prepaid_credit?
+
+          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+          invoice.tax_status = "succeeded"
+
+          skip_payment_gating_for_zero_amount if invoice.subscription_payment_gated? && invoice.total_amount_cents.zero?
+
+          Invoices::TransitionToFinalStatusService.call!(invoice:) unless invoice.draft?
+
+          invoice.save!
+          # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
+          # would skip the finalized invoice's webhook, documents and payment below.
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          invoice.reload
+
+          result.invoice = invoice
+        end
+      end
 
       def notify_ready_to_finalize
         return unless invoice.draft?

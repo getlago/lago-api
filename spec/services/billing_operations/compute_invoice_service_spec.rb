@@ -261,6 +261,28 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         end
       end
 
+      context "with a tax provider" do
+        before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+        it "defers partial coverage without debiting" do
+          expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+          expect(invoice.reload).to have_attributes(tax_status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+          expect(wallet.transactions.outbound).to be_empty
+        end
+
+        context "when the entire fee was taxed on purchase" do
+          let(:credit) { 1_500 }
+
+          it "finishes immediately without requesting taxes" do
+            expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+            expect(invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 1_000,
+              taxes_amount_cents: 0, total_amount_cents: 0, payment_status: "succeeded")
+            expect(invoice).not_to be_tax_pending
+            expect(wallet.reload.balance_cents).to eq(500)
+          end
+        end
+      end
+
       context "when waiting for VIES" do
         let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
         let(:customer) { create(:customer, organization:, billing_entity:, timezone: "UTC") }
