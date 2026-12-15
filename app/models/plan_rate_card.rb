@@ -20,6 +20,8 @@ class PlanRateCard < ApplicationRecord
 
   default_scope -> { kept }
 
+  scope :priced, -> { where(rate_card_id: RateCardRate.select(:rate_card_id)) }
+
   scope :for_slice, ->(product_id, product_filter_id) {
     joins(:rate_card).where(rate_cards: {product_id:, product_filter_id:})
   }

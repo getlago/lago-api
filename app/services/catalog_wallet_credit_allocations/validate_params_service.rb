@@ -198,7 +198,7 @@ module CatalogWalletCreditAllocations
     def slice_priced?(product, product_filter)
       if wallet.is_a?(PlanWallet)
         # Serializes with PlanRateCards::DestroyService, which locks the card it removes
-        wallet.catalog_plan.applied_rate_cards.for_slice(product.id, product_filter&.id).lock("FOR SHARE OF plan_rate_cards").exists?
+        wallet.catalog_plan.applied_rate_cards.for_slice(product.id, product_filter&.id).priced.lock("FOR SHARE OF plan_rate_cards").exists?
       else
         wallet.contract.applied_rate_cards.for_slice(product.id, product_filter&.id).priced.exists?
       end

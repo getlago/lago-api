@@ -90,6 +90,17 @@ RSpec.describe PlanRateCard do
   end
 
   describe "Scopes" do
+    describe ".priced" do
+      let(:organization) { create(:organization) }
+
+      it "takes the cards whose rate card has a rate" do
+        priced = create(:plan_rate_card, organization:, rate_card: create(:rate_card_rate, organization:).rate_card)
+        create(:plan_rate_card, organization:)
+
+        expect(described_class.priced).to contain_exactly(priced)
+      end
+    end
+
     describe ".for_slice" do
       let(:organization) { create(:organization) }
       let(:product) { create(:product, organization:) }

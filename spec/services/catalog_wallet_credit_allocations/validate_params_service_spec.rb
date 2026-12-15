@@ -510,6 +510,21 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
       it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
     end
 
+    context "with a plan card whose only rate was deleted" do
+      let(:rate_attributes) { {deleted_at: Time.current} }
+
+      it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+    end
+
+    context "with a plan card whose only rate starts later" do
+      let(:rate_attributes) { {effective_from: 1.month.from_now.beginning_of_day} }
+
+      it "accepts the slice" do
+        expect(result).to be_success
+        expect(result.attributes).to include(product_id: product.id)
+      end
+    end
+
     context "with a JPY plan wallet" do
       let(:currency) { "JPY" }
       let(:params) { billing_cycle_params.merge(credit_amount: "1.5") }
