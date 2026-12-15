@@ -76,16 +76,6 @@ module LagoHttpClient
       request(req)
     end
 
-    def get_with_response(headers)
-      req = Net::HTTP::Get.new(uri.request_uri)
-
-      headers.keys.each do |key|
-        req[key] = headers[key]
-      end
-
-      request(req)
-    end
-
     def put_with_response(body, headers)
       req = Net::HTTP::Put.new(uri.request_uri, "Content-Type" => "application/json")
 
@@ -150,7 +140,8 @@ module LagoHttpClient
       end
     end
 
-    def get(headers: {}, params: nil, body: nil, content_type: nil)
+    # With `json: false`, returns the raw Net::HTTP response instead of the parsed body.
+    def get(headers: {}, params: nil, body: nil, content_type: nil, json: true)
       path = params ? "#{uri.path}?#{URI.encode_www_form(params)}" : uri.path
       req = Net::HTTP::Get.new(path)
 
@@ -168,6 +159,8 @@ module LagoHttpClient
       end
 
       response = request(req)
+      return response unless json
+
       JSON.parse(response.body.presence || "{}")
     end
 

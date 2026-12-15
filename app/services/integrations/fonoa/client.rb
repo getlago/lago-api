@@ -81,7 +81,7 @@ module Integrations
         )
 
         if method == :get
-          http_client.get_with_response(headers)
+          http_client.get(headers:, json: false)
         else
           http_client.post_with_response(body, headers)
         end
