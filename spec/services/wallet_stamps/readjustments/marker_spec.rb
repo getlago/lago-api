@@ -101,6 +101,16 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
       expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500, "wallet_c" => 100}})).to be(true)
     end
 
+    it "is true when the total of the key moves exactly 100 over several payers, and false with 99" do
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 350, "wallet_c" => 350}})).to be(true)
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 349, "wallet_c" => 350}})).to be(false)
+    end
+
+    it "is true when one payer moves exactly 100 while the total moves less" do
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 400, "wallet_c" => 250}})).to be(true)
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 399, "wallet_c" => 250}})).to be(false)
+    end
+
     it "is true when two payers each move 99 the same way, the total moving 198" do
       expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 399, "wallet_c" => 399}})).to be(true)
     end
