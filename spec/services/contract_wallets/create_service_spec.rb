@@ -106,7 +106,9 @@ describe ContractWallets::CreateService do
       }
     end
 
-    before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current) }
+    let(:card_dates) { {effective_date: Date.current} }
+
+    before { create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates) }
 
     it "creates the wallet with its credit allocations in request order" do
       expect(result).to be_success
@@ -126,6 +128,28 @@ describe ContractWallets::CreateService do
 
     it "enqueues no job" do
       expect { result }.not_to have_enqueued_job
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+      let(:customer) { create(:customer, organization:, currency: "USD") }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+      let(:card_dates) { {effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)} }
+      let(:params) { {code: "ai_credits", currency: "USD", credit_allocations:} }
+
+      around { |example| travel_to(Time.utc(2026, 3, 15)) { example.run } }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
+          billing_interval_count: 1, billing_interval_unit: "month")
+      end
+
+      it "dates the first billing_cycle grant at the next cycle start" do
+        expect(result).to be_success
+        expect(result.contract_wallet.credit_allocations.to_h { [it.code, it.next_grant_at] })
+          .to eq("monthly_credits" => Time.utc(2026, 4, 1), "top_up" => nil)
+      end
     end
 
     context "when a credit allocation has too many decimals" do
