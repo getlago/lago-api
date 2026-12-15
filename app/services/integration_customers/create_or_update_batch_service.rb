@@ -3,6 +3,10 @@
 module IntegrationCustomers
   class CreateOrUpdateBatchService < ::BaseService
     SYNC_INTEGRATIONS = ["Integrations::SalesforceIntegration"].freeze
+    # Fonoa links are set up from the console until the customer APIs accept them:
+    # a request neither creates nor removes one.
+    UNMANAGED_TYPES = {"fonoa" => "IntegrationCustomers::FonoaCustomer"}.freeze
+
     def initialize(integration_customers:, customer:, new_customer:)
       @integration_customers = integration_customers&.map { |c| c.to_h.deep_symbolize_keys }
       @customer = customer
@@ -20,6 +24,7 @@ module IntegrationCustomers
       integration_customers.each do |int_customer_params|
         @integration_customer_params = int_customer_params
 
+        next if UNMANAGED_TYPES.key?(int_customer_params[:integration_type])
         next unless integration
         next if skip_creating_integration_customer?
 
@@ -83,7 +88,7 @@ module IntegrationCustomers
       updated_int_customers = integration_customers.reject { |m| m[:id].nil? }.map { |m| m[:id] }
       not_needed_ids = customer.integration_customers.pluck(:id) - updated_int_customers
 
-      customer.integration_customers.where(id: not_needed_ids).destroy_all
+      customer.integration_customers.where(id: not_needed_ids).where.not(type: UNMANAGED_TYPES.values).destroy_all
     end
 
     def skip_creating_integration_customer?
