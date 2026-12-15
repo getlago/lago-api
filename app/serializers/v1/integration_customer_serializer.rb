@@ -13,7 +13,8 @@ module V1
         category: model.category
       }
 
-      base_response.merge!(model&.settings || {})
+      # The Fonoa tax ID check results are internal and not part of the API.
+      base_response.merge!((model&.settings || {}).except("lookup_status", "lookup_validation_id"))
     end
 
     private
@@ -26,6 +27,8 @@ module V1
         "anrok"
       when "IntegrationCustomers::AvalaraCustomer"
         "avalara"
+      when "IntegrationCustomers::FonoaCustomer"
+        "fonoa"
       when "IntegrationCustomers::XeroCustomer"
         "xero"
       when "IntegrationCustomers::QuickbooksCustomer"
