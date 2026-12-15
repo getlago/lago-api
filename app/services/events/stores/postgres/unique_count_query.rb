@@ -329,19 +329,24 @@ module Events
         end
 
         def grouped_period_ratio_sql
+          next_timestamp = "LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)"
+          # Preserve legacy subscription invoices: a December 20 removal still counts one January day.
+          # Contracts exclude that historical interval and count zero days.
+          contract_billing = store.billing_context.contract?
+          overlap_condition = " AND #{next_timestamp} >= :from_datetime" if contract_billing
+          end_timestamp = if contract_billing
+            next_timestamp
+          else
+            "CASE WHEN (#{next_timestamp}) < :from_datetime THEN :from_datetime ELSE #{next_timestamp} END"
+          end
+
           <<-SQL
-            CASE WHEN operation_type = 'add'
+            CASE WHEN operation_type = 'add'#{overlap_condition}
             THEN
               -- NOTE: duration in seconds between current event and next one - using end of period as final boundaries
               (
                 (
-                  DATE((
-                    -- NOTE: if following event is older than the start of the period, we use the start of the period as the reference
-                    CASE WHEN (LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)) < :from_datetime
-                    THEN :from_datetime
-                    ELSE LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)
-                    END
-                  )::timestamptz AT TIME ZONE :timezone)
+                  DATE((#{end_timestamp})::timestamptz AT TIME ZONE :timezone)
                   - DATE((
                     -- NOTE: if events is older than the start of the period, we use the start of the period as the reference
                     CASE WHEN timestamp < :from_datetime THEN :from_datetime ELSE timestamp END

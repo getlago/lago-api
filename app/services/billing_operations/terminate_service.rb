@@ -14,7 +14,7 @@ module BillingOperations
     end
 
     def call
-      contract.applied_rate_cards.with_discarded.includes(:rate_card, contract: :customer).find_in_batches do |cards|
+      contract.applied_rate_cards.with_discarded.includes(rate_card: {product: :billable_metric}, contract: :customer).find_in_batches do |cards|
         operations_to_cancel = operations_to_cancel(cards)
         final_operations = final_operations(cards)
 

@@ -1,14 +1,10 @@
 # frozen_string_literal: true
 
 module Billing
-  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at) do
-    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil)
+  Obligation = Data.define(:cycle, :segments, :billing_at, :terms, :termination_billing_at, :billable_metric) do
+    def initialize(cycle:, segments:, billing_at:, terms:, termination_billing_at: nil, billable_metric: nil)
       super
     end
-
-    def coverage_started_at = segments.first.started_at
-
-    def coverage_ended_at = segments.last.ended_at
 
     def operation_billing_at(after: nil)
       if after && billing_at > after
@@ -16,6 +12,20 @@ module Billing
       else
         billing_at
       end
+    end
+
+    # Coverage starts when a rate first applies within this obligation. If the cycle starts
+    # on January 1 but the first rate takes effect on January 5, coverage starts on January 5.
+    def coverage_started_at = segments.first.started_at
+
+    def coverage_ended_at = segments.last.ended_at
+
+    def cycle_coverage_window = coverage_started_at...coverage_ended_at
+
+    delegate :duration_in_days, to: :cycle, prefix: true
+
+    def segment_at(timestamp)
+      segments.find { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
     end
 
     def starts_on_or_after?(timestamp)
