@@ -1067,7 +1067,6 @@ RSpec.describe Customers::UpsertFromApiService do
         expect(result.customer.stripe_customer).to be_present
         expect(result.customer.stripe_customer.id).to be_present
         expect(result.customer.stripe_customer.provider_customer_id).to eq("stripe_id")
-        expect(result.customer.stripe_customer.is_default).to eq(true)
       end
     end
 

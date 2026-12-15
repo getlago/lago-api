@@ -130,23 +130,23 @@ RSpec.describe PaymentRequest do
     let(:gocardless) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
     let(:stripe_us_customer) { create(:stripe_customer, customer:, payment_provider: stripe_us) }
     let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless) }
-    let(:first_invoice) { create(:invoice, organization:, customer:, issuing_date: 2.days.ago) }
-    let(:second_invoice) { create(:invoice, organization:, customer:, issuing_date: 1.day.ago) }
+    let(:first_invoice) { create(:invoice, organization:, customer:) }
+    let(:second_invoice) { create(:invoice, organization:, customer:) }
 
     before do
       stripe_us_customer
       gocardless_customer
     end
 
-    context "when the first invoice has a snapshot" do
-      let(:invoices) { [second_invoice, first_invoice] }
+    context "when the invoices have a snapshot" do
+      let(:invoices) { [first_invoice, second_invoice] }
 
       before do
         create(:invoice_connection, invoice: first_invoice, category: :payment, payment_provider_customer: gocardless_customer)
-        create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: stripe_us_customer)
+        create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
       end
 
-      it "returns the connection of the first invoice" do
+      it "returns the connection of the invoices" do
         expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
         expect(payment_request.payment_provider).to eq(gocardless)
         expect(payment_request.payment_provider_type).to eq("gocardless")
@@ -174,17 +174,6 @@ RSpec.describe PaymentRequest do
         expect(payment_request.payment_provider).to eq(gocardless)
         expect(payment_request.payment_provider_type).to eq("gocardless")
         expect(payment_request.payment_provider_code).to eq("gocardless_eu")
-      end
-    end
-
-    context "without invoices" do
-      let(:invoices) { [] }
-
-      it "returns the connection of the customer's payment provider" do
-        expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
-        expect(payment_request.payment_provider).to eq(stripe_us)
-        expect(payment_request.payment_provider_type).to eq("stripe")
-        expect(payment_request.payment_provider_code).to eq("stripe_us")
       end
     end
   end

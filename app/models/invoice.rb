@@ -660,20 +660,13 @@ class Invoice < ApplicationRecord
   end
 
   def payment_provider_customer
-    if organization.feature_flag_enabled?(:multi_connection)
-      snapshot_payment_provider_customer
-    else
+    if !organization.feature_flag_enabled?(:multi_connection)
       customer.legacy_payment_provider_customer
+    elsif payment_connection
+      payment_connection.payment_provider_customer
+    else
+      customer.payment_connection
     end
-  end
-
-  def snapshot_payment_provider_customer
-    @snapshot_payment_provider_customer ||=
-      if payment_connection
-        payment_connection.payment_provider_customer
-      else
-        customer.payment_connection
-      end
   end
 
   def payment_provider

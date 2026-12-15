@@ -288,15 +288,13 @@ module Customers
       handle_provider_customer ||= customer.send(:"#{payment_provider}_customer")&.provider_customer_id.present?
       return unless handle_provider_customer
 
-      provider_result = PaymentProviders::CreateCustomerFactory.new_instance(
+      PaymentProviders::CreateCustomerFactory.new_instance(
         provider: payment_provider,
         customer:,
         payment_provider_id: payment_provider(customer)&.id,
         params: billing_configuration,
         async: !(billing_configuration || {})[:sync]
       ).call.raise_if_error!
-
-      PaymentProviderCustomers::EnsureDefaultService.call!(payment_provider_customer: provider_result.provider_customer)
 
       # NOTE: Create service is modifying an other instance of the provider customer
       customer.reload

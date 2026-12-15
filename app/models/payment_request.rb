@@ -64,28 +64,41 @@ class PaymentRequest < ApplicationRecord
   # With multi_connection, a payment request is collected through the payment connection of its invoices,
   # read from the first one. Without it, through the customer's legacy provider, as before the snapshots.
   def payment_provider_customer
-    connection_invoice ? connection_invoice.payment_provider_customer : customer.legacy_payment_provider_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_customer
+    else
+      customer.legacy_payment_provider_customer
+    end
   end
 
   def payment_provider
-    connection_invoice ? connection_invoice.payment_provider : customer.legacy_payment_provider
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider
+    else
+      customer.legacy_payment_provider
+    end
   end
 
   def payment_provider_type
-    connection_invoice ? connection_invoice.payment_provider_type : customer.payment_provider
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_type
+    else
+      customer.payment_provider
+    end
   end
 
   def payment_provider_code
-    connection_invoice ? connection_invoice.payment_provider_code : customer.payment_provider_code
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_code
+    else
+      customer.payment_provider_code
+    end
   end
 
   private
 
   def connection_invoice
-    return @connection_invoice if defined?(@connection_invoice)
-
-    @connection_invoice =
-      (invoices.order(:issuing_date, :created_at, :id).first if organization.feature_flag_enabled?(:multi_connection))
+    @connection_invoice ||= invoices.first
   end
 end
 

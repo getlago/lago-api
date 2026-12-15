@@ -314,15 +314,13 @@ module Customers
     end
 
     def create_or_update_provider_customer(customer, billing_configuration = {})
-      provider_result = PaymentProviders::CreateCustomerFactory.new_instance(
+      PaymentProviders::CreateCustomerFactory.new_instance(
         provider: billing_configuration[:payment_provider] || customer.payment_provider,
         customer:,
         payment_provider_id: payment_provider(customer)&.id,
         params: billing_configuration,
         async: !(billing_configuration || {})[:sync]
       ).call.raise_if_error!
-
-      PaymentProviderCustomers::EnsureDefaultService.call!(payment_provider_customer: provider_result.provider_customer)
 
       # NOTE: Create service is modifying an other instance of the provider customer
       customer.reload

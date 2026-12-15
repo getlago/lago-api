@@ -455,7 +455,6 @@ RSpec.describe Customers::UpdateService do
           expect(customer.payment_provider).to eq("stripe")
           expect(customer.stripe_customer).to be_present
           expect(customer.stripe_customer.provider_customer_id).to eq("cus_12345")
-          expect(customer.stripe_customer.is_default).to eq(true)
         end
 
         context "when removing a provider customer id" do
