@@ -18,7 +18,6 @@ RSpec.describe Customers::UpdateTopWalletCodeService do
     create_wallet("wallet_a", priority: 1)
 
     expect(result).to be_success
-    expect(result.customer).to eq(customer)
     expect(customer.reload.top_wallet_code).to eq("wallet_a")
   end
 
@@ -70,6 +69,17 @@ RSpec.describe Customers::UpdateTopWalletCodeService do
       result
 
       expect(customer.reload.top_wallet_code).to be_nil
+    end
+  end
+
+  context "when the code changed after the customer was loaded" do
+    let(:top_wallet_code) { "wallet_b" }
+
+    it "saves the code even though the loaded customer already has it" do
+      create_wallet("wallet_b")
+      Customer.find(customer.id).update!(top_wallet_code: "wallet_a")
+
+      expect { result }.to change { Customer.find(customer.id).top_wallet_code }.from("wallet_a").to("wallet_b")
     end
   end
 

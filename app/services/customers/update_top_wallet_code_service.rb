@@ -2,7 +2,7 @@
 
 module Customers
   class UpdateTopWalletCodeService < BaseService
-    Result = BaseResult[:customer]
+    Result = BaseResult
 
     def initialize(customer:)
       @customer = customer
@@ -10,10 +10,14 @@ module Customers
     end
 
     def call
-      result.customer = customer
       return result unless customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
-      customer.update!(top_wallet_code:)
+      # The customer may have been loaded before another refresh changed the code, so the database value is compared.
+      wallet_code = top_wallet_code
+      Customer.with_discarded
+        .where(id: customer.id)
+        .where("top_wallet_code IS DISTINCT FROM ?", wallet_code)
+        .update_all(top_wallet_code: wallet_code, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
       result
     end
 
