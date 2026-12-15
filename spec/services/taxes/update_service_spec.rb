@@ -116,6 +116,24 @@ RSpec.describe Taxes::UpdateService do
         .and not_change(draft_invoice, :updated_at)
     end
 
+    context "when customers of the taxed billing entity have draft invoices" do
+      let(:customer_without_tax) { create(:customer, organization:) }
+      let(:customer_with_other_tax) { create(:customer, organization:) }
+      let(:draft_invoice) { create(:invoice, :draft, organization:, customer: customer_without_tax) }
+      let(:other_draft_invoice) { create(:invoice, :draft, organization:, customer: customer_with_other_tax) }
+
+      before do
+        create(:customer_applied_tax, customer: customer_with_other_tax, tax: create(:tax, organization:))
+        draft_invoice
+        other_draft_invoice
+      end
+
+      it "refreshes only the draft invoices of customers the tax applies to by default" do
+        expect { update_service.call }.to change { draft_invoice.reload.ready_to_be_refreshed }.to(true)
+          .and not_change { other_draft_invoice.reload.ready_to_be_refreshed }.from(false)
+      end
+    end
+
     context "when the tax is applied only to a Rate Card" do
       let(:tax) { create(:tax, organization:) }
       let(:rate_card) { create(:rate_card, organization:) }

@@ -69,6 +69,53 @@ RSpec.describe Resolvers::TaxesResolver do
     end
   end
 
+  context "when querying the customers count" do
+    let(:query) do
+      <<~GQL
+        query($limit: Int) {
+          taxes(limit: $limit) {
+            collection { id customersCount }
+          }
+        }
+      GQL
+    end
+
+    let(:other_taxes) { create_list(:tax, 2, organization:) }
+
+    before do
+      create_list(:customer, 2, organization:).each do |customer|
+        create(:customer_applied_tax, customer:, tax:, organization:)
+      end
+      create(:customer_applied_tax, customer: create(:customer, organization:), tax: other_taxes.first, organization:)
+      create(:customer_applied_tax, customer: create(:customer, organization:, deleted_at: Time.current), tax:, organization:)
+      create(:billing_entity_applied_tax, tax: other_taxes.second, billing_entity: organization.default_billing_entity)
+      create(:customer, organization:)
+    end
+
+    def execute_counting_customer_count_queries(limit:)
+      queries = []
+      callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?("customers_taxes") }
+      result = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+        execute_graphql(current_user: membership.user, current_organization: organization, query:, variables: {limit:})
+      end
+      [result, queries.size]
+    end
+
+    it "returns each tax's count with the same number of queries for one tax and for several" do
+      single_tax_result, single_tax_query_count = execute_counting_customer_count_queries(limit: 1)
+      result, query_count = execute_counting_customer_count_queries(limit: 5)
+
+      counts = result["data"]["taxes"]["collection"].to_h { [it["id"], it["customersCount"]] }
+      expect(counts).to eq(
+        tax.id => 2, # 2 kept direct customers, the discarded one left out
+        other_taxes.first.id => 1, # 1 direct customer
+        other_taxes.second.id => 1 # 1 customer of the taxed default billing entity without own tax
+      )
+      expect(single_tax_result["data"]["taxes"]["collection"].size).to eq(1)
+      expect(query_count).to eq(single_tax_query_count)
+    end
+  end
+
   context "without current organization" do
     it "returns an error" do
       result = execute_graphql(current_user: membership.user, query:)

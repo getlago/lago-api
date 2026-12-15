@@ -48,6 +48,10 @@ module Types
         object.charges.count
       end
 
+      def customers_count
+        dataloader.with(Sources::TaxCustomersCount, object.organization_id).load(object.id)
+      end
+
       def plans_count
         object.plans.count
       end
