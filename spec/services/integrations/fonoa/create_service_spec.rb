@@ -246,6 +246,12 @@ RSpec.describe Integrations::Fonoa::CreateService do
         it_behaves_like "an invalid file"
       end
 
+      context "when the file is not valid UTF-8" do
+        let(:body) { "code,label\nFR-1,R\xE9duit\n".b }
+
+        it_behaves_like "an invalid file"
+      end
+
       context "with a validation error" do
         let(:environment) { "unknown" }
 
