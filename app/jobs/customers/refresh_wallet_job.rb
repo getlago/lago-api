@@ -34,7 +34,7 @@ module Customers
       attempts: 10
     ) do |job, error|
       # Giving up is not a failure: the provider rate limit is shared and the clock job will
-      # pick the customer up again.
+      # pick the customer up again, as the customer is flagged below (a top-up may not be).
       # Logged rather than raised to keep sustained throttling out of the dead set.
       # One JSON object per line, so log queries can filter on its keys.
       customer = job.arguments.first
@@ -52,6 +52,7 @@ module Customers
       # the lock must be released explicitly: otherwise the customer stays locked for `lock_ttl`
       # and every re-enqueue from the clock job is silently dropped on conflict.
       job.lock_strategy.unlock(resource: job.lock_key)
+      customer&.flag_wallets_for_refresh
     end
 
     def perform(customer, wallet_ids: nil)

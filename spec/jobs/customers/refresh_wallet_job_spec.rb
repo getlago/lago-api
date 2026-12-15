@@ -139,6 +139,21 @@ RSpec.describe Customers::RefreshWalletJob do
           end
         end
 
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer when giving up" do
+            assert_performed_jobs(10, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.not_to raise_error
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+
         it "logs the give-up as one JSON object" do
           allow(Rails.logger).to receive(:warn).and_call_original
 
