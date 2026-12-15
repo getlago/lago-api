@@ -260,6 +260,47 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         end
       end
 
+      context "when a key that cannot be planned appears while an earlier one was skipped half an hour ago" do
+        let(:third_period) { "2026-09-01T00:00:00Z" }
+        let(:third_key) { [subscription.id, third_period, billable_metric.id, "wallet_a"] }
+        let(:split) do
+          {
+            wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}, other_period => {"#{billable_metric.id}/wallet_a" => 1000}, third_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+            wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}, other_period => {"#{billable_metric.id}/wallet_a" => 700}, third_period => {"#{billable_metric.id}/wallet_a" => 300}}}
+          }
+        end
+
+        before do
+          now = Time.current
+          travel_to(now - 30.minutes)
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+          travel_to(now)
+        end
+
+        it "keeps the time of the earlier skip and stamps the new key now" do
+          result
+
+          expect(WalletStamps::Readjustments::Marker.known(customer)[:skipped_at]).to eq({other_key => Time.current - 30.minutes, third_key => Time.current})
+        end
+      end
+
+      context "when a skipped key moved and is still skipped" do
+        let(:other_period) { "2026-10-01T00:00:00Z" }
+
+        before do
+          now = Time.current
+          travel_to(now - 30.minutes)
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 300})
+          travel_to(now)
+        end
+
+        it "restarts its hour, as the guard was asked about it just now" do
+          result
+
+          expect(WalletStamps::Readjustments::Marker.known(customer)[:skipped_at]).to eq({other_key => Time.current})
+        end
+      end
+
       context "when the reason of the skip is gone" do
         before do
           invoice = create(:invoice, :draft, customer:, organization:)

@@ -99,7 +99,7 @@ module Customers
           WalletStamps::ReadjustJob.arm(customer)
         end
       else
-        after_commit { marker.write_skip(customer, overflow: known[:skipped].slice(*overflow.keys).merge(changed), skipped_at: known[:skipped_at]) }
+        after_commit { marker.write_skip(customer, overflow: known[:skipped].slice(*overflow.keys).merge(changed), skipped_at: known[:skipped_at].except(*changed.keys)) }
       end
     end
 
