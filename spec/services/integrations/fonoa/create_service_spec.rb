@@ -196,6 +196,41 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
         it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
       end
+
+      context "with the production environment" do
+        let(:environment) { "production" }
+
+        it "creates the integration in a production organization" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(result.integration.environment).to eq("production")
+        end
+
+        context "when the organization is a sandbox" do
+          let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+          let(:create_args) { super().merge(organization_id: sandbox.id) }
+
+          it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+          it "refuses the environment" do
+            expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+          end
+        end
+      end
+
+      context "with the test environment in a sandbox" do
+        let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+        let(:create_args) { super().merge(organization_id: sandbox.id) }
+
+        it "creates the integration" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(result.integration.organization).to eq(sandbox)
+          expect(result.integration.environment).to eq("test")
+        end
+      end
     end
   end
 end

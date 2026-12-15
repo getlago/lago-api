@@ -9,6 +9,7 @@ module Integrations
       DOWNLOAD_TIMEOUT = 10
       DOWNLOAD_ERRORS = [LagoHttpClient::HttpError, *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES].freeze
       BYTE_ORDER_MARK = "﻿"
+      SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
 
       class InvalidFile < StandardError; end
 
@@ -33,12 +34,16 @@ module Integrations
         )
 
         ActiveRecord::Base.transaction do
-          integration.save!
-          # Bulk insert: parse already checked every row.
-          IntegrationItem.insert_all!(rows(integration, codes)) # rubocop:disable Rails/SkipsModelValidations
+          if production_in_sandbox?(integration)
+            result.single_validation_failure!(field: :environment, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+          else
+            integration.save!
+            # Bulk insert: parse already checked every row.
+            IntegrationItem.insert_all!(rows(integration, codes)) # rubocop:disable Rails/SkipsModelValidations
+            result.integration = integration
+          end
         end
 
-        result.integration = integration
         result
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
@@ -51,6 +56,15 @@ module Integrations
       end
 
       private
+
+      # A sandbox is never billed, so it only connects the Fonoa test environment. The organization is locked as
+      # Organizations::LinkSandboxService locks it, so a link either sees this integration or is seen here.
+      def production_in_sandbox?(integration)
+        return false unless integration.organization
+
+        Organizations::SandboxLockService.call!(organization: integration.organization, allow_sandbox: true)
+        integration.organization.sandbox? && integration.environment == "production"
+      end
 
       def download(url)
         LagoHttpClient::Client.new(url, open_timeout: DOWNLOAD_TIMEOUT, read_timeout: DOWNLOAD_TIMEOUT)
