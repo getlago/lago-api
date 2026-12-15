@@ -285,6 +285,27 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
           [CatalogWalletTransaction.where(catalog_wallet:).count, customer.invoices.count]
         }
       end
+
+      context "with an invoice grace period" do
+        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+
+        it "retries the billing run after its draft invoice until the grant is settled" do
+          with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+            expect { perform_job }.to have_enqueued_job(described_class).with(customer.id)
+          end
+
+          expect(customer.invoices.sole).to be_draft
+          expect(operations.first.reload.processed_at).to eq(timestamp)
+          expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+
+          perform_enqueued_jobs(only: described_class)
+
+          expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+            status: "settled", source_cycle_started_at: Time.utc(2026, 2, 1)
+          )
+          expect(customer.invoices.count).to eq(1)
+        end
+      end
     end
 
     context "when the settle fails with a validation error" do
