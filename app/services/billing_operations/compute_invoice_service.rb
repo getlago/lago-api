@@ -50,7 +50,9 @@ module BillingOperations
       ActiveRecord::Associations::Preloader.new(records: rates, associations: :rate_card).call
       ActiveRecord::Associations::Preloader.new(records: contracts, associations: :catalog_plan).call
 
-      sources = (rates.map(&:rate_card) + contracts.map(&:catalog_plan) + [invoice.customer, invoice.billing_entity]).compact
+      # Metered fees fall back to the taxes of their contract's billing entity instance, not the invoice's.
+      entities = [invoice.billing_entity] + contracts.map(&:applicable_billing_entity)
+      sources = (rates.map(&:rate_card) + contracts.map(&:catalog_plan) + [invoice.customer] + entities).compact
       sources = sources.uniq(&:object_id)
       # Draft refresh can reuse the invoice after its tax rates or links have changed.
       sources.each do |source|
@@ -121,6 +123,8 @@ module BillingOperations
       )
 
       fees_result.fees.each do |fee|
+        # A fee the charge service has just created has no applied taxes: the tax guard need not query.
+        fee.association(:applied_taxes).target = [] if fee.previously_new_record? && !fee.association(:applied_taxes).loaded?
         apply_taxes(fee, segment)
       end
       fees_result.fees
@@ -134,7 +138,7 @@ module BillingOperations
         customer: invoice.customer,
         plan: segment.contract.catalog_plan
       )
-      fee.save!
+      fee.save! if fee.changed_for_autosave?
     end
 
     def compute_taxes_and_totals

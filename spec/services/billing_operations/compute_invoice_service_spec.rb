@@ -292,6 +292,78 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     end
   end
 
+  context "with metered products on several cards" do
+    let(:card_count) { 3 }
+    let(:metered_cards) do
+      Array.new(card_count) do
+        metric = create(:billable_metric, organization:, aggregation_type: :count_agg)
+        product = create(:product, :metered, organization:, billable_metric: metric)
+        card_rate_card = create(:rate_card, organization:, product:, currency: "USD")
+        create(:rate_card_rate, organization:, rate_card: card_rate_card, effective_from: started_at, rate_properties: {"amount" => "10"})
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: metric.code, timestamp: started_at + 1.hour, properties: {})
+        create(:contract_rate_card, organization:, contract:, rate_card: card_rate_card, units: 1,
+          effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+      end
+    end
+    let(:billing_segments) do
+      metered_cards.flat_map do |card|
+        schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
+        planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(schedule.obligation_at(started_at))
+        card_operation = BillingOperations::CreateService.call!(contract_rate_card: card, action_type: card.periodic_billing_action,
+          reason: :periodic_continuation, planned_operation:).operation
+        BillingOperations::ResolveSegmentsService.call!(operation: card_operation.reload).billing_segments
+      end
+    end
+    let(:computed_fees) { [] }
+
+    before do
+      # Fees::ChargeService creates each metered fee: later saves of it are the ones under test.
+      allow(Fees::ChargeService).to receive(:call!).and_wrap_original do |original, **args|
+        original.call(**args).tap do |charge_result|
+          charge_result.fees.each { allow(it).to receive(:save!).and_call_original }
+          computed_fees.concat(charge_result.fees)
+        end
+      end
+    end
+
+    it "bills each card without reading applied taxes or saving unchanged fees again" do
+      queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+      expect(result.invoice).to have_attributes(fees_amount_cents: 1_000 * card_count, taxes_amount_cents: 0) # one event at $10 per card
+      expect(computed_fees.size).to eq(card_count)
+      expect(computed_fees).to all(have_received(:save!).exactly(0).times)
+      expect_no_applied_tax_read(queries)
+    end
+
+    context "with a billing entity tax" do
+      before { create(:billing_entity_applied_tax, organization:, billing_entity:, tax: invoice_entity_tax) }
+
+      shared_examples "metered fees taxed once" do
+        it "saves each fee once for its taxes without reading tax sources per fee" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoice).to have_attributes(fees_amount_cents: 1_000 * card_count, taxes_amount_cents: 100 * card_count) # 10% of $10
+          expect(invoice.fees.reload.map { [it.taxes_amount_cents, it.applied_taxes.map(&:tax_code)] })
+            .to eq([[100, [invoice_entity_tax.code]]] * card_count)
+          expect(computed_fees).to all(have_received(:save!).once)
+          expect_no_applied_tax_read(queries)
+          # 6 = rate-card, plan, customer and billing-entity link reads by the preloader,
+          # 1 tax-record read by it and 1 invoice tax lookup, whatever the number of cards.
+          expect(tax_source_reads(queries).size).to eq(6)
+        end
+      end
+
+      it_behaves_like "metered fees taxed once"
+
+      context "with six cards" do
+        let(:card_count) { 6 }
+
+        it_behaves_like "metered fees taxed once"
+      end
+    end
+  end
+
   context "when the customer has a tax provider" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", finalize_zero_amount_invoice:) }
     let(:finalize_zero_amount_invoice) { "skip" }
