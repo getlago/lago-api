@@ -4059,6 +4059,7 @@ CREATE TABLE public.customers (
     dunning_currency_attempts jsonb DEFAULT '{}'::jsonb NOT NULL,
     payment_term jsonb,
     x402_agent_address character varying,
+    top_wallet_code character varying,
     CONSTRAINT check_customers_on_invoice_grace_period CHECK ((invoice_grace_period >= 0)),
     CONSTRAINT check_customers_on_net_payment_term CHECK ((net_payment_term >= 0))
 );
@@ -19661,6 +19662,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261215170000'),
 ('20261215101551'),
 ('20261211105954'),
 ('20261211092822'),

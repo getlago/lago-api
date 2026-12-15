@@ -526,6 +526,7 @@ end
 #  subscription_invoice_issuing_date_anchor     :enum
 #  tax_identification_number                    :string
 #  timezone                                     :string
+#  top_wallet_code                              :string
 #  url                                          :string
 #  vat_rate                                     :float
 #  x402_agent_address                           :string
