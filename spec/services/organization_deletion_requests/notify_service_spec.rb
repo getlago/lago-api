@@ -51,13 +51,11 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
 
   context "when the purge failed" do
     let(:event) { "failed" }
-    let(:last_error) { {"class" => "ActiveRecord::QueryCanceled", "message" => "canceling statement due to lock timeout", "table" => "fees"} }
+    let(:last_error) { {"class" => "ActiveRecord::QueryCanceled", "sqlstate" => "57014", "table" => "fees", "temporary_failures" => 5} }
 
     it "names the error" do
       result
-      expect(posted_text).to eq(
-        "[❌ Purge failed] #{subject_text}, attempt 2: ActiveRecord::QueryCanceled, canceling statement due to lock timeout, fees."
-      )
+      expect(posted_text).to eq("[❌ Purge failed] #{subject_text}, attempt 2: ActiveRecord::QueryCanceled, 57014, fees.")
     end
   end
 

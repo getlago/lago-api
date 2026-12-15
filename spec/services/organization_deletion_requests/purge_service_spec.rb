@@ -58,6 +58,48 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       expect(deletion_request.reload).to be_pending
       expect(deletion_request.last_error).to eq("reason" => "payment_pending")
     end
+
+    context "when it has held the request for 6 days" do
+      let(:purge_at) { 6.days.ago }
+
+      it "still holds it" do
+        expect(result.resume).to be(false)
+        expect(deletion_request.reload).to be_pending
+        expect(deletion_request.last_error).to eq("reason" => "payment_pending")
+      end
+    end
+
+    context "when it has held the request for 7 days" do
+      let(:purge_at) { 7.days.ago }
+
+      it "fails the request with the reason and alerts, before deleting anything" do
+        freeze_time do
+          expect(result.resume).to be(false)
+
+          deletion_request.reload
+          expect(deletion_request).to be_failed
+          expect(deletion_request.failed_at).to eq(Time.current)
+          expect(deletion_request.last_error).to eq("reason" => "payment_pending")
+        end
+
+        expect(Customer.exists?(customer.id)).to be(true)
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued.with(deletion_request.id, "failed")
+      end
+    end
+  end
+
+  context "when the request is locked by another writer" do
+    before { allow(deletion_request).to receive(:with_lock).and_raise(ActiveRecord::LockWaitTimeout) }
+
+    it "keeps it pending with the error, for the next clock run" do
+      expect(result.resume).to be(false)
+      expect(deletion_request.reload).to be_pending
+      expect(deletion_request.last_error).to eq("class" => "ActiveRecord::LockWaitTimeout", "temporary_failures" => 1)
+
+      Clock::PurgeOrganizationsJob.perform_now
+
+      expect(OrganizationDeletionRequests::PurgeJob).to have_been_enqueued.with(deletion_request.id)
+    end
   end
 
   context "when the request is due" do
@@ -170,15 +212,27 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
   context "when the request is purging" do
     let(:status) { :purging }
     let(:deleted_counts) { {"customers" => 3} }
+    let(:last_error) { {"class" => "Stripe::APIConnectionError", "temporary_failures" => 2} }
 
-    it "resumes the purge without starting it again nor disconnecting" do
+    it "resumes the purge without starting it again nor disconnecting, and clears the temporary failures" do
       expect(result.resume).to be(false)
 
       deletion_request.reload
       expect(deletion_request).to be_purged
       expect(deletion_request.attempts).to eq(0)
+      expect(deletion_request.last_error).to be_nil
       expect(deletion_request.deleted_counts).to include("customers" => 4)
       expect(OrganizationDeletionRequests::DisconnectService).not_to have_received(:call!)
+    end
+
+    context "when the time budget is spent" do
+      let(:time_budget) { 0 }
+
+      it "clears the temporary failures once the slice ends" do
+        expect(result.resume).to be(true)
+        expect(deletion_request.reload).to be_purging
+        expect(deletion_request.last_error).to be_nil
+      end
     end
   end
 
@@ -215,7 +269,7 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         expect(deletion_request.attempts).to eq(1)
         expect(deletion_request.last_error).to eq(
           "class" => "ActiveRecord::RecordNotUnique",
-          "message" => database_error.cause.result.error_field(PG::Result::PG_DIAG_MESSAGE_PRIMARY),
+          "sqlstate" => "23505", # unique_violation
           "table" => "customers",
           "constraint" => database_error.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
         )
@@ -226,18 +280,72 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
     end
   end
 
-  context "when a disconnection raises" do
-    before do
-      allow(OrganizationDeletionRequests::DisconnectService).to receive(:call!)
-        .and_raise(::Stripe::APIConnectionError.new("Could not reach Stripe for #{customer.email}"))
+  context "when a disconnection raises a temporary error" do
+    let(:error) { ::Stripe::APIConnectionError.new("Could not reach Stripe for #{customer.email}") }
+
+    before { allow(OrganizationDeletionRequests::DisconnectService).to receive(:call!).and_raise(error) }
+
+    it "keeps the request purging with the error class only, and the clock starts it again once stalled" do
+      expect(result.resume).to be(false)
+
+      deletion_request.reload
+      expect(deletion_request).to be_purging
+      expect(deletion_request.last_error).to eq("class" => "Stripe::APIConnectionError", "temporary_failures" => 1)
+      expect(Customer.exists?(customer.id)).to be(true)
+      expect(OrganizationDeletionRequests::NotifyJob).not_to have_been_enqueued.with(deletion_request.id, "failed")
+
+      Clock::PurgeOrganizationsJob.perform_now
+      expect(OrganizationDeletionRequests::PurgeJob).not_to have_been_enqueued
+
+      travel_to((Clock::PurgeOrganizationsJob::STALLED_AFTER + 1.minute).from_now) { Clock::PurgeOrganizationsJob.perform_now }
+      expect(OrganizationDeletionRequests::PurgeJob).to have_been_enqueued.with(deletion_request.id)
     end
 
-    it "marks the request failed with the error class only, before deleting anything" do
-      expect { result }.to raise_error(::Stripe::APIConnectionError)
+    context "when it is a provider's HTTP 503" do
+      let(:error) { LagoHttpClient::HttpError.new(503, "", "https://provider.example") }
+
+      it "keeps the request purging" do
+        expect(result.resume).to be(false)
+        expect(deletion_request.reload).to be_purging
+        expect(deletion_request.last_error).to eq("class" => "LagoHttpClient::HttpError", "temporary_failures" => 1)
+      end
+    end
+
+    context "when it is the fifth temporary failure in a row" do
+      let(:status) { :purging }
+      let(:last_error) { {"class" => "Integrations::Aggregator::DeleteConnectionService::DeletionFailed", "temporary_failures" => 4} }
+
+      it "marks the request failed, alerts and raises" do
+        expect { result }.to raise_error(::Stripe::APIConnectionError)
+
+        expect(deletion_request.reload).to be_failed
+        expect(deletion_request.last_error).to eq("class" => "Stripe::APIConnectionError", "temporary_failures" => 5)
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued.with(deletion_request.id, "failed")
+      end
+    end
+  end
+
+  context "when a disconnection raises another error" do
+    let(:error) { ::Stripe::InvalidRequestError.new("No such account for #{customer.email}", nil, http_status: 400) }
+
+    before { allow(OrganizationDeletionRequests::DisconnectService).to receive(:call!).and_raise(error) }
+
+    it "marks the request failed at once with the error class only, before deleting anything" do
+      expect { result }.to raise_error(::Stripe::InvalidRequestError)
 
       expect(deletion_request.reload).to be_failed
-      expect(deletion_request.last_error).to eq("class" => "Stripe::APIConnectionError")
+      expect(deletion_request.last_error).to eq("class" => "Stripe::InvalidRequestError")
       expect(Customer.exists?(customer.id)).to be(true)
+      expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued.with(deletion_request.id, "failed")
+    end
+
+    context "when it is a provider's HTTP 401" do
+      let(:error) { LagoHttpClient::HttpError.new(401, "", "https://provider.example") }
+
+      it "marks the request failed at once" do
+        expect { result }.to raise_error(LagoHttpClient::HttpError)
+        expect(deletion_request.reload).to be_failed
+      end
     end
   end
 end

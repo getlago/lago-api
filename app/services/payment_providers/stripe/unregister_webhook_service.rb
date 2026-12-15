@@ -20,7 +20,9 @@ module PaymentProviders
           raise unless e.http_status == 404
         end
 
-        payment_provider.update!(webhook_id: nil)
+        # Without validations: a discarded connection can fail them, as a live one may reuse its code.
+        payment_provider.webhook_id = nil
+        payment_provider.save!(validate: false)
         result
       end
     end

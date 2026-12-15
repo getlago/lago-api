@@ -56,7 +56,7 @@ module OrganizationDeletionRequests
 
     def reason
       details = deletion_request.last_error || {}
-      details.values_at("reason", "class", "message", "table").compact.join(", ")
+      details.values_at("reason", "class", "message", "sqlstate", "table").compact.join(", ")
     end
 
     def deleted_rows

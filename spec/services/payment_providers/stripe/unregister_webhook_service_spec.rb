@@ -25,6 +25,15 @@ RSpec.describe PaymentProviders::Stripe::UnregisterWebhookService do
       expect(result).to be_success
       expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id).webhook_id).to be_nil
     end
+
+    context "when a live connection reuses its code" do
+      before { create(:stripe_provider, organization: payment_provider.organization, code: payment_provider.code) }
+
+      it "forgets its endpoint all the same" do
+        expect(result).to be_success
+        expect(PaymentProviders::BaseProvider.with_discarded.find(payment_provider.id).webhook_id).to be_nil
+      end
+    end
   end
 
   context "without an endpoint" do
