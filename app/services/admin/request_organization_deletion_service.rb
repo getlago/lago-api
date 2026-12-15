@@ -4,6 +4,9 @@ module Admin
   # Requests the GDPR deletion of an organization for a CS admin. Nothing is deleted here: the organization and its
   # sandbox are closed from now on, their billing is terminated after commit, and the purge runs once `purge_at` has
   # passed. A request cannot be canceled.
+  #
+  # The `organizations:request_deletion` rake task of self-hosted instances calls it without an actor: the request then
+  # has no requester, and no CS admin audit log or Slack notification.
   class RequestOrganizationDeletionService < ::BaseService
     Result = BaseResult[:organization, :deletion_request]
 
@@ -37,7 +40,7 @@ module Admin
         )
         organizations = [organization, sandbox].compact
         organizations.each { close(it, requested_at) }
-        create_audit_logs!(organizations, deletion_request)
+        create_audit_logs!(organizations, deletion_request) if actor
 
         after_commit do
           organizations.each do

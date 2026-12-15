@@ -88,6 +88,27 @@ RSpec.describe Admin::RequestOrganizationDeletionService do
     end
   end
 
+  context "without an actor, from the self-hosted rake task" do
+    let(:actor) { nil }
+
+    it "creates the same pending request, with no requester" do
+      expect(result).to be_success
+      expect(result.deletion_request).to have_attributes(
+        organization_id: organization.id, status: "pending", purge_at: 90.days.from_now, requested_by_user: nil, reason:
+      )
+      expect(organization.reload.deletion_requested_at).to eq(Time.current)
+    end
+
+    it "terminates the organization's billing after commit" do
+      expect { result }.to have_enqueued_job_after_commit(Organizations::TerminateBillingJob).with(organization)
+    end
+
+    it "writes no CS admin audit log and notifies no one" do
+      expect { result }.not_to have_enqueued_job(Admin::SlackNotificationJob)
+      expect(CsAdminAuditLog.count).to eq(0)
+    end
+  end
+
   context "when the organization does not exist" do
     let(:organization) { nil }
 

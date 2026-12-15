@@ -86,6 +86,22 @@ RSpec.describe Admin::SlackNotificationService do
         end
       end
 
+      context "when a failed deletion was retried" do
+        let(:audit_log) do
+          create(:cs_admin_audit_log, organization:, action: :deletion_retried, feature_type: "organization",
+            feature_key: SecureRandom.uuid, actor_email: "admin@lago.com", reason: "The purge failed on a lock timeout")
+        end
+
+        it "names the organization and the reason" do
+          service.call
+
+          expect(a_request(:post, webhook_url).with { |req|
+            JSON.parse(req.body)["blocks"].first["text"]["text"] ==
+              "[🔁 Deletion retried] *ACME Corp* by admin@lago.com, reason: \"The purge failed on a lock timeout\""
+          }).to have_been_made.once
+        end
+      end
+
       context "when a sandbox was linked" do
         let(:audit_log) do
           sandbox = create(:organization, :sandbox, production_organization: organization, name: "Test Org")
