@@ -3,9 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::PlanRateCardsController do
-  let(:organization) { create(:organization) }
-  let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:rate_card) { create(:rate_card, organization:) }
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:rate_card) { create(:rate_card, organization:) }
   let(:flat_keys) { %i[lago_id plan_code rate_card_code product_code product_filter_code units billing_scope created_at updated_at deleted_at] }
 
   describe "POST /api/v2/plans/:plan_code/applied_rate_cards" do

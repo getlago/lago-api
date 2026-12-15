@@ -155,6 +155,7 @@ Business logic, and every create, update or delete of a model, lives in a servic
 - A webhook or serializer spec compares the whole serialized object with `eq`, with an explicit value per field. The `creates webhook` shared example only checks the keys it is given, so a missing or renamed field still passes.
 - An expected value computed by hand (proration, weighted sum, tiers) shows its derivation: write the arithmetic, or the literal with the arithmetic in a comment, and name where each term comes from (`eq((1000 + 7 + 20 * 18.fdiv(28)).ceil(5)) # snapshot + late event + 11 Feb event over 18 of 28 days`).
 - A run counts only when its summary shows the expected number of examples and no "errors occurred outside of examples": a spec file that fails to load is left out of the count. Run new spec files on their own first.
+- Knapsack queue mode resets RSpec filters between batches. Mirror default tag exclusions in the CI runner arguments and manual-only file exclusions in both runners' file selection (`.github/workflows/spec.yml`).
 - When a migration spec recreates a column or PostgreSQL type, reset the affected model's column information in an `after` hook so later examples do not reuse stale prepared statements.
 - Helpers:
   - REST: `get_with_token(organization, path, params)` (also `post_`, `put_`, `delete_`), `json` for the parsed body, `expect(response).to be_not_found_error("alert")` (`be_v2_not_found_error` on a native v2 endpoint), `include_examples "requires API permission", "alert", "write"`.
@@ -173,8 +174,8 @@ Business logic, and every create, update or delete of a model, lives in a servic
 
 [TestProf](https://test-prof.evilmartians.io) helpers create shared records once per example group.
 
-- Use `let_it_be` for records that examples read and do not change (organization, customer, plan, billable metric). A `let_it_be` block cannot read a `let`.
-- `let_it_be` records are frozen (`spec/spec_helper.rb`). When an example or the code under test updates one, add `refind: true` to that record only. It loads a fresh copy before each example, while `reload: true` reloads the shared instance in place.
+- In transactional specs, prefer `let_it_be` for persisted setup shared by several examples (organization, membership, customer, catalog records). Keep `let` for records whose inputs vary by example, depend on time travel or are rarely needed. A `let_it_be` block cannot read a `let`.
+- `let_it_be` records are frozen (`spec/spec_helper.rb`). When a hook, example or the code under test updates one, add `refind: true` to that record only. For example, the product catalog and API permission hooks update the organization. `refind` loads a fresh copy per example; `reload: true` reloads the shared instance in place.
 - Use `before_all` for setup that only needs to exist, such as `before_all { create_default(:billable_metric) }`.
 - `create_default(:organization)` makes factories reuse that organization. A record of another organization needs it passed explicitly (`create(:invoice, organization: create(:organization))`), and a `let_it_be` is declared after the records it depends on.
 - `transaction: false` groups delete all rows after each example, which removes `let_it_be` and `before_all` records: use `let` there. A group whose examples run threads also needs no `let_it_be` or `before_all` in an outer group: `before_all` makes every thread share one connection (`lock_thread`), so the threads wait on each other in Ruby and the example hangs past its `Timeout`.
