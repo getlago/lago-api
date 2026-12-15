@@ -80,7 +80,8 @@ RSpec.describe Mutations::CatalogPlans::Destroy do
 
       expect(result["errors"]).to be_nil
       expect(PlanWallets::DestroyService).to have_received(:call!).with(plan_wallet:, emit_events: false).ordered
-      expect(PlanRateCards::DestroyService).to have_received(:call!).with(plan_rate_card:, emit_events: false).ordered
+      expect(PlanRateCards::DestroyService).to have_received(:call!)
+        .with(plan_rate_card:, emit_events: false, check_credit_allocations: false).ordered
     end
   end
 

@@ -64,7 +64,15 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
 
         expect(result).to be_success
         expect(PlanWallets::DestroyService).to have_received(:call!).with(plan_wallet:, emit_events: false).ordered
-        expect(PlanRateCards::DestroyService).to have_received(:call!).with(plan_rate_card:, emit_events: false).ordered
+        expect(PlanRateCards::DestroyService).to have_received(:call!)
+          .with(plan_rate_card:, emit_events: false, check_credit_allocations: false).ordered
+      end
+
+      it "looks for no credit allocation on each card" do
+        statements = capture_sql { result }
+
+        expect(result).to be_success
+        expect(statements).not_to include(a_string_matching(/SELECT 1 AS one FROM "plan_wallet_credit_allocations".*"product_id" =/))
       end
     end
   end

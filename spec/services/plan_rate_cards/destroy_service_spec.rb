@@ -163,6 +163,18 @@ RSpec.describe PlanRateCards::DestroyService, :capture_kafka_messages do
       end
     end
 
+    context "when the caller turns the check off" do
+      subject(:result) { described_class.call(plan_rate_card:, check_credit_allocations: false) }
+
+      it "discards the card without reading the credit allocations" do
+        statements = capture_sql { result }
+
+        expect(result).to be_success
+        expect(plan_rate_card.reload).to be_discarded
+        expect(statements).not_to include(a_string_matching(/FROM "plan_wallet_credit_allocations"/))
+      end
+    end
+
     context "when the credit allocation is deleted" do
       let(:allocation) do
         create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product,

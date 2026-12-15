@@ -12,9 +12,10 @@ module PlanRateCards
       condition: -> { emit_events }
     )
 
-    def initialize(plan_rate_card:, emit_events: true)
+    def initialize(plan_rate_card:, emit_events: true, check_credit_allocations: true)
       @plan_rate_card = plan_rate_card
       @emit_events = emit_events
+      @check_credit_allocations = check_credit_allocations
       super
     end
 
@@ -28,7 +29,7 @@ module PlanRateCards
           return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
         end
 
-        if attached_to_credit_allocations?
+        if check_credit_allocations && attached_to_credit_allocations?
           return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_credit_allocations")
         end
 
@@ -47,7 +48,7 @@ module PlanRateCards
 
     private
 
-    attr_reader :plan_rate_card, :emit_events
+    attr_reader :plan_rate_card, :emit_events, :check_credit_allocations
 
     def attached_to_credit_allocations?
       plan_rate_card.organization.catalog_wallets_enabled? &&
