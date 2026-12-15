@@ -5,8 +5,10 @@
 - deductions = []
 - deductions << [I18n.t('invoice.progressive_billing_credit'), @invoice.progressive_billing_credit_amount] if @invoice.progressive_billing_credit_amount_cents.positive?
 - deductions << [I18n.t('invoice.coupons'), @invoice.coupons_amount] if @invoice.coupons_amount_cents.positive?
+- deductions << [I18n.t('invoice.prepaid_credits_before_tax'), @invoice.prepaid_credit_before_tax_amount] if @invoice.prepaid_credit_before_tax_amount_cents.positive?
 - credits = []
 - credits << [I18n.t('invoice.credit_notes'), @invoice.credit_notes_amount] if @invoice.credit_notes_amount_cents.positive?
+- credits << [I18n.t('invoice.prepaid_credits_after_tax'), @invoice.prepaid_credit_after_tax_amount] if @invoice.prepaid_credit_after_tax_amount_cents.positive?
 - if legacy_prepaid
   - credits << [I18n.t('invoice.prepaid_credits'), @invoice.prepaid_credit_amount] if @invoice.prepaid_credit_amount_cents.positive?
 - else

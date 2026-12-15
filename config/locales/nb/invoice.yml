@@ -97,6 +97,8 @@ nb:
     powered_by: Fakturering drevet av
     prepaid_credit_invoice: Forskuddsfaktura
     prepaid_credits: Forskuddsbetalte kreditter
+    prepaid_credits_after_tax: Forskuddsbetalte kreditter etter avgift
+    prepaid_credits_before_tax: Forskuddsbetalte kreditter før avgift
     prepaid_credits_with_value: Forhåndsbetalte kreditter - %{wallet_name}
     progressive_billing_credit: Bruk allerede fakturert
     purchase_order_number: Bestillingsnummer

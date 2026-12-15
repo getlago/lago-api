@@ -32,6 +32,8 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:coupons_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:credit_notes_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:fees_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:prepaid_credit_before_tax_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:prepaid_credit_after_tax_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_credit_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_granted_credit_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:prepaid_purchased_credit_amount_cents).of_type("BigInt")
