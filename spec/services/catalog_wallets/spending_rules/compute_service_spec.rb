@@ -43,7 +43,7 @@ describe CatalogWallets::SpendingRules::ComputeService do
   let(:fee_labels) { fees.each_with_object({}.compare_by_identity) { |(label, fee), labels| labels[fee] = label } }
   let(:fee_inputs) do
     input_order.map do |label|
-      CatalogWallets::SpendingRules::FeeInput.new(fee: fees.fetch(label), window_started_at:, ranking_amount: BigDecimal("0"))
+      CatalogWallets::SpendingRules::FeeInput.new(fee: fees.fetch(label), window_started_at:)
     end
   end
 
@@ -256,7 +256,7 @@ describe CatalogWallets::SpendingRules::ComputeService do
   context "with a credit purchase fee on the invoice" do
     let(:credit_purchase_fee) { create(:credit_purchase_fee, organization:, invoice:, amount_cents: 500, precise_amount_cents: 500) }
     let(:fee_inputs) do
-      super() + [CatalogWallets::SpendingRules::FeeInput.new(fee: credit_purchase_fee, window_started_at:, ranking_amount: BigDecimal("0"))]
+      super() + [CatalogWallets::SpendingRules::FeeInput.new(fee: credit_purchase_fee, window_started_at:)]
     end
 
     it "pays only the product fees and leaves it out of the unpaid amounts" do
@@ -440,7 +440,7 @@ describe CatalogWallets::SpendingRules::ComputeService do
     end
     let(:fee_inputs) do
       Fee.where(id: fees.values.map(&:id)).map do |fee|
-        CatalogWallets::SpendingRules::FeeInput.new(fee:, window_started_at:, ranking_amount: BigDecimal("0"))
+        CatalogWallets::SpendingRules::FeeInput.new(fee:, window_started_at:)
       end
     end
     let(:metered_wallet) { create_wallet("tax_on_consumption") }

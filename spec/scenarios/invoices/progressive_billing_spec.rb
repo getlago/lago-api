@@ -570,4 +570,121 @@ describe "Progressive billing invoices", :premium, transaction: false do
       expect(first_invoice.credit_notes).to be_empty
     end
   end
+
+  shared_context "with a 50% coupon and a 20% tax" do
+    let(:billing_entity) { organization.default_billing_entity }
+    let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0, pay_in_advance: false) }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {"amount" => "1"}) }
+    let(:usage_threshold) { create(:usage_threshold, plan:, amount_cents: 50_00) }
+
+    before do
+      create_tax({name: "VAT", code: "vat_20", rate: 20.0, applied_to_organization: true})
+      create_coupon({
+        name: "Coupon", code: "coupon_50", coupon_type: "percentage", percentage_rate: 50,
+        frequency: "forever", expiration: "no_expiration", reusable: false,
+        applies_to: coupon_applies_to
+      }.compact)
+      apply_coupon({external_customer_id: customer.external_id, coupon_code: "coupon_50"})
+    end
+  end
+
+  shared_examples "a subscription invoice taxed after the progressive billing credit and the coupon" do
+    include_context "with a 50% coupon and a 20% tax"
+
+    it "taxes the subscription invoice after the progressive billing credit and the coupon" do
+      time_0 = DateTime.new(2022, 12, 1)
+      travel_to(time_0) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+      end
+      subscription = customer.subscriptions.sole
+
+      travel_to(time_0 + 5.days) { ingest_event(subscription, billable_metric, 60) }
+      expect(subscription.invoices.progressive_billing.sole).to have_attributes(fees_amount_cents: 60_00)
+
+      travel_to(time_0 + 15.days) { ingest_event(subscription, billable_metric, 40) }
+      travel_to(time_0 + 1.month) { perform_billing }
+
+      invoice = subscription.invoices.subscription.sole
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 100_00, # 60 + 40 units at 1.00
+        progressive_billing_credit_amount_cents: 60_00, # fees of the progressive billing invoice
+        coupons_amount_cents: 20_00, # 50% of (100.00 - 60.00)
+        sub_total_excluding_taxes_amount_cents: 20_00, # 100.00 - 60.00 - 20.00
+        taxes_amount_cents: 4_00, # 20% of 20.00
+        total_amount_cents: 24_00 # 20.00 + 4.00
+      )
+      charge_fee = invoice.fees.charge.sole
+      expect(charge_fee).to have_attributes(
+        amount_cents: 100_00,
+        progressive_billing_credit_amount_cents: 60_00,
+        precise_coupons_amount_cents: 80_00, # 60.00 progressive billing credit + 20.00 coupon
+        taxes_amount_cents: 4_00 # 20% of 20.00
+      )
+    end
+  end
+
+  shared_examples "a progressive billing invoice taxed after the progressive billing credit and the coupon" do
+    include_context "with a 50% coupon and a 20% tax"
+
+    let(:usage_threshold2) { create(:usage_threshold, plan:, amount_cents: 80_00) }
+
+    before { usage_threshold2 }
+
+    it "taxes the next progressive billing invoice after the progressive billing credit and the coupon" do
+      time_0 = DateTime.new(2022, 12, 1)
+      travel_to(time_0) do
+        create_subscription({external_customer_id: customer.external_id, external_id: customer.external_id, plan_code: plan.code})
+      end
+      subscription = customer.subscriptions.sole
+
+      travel_to(time_0 + 5.days) { ingest_event(subscription, billable_metric, 60) }
+      first_invoice = subscription.invoices.progressive_billing.sole
+      expect(first_invoice).to have_attributes(
+        fees_amount_cents: 60_00, # 60 units at 1.00, crossing the 50.00 threshold
+        progressive_billing_credit_amount_cents: 0, # no earlier progressive billing invoice
+        coupons_amount_cents: 30_00, # 50% of 60.00
+        taxes_amount_cents: 6_00, # 20% of 30.00
+        total_amount_cents: 36_00 # 30.00 + 6.00
+      )
+
+      travel_to(time_0 + 15.days) { ingest_event(subscription, billable_metric, 40) }
+
+      second_invoice = subscription.invoices.progressive_billing.where.not(id: first_invoice.id).sole
+      expect(second_invoice).to have_attributes(
+        fees_amount_cents: 100_00, # 60 + 40 units at 1.00, crossing the 80.00 threshold
+        progressive_billing_credit_amount_cents: 60_00, # fees of the first progressive billing invoice
+        coupons_amount_cents: 20_00, # 50% of (100.00 - 60.00)
+        sub_total_excluding_taxes_amount_cents: 20_00, # 100.00 - 60.00 - 20.00
+        taxes_amount_cents: 4_00, # 20% of 20.00
+        total_amount_cents: 24_00 # 20.00 + 4.00
+      )
+      charge_fee = second_invoice.fees.charge.sole
+      expect(charge_fee).to have_attributes(
+        amount_cents: 100_00,
+        progressive_billing_credit_amount_cents: 60_00,
+        precise_coupons_amount_cents: 80_00, # 60.00 progressive billing credit + 20.00 coupon
+        taxes_amount_cents: 4_00 # 20% of 20.00
+      )
+    end
+  end
+
+  context "with a percentage coupon limited to the billable metric and a tax" do
+    let(:coupon_applies_to) { {billable_metric_codes: [billable_metric.code]} }
+
+    it_behaves_like "a subscription invoice taxed after the progressive billing credit and the coupon"
+    it_behaves_like "a progressive billing invoice taxed after the progressive billing credit and the coupon"
+  end
+
+  context "with a percentage coupon limited to the plan and a tax" do
+    let(:coupon_applies_to) { {plan_codes: [plan.code]} }
+
+    it_behaves_like "a subscription invoice taxed after the progressive billing credit and the coupon"
+    it_behaves_like "a progressive billing invoice taxed after the progressive billing credit and the coupon"
+  end
+
+  context "with an unlimited percentage coupon and a tax" do
+    let(:coupon_applies_to) { nil }
+
+    it_behaves_like "a subscription invoice taxed after the progressive billing credit and the coupon"
+  end
 end
