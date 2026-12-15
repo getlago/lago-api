@@ -40,7 +40,7 @@ describe "organizations:retry_deletion" do # rubocop:disable RSpec/DescribeClass
         "Deletion request #{deletion_request.id} is pending again: its purge starts within the hour.\n"
       ).to_stdout
 
-      expect(deletion_request.reload).to be_pending
+      expect(deletion_request.reload).to have_attributes(status: "pending", failed_at: nil)
       expect(CsAdminAuditLog.count).to eq(0)
     end
   end

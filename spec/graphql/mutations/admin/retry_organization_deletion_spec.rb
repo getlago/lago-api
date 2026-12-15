@@ -36,7 +36,7 @@ RSpec.describe Mutations::Admin::RetryOrganizationDeletion do
       "purgeAt" => 1.day.ago.iso8601,
       "requestedAt" => deletion_request.created_at.iso8601,
       "purgedAt" => nil,
-      "failedAt" => 1.hour.ago.iso8601,
+      "failedAt" => nil,
       "lastError" => {"class" => "ActiveRecord::LockWaitTimeout"}
     )
     expect(deletion_request.reload).to be_pending

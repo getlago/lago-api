@@ -17,13 +17,13 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
 
   before { freeze_time }
 
-  it "sets the request back to pending and keeps its progress and last failure" do
+  it "sets the request back to pending, keeps its progress and last error, and clears its failure date" do
     expect(result).to be_success
     expect(deletion_request.reload).to have_attributes(
       status: "pending",
       attempts: 1,
       deleted_counts: {"fees" => 12},
-      failed_at: 1.hour.ago,
+      failed_at: nil,
       last_error:
     )
   end
