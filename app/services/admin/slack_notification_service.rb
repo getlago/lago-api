@@ -50,7 +50,9 @@ module Admin
     end
 
     def message_text
-      if audit_log.sandbox_linked?
+      if audit_log.org_deactivated? || audit_log.org_reactivated?
+        "[#{emoji} Organization #{action_text}] *#{escape_mrkdwn(audit_log.organization.name)}*#{sandbox_lock_text} by #{escape_mrkdwn(audit_log.actor_email)} — reason: \"#{escape_mrkdwn(audit_log.reason)}\""
+      elsif audit_log.sandbox_linked?
         production = Organization.find_by(id: audit_log.feature_key)
         "[#{emoji} Sandbox linked] *#{escape_mrkdwn(audit_log.organization.name)}* is now the sandbox of *#{escape_mrkdwn(production&.name)}* by #{escape_mrkdwn(audit_log.actor_email)}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       elsif audit_log.feature_type == "organization" && audit_log.organization.sandbox?
@@ -60,6 +62,14 @@ module Admin
       else
         "[#{emoji} #{escape_mrkdwn(audit_log.feature_key)} #{action_text}] on *#{escape_mrkdwn(audit_log.organization.name)}*#{mirrored_text} by #{escape_mrkdwn(audit_log.actor_email)} — reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       end
+    end
+
+    # The audit row keeps the deactivation reason as its feature key, so the message still reads right once the
+    # organization changed again.
+    def sandbox_lock_text
+      return "" unless ::Organization.deactivation_locks_sandbox?(audit_log.feature_key)
+
+      audit_log.org_deactivated? ? " (sandbox locked too)" : " (sandbox unlocked too)"
     end
 
     def mirrored_text
@@ -90,7 +100,7 @@ module Admin
     end
 
     def emoji
-      if audit_log.toggle_on? || audit_log.org_created? || audit_log.sandbox_linked?
+      if audit_log.toggle_on? || audit_log.org_created? || audit_log.sandbox_linked? || audit_log.org_reactivated?
         "✅"
       else
         "❌"
@@ -103,6 +113,8 @@ module Admin
       when "toggle_off" then "disabled"
       when "org_created" then "set on new org"
       when "rollback" then "rolled back"
+      when "org_deactivated" then "deactivated"
+      when "org_reactivated" then "reactivated"
       end
     end
   end

@@ -2825,6 +2825,120 @@
           "possibleTypes": null
         },
         {
+          "kind": "INPUT_OBJECT",
+          "name": "AdminDeactivateOrganizationInput",
+          "description": "Deactivate organization input arguments",
+          "fields": null,
+          "inputFields": [
+            {
+              "name": "note",
+              "description": "Required for the other reason, at most 400 characters",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "organizationId",
+              "description": null,
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "ID",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "reason",
+              "description": null,
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "ENUM",
+                  "name": "AdminDeactivationReasonEnum",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "clientMutationId",
+              "description": "A unique identifier for the client performing the mutation.",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "interfaces": null,
+          "enumValues": null,
+          "possibleTypes": null
+        },
+        {
+          "kind": "ENUM",
+          "name": "AdminDeactivationReasonEnum",
+          "description": "Why CS deactivated an organization",
+          "fields": null,
+          "inputFields": null,
+          "interfaces": null,
+          "enumValues": [
+            {
+              "name": "payment_overdue",
+              "description": "Lago bill unpaid after dunning",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "fraud",
+              "description": "Stolen cards, fake identity, payment fraud; locks the sandbox too",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "terms_violation",
+              "description": "Spam, API misuse, anything against our terms; locks the sandbox too",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "compliance",
+              "description": "Sanctions, KYC failure, legal request; locks the sandbox too",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "customer_request",
+              "description": "The customer asked to stop or close",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "other",
+              "description": "Anything else; a note is required",
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "possibleTypes": null
+        },
+        {
           "kind": "ENUM",
           "name": "AdminFeatureTypeEnum",
           "description": null,
@@ -3000,6 +3114,54 @@
                   "name": "ISO8601DateTime",
                   "ofType": null
                 }
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivatedAt",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "SCALAR",
+                "name": "ISO8601DateTime",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivatedByEmail",
+              "description": "The CS admin who deactivated it",
+              "args": [],
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivationNote",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivationReason",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "ENUM",
+                "name": "AdminDeactivationReasonEnum",
+                "ofType": null
               },
               "isDeprecated": false,
               "deprecationReason": null
@@ -3206,6 +3368,57 @@
           ],
           "inputFields": null,
           "interfaces": [],
+          "enumValues": null,
+          "possibleTypes": null
+        },
+        {
+          "kind": "INPUT_OBJECT",
+          "name": "AdminReactivateOrganizationInput",
+          "description": "Reactivate organization input arguments",
+          "fields": null,
+          "inputFields": [
+            {
+              "name": "note",
+              "description": "At most 400 characters",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "organizationId",
+              "description": null,
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "ID",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "clientMutationId",
+              "description": "A unique identifier for the client performing the mutation.",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "interfaces": null,
           "enumValues": null,
           "possibleTypes": null
         },
@@ -49962,6 +50175,35 @@
               "deprecationReason": null
             },
             {
+              "name": "adminDeactivateOrganization",
+              "description": "Deactivates a production organization: its API, app and billing stop until CS reactivates it",
+              "args": [
+                {
+                  "name": "input",
+                  "description": "Parameters for AdminDeactivateOrganization",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "INPUT_OBJECT",
+                      "name": "AdminDeactivateOrganizationInput",
+                      "ofType": null
+                    }
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                }
+              ],
+              "type": {
+                "kind": "OBJECT",
+                "name": "AdminOrganization",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "adminLinkSandboxOrganization",
               "description": "Turns an existing organization into the sandbox of a production organization",
               "args": [
@@ -49985,6 +50227,35 @@
               "type": {
                 "kind": "OBJECT",
                 "name": "AdminLinkSandboxOrganizationPayload",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "adminReactivateOrganization",
+              "description": "Reactivates an organization that CS deactivated: it opens as active",
+              "args": [
+                {
+                  "name": "input",
+                  "description": "Parameters for AdminReactivateOrganization",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "INPUT_OBJECT",
+                      "name": "AdminReactivateOrganizationInput",
+                      "ofType": null
+                    }
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                }
+              ],
+              "type": {
+                "kind": "OBJECT",
+                "name": "AdminOrganization",
                 "ofType": null
               },
               "isDeprecated": false,

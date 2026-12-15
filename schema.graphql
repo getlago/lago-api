@@ -933,6 +933,58 @@ type AdminCreateOrganizationPayload {
   sandboxOrganization: AdminOrganization
 }
 
+"""
+Deactivate organization input arguments
+"""
+input AdminDeactivateOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Required for the other reason, at most 400 characters
+  """
+  note: String
+  organizationId: ID!
+  reason: AdminDeactivationReasonEnum!
+}
+
+"""
+Why CS deactivated an organization
+"""
+enum AdminDeactivationReasonEnum {
+  """
+  Sanctions, KYC failure, legal request; locks the sandbox too
+  """
+  compliance
+
+  """
+  The customer asked to stop or close
+  """
+  customer_request
+
+  """
+  Stolen cards, fake identity, payment fraud; locks the sandbox too
+  """
+  fraud
+
+  """
+  Anything else; a note is required
+  """
+  other
+
+  """
+  Lago bill unpaid after dunning
+  """
+  payment_overdue
+
+  """
+  Spam, API misuse, anything against our terms; locks the sandbox too
+  """
+  terms_violation
+}
+
 enum AdminFeatureTypeEnum {
   """
   Feature flag toggle
@@ -971,6 +1023,14 @@ type AdminLinkSandboxOrganizationPayload {
 type AdminOrganization {
   activationStatus: OrganizationActivationStatusEnum!
   createdAt: ISO8601DateTime!
+  deactivatedAt: ISO8601DateTime
+
+  """
+  The CS admin who deactivated it
+  """
+  deactivatedByEmail: String
+  deactivationNote: String
+  deactivationReason: AdminDeactivationReasonEnum
   email: String
   environment: OrganizationEnvironmentEnum!
   featureFlags: [String!]!
@@ -995,6 +1055,22 @@ type AdminOrganizationCollection {
   Pagination Metadata for navigating the Pagination
   """
   metadata: CollectionMetadata!
+}
+
+"""
+Reactivate organization input arguments
+"""
+input AdminReactivateOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  At most 400 characters
+  """
+  note: String
+  organizationId: ID!
 }
 
 """
@@ -9612,6 +9688,16 @@ type Mutation {
   ): AdminCreateOrganizationPayload
 
   """
+  Deactivates a production organization: its API, app and billing stop until CS reactivates it
+  """
+  adminDeactivateOrganization(
+    """
+    Parameters for AdminDeactivateOrganization
+    """
+    input: AdminDeactivateOrganizationInput!
+  ): AdminOrganization
+
+  """
   Turns an existing organization into the sandbox of a production organization
   """
   adminLinkSandboxOrganization(
@@ -9620,6 +9706,16 @@ type Mutation {
     """
     input: AdminLinkSandboxOrganizationInput!
   ): AdminLinkSandboxOrganizationPayload
+
+  """
+  Reactivates an organization that CS deactivated: it opens as active
+  """
+  adminReactivateOrganization(
+    """
+    Parameters for AdminReactivateOrganization
+    """
+    input: AdminReactivateOrganizationInput!
+  ): AdminOrganization
 
   """
   Rollback a single admin audit log entry

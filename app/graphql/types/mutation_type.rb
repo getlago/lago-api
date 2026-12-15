@@ -364,7 +364,9 @@ module Types
     field :update_x402_connection, mutation: Mutations::X402::Connections::Update
 
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
+    field :admin_deactivate_organization, mutation: Mutations::Admin::DeactivateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization
+    field :admin_reactivate_organization, mutation: Mutations::Admin::ReactivateOrganization
     field :admin_rollback_change, mutation: Mutations::Admin::RollbackChange
     field :admin_toggle_feature, mutation: Mutations::Admin::ToggleFeature
   end
