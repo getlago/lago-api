@@ -83,7 +83,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
 
   def granted_cycles
     CatalogWalletTransaction
-      .where(catalog_wallet: CatalogWallet.where(organization:).sole)
+      .where(catalog_wallet: CatalogWallet.where(organization:).sole, allocation_type: "billing_cycle")
       .order(:source_cycle_started_at)
       .pluck(:source_cycle_started_at)
   end
@@ -150,7 +150,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       travel_to(Time.zone.parse("2027-01-15 12:00")) do
         create_event({
           code: "grants-usage", transaction_id: SecureRandom.uuid, external_contract_id: "grants-contract",
-          properties: {quantity: 5}
+          properties: {quantity: 150}
         })
       end
 
@@ -158,14 +158,15 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
         perform_enqueued_jobs { Clock::ScheduleBillingOperationsJob.perform_now }
       end
 
-      expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 2)
       expect(granted_cycles).to eq([january, Time.zone.parse("2027-02-01")])
-      expect(wallet_json[:balance_cents]).to eq(2 * 10_000)
       expect(Invoice.where(customer:).sole).to have_attributes(
         invoice_type: "contract",
         issuing_date: Date.new(2027, 2, 1),
-        fees_amount_cents: 5 * 100
+        fees_amount_cents: 150 * 100,
+        prepaid_credit_after_tax_amount_cents: 150 * 100,
+        total_amount_cents: 0
       )
+      expect(wallet_json[:balance_cents]).to eq(2 * 10_000 - 150 * 100) # both grants less the invoice
     end
   end
 end

@@ -1886,13 +1886,12 @@ RSpec.describe BillingOperations::ProcessService do
         end
       end
 
-      it "bills the due operations then fails with the lock error" do
-        expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+      it "raises the lock error of the invoice payment without billing" do
+        expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
         expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
         expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
-        expect(customer.invoices.sole.total_amount_cents).to eq(3_100)
-        expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: customer.invoices.sole.id)
+        expect(customer.invoices).to be_empty
+        expect(operation.reload).to have_attributes(processed_at: nil, invoice_id: nil)
       end
     end
 

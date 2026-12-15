@@ -264,21 +264,22 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
     context "when the customer's wallet lock is held" do
       before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
 
-      it "bills the due operation then retries the grant" do
+      it "retries the billing run until the grant is settled" do
         with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
           expect { perform_job }.to have_enqueued_job(described_class).with(customer.id)
         end
 
-        expect(customer.invoices.count).to eq(1)
-        expect(operations.first.reload.processed_at).to eq(timestamp)
+        expect(customer.invoices.count).to eq(0)
+        expect(operations.first.reload.processed_at).to be_nil
         expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
 
         perform_enqueued_jobs(only: described_class)
 
-        expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
-          allocation_type: "billing_cycle", status: "settled", source_cycle_started_at: Time.utc(2026, 2, 1)
+        expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+          status: "settled", source_cycle_started_at: Time.utc(2026, 2, 1)
         )
         expect(customer.invoices.count).to eq(1)
+        expect(operations.first.reload.processed_at).to eq(timestamp)
 
         expect { described_class.perform_now(customer.id) }.not_to change {
           [CatalogWalletTransaction.where(catalog_wallet:).count, customer.invoices.count]
