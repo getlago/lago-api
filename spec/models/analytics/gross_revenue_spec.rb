@@ -258,7 +258,9 @@ RSpec.describe Analytics::GrossRevenue do
       )
     end
 
-    context "with pay_in_advance subscription fees not invoiced yet", cache: :null do
+    context "with the product_catalog flag off and pay_in_advance subscription fees not invoiced yet", cache: :null do
+      let(:organization) { create(:organization, created_at: 3.months.ago, feature_flags: []) }
+      let(:billing_entity2) { create(:billing_entity, organization:) }
       let(:subscription_customer) { create(:customer, organization:, external_id: "subscription_customer") }
 
       before do
@@ -298,7 +300,7 @@ RSpec.describe Analytics::GrossRevenue do
 
         before { create_product_fee(billing_entity: billing_entity1, amount_cents: 500) }
 
-        it "leaves it out, as the product_catalog flag is off" do
+        it "leaves it out" do
           expect(gross_revenues).to match_array([hash_including({
             "billing_entity_id" => billing_entity1.id,
             "amount_cents" => 6500.0 # 1000 + 2000 + 3500, without the 500 contract fee
@@ -307,7 +309,7 @@ RSpec.describe Analytics::GrossRevenue do
       end
     end
 
-    context "with pay_in_advance product fees not invoiced yet", cache: :null do
+    context "with the product_catalog flag on and pay_in_advance product fees not invoiced yet", cache: :null do
       let(:organization) { create(:organization, created_at: 3.months.ago, feature_flags: ["product_catalog"]) }
       let(:billing_entity2) { create(:billing_entity, organization:) }
       let(:contract_customer) { create(:customer, organization:, external_id: "contract_customer") }
@@ -323,7 +325,7 @@ RSpec.describe Analytics::GrossRevenue do
 
         before { create_subscription_fee(customer: contract_customer, amount_cents: 900) }
 
-        it "leaves it out, as the product_catalog flag is on" do
+        it "leaves it out" do
           expect(gross_revenues).to match_array([
             hash_including({"billing_entity_id" => billing_entity1.id, "amount_cents" => 500.0}), # without the 900 subscription fee
             hash_including({"billing_entity_id" => billing_entity2.id, "amount_cents" => 700.0})
