@@ -30,8 +30,9 @@ module WalletStamps
 
     include WalletRefreshHandling
 
-    # The key of the runtime lock of a customer, for another job that has to take the same lock: the gem
-    # builds it apart from lock_key, so overriding lock_key in that job would not share it.
+    # The key of the runtime lock of a customer, for another job that has to take the same lock. A job that
+    # is `unique :while_executing` locks its lock_key, so it shares this lock by overriding lock_key to
+    # return this; runtime_lock_key is read only by :until_and_while_executing.
     def self.runtime_lock_key_for(customer)
       new(customer).runtime_lock_key
     end
