@@ -12,6 +12,7 @@ describe CatalogWalletCreditAllocations::CreateService do
   let(:contract) { create(:contract, organization:, customer:) }
   let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD") }
   let(:rate_card) { create(:rate_card, organization:, product:) }
+  let(:rate_starts_at) { Time.current.beginning_of_day }
   let(:card_dates) { {effective_date: Date.current} }
 
   let(:billing_cycle_params) do
@@ -34,6 +35,7 @@ describe CatalogWalletCreditAllocations::CreateService do
   let(:params) { billing_cycle_params }
 
   before do
+    create(:rate_card_rate, organization:, rate_card:, effective_from: rate_starts_at, billing_interval_unit: "month")
     create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates)
     allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
@@ -114,16 +116,12 @@ describe CatalogWalletCreditAllocations::CreateService do
     end
   end
 
-  context "with a rate on the rate card" do
+  context "with a monthly rate card started in January" do
     let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+    let(:rate_starts_at) { Time.utc(2026, 1, 1) }
     let(:card_dates) { {effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)} }
 
     around { |example| travel_to(Time.utc(2026, 3, 15)) { example.run } }
-
-    before do
-      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
-        billing_interval_count: 1, billing_interval_unit: "month")
-    end
 
     it "sets no grant date" do
       expect(result).to be_success
