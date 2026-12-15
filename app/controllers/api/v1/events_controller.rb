@@ -8,6 +8,9 @@ module Api
       before_action :ensure_organization_uses_clickhouse, only: [:index_enriched]
 
       ACTIONS_WITH_CACHED_API_KEY = %i[create batch estimate_instant_fees batch_estimate_instant_fees].freeze
+      # Clients page through a list within a minute or two, and new events land all the time,
+      # so the count is kept for a shorter time than the default.
+      COUNT_CACHE_TTL = 5.minutes
 
       def create
         result = ::Events::CreateService.call(
@@ -223,7 +226,8 @@ module Api
           key:,
           organization_id: current_organization.id,
           # The events of a ClickHouse organization live in another store, with another count.
-          params: index_filters.merge(clickhouse_events_store: current_organization.clickhouse_events_store?)
+          params: index_filters.merge(clickhouse_events_store: current_organization.clickhouse_events_store?),
+          ttl: COUNT_CACHE_TTL
         )
       end
 

@@ -425,6 +425,26 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "when the cached count gets older than five minutes", cache: :memory do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before do
+        create(:event, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        create(:event, organization:)
+      end
+
+      it "counts the events again" do
+        travel(4.minutes)
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+
+        travel(1.minute + 1.second)
+        get_with_token(organization, "/api/v1/events", params)
+        expect(json[:meta][:total_count]).to eq(3)
+      end
+    end
+
     context "with a cached count above the events left", cache: :memory do
       let(:params) { {page: 1, per_page: 2} }
 
