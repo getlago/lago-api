@@ -34,10 +34,6 @@ module Integrations
           @lines ||= fees.each_with_index.map { |fee, index| build_line(fee, index) }.freeze
         end
 
-        def fee_lines_by_id
-          @fee_lines_by_id ||= lines.index_by(&:line_id)
-        end
-
         private
 
         attr_reader :integration_customer, :fees, :finalized
