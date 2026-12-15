@@ -48,7 +48,7 @@ module WalletStamps
 
       attr_reader :organization_id, :code, :external_subscription_id, :wallet_codes, :from, :to, :watermark, :price_bucket_conditions
 
-      READJUSTMENT_ROWS = "transaction_id LIKE '%-wallet-readjustment-%'"
+      READJUSTMENT_ROWS = "transaction_id LIKE '#{ReadjustmentIds::LIKE_PATTERN}'"
 
       def sql
         <<~SQL.squish
@@ -82,7 +82,7 @@ module WalletStamps
 
       def originals_of_readjustments_sql
         <<~SQL.squish
-          SELECT replaceRegexpOne(transaction_id, '-wallet-readjustment-(reversal|replacement)$', '')
+          SELECT replaceRegexpOne(transaction_id, '#{ReadjustmentIds::SUFFIX_REGEX}', '')
           FROM events_enriched
           WHERE #{scope_conditions.join(" AND ")} AND #{READJUSTMENT_ROWS}
         SQL

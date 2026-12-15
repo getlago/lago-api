@@ -21,8 +21,8 @@ module WalletStamps
       #   :rewrite         from_code is the code of the replacement that exists (the original is under
       #                    original_code): replace it with one under to_code.
       #   :repair          from_code = original_code; the pair was moved but its reversal no longer nets the
-      #                    original (the client re-sent it with another value), and to_code is the code of the
-      #                    replacement that exists: produce the reversal again.
+      #                    original (the client re-sent it with another value, or under another code), and
+      #                    to_code is the code of the replacement that exists: produce the reversal again.
       #   :rewrite_repair  both: the reversal is stale under original_code, and the replacement under
       #                    from_code has to move on to to_code.
       # draft_invoice_id is the draft invoice the period is bound to, nil for the open period.
@@ -55,9 +55,6 @@ module WalletStamps
       end
 
       Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :original_code, :moved)
-
-      REVERSAL_SUFFIX = "-wallet-readjustment-reversal"
-      REPLACEMENT_SUFFIX = "-wallet-readjustment-replacement"
 
       # watermark: only events enriched up to it count. amounts: the split of the refresh the plan
       # follows, per wallet; the split the wallets store when not given.
@@ -150,8 +147,8 @@ module WalletStamps
       def entries_of(rows, scope)
         rows.group_by { base_id(it.transaction_id) }.flat_map do |base_id, group|
           original = group.find { it.transaction_id == base_id }
-          reversal = group.find { it.transaction_id.end_with?(REVERSAL_SUFFIX) }
-          replacement = group.find { it.transaction_id.end_with?(REPLACEMENT_SUFFIX) }
+          reversal = group.find { it.transaction_id.end_with?(ReadjustmentIds::REVERSAL_SUFFIX) }
+          replacement = group.find { it.transaction_id.end_with?(ReadjustmentIds::REPLACEMENT_SUFFIX) }
           next [] unless original
 
           unless reversal
@@ -176,7 +173,7 @@ module WalletStamps
       end
 
       def base_id(transaction_id)
-        transaction_id.delete_suffix(REVERSAL_SUFFIX).delete_suffix(REPLACEMENT_SUFFIX)
+        ReadjustmentIds.original(transaction_id)
       end
 
       def walk(item, entries, scope)
