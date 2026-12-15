@@ -97,6 +97,8 @@ zh-TW:
     powered_by: 技術提供
     prepaid_credit_invoice: 預收發票
     prepaid_credits: 預付點數
+    prepaid_credits_after_tax: 稅後預付點數
+    prepaid_credits_before_tax: 稅前預付點數
     prepaid_credits_with_value: 預付點數 - %{wallet_name}
     progressive_billing_credit: 已計費的使用量
     purchase_order_number: 採購訂單編號

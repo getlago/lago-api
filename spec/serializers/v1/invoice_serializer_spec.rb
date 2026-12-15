@@ -20,6 +20,21 @@ RSpec.describe ::V1::InvoiceSerializer do
     error_details2
   end
 
+  context "with a contract invoice" do
+    let(:invoice) do
+      create(:invoice, organization:, customer:, invoice_type: :contract,
+        prepaid_credit_before_tax_amount_cents: 100, prepaid_credit_after_tax_amount_cents: 200)
+    end
+
+    it "keeps the legacy credit separate from both wallet stages" do
+      expect(JSON.parse(serializer.to_json).fetch("invoice")).to include(
+        "prepaid_credit_amount_cents" => 0,
+        "prepaid_credit_before_tax_amount_cents" => 100,
+        "prepaid_credit_after_tax_amount_cents" => 200
+      )
+    end
+  end
+
   it "serializes the object" do
     result = JSON.parse(serializer.to_json)
 

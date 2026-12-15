@@ -9416,7 +9416,9 @@ type Invoice {
   paymentStatus: InvoicePaymentStatusTypeEnum!
   paymentTerm: PaymentTerm!
   payments: [Payment!]
+  prepaidCreditAfterTaxAmountCents: BigInt!
   prepaidCreditAmountCents: BigInt!
+  prepaidCreditBeforeTaxAmountCents: BigInt!
   prepaidGrantedCreditAmountCents: BigInt
   prepaidPurchasedCreditAmountCents: BigInt
   productCatalogContracts: [InvoiceProductCatalogContract!]

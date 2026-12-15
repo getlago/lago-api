@@ -97,6 +97,8 @@ de:
     powered_by: Bereitgestellt von
     prepaid_credit_invoice: Anzahlungsrechnung
     prepaid_credits: Prepaid-Guthaben
+    prepaid_credits_after_tax: Prepaid-Guthaben nach Steuern
+    prepaid_credits_before_tax: Prepaid-Guthaben vor Steuern
     prepaid_credits_with_value: Prepaid-Guthaben - %{wallet_name}
     progressive_billing_credit: Nutzung bereits abgerechnet
     purchase_order_number: Bestellnummer
