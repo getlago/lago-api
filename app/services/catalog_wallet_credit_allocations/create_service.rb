@@ -29,6 +29,7 @@ module CatalogWalletCreditAllocations
           organization: catalog_wallet.organization,
           **validation.attributes
         )
+        date_first_grant if catalog_wallet.organization.catalog_wallets_enabled?
       end
 
       result
@@ -40,10 +41,17 @@ module CatalogWalletCreditAllocations
         "index_catalog_wallet_credit_allocations_on_wallet_and_code" => :code,
         "index_catalog_wallet_credit_allocations_one_ongoing_balance" => :trigger
       )
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     private
 
     attr_reader :catalog_wallet, :params
+
+    # Activation catches up the cycles since the contract start; a credit allocation added later starts at the next one.
+    def date_first_grant
+      RecomputeNextGrantAtService.call!(credit_allocation: result.credit_allocation, floor: Time.current)
+    end
   end
 end

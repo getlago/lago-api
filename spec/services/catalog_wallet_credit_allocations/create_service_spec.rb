@@ -12,6 +12,7 @@ describe CatalogWalletCreditAllocations::CreateService do
   let(:contract) { create(:contract, organization:, customer:) }
   let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD") }
   let(:rate_card) { create(:rate_card, organization:, product:) }
+  let(:card_dates) { {effective_date: Date.current} }
 
   let(:billing_cycle_params) do
     {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, billing_cycles: nil}
@@ -33,7 +34,7 @@ describe CatalogWalletCreditAllocations::CreateService do
   let(:params) { billing_cycle_params }
 
   before do
-    create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current)
+    create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates)
     allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
@@ -110,6 +111,68 @@ describe CatalogWalletCreditAllocations::CreateService do
 
     it "enqueues no job" do
       expect { result }.not_to have_enqueued_job
+    end
+  end
+
+  context "with a rate on the rate card" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+    let(:card_dates) { {effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)} }
+
+    around { |example| travel_to(Time.utc(2026, 3, 15)) { example.run } }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
+        billing_interval_count: 1, billing_interval_unit: "month")
+    end
+
+    it "sets no grant date" do
+      expect(result).to be_success
+      expect(result.credit_allocation.reload.next_grant_at).to be_nil
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+      let(:customer) { create(:customer, organization:, currency: "USD") }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+
+      it "dates the first grant at the next cycle start" do
+        expect(result).to be_success
+        expect(result.credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+      end
+
+      context "when the contract is pending" do
+        let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.utc(2026, 4, 1)) }
+
+        it "leaves the grant date to the activation" do
+          expect(result).to be_success
+          expect(result.credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "with an ongoing_balance credit allocation" do
+        let(:params) { ongoing_balance_params }
+
+        it "sets no grant date" do
+          expect(result).to be_success
+          expect(result.credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "when the grant date cannot be computed" do
+        let(:failure) { BaseService::Result.new.service_failure!(code: "invalid_billing_schedule", message: "invalid") }
+
+        before do
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_raise(failure.error)
+        end
+
+        it "fails and writes nothing" do
+          expect { result }.not_to change(CatalogWalletCreditAllocation, :count)
+
+          expect(result).not_to be_success
+          expect(result.error.code).to eq("invalid_billing_schedule")
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+        end
+      end
     end
   end
 
