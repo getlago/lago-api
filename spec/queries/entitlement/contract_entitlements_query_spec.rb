@@ -3,12 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Entitlement::ContractEntitlementsQuery do
-  subject(:result) { described_class.call(organization:, filters: {contract_id: contract.id, **filters}) }
+  subject(:result) { described_class.call(organization:, filters: {contract_id: contract.id}) }
 
   let(:organization) { create(:organization) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
   let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
-  let(:filters) { {} }
   let(:seats) { create(:feature, organization:) }
   let(:sso) { create(:feature, organization:) }
   let(:storage) { create(:feature, organization:) }
@@ -36,23 +35,6 @@ RSpec.describe Entitlement::ContractEntitlementsQuery do
     it "returns the row granting each feature that applies to the contract" do
       expect(result).to be_success
       expect(result.entitlements).to match_array([seats_plan_row, storage_contract_row])
-    end
-
-    context "with a created_at range" do
-      let(:filters) { {created_at_from: 36.hours.ago.iso8601} }
-
-      it "returns the granting rows created in the range" do
-        expect(result.entitlements).to eq([storage_contract_row])
-      end
-    end
-
-    context "with an invalid created_at bound" do
-      let(:filters) { {created_at_to: "not a date"} }
-
-      it "fails with invalid_date" do
-        expect(result).not_to be_success
-        expect(result.error.messages).to eq(created_at_to: ["invalid_date"])
-      end
     end
   end
 

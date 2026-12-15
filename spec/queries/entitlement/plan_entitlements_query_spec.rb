@@ -3,11 +3,10 @@
 require "rails_helper"
 
 RSpec.describe Entitlement::PlanEntitlementsQuery do
-  subject(:result) { described_class.call(organization:, filters: {catalog_plan_id: catalog_plan.id, **filters}) }
+  subject(:result) { described_class.call(organization:, filters: {catalog_plan_id: catalog_plan.id}) }
 
   let(:organization) { create(:organization) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:filters) { {} }
   let(:old_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at: 2.days.ago) }
   let(:new_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at: 1.day.ago) }
 
@@ -23,14 +22,6 @@ RSpec.describe Entitlement::PlanEntitlementsQuery do
   it "returns the entitlements of the catalog plan whose feature is kept" do
     expect(result).to be_success
     expect(result.entitlements).to match_array([old_row, new_row])
-  end
-
-  context "with a created_at range" do
-    let(:filters) { {created_at_to: 36.hours.ago.iso8601} }
-
-    it "returns the entitlements created in the range" do
-      expect(result.entitlements).to eq([old_row])
-    end
   end
 
   context "with a cursor" do

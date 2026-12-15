@@ -6,12 +6,9 @@
 # - `filtered_path`: the list path
 # - `create_filtered_record`: a lambda creating one listed record at the given `created_at`
 #
-# `response_id` names the key of a listed item compared with the `model_id` attribute of the
-# created records, by default `lago_id` with `id`.
-#
 # Rows already listed by the including group are tolerated: they are not created at the
 # second the examples filter on.
-RSpec.shared_examples "a v2 list filtered on created_at" do |collection:, response_id: :lago_id, model_id: :id|
+RSpec.shared_examples "a v2 list filtered on created_at" do |collection:|
   let(:created_at_bound) { Time.zone.parse("2026-09-28T10:00:00.000001Z") }
   let(:rows_around_bound) do
     [-1, 0, 1].map { |offset| create_filtered_record.call(created_at_bound + offset.seconds) }
@@ -23,7 +20,7 @@ RSpec.shared_examples "a v2 list filtered on created_at" do |collection:, respon
     get_with_token(organization, filtered_path, created_at_from: created_at_bound.iso8601(6), created_at_to: created_at_bound.iso8601(6))
 
     expect(response).to have_http_status(:ok)
-    expect(json[collection].map { it[response_id] }).to eq([rows_around_bound.second.public_send(model_id)])
+    expect(json[collection].map { it[:lago_id] }).to eq([rows_around_bound.second.id])
   end
 
   it "covers the whole day of a date-only bound" do
@@ -31,7 +28,7 @@ RSpec.shared_examples "a v2 list filtered on created_at" do |collection:, respon
     get_with_token(organization, filtered_path, created_at_from: day, created_at_to: day)
 
     expect(response).to have_http_status(:ok)
-    expect(json[collection].map { it[response_id] }).to match_array(rows_around_bound.map { it.public_send(model_id) })
+    expect(json[collection].map { it[:lago_id] }).to match_array(rows_around_bound.map(&:id))
   end
 
   it "rejects a bound that is not a datetime" do

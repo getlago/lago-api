@@ -11,7 +11,6 @@ module Api
         serializable_with ::V2::ContractEntitlementSerializer, root: :contract_entitlement, expand_on: []
 
         cursor_paginated_index(::Entitlement::Entitlement)
-        date_range_filtered_index(:created_at)
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!, except: :index
@@ -23,7 +22,7 @@ module Api
           result = ::Entitlement::ContractEntitlementsQuery.call(
             organization: current_organization,
             pagination: cursor,
-            filters: {contract_id: contract.id, **date_range_filters}
+            filters: {contract_id: contract.id}
           )
 
           if result.success?

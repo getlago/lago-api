@@ -5,7 +5,7 @@ module Entitlement
   # else the contract's own row. `SubscriptionEntitlementQuery` decides which rows grant, so the rule lives there only.
   class ContractEntitlementsQuery < BaseQuery
     Result = BaseResult[:entitlements]
-    Filters = BaseFilters[:contract_id, :created_at_from, :created_at_to]
+    Filters = BaseFilters[:contract_id]
 
     def call
       contract = organization.contracts.find_by(id: filters.contract_id)
@@ -13,7 +13,6 @@ module Entitlement
 
       granting_ids = SubscriptionEntitlement.for_contract(contract, without_privileges: true).map(&:granting_entitlement_id)
       entitlements = Entitlement.where(organization:, id: granting_ids)
-      entitlements = with_date_range(entitlements, :created_at)
 
       result.entitlements = paginate(entitlements)
       result

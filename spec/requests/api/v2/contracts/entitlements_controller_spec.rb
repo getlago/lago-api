@@ -266,20 +266,6 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    # Filters on the date of the row that grants each feature.
-    it_behaves_like "a v2 list filtered on created_at",
-      collection: :contract_entitlements, response_id: :feature_code, model_id: :entitlement_feature_id do
-      let(:filtered_path) { "/api/v2/contracts/#{external_id}/entitlements" }
-      let(:create_filtered_record) do
-        lambda do |created_at|
-          # The feature id as its code, so that the listed codes match the filtered rows.
-          feature_id = SecureRandom.uuid
-          feature = create(:feature, organization:, id: feature_id, code: feature_id)
-          create(:entitlement, :contract, organization:, contract:, feature:, created_at:)
-        end
-      end
-    end
-
     context "without the product catalog", product_catalog: false do
       it "returns feature_unavailable" do
         request

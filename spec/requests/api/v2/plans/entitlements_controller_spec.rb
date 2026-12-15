@@ -153,13 +153,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
-    it_behaves_like "a v2 list filtered on created_at", collection: :plan_entitlements do
-      let(:filtered_path) { "/api/v2/plans/#{plan_code}/entitlements" }
-      let(:create_filtered_record) do
-        ->(created_at) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at:) }
-      end
-    end
-
     context "with an unknown plan code" do
       let(:plan_code) { "unknown" }
 

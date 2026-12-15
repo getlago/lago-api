@@ -9,7 +9,6 @@ module Api
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
         cursor_paginated_index(::Entitlement::Entitlement)
-        date_range_filtered_index(:created_at)
 
         # Before the lookup, like the cursor of the paginated lists.
         before_action :reject_pagination!, except: :index
@@ -19,7 +18,7 @@ module Api
           result = ::Entitlement::PlanEntitlementsQuery.call(
             organization: current_organization,
             pagination: cursor,
-            filters: {catalog_plan_id: catalog_plan.id, **date_range_filters}
+            filters: {catalog_plan_id: catalog_plan.id}
           )
 
           if result.success?
