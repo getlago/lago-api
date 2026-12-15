@@ -966,6 +966,14 @@ RSpec.describe Fee do
 
     let(:fee) { create(:fee, precise_amount_cents: 200.00456000123, precise_coupons_amount_cents: 150.00123) }
 
+    context "when the entire rounded fee was paid before tax" do
+      let(:fee) { build(:fee, amount_cents: 150, precise_amount_cents: "150.2", precise_wallet_coverage_before_tax_amount_cents: 150) }
+
+      it "leaves no fractional tax weight for the after-tax stage" do
+        expect(method_call).to be_zero
+      end
+    end
+
     it "returns sub total minus coupons amount cents" do
       expect(subject).to eq(50.00333000123)
     end

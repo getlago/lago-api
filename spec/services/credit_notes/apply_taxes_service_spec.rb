@@ -67,6 +67,18 @@ RSpec.describe CreditNotes::ApplyTaxesService do
     ]
   end
 
+  context "when crediting part of a wallet-covered fee" do
+    let(:fee1) do
+      create(:fee, invoice:, amount_cents: 100, precise_coupons_amount_cents: 10,
+        precise_wallet_coverage_before_tax_amount_cents: 40, precise_wallet_coverage_after_tax_amount_cents: 15)
+    end
+    let(:items) { [build(:credit_note_item, fee: fee1, amount_cents: 20, precise_amount_cents: 20)] }
+
+    it "deducts the same share of the coupon and before-tax payment" do
+      expect(apply_service.call.coupons_adjustment_amount_cents).to eq(10)
+    end
+  end
+
   context "when local taxes are applied" do
     let(:tax1) { create(:tax, organization:, code: "tax1", rate: 12) }
     let(:tax2) { create(:tax, organization:, code: "tax2", rate: 8) }

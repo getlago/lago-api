@@ -8,6 +8,10 @@ module CatalogWallets
     Result = BaseResult[:prepaid_credit_amount_cents]
 
     STAGE_COLUMNS = {
+      CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase] => {
+        fee: :precise_wallet_coverage_before_tax_amount_cents,
+        invoice: :prepaid_credit_before_tax_amount_cents
+      },
       CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption] => {
         fee: :precise_wallet_coverage_after_tax_amount_cents,
         invoice: :prepaid_credit_after_tax_amount_cents
@@ -25,7 +29,8 @@ module CatalogWallets
     def call
       result.prepaid_credit_amount_cents = 0
       return result unless invoice.organization.catalog_wallets_enabled?
-      return result unless invoice.total_amount_cents.positive?
+      # Before tax the invoice has no total yet. SpendingRules caps the payment at the fees' subtotals.
+      return result if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption] && !invoice.total_amount_cents.positive?
       return result if fee_inputs.empty?
       return result unless contract_wallets?
 
