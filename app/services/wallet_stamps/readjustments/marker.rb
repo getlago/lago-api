@@ -24,8 +24,20 @@ module WalletStamps
       # What a run planned and what is skipped, in one round trip.
       def self.known(customer)
         entries = Rails.cache.read_multi(key(customer), skip_key(customer))
+        skipped = fresh_skip(entries[skip_key(customer)])
 
-        {planned: entries.dig(key(customer), :overflow) || {}, skipped: entries.dig(skip_key(customer), :overflow) || {}}
+        {planned: entries.dig(key(customer), :overflow) || {}, skipped: skipped[:overflow], skipped_at: skipped[:skipped_at]}
+      end
+
+      # A key skipped more than SKIP_TTL ago is no longer known, whatever rewrites of the entry carried it
+      # forward since: the cache TTL is renewed by each write, the hour of a key is its own.
+      def self.fresh_skip(entry)
+        return {overflow: {}, skipped_at: {}} unless entry
+
+        limit = SKIP_TTL.ago
+        times = entry[:skipped_at].select { |_, at| at > limit }
+
+        {overflow: entry[:overflow].slice(*times.keys), skipped_at: times}
       end
 
       def self.write(customer, overflow:)
@@ -33,11 +45,17 @@ module WalletStamps
       end
 
       def self.read_skip(customer)
-        Rails.cache.read(skip_key(customer)) || {}
+        overflow = fresh_skip(Rails.cache.read(skip_key(customer)))[:overflow]
+
+        overflow.empty? ? {} : {overflow:}
       end
 
-      def self.write_skip(customer, overflow:)
-        Rails.cache.write(skip_key(customer), {overflow:}, expires_in: SKIP_TTL)
+      # skipped_at: when each key was skipped, for the keys that are carried over from an earlier entry.
+      def self.write_skip(customer, overflow:, skipped_at: {})
+        now = Time.current
+        times = overflow.keys.index_with { skipped_at.fetch(it, now) }
+
+        Rails.cache.write(skip_key(customer), {overflow:, skipped_at: times}, expires_in: SKIP_TTL)
       end
 
       def self.clear_skip(customer)

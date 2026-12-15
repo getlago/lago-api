@@ -205,6 +205,61 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
         expect(marker).to eq({overflow: {key => 500}})
       end
 
+      context "when a skipped key was carried forward by the skip of another, past the hour of its own" do
+        let(:third_period) { "2026-09-01T00:00:00Z" }
+        let(:third_key) { [subscription.id, third_period, billable_metric.id, "wallet_a"] }
+        let(:split) do
+          {
+            wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}, other_period => {"#{billable_metric.id}/wallet_a" => 1000}, third_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+            wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}, other_period => {"#{billable_metric.id}/wallet_a" => 700}, third_period => {"#{billable_metric.id}/wallet_a" => 300}}}
+          }
+        end
+
+        before do
+          marker = WalletStamps::Readjustments::Marker
+          now = Time.current
+
+          travel_to(now - 61.minutes)
+          marker.write_skip(customer, overflow: {other_key => 700})
+          travel_to(now - 30.minutes)
+          known = marker.known(customer)
+          marker.write_skip(customer, overflow: known[:skipped].merge(third_key => 300), skipped_at: known[:skipped_at])
+          travel_to(now)
+
+          invoice = create(:invoice, :draft, customer:, organization:)
+          create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: Time.zone.parse(other_period), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59.999999"))
+        end
+
+        it "asks the guard about it again, as its own hour is over, and arms once it is plannable" do
+          expect { result }.to change { enqueued_count }.by(1)
+        end
+      end
+
+      context "when another key that cannot be planned appears while an earlier one is skipped" do
+        let(:third_period) { "2026-09-01T00:00:00Z" }
+        let(:third_key) { [subscription.id, third_period, billable_metric.id, "wallet_a"] }
+        let(:split) do
+          {
+            wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}, other_period => {"#{billable_metric.id}/wallet_a" => 1000}, third_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+            wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}, other_period => {"#{billable_metric.id}/wallet_a" => 700}, third_period => {"#{billable_metric.id}/wallet_a" => 300}}}
+          }
+        end
+
+        before do
+          WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+          allow(Rails.logger).to receive(:info)
+          allow(WalletStamps::Readjustments::Eligibility).to receive(:call!).and_call_original
+        end
+
+        it "asks the guard about the new one only, arms nothing, logs its skip once and keeps both skipped" do
+          expect { result }.not_to change { enqueued_count }
+
+          expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {third_key => 300})).once
+          expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=period_not_open", "period_start=#{third_period}")).once
+          expect(skipped).to eq({overflow: {other_key => 700, third_key => 300}})
+        end
+      end
+
       context "when the reason of the skip is gone" do
         before do
           invoice = create(:invoice, :draft, customer:, organization:)

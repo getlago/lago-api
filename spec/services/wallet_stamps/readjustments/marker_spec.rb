@@ -87,13 +87,33 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
   describe ".known" do
     let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
 
+    around { |example| freeze_time { example.run } }
+
     it "reads what was planned and what is skipped, empty when there is nothing" do
-      expect(described_class.known(customer)).to eq({planned: {}, skipped: {}})
+      expect(described_class.known(customer)).to eq({planned: {}, skipped: {}, skipped_at: {}})
 
       described_class.write(customer, overflow: {key => 500})
       described_class.write_skip(customer, overflow: {key => 700})
 
-      expect(described_class.known(customer)).to eq({planned: {key => 500}, skipped: {key => 700}})
+      expect(described_class.known(customer)).to eq({planned: {key => 500}, skipped: {key => 700}, skipped_at: {key => Time.current}})
+    end
+
+    it "carries a key with the time it was skipped, and gives a new one the time of the write" do
+      other = ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"]
+      earlier = 30.minutes.ago
+
+      described_class.write_skip(customer, overflow: {key => 700, other => 100}, skipped_at: {key => earlier})
+
+      expect(described_class.known(customer)[:skipped_at]).to eq({key => earlier, other => Time.current})
+    end
+
+    it "drops a key skipped more than an hour ago, though a later write kept the entry alive" do
+      other = ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"]
+
+      described_class.write_skip(customer, overflow: {key => 700, other => 100}, skipped_at: {key => 61.minutes.ago})
+
+      expect(described_class.known(customer)).to include(skipped: {other => 100})
+      expect(described_class.read_skip(customer)).to eq({overflow: {other => 100}})
     end
 
     it "is one cache round trip" do
