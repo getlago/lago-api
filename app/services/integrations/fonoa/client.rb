@@ -115,10 +115,10 @@ module Integrations
 
       def validation_message(body)
         parsed = parse(body)
-        errors = Array(parsed["errors"]).grep(Hash) if parsed.is_a?(Hash)
+        messages = Array(parsed["errors"]).grep(Hash).map { |error| field_message(error) }.compact_blank if parsed.is_a?(Hash)
 
-        if errors.present?
-          errors.map { |error| field_message(error) }.join("; ")
+        if messages.present?
+          messages.join("; ")
         elsif parsed.is_a?(Hash) && parsed["message"].present?
           parsed["message"].to_s
         else
