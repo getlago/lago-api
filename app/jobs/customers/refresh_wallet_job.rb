@@ -36,10 +36,16 @@ module Customers
       # Giving up is not a failure: the provider rate limit is shared and the clock job will
       # pick the customer up again.
       # Logged rather than raised to keep sustained throttling out of the dead set.
-      Rails.logger.warn(
-        "RefreshWalletJob reached max throttling retry attempts" \
-        "customer_id=#{job.arguments.first&.id} provider=#{error.provider_name}"
-      )
+      # One JSON object per line, so log queries can filter on its keys.
+      customer = job.arguments.first
+      Rails.logger.warn({
+        message: "RefreshWalletJob reached max throttling retry attempts",
+        job: job.class.name,
+        organization_id: customer&.organization_id,
+        customer_id: customer&.id,
+        provider: error.provider_name.to_s,
+        executions: job.executions
+      }.to_json)
 
       # The uniqueness lock is only released by the `after_perform` callback, which is skipped
       # when the job raises. Swallowing the error here also bypasses Sidekiq's death handler, so

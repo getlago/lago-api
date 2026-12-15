@@ -139,6 +139,23 @@ RSpec.describe Customers::RefreshWalletJob do
           end
         end
 
+        it "logs the give-up as one JSON object" do
+          allow(Rails.logger).to receive(:warn).and_call_original
+
+          assert_performed_jobs(10, only: [described_class]) { described_class.perform_later(customer) }
+
+          expect(Rails.logger).to have_received(:warn).with(
+            {
+              message: "RefreshWalletJob reached max throttling retry attempts",
+              job: "Customers::RefreshWalletJob",
+              organization_id: customer.organization_id,
+              customer_id: customer.id,
+              provider: "anrok",
+              executions: 10
+            }.to_json
+          )
+        end
+
         context "with the uniqueness lock enforced" do
           around do |example|
             ActiveJob::Uniqueness.reset_manager!
