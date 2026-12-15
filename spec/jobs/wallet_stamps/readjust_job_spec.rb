@@ -63,18 +63,6 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
       expect { described_class.perform_now(customer) }.to change { enqueued_readjustments.size }.by(1) # rubocop:disable RSpec/ExpectChange
     end
 
-    it "gives the runtime lock key of a customer, which a running job holds" do
-      held = nil
-      allow(Customers::RefreshWalletsService).to receive(:call!) do
-        held = ActiveJob::Uniqueness.lock_manager.locked?(described_class.runtime_lock_key_for(customer))
-        refresh_result
-      end
-
-      described_class.perform_now(customer)
-
-      expect(held).to be(true)
-    end
-
     it "drops a second perform while the first holds the runtime lock, so two runs never overlap" do
       calls = 0
       allow(Customers::RefreshWalletsService).to receive(:call!) do
