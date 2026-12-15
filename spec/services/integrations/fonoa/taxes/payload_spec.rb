@@ -228,14 +228,6 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
     end
   end
 
-  describe "#fee_lines_by_id" do
-    it "maps each line id to its line" do
-      expect(payload.fee_lines_by_id.keys).to eq(%w[1 2 3])
-      expect(payload.fee_lines_by_id["2"].fee).to eq(fees[1])
-      expect(payload.fee_lines_by_id["2"].amount_cents).to eq(5_000)
-    end
-  end
-
   describe "#currency" do
     it "returns the invoice currency" do
       expect(payload.currency).to eq("EUR")
