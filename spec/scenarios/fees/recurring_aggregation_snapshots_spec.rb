@@ -240,7 +240,6 @@ describe "Recurring aggregation snapshots", transaction: false do
     it_behaves_like "an in-arrears recurring sum"
 
     context "with floor rounding and snapshot reads" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
       let(:billable_metric) do
         create(:sum_billable_metric, :recurring, organization:, field_name: "amount", rounding_function: :floor, rounding_precision: 0)
       end
