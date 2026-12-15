@@ -18,8 +18,9 @@ module Integrations
     validates :api_key, presence: true
     validates :environment, inclusion: {in: ENVIRONMENTS}
 
+    # A sandbox always calls the demo host, so its test invoices never reach the live Fonoa API.
     def base_url
-      BASE_URLS.fetch(environment)
+      organization.sandbox? ? BASE_URLS.fetch("test") : BASE_URLS.fetch(environment)
     end
   end
 end
