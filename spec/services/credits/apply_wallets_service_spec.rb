@@ -18,7 +18,7 @@ describe Credits::ApplyWalletsService do
 
   it "pays a contract invoice from the contract wallets, after tax" do
     expect(result.prepaid_credit_amount_cents).to eq(700)
-    expect(CatalogWallets::PayInvoiceService).to have_received(:call!).with(invoice:, tax_application: "tax_on_consumption")
+    expect(CatalogWallets::PayInvoiceService).to have_received(:call!).with(invoice:, tax_application: "tax_on_consumption", full_coverage_only: false)
     expect(Credits::AppliedPrepaidCreditsService).not_to have_received(:call!)
   end
 
@@ -27,7 +27,7 @@ describe Credits::ApplyWalletsService do
 
     it "selects just the wallets taxed on purchase" do
       expect(result.prepaid_credit_amount_cents).to eq(700)
-      expect(CatalogWallets::PayInvoiceService).to have_received(:call!).with(invoice:, tax_application: "tax_on_purchase")
+      expect(CatalogWallets::PayInvoiceService).to have_received(:call!).with(invoice:, tax_application: "tax_on_purchase", full_coverage_only: false)
       expect(Credits::AppliedPrepaidCreditsService).not_to have_received(:call!)
     end
 
