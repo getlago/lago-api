@@ -24,6 +24,15 @@ RSpec.describe Entitlement::PlanEntitlementsQuery do
     expect(result.entitlements).to match_array([old_row, new_row])
   end
 
+  context "with a page" do
+    subject(:result) { described_class.call(organization:, pagination: {page: 2, limit: 1}, filters: {catalog_plan_id: catalog_plan.id}) }
+
+    it "returns the page of the list, newest first" do
+      expect(result.entitlements).to eq([old_row])
+      expect(result.entitlements.total_count).to eq(2)
+    end
+  end
+
   context "with a cursor" do
     subject(:result) { described_class.call(organization:, pagination: cursor, filters: {catalog_plan_id: catalog_plan.id}) }
 

@@ -12,16 +12,30 @@ module Resolvers
       description "Query the effective entitlements of a contract"
 
       argument :contract_id, ID, required: true
+      argument :limit, Integer, required: false
+      argument :page, Integer, required: false
 
       type Types::Entitlement::ContractEntitlementObject.collection_type, null: false
 
-      def resolve(contract_id:)
+      # Pages on the plan or contract row that grants each feature, then resolves the effective entitlement of the
+      # features of the page.
+      def resolve(contract_id:, page: nil, limit: nil)
         contract = current_organization.contracts.find(contract_id)
 
-        entitlements = ::Entitlement::SubscriptionEntitlement.for_contract(contract).to_a
+        result = ::Entitlement::ContractEntitlementsQuery.call(
+          organization: current_organization,
+          pagination: {page:, limit:},
+          filters: {contract_id: contract.id}
+        )
+        return result_error(result) unless result.success?
 
-        # One page holding the whole list, so the collection metadata answers.
-        Kaminari.paginate_array(entitlements).page(1).per([entitlements.size, 1].max)
+        rows = result.entitlements
+        Kaminari.paginate_array(
+          ::Entitlement::SubscriptionEntitlement.for_contract_entitlements(contract, rows.to_a),
+          limit: rows.limit_value,
+          offset: rows.offset_value,
+          total_count: rows.total_count
+        )
       rescue ActiveRecord::RecordNotFound
         not_found_error(resource: "contract")
       end

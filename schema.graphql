@@ -13801,7 +13801,7 @@ type Query {
   """
   Query entitlements of a catalog plan
   """
-  catalogPlanEntitlements(catalogPlanId: ID!): PlanEntitlementCollection!
+  catalogPlanEntitlements(catalogPlanId: ID!, limit: Int, page: Int): PlanEntitlementCollection!
 
   """
   Query catalog plans of an organization
@@ -13868,7 +13868,7 @@ type Query {
   """
   Query the effective entitlements of a contract
   """
-  contractEntitlements(contractId: ID!): ContractEntitlementCollection!
+  contractEntitlements(contractId: ID!, limit: Int, page: Int): ContractEntitlementCollection!
 
   """
   Query a contract's computed usage for the current billing period, paginated

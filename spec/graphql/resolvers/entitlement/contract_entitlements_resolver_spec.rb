@@ -9,9 +9,11 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {contractId: contract_id}
+      variables: {contractId: contract_id, **pagination}
     )
   end
+
+  let(:pagination) { {} }
 
   let(:required_permission) { "contracts:view" }
   let(:membership) { create(:membership) }
@@ -72,6 +74,8 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
 
   it do
     expect(described_class).to accept_argument(:contract_id).of_type("ID!")
+    expect(described_class).to accept_argument(:page).of_type("Int")
+    expect(described_class).to accept_argument(:limit).of_type("Int")
   end
 
   it "returns the effective entitlements of the contract, newest grant first" do
@@ -169,13 +173,14 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
       GQL
     end
 
-    it "returns the whole list as one page" do
+    it "returns one page of the default size" do
+      # storage, api and seats; sso is removed on the contract. 25 is the Kaminari default.
       expect(execution["errors"]).to be_nil
       expect(execution["data"]["contractEntitlements"]["metadata"]).to eq(
         "currentPage" => 1,
         "totalCount" => 3,
         "totalPages" => 1,
-        "limitValue" => 3
+        "limitValue" => 25
       )
     end
 
@@ -187,6 +192,47 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
         expect(execution["data"]["contractEntitlements"]["collection"]).to eq([])
         expect(execution["data"]["contractEntitlements"]["metadata"]).to include("currentPage" => 1, "totalCount" => 0)
       end
+    end
+  end
+
+  context "when the query asks for a page" do
+    let(:query) do
+      <<~GQL
+        query($contractId: ID!, $page: Int, $limit: Int) {
+          contractEntitlements(contractId: $contractId, page: $page, limit: $limit) {
+            collection { code source privileges { code value } }
+            metadata { currentPage totalCount totalPages limitValue }
+          }
+        }
+      GQL
+    end
+    let(:pagination) { {page: 2, limit: 2} }
+    let(:pages) do
+      [1, 2].map do |page|
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query:,
+          variables: {contractId: contract_id, page:, limit: 2}
+        ).dig("data", "contractEntitlements")
+      end
+    end
+
+    it "returns the requested page with the effective entitlements of its features" do
+      # storage, api and seats in pages of 2: the second page holds seats, with the contract value of max
+      expect(execution["errors"]).to be_nil
+      expect(execution["data"]["contractEntitlements"]).to eq(
+        "collection" => [
+          {"code" => "seats", "source" => "plan", "privileges" => [{"code" => "admins", "value" => "3"}, {"code" => "max", "value" => "80"}]}
+        ],
+        "metadata" => {"currentPage" => 2, "totalCount" => 3, "totalPages" => 2, "limitValue" => 2}
+      )
+    end
+
+    it "returns every entitlement once across the pages, in the order of the whole list" do
+      expect(pages.flat_map { |page| page["collection"].map { it["code"] } }).to eq(%w[storage api seats])
+      expect(pages.map { it["metadata"]["currentPage"] }).to eq([1, 2])
     end
   end
 

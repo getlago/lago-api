@@ -9,9 +9,11 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {catalogPlanId: catalog_plan_id}
+      variables: {catalogPlanId: catalog_plan_id, **pagination}
     )
   end
+
+  let(:pagination) { {} }
 
   let(:required_permission) { "plans:view" }
   let(:membership) { create(:membership) }
@@ -49,6 +51,8 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
 
   it do
     expect(described_class).to accept_argument(:catalog_plan_id).of_type("ID!")
+    expect(described_class).to accept_argument(:page).of_type("Int")
+    expect(described_class).to accept_argument(:limit).of_type("Int")
   end
 
   context "when the catalog plan has no entitlements" do
@@ -157,11 +161,51 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
         GQL
       end
 
-      it "returns the whole list as one page" do
-        # seats, sso and storage; the entitlement of the discarded feature is left out
+      it "returns one page of the default size" do
+        # seats, sso and storage; the entitlement of the discarded feature is left out. 25 is the Kaminari default.
         expect(result.dig("data", "catalogPlanEntitlements", "metadata")).to eq(
-          {"currentPage" => 1, "totalCount" => 3, "totalPages" => 1, "limitValue" => 3}
+          {"currentPage" => 1, "totalCount" => 3, "totalPages" => 1, "limitValue" => 25}
         )
+      end
+    end
+
+    context "when the query asks for a page" do
+      let(:query) do
+        <<~GQL
+          query($catalogPlanId: ID!, $page: Int, $limit: Int) {
+            catalogPlanEntitlements(catalogPlanId: $catalogPlanId, page: $page, limit: $limit) {
+              collection { code }
+              metadata { currentPage totalCount totalPages limitValue }
+            }
+          }
+        GQL
+      end
+      let(:pagination) { {page: 2, limit: 2} }
+      let(:pages) do
+        [1, 2].map do |page|
+          execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {catalogPlanId: catalog_plan_id, page:, limit: 2}
+          ).dig("data", "catalogPlanEntitlements")
+        end
+      end
+      let(:newest_first_codes) { [sso_entitlement, storage_entitlement].sort_by(&:id).map { it.feature.code } + ["seats"] }
+
+      it "returns the requested page with its metadata" do
+        # 3 entitlements in pages of 2: the second page holds the oldest one
+        expect(result["errors"]).to be_nil
+        expect(result.dig("data", "catalogPlanEntitlements")).to eq(
+          "collection" => [{"code" => "seats"}],
+          "metadata" => {"currentPage" => 2, "totalCount" => 3, "totalPages" => 2, "limitValue" => 2}
+        )
+      end
+
+      it "returns every entitlement once across the pages, newest first" do
+        expect(pages.flat_map { |page| page["collection"].map { it["code"] } }).to eq(newest_first_codes)
+        expect(pages.map { it["metadata"]["currentPage"] }).to eq([1, 2])
       end
     end
 
