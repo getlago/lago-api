@@ -2,12 +2,17 @@
 
 module IntegrationCollectionMappings
   class FonoaCollectionMapping < BaseCollectionMapping
+    # The other mapping types hold accounts or currencies, not a tax code.
+    TAX_CODE_MAPPING_TYPES = %w[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit credit_note].freeze
+
     validate :validate_tax_code, if: :tax_code_check_needed?
 
     private
 
     # Only on a change: a re-import can remove a code, and mappings saved before stay valid until edited.
     def tax_code_check_needed?
+      return false unless TAX_CODE_MAPPING_TYPES.include?(mapping_type)
+
       new_record? || attribute_in_database(:settings)&.dig("external_id") != external_id
     end
 
