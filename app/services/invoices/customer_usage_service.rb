@@ -342,7 +342,7 @@ module Invoices
     end
 
     def tax_provider
-      customer.tax_customer.integration.provider_key
+      invoice.tax_integration_customer.integration.provider_key
     end
 
     # Only the charges being computed are billed, so restricting the event lookup to their codes

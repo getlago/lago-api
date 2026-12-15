@@ -93,6 +93,18 @@ RSpec.describe Billing::Context do
           it "returns the customer's tax connection" do
             expect(context.tax_integration_customer).to eq(anrok_customer)
           end
+
+          context "with a previewed customer" do
+            let(:customer) { build(:customer, organization:) }
+            let(:subscription) { build(:subscription, customer:, organization:) }
+            let(:anrok_customer) { build(:anrok_customer, customer:) }
+
+            before { customer.integration_customers = [anrok_customer] }
+
+            it "returns the tax link it holds in memory" do
+              expect(context.tax_integration_customer).to eq(anrok_customer)
+            end
+          end
         end
       end
     end

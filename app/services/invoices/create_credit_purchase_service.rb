@@ -33,12 +33,12 @@ module Invoices
             invoice:,
             resources: [Invoices::ApplyInvoiceCustomSectionsService::Resource.from(resource: contract)]
           )
-          invoice.tax_status = :pending if %i[provider vies].include?(tax_source)
+          invoice.tax_status = :pending if %i[provider vies].include?(tax_source(invoice))
           invoice.open!
           wallet_transaction.update!(invoice:)
 
           # A purchase waiting for VIES is picked up by Customers::ViesCheckJob once the check ends.
-          case tax_source
+          case tax_source(invoice)
           when :lago
             if wallet_transaction.settles_at_finalization?
               # Its total is final: the step settles the entry, then requests the payment itself.
@@ -90,7 +90,7 @@ module Invoices
     end
 
     def compute_amounts(invoice, fee)
-      if tax_source == :lago
+      if tax_source(invoice) == :lago
         Invoices::ComputeAmountsFromFees.call!(invoice:)
       else
         invoice.fees_amount_cents = fee.amount_cents
@@ -99,10 +99,10 @@ module Invoices
     end
 
     # A tax_on_consumption purchase is never sent to a provider: its total is final at build.
-    def tax_source
+    def tax_source(invoice)
       @tax_source ||= if wallet.tax_on_consumption?
         :lago
-      elsif customer.tax_customer.present?
+      elsif invoice.tax_integration_customer.present?
         :provider
       elsif customer.vies_check_in_progress?
         :vies

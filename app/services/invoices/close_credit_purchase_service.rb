@@ -69,7 +69,7 @@ module Invoices
         "customer.tax_provider_error",
         invoice.customer,
         **Integrations::Aggregator::BaseService.tax_error_webhook_options(
-          integration: invoice.customer.tax_customer&.integration,
+          integration: invoice.tax_integration_customer&.integration,
           code: error_code,
           message: error_message
         )

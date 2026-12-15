@@ -1620,7 +1620,7 @@ RSpec.describe Customer do
     end
   end
 
-  describe "#tax_customer" do
+  describe "#legacy_tax_customer" do
     let(:customer) { create(:customer) }
 
     context "with anrok attached" do
@@ -1629,7 +1629,7 @@ RSpec.describe Customer do
       before { anrok_customer }
 
       it "returns anrok customer" do
-        expect(customer.tax_customer).to eq(anrok_customer)
+        expect(customer.legacy_tax_customer).to eq(anrok_customer)
       end
     end
 
@@ -1639,57 +1639,24 @@ RSpec.describe Customer do
       before { avalara_customer }
 
       it "returns avalara customer" do
-        expect(customer.tax_customer).to eq(avalara_customer)
+        expect(customer.legacy_tax_customer).to eq(avalara_customer)
       end
     end
 
     context "without any tax integration" do
       it "returns nil" do
-        expect(customer.tax_customer).to eq(nil)
+        expect(customer.legacy_tax_customer).to eq(nil)
       end
     end
 
     context "when the tax integration is not the default" do
+      let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
       let(:anrok_customer) { create(:anrok_customer, customer:, is_default: false) }
 
       before { anrok_customer }
 
-      it "returns it" do
-        expect(customer.tax_customer).to eq(anrok_customer)
-      end
-
-      context "with multi_connection" do
-        let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
-
-        it "returns nil" do
-          expect(customer.tax_customer).to be_nil
-        end
-      end
-    end
-
-    context "with several tax integrations and multi_connection" do
-      let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
-      let(:anrok_customer) { create(:anrok_customer, customer:, is_default:) }
-      # Only one tax connection passes validation until several are allowed per customer.
-      let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
-      let(:is_default) { true }
-
-      before do
-        create(:netsuite_customer, customer:, is_default: true)
-        anrok_customer
-        avalara_customer
-      end
-
-      it "returns the default one" do
-        expect(customer.tax_customer).to eq(anrok_customer)
-      end
-
-      context "without a default one" do
-        let(:is_default) { false }
-
-        it "returns nil" do
-          expect(customer.tax_customer).to be_nil
-        end
+      it "returns it, whatever multi_connection" do
+        expect(customer.legacy_tax_customer).to eq(anrok_customer)
       end
     end
   end

@@ -147,8 +147,8 @@ class Customer < ApplicationRecord
   has_one :adyen_customer, class_name: "PaymentProviderCustomers::AdyenCustomer"
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
   has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
-  has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
-  has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
+  has_one :anrok_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::AnrokCustomer"
+  has_one :avalara_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::AvalaraCustomer"
   has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
   has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
@@ -417,13 +417,8 @@ class Customer < ApplicationRecord
     update!(awaiting_wallet_refresh: true)
   end
 
-  # Without multi_connection, the customer's only tax link, as before default connections.
-  def tax_customer
-    if organization.feature_flag_enabled?(:multi_connection)
-      integration_connection(:tax)
-    else
-      anrok_customer || avalara_customer
-    end
+  def legacy_tax_customer
+    anrok_customer || avalara_customer
   end
 
   def payment_connection(code = nil)

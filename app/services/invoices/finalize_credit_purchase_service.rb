@@ -76,7 +76,7 @@ module Invoices
 
     # Provider taxes reference no Lago tax, while Lago and VIES taxes (0% reverse charge included) always do.
     def provider_taxed?
-      invoice.customer.tax_customer.present? && invoice.tax_succeeded? &&
+      invoice.tax_integration_customer.present? && invoice.tax_succeeded? &&
         !Fee::AppliedTax.where(fee_id: invoice.fees.select(:id)).where.not(tax_id: nil).exists?
     end
 

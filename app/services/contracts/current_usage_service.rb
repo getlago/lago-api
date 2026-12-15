@@ -303,7 +303,7 @@ module Contracts
     def customer_provider_taxation?
       return @customer_provider_taxation if defined?(@customer_provider_taxation)
 
-      @customer_provider_taxation = customer.tax_customer.present?
+      @customer_provider_taxation = draft_invoice.tax_integration_customer.present?
     end
 
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
@@ -321,12 +321,12 @@ module Contracts
     end
 
     def tax_provider
-      customer.tax_customer.integration.provider_key
+      draft_invoice.tax_integration_customer.integration.provider_key
     end
 
     # Never saved: it only carries what the provider prices a draft with.
     def draft_invoice
-      Invoice.new(
+      @draft_invoice ||= Invoice.new(
         organization: contract.organization,
         billing_entity: contract.applicable_billing_entity,
         customer:,

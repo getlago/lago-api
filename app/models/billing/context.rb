@@ -144,10 +144,11 @@ module Billing
       end
     end
 
-    # Without multi_connection, the customer's tax link, as before per-subscription connections.
+    # Without multi_connection, the customer's tax link. It is read from the loaded links, as a previewed customer
+    # holds them in memory only.
     def tax_integration_customer
       if !organization.feature_flag_enabled?(:multi_connection)
-        customer.tax_customer
+        customer.integration_customers.find(&:tax_kind?)
       elsif subscription?
         record.effective_tax_connection
       else

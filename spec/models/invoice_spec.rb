@@ -4142,6 +4142,21 @@ RSpec.describe Invoice do
       end
     end
 
+    context "without multi_connection, for a previewed customer" do
+      let(:customer) { build(:customer, organization:) }
+      let(:invoice) { build(:invoice, customer:, organization:) }
+      # As Invoices::PreviewContextService builds it: never saved.
+      let(:anrok_customer) do
+        customer.integration_customers.build(integration: create(:anrok_integration, organization:), type: "IntegrationCustomers::AnrokCustomer")
+      end
+
+      before { anrok_customer }
+
+      it "returns the tax link it holds in memory" do
+        expect(method_call).to eq(anrok_customer)
+      end
+    end
+
     context "with a snapshot" do
       let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:anrok_customer) { create(:anrok_customer, customer:) }

@@ -29,7 +29,7 @@ module Mutations
         failure = ::Integrations::Aggregator::Taxes::ProviderFailures.fail!(
           result: BaseService::Result.new,
           error:,
-          provider: customer.tax_customer.integration.provider_key,
+          provider: customer.legacy_tax_customer.integration.provider_key,
           request_limit: :third_party
         )
         result_error(failure)
@@ -77,7 +77,7 @@ module Mutations
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
           currency: args[:currency],
           customer:,
-          tax_integration_customer: customer.tax_customer
+          tax_integration_customer: customer.legacy_tax_customer
         )
       end
 
