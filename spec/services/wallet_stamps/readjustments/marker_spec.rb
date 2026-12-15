@@ -136,6 +136,15 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     end
   end
 
+  it "keeps both entries under keys that carry the version, so a writer can bump it on deploy" do
+    described_class.write(customer, overflow:)
+    described_class.write_skip(customer, overflow:)
+
+    expect(described_class.key(customer)).to include("v#{described_class::VERSION}")
+    expect(described_class.skip_key(customer)).to include("v#{described_class::VERSION}")
+    expect(Rails.cache.read(described_class.key(customer))).to eq({overflow:})
+  end
+
   it "clears" do
     described_class.write(customer, overflow:)
     described_class.clear(customer)

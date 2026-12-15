@@ -12,6 +12,9 @@ module WalletStamps
     class Marker
       TTL = 30.days
       SKIP_TTL = 1.hour
+      # Part of both cache keys. A writer that corrects what the dry run only planned bumps it on deploy,
+      # so a key remembered as planned is asked about again instead of waiting out the 30 days.
+      VERSION = 1
       # What an event can cost is not known to a refresh, so a move of the overflow smaller than 100 subunits
       # (1 USD, or 100 units of a zero-decimal currency) is taken for the rounding of the allocator's
       # running total.
@@ -75,11 +78,11 @@ module WalletStamps
       end
 
       def self.key(customer)
-        "wallet_stamps/readjustments/marker/#{customer.id}"
+        "wallet_stamps/readjustments/marker/v#{VERSION}/#{customer.id}"
       end
 
       def self.skip_key(customer)
-        "wallet_stamps/readjustments/skip/#{customer.id}"
+        "wallet_stamps/readjustments/skip/v#{VERSION}/#{customer.id}"
       end
     end
   end
