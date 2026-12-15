@@ -331,6 +331,28 @@ describe CatalogWallets::SettleDueGrantsService do
           ])
       end
     end
+
+    context "with both credit allocations due on the same date" do
+      let(:second_next_grant_at) { Time.utc(2026, 1, 1) }
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, id: "00000000-0000-0000-0000-000000000002", catalog_wallet:,
+          organization:, product:, credit_amount_cents: 10_000, priority: 10, next_grant_at:, billing_cycles:)
+      end
+      let(:second_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, id: "00000000-0000-0000-0000-000000000001", catalog_wallet:,
+          organization:, product:, credit_amount_cents: 5_000, priority: 20, next_grant_at: second_next_grant_at,
+          billing_cycles: 1)
+      end
+
+      it "settles them in id order" do
+        expect(result).to be_success
+        expect(result.wallet_transactions.map { [it.credit_allocation, it.source_cycle_started_at] })
+          .to eq([
+            [second_credit_allocation, Time.utc(2026, 1, 1)],
+            *monthly_starts(1, 2, 3, 4).map { [credit_allocation, it] }
+          ])
+      end
+    end
   end
 
   context "with a credit allocation without next grant date" do
