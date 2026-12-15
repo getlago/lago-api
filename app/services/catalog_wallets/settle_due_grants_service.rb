@@ -48,14 +48,9 @@ module CatalogWallets
       after = nil
 
       loop do
-        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, after:)
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, after:, timestamp:)
         cycle_started_at = credit_allocation.next_grant_at
         break if cycle_started_at.nil? || cycle_started_at > timestamp || ended_at_or_after?(cycle_started_at)
-
-        if limit_reached?(credit_allocation)
-          CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, after: timestamp)
-          break
-        end
 
         unless credit_allocation.transactions.exists?(source_cycle_started_at: cycle_started_at)
           granted << grant(credit_allocation, cycle_started_at)
@@ -65,11 +60,6 @@ module CatalogWallets
       end
 
       granted
-    end
-
-    def limit_reached?(credit_allocation)
-      credit_allocation.billing_cycles.present? &&
-        credit_allocation.transactions.counted_grants.count >= credit_allocation.billing_cycles
     end
 
     def ended_at_or_after?(time)

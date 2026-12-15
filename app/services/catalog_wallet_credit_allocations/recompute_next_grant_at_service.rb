@@ -4,10 +4,11 @@ module CatalogWalletCreditAllocations
   class RecomputeNextGrantAtService < ::BaseService
     Result = BaseResult[:credit_allocation]
 
-    def initialize(credit_allocation:, floor: nil, after: nil)
+    def initialize(credit_allocation:, floor: nil, after: nil, timestamp: Time.current)
       @credit_allocation = credit_allocation
       @floor = floor
       @after = after
+      @timestamp = timestamp
       super
     end
 
@@ -29,7 +30,7 @@ module CatalogWalletCreditAllocations
 
     private
 
-    attr_reader :credit_allocation, :floor, :after
+    attr_reader :credit_allocation, :floor, :after, :timestamp
 
     def contract
       @contract ||= credit_allocation.catalog_wallet.contract
@@ -57,10 +58,12 @@ module CatalogWalletCreditAllocations
 
     def next_cycle_start(schedule)
       last_grant = credit_allocation.transactions.counted_grants.maximum(:source_cycle_started_at)
-      exclusive = [last_grant, after].compact.max
+      # At the billing_cycles limit, every cycle started by the timestamp is passed, whatever the floor.
+      bound = [after, (timestamp if limit_reached?)].compact.max
+      exclusive = [last_grant, bound].compact.max
       stored = [credit_allocation.next_grant_at, floor].compact.min
       # The epoch precedes any first cycle, which starts at the card's local midnight, before contract.started_at.
-      from = [[last_grant, stored].compact.max || Time.zone.at(0), after].compact.max
+      from = [[last_grant, stored].compact.max || Time.zone.at(0), bound].compact.max
 
       while (obligation = schedule.next_obligation(from:))
         cycle = obligation.cycle
@@ -70,6 +73,11 @@ module CatalogWalletCreditAllocations
 
         from = cycle.ended_at
       end
+    end
+
+    def limit_reached?
+      credit_allocation.billing_cycles.present? &&
+        credit_allocation.transactions.counted_grants.count >= credit_allocation.billing_cycles
     end
 
     def contract_end
