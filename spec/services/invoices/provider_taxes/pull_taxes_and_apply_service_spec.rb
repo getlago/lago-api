@@ -1593,14 +1593,14 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           open_transactions = ActiveRecord::Base.connection.open_transactions
           seen = []
           stub_request(:post, calculations_url).to_return do |_request|
-            seen << ActiveRecord::Base.connection.open_transactions
+            seen << [ActiveRecord::Base.connection.open_transactions, ActiveRecord::Base.advisory_lock_exists?("fonoa-invoice-#{invoice.id}")]
             {status: 200, body: calculation_response, headers: {"Content-Type" => "application/json"}}
           end
 
           pull_taxes_service.call
 
           expect(Integrations::Fonoa::Taxes::InvoiceLockService).to have_received(:new).with(invoice:)
-          expect(seen).to eq([open_transactions])
+          expect(seen).to eq([[open_transactions, true]])
         end
       end
 

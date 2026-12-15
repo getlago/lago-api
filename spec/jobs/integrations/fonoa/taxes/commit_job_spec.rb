@@ -39,5 +39,18 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
       error = invoice.error_details.tax_error.sole
       expect(error.details).to eq("tax_error" => "commit_failed", "tax_error_message" => "Fonoa still answers calculated")
     end
+
+    context "when the provider keeps throttling" do
+      before do
+        allow(Integrations::Fonoa::Taxes::CommitService).to receive(:call!)
+          .and_raise(BaseService::ThrottlingError.new(provider_name: "fonoa"))
+      end
+
+      it "records a commit_failed tax error once the attempts run out" do
+        perform_enqueued_jobs { described_class.perform_later(invoice) }
+
+        expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "commit_failed")
+      end
+    end
   end
 end

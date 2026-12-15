@@ -39,9 +39,12 @@ module Integrations
 
           current = client.get_calculation(calculation_id)
           return record_failure(current) unless current.success?
-          raise CommitPendingError, "Fonoa still answers calculated for the invoice calculation" unless committed?(current)
 
-          clear_failure
+          if committed?(current)
+            clear_failure
+          else
+            raise CommitPendingError, "Fonoa still answers calculated for the invoice calculation"
+          end
         end
 
         def committed?(client_result)
@@ -67,8 +70,7 @@ module Integrations
             .where(
               organization_id: invoice.organization_id,
               syncable: invoice,
-              resource_type: :invoice,
-              integration: invoice.customer.fonoa_customer&.integration
+              resource_type: :invoice
             )
             .order(:created_at)
             .first

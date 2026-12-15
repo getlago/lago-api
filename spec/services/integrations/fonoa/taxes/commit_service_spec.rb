@@ -72,6 +72,15 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
 
       expect(invoice.error_details.tax_error.to_a).to eq([other])
     end
+
+    context "when the customer is no longer linked to Fonoa" do
+      before { customer.fonoa_customer.destroy! }
+
+      it "commits the stored calculation" do
+        expect(result).to be_success
+        expect(WebMock).to have_requested(:post, "#{calculation_url}/commit")
+      end
+    end
   end
 
   context "when Fonoa still answers calculated after the commit" do

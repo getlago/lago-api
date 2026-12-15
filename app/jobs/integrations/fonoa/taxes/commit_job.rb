@@ -8,11 +8,9 @@ module Integrations
 
         unique :until_executed, on_conflict: :log
 
-        retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25
-        retry_on BaseLockService::FailedToAcquireLock, wait: :polynomially_longer, attempts: 6
         # Once the retries run out, the invoice stays finalized and carries the error. The uniqueness lock is
         # released here because until_executed only releases it after a run that did not raise.
-        retry_on CommitPendingError, TransientError, wait: :polynomially_longer, attempts: 6 do |job, error|
+        GIVE_UP = ->(job, error) do
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(
             invoice: job.arguments.first,
             code: CommitService::COMMIT_FAILED,
@@ -20,6 +18,10 @@ module Integrations
           )
           job.lock_strategy.unlock(resource: job.lock_key)
         end
+
+        retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25, &GIVE_UP
+        retry_on BaseLockService::FailedToAcquireLock, wait: :polynomially_longer, attempts: 6, &GIVE_UP
+        retry_on CommitPendingError, TransientError, wait: :polynomially_longer, attempts: 6, &GIVE_UP
 
         def perform(invoice)
           CommitService.call!(invoice:)
