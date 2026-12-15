@@ -230,11 +230,8 @@ RSpec.describe Resolvers::Customers::InvoicesResolver do
       GQL
     end
 
-    before do
-      integration = create(:netsuite_integration, organization:, sync_invoices: true)
-      create(:netsuite_customer, integration:, customer:)
-
-      3.times do
+    let(:catalog_invoices) do
+      Array.new(3) do
         invoice = create(:invoice, organization:, customer:, invoice_type: :advance_charges, status: :finalized)
         contract_rate_card = create(:contract_rate_card, organization:)
         create(
@@ -248,14 +245,23 @@ RSpec.describe Resolvers::Customers::InvoicesResolver do
           contract_rate_card:,
           rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
         )
+        invoice
       end
+    end
+
+    before do
+      integration = create(:netsuite_integration, organization:, sync_invoices: true)
+      create(:netsuite_customer, integration:, customer:)
+      catalog_invoices
     end
 
     it "checks the invoices for contract fees in one query and returns them as syncable" do
       contract_fee_queries = capture_sql { result }.grep(/"contract_id" IS NOT NULL/)
+      syncable_by_id = result.dig("data", "customerInvoices", "collection").to_h { |invoice| [invoice["id"], invoice["integrationSyncable"]] }
 
       expect(contract_fee_queries.size).to eq(1)
-      expect(result.dig("data", "customerInvoices", "collection").pluck("integrationSyncable").uniq).to eq([true])
+      expect(syncable_by_id.values_at(*catalog_invoices.map(&:id))).to eq([true, true, true])
+      expect(syncable_by_id[draft_invoice.id]).to be(false)
     end
   end
 
