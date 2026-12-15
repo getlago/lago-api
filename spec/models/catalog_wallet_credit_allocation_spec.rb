@@ -9,6 +9,24 @@ describe CatalogWalletCreditAllocation do
 
   it_behaves_like "a catalog code", :catalog_wallet_credit_allocation
 
+  context "when the grant clock moves", versioning: true do
+    let(:credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: Time.utc(2026, 11, 1)) }
+
+    it "records no version for the clock alone" do
+      expect { credit_allocation.update!(next_grant_at: Time.utc(2026, 12, 1)) }
+        .not_to change { credit_allocation.versions.count }
+    end
+
+    it "records an edit made with it, and its snapshot keeps the clock" do
+      expect { credit_allocation.update!(next_grant_at: Time.utc(2026, 12, 1), credit_amount_cents: 7_000) }
+        .to change { credit_allocation.versions.count }.by(1)
+
+      version = credit_allocation.versions.last
+      expect(version.changeset.keys).to include("credit_amount_cents")
+      expect(version.reify.next_grant_at).to eq(Time.utc(2026, 11, 1))
+    end
+  end
+
   describe "enums" do
     it do
       expect(allocation).to define_enum_for(:trigger)
