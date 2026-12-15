@@ -36,7 +36,7 @@ RSpec.describe WalletStamps::Readjustments::EventsReader, clickhouse: {clean_bef
     create_event("b-1", 2, code: "wallet_b")
 
     expect(rows).to eq(
-      [described_class::Row.new(transaction_id: "a-1", timestamp: base_time + 1.25, value: BigDecimal("1"), wallet_code: "wallet_a", price_bucket: 0)]
+      [described_class::Row.new(transaction_id: "a-1", timestamp: base_time + 1.25, value: BigDecimal("1"), wallet_code: "wallet_a", price_bucket: 0, enriched_at: base_time)]
     )
   end
 

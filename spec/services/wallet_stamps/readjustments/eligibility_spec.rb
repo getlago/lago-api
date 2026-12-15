@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe WalletStamps::Readjustments::Eligibility do
+RSpec.describe WalletStamps::Readjustments::Eligibility, cache: :memory do
   subject(:result) { described_class.call!(customer:, overflow:, subscriptions:) }
 
   let(:organization) { create(:organization) }
@@ -135,6 +135,63 @@ RSpec.describe WalletStamps::Readjustments::Eligibility do
 
     it "is plannable, looked up on the customer rather than among the active ones" do
       expect(result.plannable).to be(true)
+    end
+  end
+
+  context "with an expiration invoice of the period whose fee names a charge filter the charge no longer has" do
+    let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+    let(:charge) { subscription.plan.charges.find_by!(billable_metric: metric) }
+    let(:lost_filter) { create(:charge_filter, charge:, properties: {amount: "2"}) }
+
+    before do
+      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
+      create(
+        :charge_fee, invoice:, subscription:, charge:, charge_filter: lost_filter, organization:, units: 5,
+        grouped_by: {"target_wallet_code" => "wallet_a"},
+        properties: {"charges_to_datetime" => "2026-12-14T10:00:05.000Z", "timestamp" => "2026-12-14T10:01:00.000Z"}
+      )
+      lost_filter.discard!
+    end
+
+    it "is not plannable, as the plan would skip it: the billed set cannot be told" do
+      expect(result.plannable).to be(false)
+      expect(result.skips).to include(hash_including(reason: :billed_set_not_provable, invoice_id: invoice.id, charge_id: charge.id))
+    end
+  end
+
+  context "with an expiration invoice of the period that a run found not to add up" do
+    let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+    let(:charge) { subscription.plan.charges.find_by!(billable_metric: metric) }
+    let(:key) { [subscription.id, period, metric.id] }
+
+    before do
+      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
+      create(
+        :charge_fee, invoice:, subscription:, charge:, organization:, units: 5,
+        grouped_by: {"target_wallet_code" => "wallet_a"},
+        properties: {"charges_to_datetime" => "2026-12-14T10:00:05.000Z", "timestamp" => "2026-12-14T10:01:00.000Z"}
+      )
+    end
+
+    it "is plannable while no run found it so" do
+      expect(result.plannable).to be(true)
+    end
+
+    context "with the mismatch of that invoice remembered" do
+      before { WalletStamps::Readjustments::Marker.write_unproven(customer, {key => invoice.id}) }
+
+      it "is not plannable, asking no ClickHouse and logging the skip with the invoice" do
+        expect(result.plannable).to be(false)
+        expect(result.skips).to include(hash_including(reason: :billed_units_mismatch, invoice_id: invoice.id, charge_id: charge.id, billable_metric_id: metric.id))
+      end
+    end
+
+    context "with the mismatch of another invoice remembered" do
+      before { WalletStamps::Readjustments::Marker.write_unproven(customer, {key => SecureRandom.uuid}) }
+
+      it "is plannable: a different invoice has to be proved again" do
+        expect(result.plannable).to be(true)
+      end
     end
   end
 end

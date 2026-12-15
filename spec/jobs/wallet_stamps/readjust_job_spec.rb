@@ -170,6 +170,46 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     end
   end
 
+  context "when the plan found the billed set of a period not adding up to its invoice" do
+    let(:mismatch) { {reason: :billed_units_mismatch, subscription_id: "sub", period_start: "2026-12-01T00:00:00Z", billable_metric_id: "bm", charge_id: "ch", invoice_id: "inv-1"} }
+    let(:skipped) { [mismatch] }
+
+    it "remembers the invoice it found so, apart from the skip entry that expires, so the refresh does not arm for it again" do
+      described_class.perform_now(customer)
+
+      expect(WalletStamps::Readjustments::Marker.unproven(customer)).to eq({["sub", "2026-12-01T00:00:00Z", "bm"] => "inv-1"})
+    end
+
+    it "keeps what it remembered of the periods it did not plan" do
+      WalletStamps::Readjustments::Marker.write_unproven(customer, {["sub", "2026-10-01T00:00:00Z", "bm2"] => "inv-0"})
+
+      described_class.perform_now(customer)
+
+      expect(WalletStamps::Readjustments::Marker.unproven(customer)).to eq({["sub", "2026-10-01T00:00:00Z", "bm2"] => "inv-0", ["sub", "2026-12-01T00:00:00Z", "bm"] => "inv-1"})
+    end
+
+    context "when a later plan proves the period" do
+      it "forgets it" do
+        described_class.perform_now(customer)
+        allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(plan_result.tap { it.skipped = [] })
+
+        described_class.perform_now(customer)
+
+        expect(WalletStamps::Readjustments::Marker.unproven(customer)).to eq({})
+      end
+    end
+
+    context "when the plan skips the period for another reason" do
+      let(:skipped) { [mismatch.merge(reason: :draft_with_coupons)] }
+
+      it "remembers no mismatch" do
+        described_class.perform_now(customer)
+
+        expect(WalletStamps::Readjustments::Marker.unproven(customer)).to eq({})
+      end
+    end
+  end
+
   describe "#remember" do
     let(:other_code_key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
     let(:overflow) { {key => {"wallet_b" => 500}, other_code_key => {"wallet_b" => 700}} }

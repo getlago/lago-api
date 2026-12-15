@@ -39,7 +39,7 @@ module WalletStamps
           SELECT #{sums.join(", ")}
           FROM events_enriched FINAL
           WHERE #{sanitize_clickhouse_sql(["organization_id = ? AND code = ? AND external_subscription_id = ?", organization_id, code, external_subscription_id])}
-            AND #{sanitize_clickhouse_sql(["timestamp >= ? AND timestamp <= ?", from, to])}
+            AND #{sanitize_clickhouse_sql(["timestamp >= ? AND timestamp <= ?", from, [to, *billed.map { it[:time_cut] }].min])}
         SQL
       end
     end

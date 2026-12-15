@@ -31,8 +31,10 @@ module WalletStamps
       # first item of the metric.
       # draft_invoice_id is the draft invoice the period is bound to, nil for the open period. charge_filter_id
       # is the charge filter the event is priced with, nil for the charge's own price.
+      # enriched_at is when the original was enriched, which with the timestamp tells a writer whether an invoice
+      # billed it (Guard.billed?).
       Move = Data.define(
-        :transaction_id, :timestamp, :from_code, :original_code, :to_code, :kind, :overflow_key, :draft_invoice_id, :charge_filter_id,
+        :transaction_id, :timestamp, :enriched_at, :from_code, :original_code, :to_code, :kind, :overflow_key, :draft_invoice_id, :charge_filter_id,
         :subscription_id, :period_start, :billable_metric_id, :charge_id, :value, :cost_cents,
         :charges_from_datetime, :charges_to_datetime
       )
@@ -40,7 +42,7 @@ module WalletStamps
       # What one metric of one period is planned with: the subscription the split names, the prices, and the
       # exact bounds of the period. period_start is the split's key, truncated to the second by the allocator;
       # the bounds are what the fees and the invoice subscriptions of the period carry.
-      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids, :overflow_keys, :billed_cents) do
+      Scope = Data.define(:subscription, :period_start, :billable_metric_id, :charge, :amounts, :charges_from_datetime, :charges_to_datetime, :draft_invoice_id, :charge_filter_ids, :overflow_keys, :unpaid_billed_cents) do
         def cost_cents(value, price_bucket)
           value * BigDecimal(amounts.fetch(price_bucket)) * subscription.plan.amount.currency.subunit_to_unit
         end
@@ -53,9 +55,9 @@ module WalletStamps
           overflow_keys.fetch(code) { overflow_keys.values.first }
         end
 
-        def move(transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:, overflow_key: overflow_key_for(from_code))
+        def move(transaction_id:, timestamp:, enriched_at:, from_code:, original_code:, to_code:, kind:, value:, price_bucket:, overflow_key: overflow_key_for(from_code))
           Move.new(
-            transaction_id:, timestamp:, from_code:, original_code:, to_code:, kind:, value:, overflow_key:, draft_invoice_id:, charge_filter_id: charge_filter_id(price_bucket),
+            transaction_id:, timestamp:, enriched_at:, from_code:, original_code:, to_code:, kind:, value:, overflow_key:, draft_invoice_id:, charge_filter_id: charge_filter_id(price_bucket),
             subscription_id: subscription.id,
             period_start:,
             billable_metric_id:,
@@ -67,7 +69,7 @@ module WalletStamps
         end
       end
 
-      Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :original_code, :moved)
+      Entry = Data.define(:base_id, :timestamp, :enriched_at, :value, :price_bucket, :code, :original_code, :moved)
 
       # watermark: only events enriched up to it count (nil reads without a cut). amounts: the split of the
       # refresh the plan follows, per wallet. Both are required: a plan is of one refresh.
@@ -83,6 +85,7 @@ module WalletStamps
         result.moves = []
         result.skipped = []
         @repairs = {}
+        @period_cache = {}
 
         return result unless customer.organization.feature_flag_enabled?(:top_prio_wallet_stamping)
 
@@ -109,19 +112,18 @@ module WalletStamps
       end
 
       def plan_metric(subscription_id, period_start, billable_metric_id, group, several_active:)
-        guard = Guard.call!(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:)
+        guard = Guard.call!(customer:, subscription_id:, period_start:, billable_metric_id:, several_active:, period_cache: @period_cache)
         return skip(guard.skip[:reason], **guard.skip.except(:reason)) if guard.skip
 
         subscription, billable_metric, charge, bounds = guard.subscription, guard.billable_metric, guard.charge, guard.bounds
         prices = prices_of(subscription, billable_metric, charge)
         billed = billed_set(guard.cut, charge, prices)
-        return skip(:billed_set_not_provable, invoice_id: guard.cut.invoice_id, charge_id: charge.id, billable_metric_id:, subscription_id:, period_start:) if billed == :unknown
 
         unless billed_units_proved?(billed, subscription, billable_metric, bounds, prices)
           return skip(:billed_units_mismatch, invoice_id: guard.cut.invoice_id, charge_id: charge.id, billable_metric_id:, subscription_id:, period_start:)
         end
 
-        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids], overflow_keys: group.to_h { [it.code, it.key] }, billed_cents: billed_cents(billed, prices, subscription))
+        scope = Scope.new(subscription:, period_start:, billable_metric_id:, charge:, amounts: prices[:amounts], charges_from_datetime: bounds.first, charges_to_datetime: bounds.last, draft_invoice_id: guard.draft_invoice_id, charge_filter_ids: prices[:filter_ids], overflow_keys: group.to_h { [it.code, it.key] }, unpaid_billed_cents: unpaid_billed_cents(billed, prices, subscription, guard.cut))
         entries = entries_of(read(subscription, billable_metric, bounds, prices, group.map(&:code).uniq, billed.map { it.except(:units) }), scope)
 
         group.each { walk(it, entries, scope) }
@@ -150,15 +152,15 @@ module WalletStamps
       end
 
       # The billed set of the wallet-expiration invoice for this charge: per charge filter and wallet code, the
-      # cuts and the units billed. :unknown when a fee names a charge filter the charge no longer has.
+      # cuts and the units billed. The Guard has already skipped a fee that names a charge filter the charge lost.
       def billed_set(cut, charge, prices)
         return [] unless cut
 
-        groups = cut.groups.select { it.charge_id == charge.id }
-        buckets = groups.map { prices[:filter_ids].index(it.charge_filter_id) }
-        return :unknown if buckets.any?(&:nil?)
+        cut.groups.select { it.charge_id == charge.id }.map do |group|
+          bucket = prices[:filter_ids].index(group.charge_filter_id) || raise(ArgumentError, "charge filter #{group.charge_filter_id} is not on charge #{charge.id}")
 
-        groups.zip(buckets).map { |group, bucket| {price_bucket: bucket, wallet_code: group.code, time_cut: group.time_cut, ingestion_cut: group.ingestion_cut, units: group.units} }
+          {price_bucket: bucket, wallet_code: group.code, time_cut: group.time_cut, ingestion_cut: group.ingestion_cut, units: group.units}
+        end
       end
 
       def billed_units_proved?(billed, subscription, billable_metric, (from, to), prices)
@@ -177,13 +179,27 @@ module WalletStamps
         billed.zip(sums).all? { |group, sum| sum == group[:units] }
       end
 
-      # What the billed events cost, per wallet code: they already used that much of the code's share.
-      def billed_cents(billed, prices, subscription)
-        subunits = subscription.plan.amount.currency.subunit_to_unit
+      # What of the billed events still counts against each wallet's share: what they cost, less what the wallet
+      # paid on the expiration invoice. The share is the allocator's, capped by balances the invoice has already
+      # taken that payment from, so counting the paid part again would take it twice; a failed invoice applied no
+      # credit yet and counts in full. A wallet that paid for other fees too does not start below zero.
+      def unpaid_billed_cents(billed, prices, subscription, cut)
+        return {} if billed.empty?
 
-        billed.group_by { it[:wallet_code].to_s }.transform_values do |groups|
-          groups.sum { |group| group[:units] * BigDecimal(prices[:amounts].fetch(group[:price_bucket])) * subunits }
+        subunits = subscription.plan.amount.currency.subunit_to_unit
+        paid = paid_on(cut.invoice_id, billed.map { it[:wallet_code].to_s })
+
+        billed.group_by { it[:wallet_code].to_s }.to_h do |code, groups|
+          cost = groups.sum { |group| group[:units] * BigDecimal(prices[:amounts].fetch(group[:price_bucket])) * subunits }
+
+          [code, [cost - paid.fetch(code, 0), 0].max]
         end
+      end
+
+      def paid_on(invoice_id, wallet_codes)
+        wallet_ids = customer.wallets.where(code: wallet_codes).select(:id)
+
+        WalletTransaction.outbound.where(invoice_id:, wallet_id: wallet_ids).includes(:wallet).group_by { it.wallet.code.to_s }.transform_values { |transactions| transactions.sum(&:amount_cents) }
       end
 
       def read(subscription, billable_metric, (from, to), prices, wallet_codes, billed)
@@ -220,7 +236,7 @@ module WalletStamps
               Rails.logger.warn("[wallet_stamps] readjustment reversal missing, replacement left to the writer's ledger customer_id=#{customer.id} transaction_id=#{base_id}")
             end
 
-            next [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, original_code: original.wallet_code, moved: false)]
+            next [Entry.new(base_id:, timestamp: original.timestamp, enriched_at: original.enriched_at, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, original_code: original.wallet_code, moved: false)]
           end
 
           unless replacement
@@ -230,13 +246,13 @@ module WalletStamps
 
           if reversal.value != -original.value || reversal.wallet_code != original.wallet_code
             @repairs[base_id] = scope.move(
-              transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, original_code: original.wallet_code, to_code: replacement.wallet_code,
+              transaction_id: base_id, timestamp: original.timestamp, enriched_at: original.enriched_at, from_code: original.wallet_code, original_code: original.wallet_code, to_code: replacement.wallet_code,
               kind: :repair, value: original.value, price_bucket: original.price_bucket
             )
             result.moves << @repairs[base_id]
           end
 
-          [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, original_code: original.wallet_code, moved: true)]
+          [Entry.new(base_id:, timestamp: original.timestamp, enriched_at: original.enriched_at, value: original.value, price_bucket: original.price_bucket, code: replacement.wallet_code, original_code: original.wallet_code, moved: true)]
         end
       end
 
@@ -247,7 +263,7 @@ module WalletStamps
       def walk(item, entries, scope)
         cost = ->(entry) { scope.cost_cents(entry.value, entry.price_bucket) }
 
-        kept_total = scope.billed_cents.fetch(item.code, 0)
+        kept_total = scope.unpaid_billed_cents.fetch(item.code, 0)
         kept = 0
         past = []
         entries.select { it.code == item.code }.sort_by { [it.timestamp, it.base_id] }.each do |entry|
@@ -288,6 +304,7 @@ module WalletStamps
         result.moves << scope.move(
           transaction_id: entry.base_id,
           timestamp: entry.timestamp,
+          enriched_at: entry.enriched_at,
           from_code: item.code,
           original_code: entry.original_code,
           to_code:,

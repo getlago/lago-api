@@ -61,6 +61,19 @@ module WalletStamps
         Rails.cache.write(skip_key(customer), {overflow:, skipped_at: times}, expires_in: SKIP_TTL)
       end
 
+      # The invoice whose billed set a run could not prove, per (subscription, period, metric). It lives apart from
+      # the skip, for as long as the marker: the invoice is the same until a new one is created, so asking the
+      # guard again after an hour would only run the plan to find the same mismatch.
+      def self.unproven(customer)
+        Rails.cache.read(unproven_key(customer)) || {}
+      end
+
+      def self.write_unproven(customer, unproven)
+        return Rails.cache.delete(unproven_key(customer)) if unproven.empty?
+
+        Rails.cache.write(unproven_key(customer), unproven, expires_in: TTL)
+      end
+
       def self.clear_skip(customer)
         Rails.cache.delete(skip_key(customer))
       end
@@ -101,6 +114,10 @@ module WalletStamps
 
       def self.key(customer)
         "wallet_stamps/readjustments/marker/v#{VERSION}/#{customer.id}"
+      end
+
+      def self.unproven_key(customer)
+        "wallet_stamps/readjustments/unproven/v#{VERSION}/#{customer.id}"
       end
 
       def self.skip_key(customer)

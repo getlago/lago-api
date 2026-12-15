@@ -12,7 +12,7 @@ module WalletStamps
 
       Result = BaseResult[:rows]
 
-      Row = Data.define(:transaction_id, :timestamp, :value, :wallet_code, :price_bucket)
+      Row = Data.define(:transaction_id, :timestamp, :value, :wallet_code, :price_bucket, :enriched_at)
 
       # watermark: only rows enriched up to it count. billed: the billed set of a wallet-expiration invoice, left out.
       def initialize(organization_id:, code:, external_subscription_id:, wallet_codes:, from:, to:, watermark: nil, price_bucket_conditions: [], billed: [])
@@ -37,7 +37,8 @@ module WalletStamps
               timestamp: Time.new(row["timestamp"].to_s, in: "UTC"),
               value: BigDecimal(row["decimal_value"].to_s),
               wallet_code: row["wallet_code"],
-              price_bucket: row["price_bucket"].to_i
+              price_bucket: row["price_bucket"].to_i,
+              enriched_at: Time.new(row["enriched_at"].to_s, in: "UTC")
             )
           end
         end
@@ -58,7 +59,8 @@ module WalletStamps
             timestamp,
             decimal_value,
             properties['target_wallet_code'] AS wallet_code,
-            #{price_bucket_sql} AS price_bucket
+            #{price_bucket_sql} AS price_bucket,
+            enriched_at
           FROM events_enriched FINAL
           WHERE #{scope_conditions.join(" AND ")}
             AND (#{wanted_rows.join(" OR ")})
@@ -66,13 +68,13 @@ module WalletStamps
         SQL
       end
 
-      def scope_conditions
+      def scope_conditions(without_billed: false)
         conditions = [
           sanitize_clickhouse_sql(["organization_id = ? AND code = ? AND external_subscription_id = ?", organization_id, code, external_subscription_id]),
           sanitize_clickhouse_sql(["timestamp >= ? AND timestamp <= ?", from, to])
         ]
         conditions << sanitize_clickhouse_sql(["enriched_at <= ?", watermark]) if watermark
-        conditions << "NOT (#{billed_condition})" if billed.any?
+        conditions << "NOT (#{billed_condition})" if billed.any? && !without_billed
         conditions
       end
 
@@ -82,11 +84,13 @@ module WalletStamps
         rows
       end
 
+      # Leaves the billed set to the main read, which drops a billed original itself: the condition reads
+      # `properties` of every row of the period, which this lookup of ids has no other use for.
       def originals_of_readjustments_sql
         <<~SQL.squish
           SELECT replaceRegexpOne(transaction_id, '#{ReadjustmentIds::SUFFIX_REGEX}', '')
           FROM events_enriched
-          WHERE #{scope_conditions.join(" AND ")} AND #{READJUSTMENT_ROWS}
+          WHERE #{scope_conditions(without_billed: true).join(" AND ")} AND #{READJUSTMENT_ROWS}
         SQL
       end
     end

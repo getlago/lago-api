@@ -36,4 +36,21 @@ RSpec.describe WalletStamps::Readjustments::BilledUnitsReader do
     expect(sqls.sole).to include("multiIf(properties['model'] = 'pro', 1, 0) = 1 AND properties['target_wallet_code'] = 'wallet_b'")
     expect(sqls.sole).to include("organization_id = 'org_1' AND code = 'tokens' AND external_subscription_id = 'ovf_s1'")
   end
+
+  it "reads no further than the latest time cut, as every sum needs a timestamp up to its own cut" do
+    sums
+
+    expect(sqls.sole).to include("timestamp >= '2026-12-01 00:00:00' AND timestamp <= '2026-12-14 10:00:05'")
+    expect(sqls.sole).not_to include("2026-12-31")
+  end
+
+  context "when a cut is after the end of the period" do
+    before { params[:to] = Time.zone.parse("2026-12-10") }
+
+    it "keeps the end of the period" do
+      sums
+
+      expect(sqls.sole).to include("timestamp <= '2026-12-10 00:00:00'")
+    end
+  end
 end

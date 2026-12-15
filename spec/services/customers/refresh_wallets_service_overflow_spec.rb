@@ -542,6 +542,44 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when a run found the billed set of the expiration invoice of the period not adding up" do
+      let(:expiration_invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration) }
+
+      def bill(invoice, cut_at)
+        Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
+        create(
+          :charge_fee, invoice:, subscription:, charge:, organization:, units: 5,
+          grouped_by: {"target_wallet_code" => "wallet_a"},
+          properties: {"charges_to_datetime" => cut_at.iso8601(3), "timestamp" => (cut_at + 1.minute).iso8601(3)}
+        )
+      end
+
+      before do
+        bill(expiration_invoice, Time.zone.parse("2026-12-14 10:00:05"))
+        WalletStamps::Readjustments::Marker.write_unproven(customer, {[subscription.id, period, billable_metric.id] => expiration_invoice.id})
+        allow(Rails.logger).to receive(:info)
+      end
+
+      it "arms nothing, hour after hour, as long as the invoice is the same" do
+        expect { result }.not_to change { enqueued_count }
+        expect(Rails.logger).to have_received(:info).with(a_string_including("skipped reason=billed_units_mismatch", "invoice_id=#{expiration_invoice.id}", "charge_id=#{charge.id}")).once
+        expect(skipped[:overflow]).to eq({key => {"wallet_b" => 500}})
+
+        travel(61.minutes)
+
+        expect { described_class.call(customer:) }.not_to change { enqueued_count }
+        expect(skipped[:overflow]).to eq({key => {"wallet_b" => 500}})
+      end
+
+      it "arms once a different invoice is the period's, to prove it again" do
+        result
+        travel(61.minutes)
+        bill(create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing, progressive_billing_trigger: :wallet_expiration), Time.zone.parse("2026-12-14 10:30:00"))
+
+        expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+      end
+    end
+
     context "when the period is a draft whose invoice has coupons" do
       let(:period) { "2026-10-01T00:00:00Z" }
       let(:draft) { create(:invoice, :draft, customer:, organization:, coupons_amount_cents: 100) }

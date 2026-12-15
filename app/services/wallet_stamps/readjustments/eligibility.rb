@@ -26,7 +26,8 @@ module WalletStamps
           result.plannable = false
         else
           period_cache = {}
-          verdicts = overflow.keys.map { |subscription_id, period_start, metric_id, _| [subscription_id, period_start, metric_id] }.uniq.map { plannable?(*it, period_cache) }
+          unproven = Marker.unproven(customer)
+          verdicts = overflow.keys.map { |subscription_id, period_start, metric_id, _| [subscription_id, period_start, metric_id] }.uniq.map { plannable?(*it, period_cache, unproven) }
           result.plannable = verdicts.any?
         end
 
@@ -37,7 +38,7 @@ module WalletStamps
 
       attr_reader :customer, :overflow, :subscriptions
 
-      def plannable?(subscription_id, period_start, billable_metric_id, period_cache)
+      def plannable?(subscription_id, period_start, billable_metric_id, period_cache, unproven)
         guard = Guard.call!(
           customer:,
           subscription_id:,
@@ -45,7 +46,8 @@ module WalletStamps
           billable_metric_id:,
           several_active: false,
           subscription: subscriptions.find { it.id == subscription_id },
-          period_cache:
+          period_cache:,
+          unproven:
         )
         return true unless guard.skip
 

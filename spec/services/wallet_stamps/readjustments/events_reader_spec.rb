@@ -37,11 +37,24 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
     expect(sql).to include("transaction_id IN (SELECT replaceRegexpOne(transaction_id")
   end
 
-  it "leaves the billed set out of the rows and of the originals it looks the readjustments up from" do
-    described_class.call!(**params, billed: [{price_bucket: 0, wallet_code: "wallet_a", time_cut: Time.zone.parse("2026-12-14 10:00:05"), ingestion_cut: Time.zone.parse("2026-12-14 10:01:00")}]).rows
+  context "with a billed set" do
+    let(:billed) { [{price_bucket: 0, wallet_code: "wallet_a", time_cut: Time.zone.parse("2026-12-14 10:00:05"), ingestion_cut: Time.zone.parse("2026-12-14 10:01:00")}] }
+    let(:condition) { "NOT ((0 = 0 AND properties['target_wallet_code'] = 'wallet_a' AND timestamp <= '2026-12-14 10:00:05' AND enriched_at <= '2026-12-14 10:01:00'))" }
 
-    condition = "NOT ((0 = 0 AND properties['target_wallet_code'] = 'wallet_a' AND timestamp <= '2026-12-14 10:00:05' AND enriched_at <= '2026-12-14 10:01:00'))"
-    expect(sql.scan(condition).size).to eq(2)
+    before { described_class.call!(**params, billed:) }
+
+    it "leaves it out of the rows" do
+      expect(sql.scan(condition).size).to eq(1)
+      expect(sql.index(condition)).to be < sql.index("transaction_id IN (")
+    end
+
+    it "keeps it out of the lookup of the originals, which reads no property of the period's rows: the main read drops the billed originals" do
+      subquery = sql[/\(SELECT replaceRegexpOne.*?readjustment-%'\)/m]
+
+      expect(subquery).to include("replaceRegexpOne(transaction_id")
+      expect(subquery).not_to include("properties")
+      expect(subquery).to include("enriched_at <= '2026-12-14 10:00:00'")
+    end
   end
 
   it "bounds every read by the organization, the metric, the subscription, the period and the watermark" do
@@ -50,6 +63,12 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
     expect(sql).to include("organization_id = 'org_1' AND code = 'tokens' AND external_subscription_id = 'ovf_s1'")
     expect(sql).to include("timestamp >= '2026-12-01 00:00:00'")
     expect(sql).to include("enriched_at <= '2026-12-14 10:00:00'")
+  end
+
+  it "selects the time each row was enriched, which a writer checks against the ingestion cut" do
+    rows
+
+    expect(sql).to match(/SELECT transaction_id, timestamp, decimal_value, .* AS wallet_code, .* AS price_bucket, enriched_at FROM/)
   end
 
   it "reads rows of one stored version only, in time order" do
@@ -61,7 +80,7 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
 
   context "with the row ClickHouse returns" do
     let(:clickhouse_rows) do
-      [{"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => BigDecimal("1.5"), "wallet_code" => "wallet_a", "price_bucket" => 1}]
+      [{"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => BigDecimal("1.5"), "wallet_code" => "wallet_a", "price_bucket" => 1, "enriched_at" => "2026-12-14 10:00:02.500"}]
     end
 
     it "turns the timestamp, which comes back as a string, into a UTC time" do
@@ -70,15 +89,18 @@ RSpec.describe WalletStamps::Readjustments::EventsReader do
         timestamp: Time.utc(2026, 12, 14, 10, 0, 1.25r),
         value: BigDecimal("1.5"),
         wallet_code: "wallet_a",
-        price_bucket: 1
+        price_bucket: 1,
+        enriched_at: Time.utc(2026, 12, 14, 10, 0, 2.5r)
       )
       expect(rows.sole.timestamp).to be_an_instance_of(Time)
       expect(rows.sole.timestamp).to be_utc
+      expect(rows.sole.enriched_at).to be_an_instance_of(Time)
+      expect(rows.sole.enriched_at).to be_utc
     end
   end
 
   it "parses timestamps without a time zone lookup per row, which costs seconds on hundreds of thousands" do
-    row = {"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => 1, "wallet_code" => "wallet_a", "price_bucket" => 0}
+    row = {"transaction_id" => "a-1", "timestamp" => "2026-12-14 10:00:01.250", "decimal_value" => 1, "wallet_code" => "wallet_a", "price_bucket" => 0, "enriched_at" => "2026-12-14 10:00:02.500"}
     described_class.call!(**params)
     lookups = 0
     allow(ActiveSupport::TimeZone).to receive(:[]).and_wrap_original { |original, *args| (lookups += 1) && original.call(*args) }

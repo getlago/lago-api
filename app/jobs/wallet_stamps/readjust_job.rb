@@ -47,6 +47,7 @@ module WalletStamps
       plan = WalletStamps::Readjustments::PlanService.call!(customer:, watermark: refresh.watermark, amounts: refresh.billable_metric_amounts)
 
       remember(customer, refresh.overflow, left_out_keys(refresh.overflow, plan.skipped))
+      remember_unproven(customer, refresh.overflow, plan.skipped)
       rearm_if_moved(customer, refresh.overflow)
 
       plan
@@ -74,6 +75,18 @@ module WalletStamps
 
       marker.write(customer, overflow: overflow.except(*left_out_keys))
       left_out.empty? ? marker.clear_skip(customer) : marker.write_skip(customer, overflow: left_out)
+    end
+
+    # A period whose billed events do not add up to what its invoice billed is skipped for that invoice until
+    # another one appears, however long the skip entry lives; a period the plan walked no longer is.
+    def remember_unproven(customer, overflow, skipped)
+      marker = WalletStamps::Readjustments::Marker
+      planned = overflow.keys.map { it.first(3) }.uniq
+      mismatched = skipped.select { it[:reason] == :billed_units_mismatch }.to_h { [[it[:subscription_id], it[:period_start], it[:billable_metric_id]], it[:invoice_id]] }
+      current = marker.unproven(customer)
+      unproven = current.except(*planned).merge(mismatched)
+
+      marker.write_unproven(customer, unproven) unless unproven == current
     end
 
     def rearm_if_moved(customer, planned)

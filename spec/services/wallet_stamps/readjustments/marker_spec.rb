@@ -17,6 +17,41 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     expect(described_class.read(create(:customer))).to eq({})
   end
 
+  describe "the unproven periods" do
+    let(:period) { ["sub", "2026-12-01T00:00:00Z", "bm"] }
+
+    it "reads nothing before a write" do
+      expect(described_class.unproven(customer)).to eq({})
+    end
+
+    it "stores the invoice whose billed set a run could not prove, per period and metric, for a customer" do
+      described_class.write_unproven(customer, {period => "inv-1"})
+
+      expect(described_class.unproven(customer)).to eq({period => "inv-1"})
+      expect(described_class.unproven(create(:customer))).to eq({})
+    end
+
+    it "outlives the skip entry, which is forgotten after an hour" do
+      described_class.write_unproven(customer, {period => "inv-1"})
+
+      travel(2.hours) { expect(described_class.unproven(customer)).to eq({period => "inv-1"}) }
+    end
+
+    it "is left by a cleared marker: the invoice is the same when the overflow comes back" do
+      described_class.write_unproven(customer, {period => "inv-1"})
+      described_class.clear(customer)
+
+      expect(described_class.unproven(customer)).to eq({period => "inv-1"})
+    end
+
+    it "is deleted when emptied" do
+      described_class.write_unproven(customer, {period => "inv-1"})
+      described_class.write_unproven(customer, {})
+
+      expect(Rails.cache.exist?(described_class.unproven_key(customer))).to be(false)
+    end
+  end
+
   describe "the skip" do
     it "is kept apart from the marker" do
       described_class.write_skip(customer, overflow:)
