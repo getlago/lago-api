@@ -111,13 +111,15 @@ RSpec.describe Integrations::Fonoa::Client do
       expect(result.calculation["data"]["result"]["items"].first["tax_breakdown"].first["rate"]).to eq(BigDecimal("0.2"))
     end
 
-    it "builds the HTTP client with the timeouts and the SSL retry" do
-      allow(LagoHttpClient::Client).to receive(:new).and_call_original
+    context "when building the HTTP client" do
+      before { allow(LagoHttpClient::Client).to receive(:new).and_call_original }
 
-      result
+      it "sets the timeouts and the SSL retry" do
+        result
 
-      expect(LagoHttpClient::Client).to have_received(:new)
-        .with(calculations_url, open_timeout: 5, read_timeout: 30, retries_on: [OpenSSL::SSL::SSLError])
+        expect(LagoHttpClient::Client).to have_received(:new)
+          .with(calculations_url, open_timeout: 5, read_timeout: 30, retries_on: [OpenSSL::SSL::SSLError])
+      end
     end
 
     context "when the integration is in production" do
@@ -370,6 +372,24 @@ RSpec.describe Integrations::Fonoa::Client do
         it "uses the top-level message" do
           expect(result.error.code).to eq("validation")
           expect(result.error.error_message).to eq("Invalid request")
+        end
+      end
+
+      context "with errors that hold no field, code or message" do
+        let(:body) { '{"errors": [{"type": "validation"}], "message": "Invalid request"}' }
+
+        it "uses the top-level message" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq("Invalid request")
+        end
+      end
+
+      context "with errors that hold no text and no top-level message" do
+        let(:body) { '{"errors": [{"type": "validation"}]}' }
+
+        it "falls back to the status" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq("Fonoa answered HTTP 400")
         end
       end
 
