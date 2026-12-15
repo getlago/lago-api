@@ -16,7 +16,8 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
       it.billable_metric_amounts = amounts
     end
   end
-  let(:plan_result) { WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = [] } }
+  let(:skipped) { [] }
+  let(:plan_result) { WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = []; it.skipped = skipped } }
   let(:stored_overflow) { overflow }
   let(:marker) { WalletStamps::Readjustments::Marker.read(customer) }
 
@@ -111,6 +112,39 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     expect { described_class.perform_now(customer) }.to raise_error(StandardError, "boom")
 
     expect(marker).to eq({})
+  end
+
+  context "when the plan skipped one of the keys it was given" do
+    let(:skipped_key) { ["sub", "2026-10-01T00:00:00Z", "bm2", "wallet_a"] }
+    let(:overflow) { {key => 500, skipped_key => 700} }
+    let(:stored_overflow) { overflow }
+    let(:skipped) { [{reason: :draft_with_coupons, subscription_id: "sub", period_start: "2026-10-01T00:00:00Z", billable_metric_id: "bm2", charge_id: "ch", invoice_id: "inv"}] }
+
+    it "writes the planned keys into the marker and the skipped ones into the skip entry, so a reason that goes away is asked about again" do
+      described_class.perform_now(customer)
+
+      expect(marker).to eq({overflow: {key => 500}})
+      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {skipped_key => 700}})
+    end
+
+    it "leaves no entry to compare against that the next refresh would find moved by 100 subunits" do
+      described_class.perform_now(customer)
+      known = marker[:overflow].merge(WalletStamps::Readjustments::Marker.read_skip(customer)[:overflow])
+
+      expect(WalletStamps::Readjustments::Marker.meaningful_change?(previous: known, current: overflow)).to be(false)
+    end
+
+    context "when nothing was skipped on an earlier run" do
+      it "clears a skip entry that held the key" do
+        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {skipped_key => 700})
+        allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = []; it.skipped = [] })
+
+        described_class.perform_now(customer)
+
+        expect(marker).to eq({overflow:})
+        expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({})
+      end
+    end
   end
 
   context "when the refresh found no overflow" do

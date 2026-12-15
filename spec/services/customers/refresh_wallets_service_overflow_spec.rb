@@ -165,6 +165,25 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when the marker and the skip entry between them hold the whole overflow" do
+      let(:other_key) { [subscription.id, "2026-10-01T00:00:00Z", billable_metric.id, "wallet_a"] }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}, "2026-10-01T00:00:00Z" => {"#{billable_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}, "2026-10-01T00:00:00Z" => {"#{billable_metric.id}/wallet_a" => 700}}}
+        }
+      end
+
+      before do
+        WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500})
+        WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {other_key => 700})
+      end
+
+      it "enqueues nothing: a refresh does not arm every time for the keys a run skipped" do
+        expect { result }.not_to change { enqueued_count }
+      end
+    end
+
     context "when the marker holds another key" do
       before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => 500}) }
 
@@ -229,6 +248,7 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
           split[wallet_b][subscription.id][period]["#{billable_metric.id}/wallet_a"] = 700
 
           expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+          expect(skipped).to eq({})
         end
       end
     end

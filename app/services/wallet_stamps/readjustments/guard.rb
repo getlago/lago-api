@@ -66,7 +66,7 @@ module WalletStamps
             .where(subscription:, charges_from_datetime: started...(started + 1.second))
             .first
 
-          return {bounds: nil, skip: {reason: :period_not_open, period_start:}} unless draft
+          return {bounds: nil, skip: {reason: :period_not_open}} unless draft
           return {bounds: nil, skip: {reason: :draft_with_coupons, invoice_id: draft.invoice_id}} if draft.invoice.coupons_amount_cents.positive?
 
           bounds = [draft.charges_from_datetime, draft.charges_to_datetime]
@@ -89,7 +89,7 @@ module WalletStamps
       end
 
       def refuse(reason, context)
-        result.skip = {reason:, subscription_id:, billable_metric_id:, **context}
+        result.skip = {reason:, subscription_id:, period_start:, billable_metric_id:, **context}
         result
       end
     end

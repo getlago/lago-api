@@ -88,7 +88,7 @@ module Customers
 
       if overflow.empty?
         after_commit { marker.clear(customer) }
-      elsif unplanned?(overflow) && unskipped?(overflow)
+      elsif unknown?(overflow)
         eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow:, subscriptions: subscription_usages.map { it[:subscription] })
 
         if eligibility.plannable
@@ -102,16 +102,12 @@ module Customers
       end
     end
 
-    def unplanned?(overflow)
+    # What a run planned and what it or a refresh skipped, together, are what the overflow is compared with.
+    def unknown?(overflow)
       marker = WalletStamps::Readjustments::Marker
+      known = (marker.read(customer)[:overflow] || {}).merge(marker.read_skip(customer)[:overflow] || {})
 
-      marker.meaningful_change?(previous: marker.read(customer)[:overflow] || {}, current: overflow)
-    end
-
-    def unskipped?(overflow)
-      marker = WalletStamps::Readjustments::Marker
-
-      marker.meaningful_change?(previous: marker.read_skip(customer)[:overflow] || {}, current: overflow)
+      marker.meaningful_change?(previous: known, current: overflow)
     end
 
     def recompute_wallet_stamps
