@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe "Recurring metered current usage across a rate change" do
   let(:organization) { create(:organization, feature_flags: ["product_catalog", *snapshot_flags], webhook_url: nil) }
   let(:snapshot_flags) { [] }
-  let(:expected_march_snapshot_rows) { [] }
+  let(:expected_march_snapshot_rows) { [[4 * 4, 4]] } # Four March events at 4 units each.
   let(:march_snapshot_rows) { ContractRecurringAggregationSnapshot.where(organization:).pluck(:units, :events_count) }
   let(:customer) { organization.customers.find_by!(external_id: "usage-customer") }
   let(:contract) { organization.contracts.find_by!(external_id: "usage-contract") }
@@ -173,13 +173,13 @@ RSpec.describe "Recurring metered current usage across a rate change" do
   end
 
   context "without recurring snapshots" do
+    let(:snapshot_flags) { ["skip_recurring_aggregation_snapshots"] }
+    let(:expected_march_snapshot_rows) { [] }
+
     include_examples "a recurring balance across a rate change"
   end
 
-  context "with recurring snapshot writes and reads" do
-    let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
-    let(:expected_march_snapshot_rows) { [[4 * 4, 4]] } # Four March events at 4 units each.
-
+  context "with recurring snapshots enabled by default" do
     include_examples "a recurring balance across a rate change"
   end
 
