@@ -235,6 +235,21 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
         expect(result.moves.sole).to have_attributes(value: BigDecimal("3"), cost_cents: BigDecimal("300"), original_code: "wallet_a")
       end
     end
+
+    context "when a client re-sent a moved original with the same value under another code" do
+      let(:rows) do
+        events("e", 10) + [
+          row("e-11", 11, code: "wallet_c"),
+          row("e-11-wallet-readjustment-reversal", 11, value: -1),
+          row("e-11-wallet-readjustment-replacement", 11, code: "wallet_b")
+        ]
+      end
+
+      it "plans a repair of the pair: the reversal nets the total but not the wallet's split" do
+        expect(moves).to eq([["e-11", "wallet_c", "wallet_b", :repair]])
+        expect(result.moves.sole.original_code).to eq("wallet_c")
+      end
+    end
   end
 
   context "when the subscription started at a fractional second, so its first period does" do
@@ -709,30 +724,6 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
 
     it "plans nothing" do
       expect(result.moves).to eq([])
-    end
-  end
-
-  context "with two metrics stamped wallet_a in a period that has a finalized progressive invoice" do
-    let(:second_metric) { create(:sum_billable_metric, organization:, code: "images", field_name: "images") }
-    let(:second_charge) { create(:standard_charge, organization:, plan:, billable_metric: second_metric, accepts_target_wallet: true, properties: {amount: "1"}) }
-    let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing) }
-
-    before do
-      second_charge
-      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: base_time.to_i, invoicing_reason: :progressive_billing)
-      [["wallet_a", 1, 1000], ["wallet_b", 2, 500]].each do |code, priority, cents|
-        split = {"#{billable_metric.id}/wallet_a" => cents, "#{second_metric.id}/wallet_a" => cents}
-        create(:wallet, customer:, organization:, code:, priority:, ongoing_billable_metric_amounts: {subscription.id => {period_start => split}})
-      end
-    end
-
-    it "skips each metric with its own charge, the period being looked up once" do
-      expect(result.skipped.map { [it[:billable_metric_id], it[:charge_id], it[:reason], it[:invoice_id]] }).to match_array(
-        [
-          [billable_metric.id, charge.id, :progressive_invoice_in_period, invoice.id],
-          [second_metric.id, second_charge.id, :progressive_invoice_in_period, invoice.id]
-        ]
-      )
     end
   end
 

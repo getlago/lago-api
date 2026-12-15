@@ -145,8 +145,8 @@ module WalletStamps
 
       # One entry per original event, coded with the wallet that holds its usage now. A moved event has
       # a reversal that nets its original to zero and a replacement under the new code. A reversal that
-      # is no longer the exact negation of its original means the client re-sent the original with
-      # another value: the pair is planned again as a repair.
+      # is no longer the exact negation of its original (another value, or another code, which nets the total
+      # but not the wallet's split) means the client re-sent the original: the pair is planned again as a repair.
       def entries_of(rows, scope)
         rows.group_by { base_id(it.transaction_id) }.flat_map do |base_id, group|
           original = group.find { it.transaction_id == base_id }
@@ -163,7 +163,7 @@ module WalletStamps
             next []
           end
 
-          if reversal.value != -original.value
+          if reversal.value != -original.value || reversal.wallet_code != original.wallet_code
             @repairs[base_id] = scope.move(
               transaction_id: base_id, timestamp: original.timestamp, from_code: original.wallet_code, original_code: original.wallet_code, to_code: replacement.wallet_code,
               kind: :repair, value: original.value, price_bucket: original.price_bucket

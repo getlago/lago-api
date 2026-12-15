@@ -74,6 +74,29 @@ RSpec.describe WalletStamps::Readjustments::Eligibility do
     end
   end
 
+  context "with two metrics overflowing in a period that has a finalized progressive invoice" do
+    let(:key) { [subscription.id, period, metric.id, "wallet_a"] }
+    let(:other_key) { [subscription.id, period, other_metric.id, "wallet_a"] }
+    let(:overflow) { {key => 500, other_key => 500} }
+    let(:invoice) { create(:invoice, :finalized, customer:, organization:, invoice_type: :progressive_billing) }
+
+    before do
+      Invoices::CreateInvoiceSubscriptionService.call!(invoice:, subscriptions: [subscription], timestamp: Time.current.to_i, invoicing_reason: :progressive_billing)
+    end
+
+    it "skips each metric with its own charge, though the period outcome is cached for both" do
+      charges = subscription.plan.charges.index_by(&:billable_metric_id)
+
+      expect(result.plannable).to be(false)
+      expect(result.skips.map { [it[:billable_metric_id], it[:charge_id], it[:reason], it[:invoice_id]] }).to match_array(
+        [
+          [metric.id, charges[metric.id].id, :progressive_invoice_in_period, invoice.id],
+          [other_metric.id, charges[other_metric.id].id, :progressive_invoice_in_period, invoice.id]
+        ]
+      )
+    end
+  end
+
   context "with a metric that overflows under two codes and cannot be planned" do
     let(:metric) { create(:max_billable_metric, organization:, field_name: "tokens") }
     let(:overflow) { {[subscription.id, period, metric.id, "wallet_a"] => 500, [subscription.id, period, metric.id, "wallet_b"] => 500} }
