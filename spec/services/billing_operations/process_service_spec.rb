@@ -1877,6 +1877,45 @@ RSpec.describe BillingOperations::ProcessService do
       end
     end
 
+    context "with the rate change job of the grant's card still queued" do
+      let(:next_grant_at) { Time.utc(2026, 3, 1) }
+      let(:timestamp) { Time.utc(2026, 2, 1, 0, 3) }
+      let(:grant_product) { create(:product, :fixed, organization:) }
+      let(:grant_rate_card) { create(:rate_card, organization:, product: grant_product, billing_timing:, currency: "USD") }
+      let(:grant_rate) do
+        create(:rate_card_rate, organization:, rate_card: grant_rate_card, effective_from: Time.utc(2026, 3, 1))
+      end
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product: grant_product,
+          credit_amount_cents: 10_000, next_grant_at:)
+      end
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card: grant_rate_card, units: 1,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1), next_billing_at: Time.utc(2026, 3, 1))
+        travel_to(Time.utc(2026, 1, 31, 23, 59)) do
+          RateCardRates::UpdateService.call!(rate_card_rate: grant_rate, params: {effective_from: Time.utc(2026, 2, 1)})
+        end
+      end
+
+      it "bills without the grant, which the next settle after the job grants once" do
+        travel_to(timestamp) { expect(result).to be_success }
+
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+
+        travel_to(Time.utc(2026, 2, 1, 0, 5)) do
+          perform_enqueued_jobs(only: RateCardRates::ApplyRateChangeJob)
+          perform_enqueued_jobs(only: BillingOperations::ApplyRateChangeJob)
+        end
+        2.times do
+          travel_to(Time.utc(2026, 2, 1, 0, 12)) { CatalogWallets::SettleDueGrantsService.call!(catalog_wallet:) }
+        end
+
+        expect(CatalogWalletTransaction.where(catalog_wallet:).pluck(:source_cycle_started_at)).to eq([Time.utc(2026, 2, 1)])
+      end
+    end
+
     context "when the customer's wallet lock is held" do
       before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
 
