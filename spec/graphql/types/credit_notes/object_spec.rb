@@ -50,6 +50,7 @@ RSpec.describe Types::CreditNotes::Object do
     expect(subject).to have_field(:can_be_voided).of_type("Boolean!")
 
     expect(subject).to have_field(:external_integration_id).of_type("String")
+    expect(subject).to have_field(:external_integration_resource_type).of_type("CreditNoteExternalIntegrationResourceTypeEnum")
     expect(subject).to have_field(:integration_syncable).of_type("Boolean!")
   end
 
@@ -110,6 +111,48 @@ RSpec.describe Types::CreditNotes::Object do
 
       it "needs only the one document Xero syncs" do
         expect(integration_syncable).to be(false)
+      end
+    end
+  end
+
+  describe "#external_integration_id and #external_integration_resource_type" do
+    subject(:credit_note_type) { described_class.authorized_new(credit_note, context) }
+
+    let(:context) { GraphQL::Query::Context.new(query: GraphQL::Query.new(LagoApiSchema), values: {}) }
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 0, refund_amount_cents: 120) }
+
+    before { create(:quickbooks_customer, integration:, customer:) }
+
+    context "when a credit note that only refunds has its QuickBooks refund receipt" do
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "1055") }
+
+      it "returns the refund receipt" do
+        expect(credit_note_type.external_integration_id).to eq("1055")
+        expect(credit_note_type.external_integration_resource_type).to eq("refund_receipt")
+      end
+    end
+
+    context "when the credit note has both a credit memo and a refund receipt" do
+      let(:credit_note) { create(:credit_note, customer:, organization:, credit_amount_cents: 60, refund_amount_cents: 60) }
+
+      before do
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :refund_receipt, external_id: "1055")
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "1054")
+      end
+
+      it "returns the credit memo" do
+        expect(credit_note_type.external_integration_id).to eq("1054")
+        expect(credit_note_type.external_integration_resource_type).to eq("credit_note")
+      end
+    end
+
+    context "when the credit note is not synced" do
+      it "returns nothing" do
+        expect(credit_note_type.external_integration_id).to be_nil
+        expect(credit_note_type.external_integration_resource_type).to be_nil
       end
     end
   end

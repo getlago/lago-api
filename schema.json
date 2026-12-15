@@ -24657,6 +24657,18 @@
               "deprecationReason": null
             },
             {
+              "name": "externalIntegrationResourceType",
+              "description": "Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt",
+              "args": [],
+              "type": {
+                "kind": "ENUM",
+                "name": "CreditNoteExternalIntegrationResourceTypeEnum",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "fileUrl",
               "description": null,
               "args": [],
@@ -25554,6 +25566,29 @@
             },
             {
               "name": "credit_note_items",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "possibleTypes": null
+        },
+        {
+          "kind": "ENUM",
+          "name": "CreditNoteExternalIntegrationResourceTypeEnum",
+          "description": null,
+          "fields": null,
+          "inputFields": null,
+          "interfaces": null,
+          "enumValues": [
+            {
+              "name": "credit_note",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "refund_receipt",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null

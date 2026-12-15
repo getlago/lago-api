@@ -4955,6 +4955,11 @@ type CreditNote {
   description: String
   errorDetails: [ErrorDetail!]
   externalIntegrationId: String
+
+  """
+  Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt
+  """
+  externalIntegrationResourceType: CreditNoteExternalIntegrationResourceTypeEnum
   fileUrl: String
   fileUrlExpiresAt: ISO8601DateTime
   id: ID!
@@ -5039,6 +5044,11 @@ type CreditNoteEstimate {
 enum CreditNoteExportTypeEnum {
   credit_note_items
   credit_notes
+}
+
+enum CreditNoteExternalIntegrationResourceTypeEnum {
+  credit_note
+  refund_receipt
 }
 
 type CreditNoteItem {
