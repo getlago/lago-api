@@ -126,4 +126,18 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
       end
     end
   end
+
+  context "when the customer has no street address lines" do
+    let(:customer) { create_default(:customer, firstname:, lastname:, address_line1: nil, address_line2: nil) }
+    let(:firstname) { nil }
+    let(:lastname) { nil }
+
+    it "sends both address lines as nil in the create body" do
+      expect(payload.create_body.first).to include("address_line_1" => nil, "address_line_2" => nil)
+    end
+
+    it "sends both address lines as nil in the update body" do
+      expect(payload.update_body.first).to include("address_line_1" => nil, "address_line_2" => nil)
+    end
+  end
 end
