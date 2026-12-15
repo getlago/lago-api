@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe WalletStamps::Readjustments::PlanService, cache: :memory, clickhouse: {clean_before: true}, premium: true do
-  subject(:result) { described_class.call!(customer:, watermark:) }
+  subject(:result) { described_class.call!(customer:, watermark:, amounts: customer.wallets.active.in_application_order.index_with(&:ongoing_billable_metric_amounts)) }
 
   let(:organization) { create(:organization, clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"], feature_flags: ["top_prio_wallet_stamping"]) }
   let(:customer) { create(:customer, organization:) }

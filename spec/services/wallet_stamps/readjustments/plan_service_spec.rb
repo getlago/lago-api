@@ -12,7 +12,7 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
   let(:subscription) { create(:subscription, organization:, customer:, plan:, external_id: "ovf_s1", started_at: Time.zone.parse("2026-11-01")) }
   let(:charge) { create(:standard_charge, organization:, plan:, billable_metric:, accepts_target_wallet: true, properties: {amount: "1"}) }
   let(:watermark) { nil }
-  let(:amounts) { nil }
+  let(:amounts) { customer.wallets.active.in_application_order.index_with(&:ongoing_billable_metric_amounts) }
   let(:period_dates) { Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true) }
   let(:period_start) { period_dates.charges_from_datetime.iso8601 }
   let(:rows) { [] }
@@ -95,8 +95,8 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", :move] })
     end
 
-    it "reads the metric's events of the open period with no watermark when none is given" do
-      described_class.call!(customer:)
+    it "reads the metric's events of the open period with no cut when the watermark is nil" do
+      described_class.call!(customer:, watermark: nil, amounts:)
 
       expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(
         hash_including(
@@ -111,10 +111,14 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       )
     end
 
+    it "cannot be asked for without the refresh it follows" do
+      expect { described_class.call!(customer:) }.to raise_error(ArgumentError, /watermark|amounts/)
+    end
+
     it "does not read the marker, which only says what a run planned against" do
       WalletStamps::Readjustments::Marker.write(customer, overflow: {})
 
-      described_class.call!(customer:)
+      described_class.call!(customer:, watermark: nil, amounts:)
 
       expect(WalletStamps::Readjustments::EventsReader).to have_received(:call!).with(hash_including(watermark: nil))
     end

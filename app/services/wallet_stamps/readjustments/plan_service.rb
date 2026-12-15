@@ -56,9 +56,9 @@ module WalletStamps
 
       Entry = Data.define(:base_id, :timestamp, :value, :price_bucket, :code, :original_code, :moved)
 
-      # watermark: only events enriched up to it count. amounts: the split of the refresh the plan
-      # follows, per wallet; the split the wallets store when not given.
-      def initialize(customer:, watermark: nil, amounts: nil)
+      # watermark: only events enriched up to it count (nil reads without a cut). amounts: the split of the
+      # refresh the plan follows, per wallet. Both are required: a plan is of one refresh.
+      def initialize(customer:, watermark:, amounts:)
         @customer = customer
         @watermark = watermark
         @amounts = amounts
@@ -88,12 +88,10 @@ module WalletStamps
       attr_reader :customer, :watermark, :amounts
 
       def items
-        @items ||= if amounts
+        @items ||= begin
           wallets = customer.wallets.active.includes(:recurring_transaction_rules, :wallet_targets).in_application_order.reject(&:reserved_for_expiration_invoice?)
 
           DetectService.call!(wallets:, amounts:).items
-        else
-          DetectService.for_customer(customer).items
         end
       end
 
