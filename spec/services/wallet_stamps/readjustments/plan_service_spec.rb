@@ -431,6 +431,23 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
     end
   end
 
+  context "when a reversal has no replacement" do
+    let(:rows) do
+      events("e", 10) + [row("e-11", 11), row("e-11-wallet-readjustment-reversal", 11, value: -1)] + (12..15).map { row("e-#{it}", it) }
+    end
+
+    before do
+      create_wallet("wallet_a", 1, "wallet_a" => 1000)
+      create_wallet("wallet_b", 2, "wallet_a" => 500)
+      allow(Rails.logger).to receive(:warn)
+    end
+
+    it "plans the event as a rewrite to the payer, so the usage netted out by the reversal is billed again" do
+      expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", (it == 11) ? :rewrite : :move] })
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("lost replacement", "transaction_id=e-11"))
+    end
+  end
+
   context "with a charge filter priced apart" do
     let(:rows) { [row("m-1", 1, bucket: 1), row("m-2", 2), row("m-3", 3, bucket: 1)] }
 
