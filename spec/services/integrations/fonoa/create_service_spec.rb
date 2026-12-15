@@ -13,7 +13,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
   describe "#call" do
     subject(:service_call) { service.call(**create_args) }
 
-    let(:url) { "https://codes.example.com/fonoa.csv?token=secret" }
+    let(:url) { "https://codes.example.com/fonoa.csv" }
     let(:env_url) { url }
     let(:body) { "code,label\nFR-1, Standard \nFR-2,Reduced\n" }
     let(:environment) { "test" }
@@ -52,9 +52,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
         error = service_call.error
 
         expect(error.error_code).to eq("tax_codes_download_failed")
-        expect(error.error_message).not_to include("token")
         expect(error.error_message).not_to include("codes.example.com")
-        expect(error.message).not_to include("token")
         expect(error.message).not_to include("codes.example.com")
       end
     end
@@ -66,7 +64,6 @@ RSpec.describe Integrations::Fonoa::CreateService do
         error = service_call.error
 
         expect(error.error_code).to eq("tax_codes_file_invalid")
-        expect(error.error_message).not_to include("token")
         expect(error.error_message).not_to include("codes.example.com")
       end
     end

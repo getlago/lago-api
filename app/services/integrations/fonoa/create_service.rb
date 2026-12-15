@@ -34,7 +34,7 @@ module Integrations
 
         ActiveRecord::Base.transaction do
           integration.save!
-          # Bulk insert: the file holds thousands of validated rows.
+          # Bulk insert: parse already checked every row.
           IntegrationItem.insert_all!(rows(integration, codes)) # rubocop:disable Rails/SkipsModelValidations
         end
 
@@ -45,7 +45,7 @@ module Integrations
       rescue InvalidFile => e
         result.third_party_failure!(third_party: THIRD_PARTY, error_code: "tax_codes_file_invalid", error_message: e.message)
       rescue *DOWNLOAD_ERRORS => e
-        # HttpError#message includes the URL, which carries a secret.
+        # HttpError#message includes the URL, which must not reach the error.
         reason = e.is_a?(LagoHttpClient::HttpError) ? "HTTP #{e.error_code}" : e.class.name
         result.third_party_failure!(third_party: THIRD_PARTY, error_code: "tax_codes_download_failed", error_message: reason)
       end
@@ -53,11 +53,8 @@ module Integrations
       private
 
       def download(url)
-        # The client sends only the URL path, so the query string (a token) goes through params.
-        query = URI.decode_www_form(URI(url).query.to_s).presence
-
         LagoHttpClient::Client.new(url, open_timeout: DOWNLOAD_TIMEOUT, read_timeout: DOWNLOAD_TIMEOUT)
-          .get(params: query, json: false)
+          .get(json: false)
           .body
       end
 
