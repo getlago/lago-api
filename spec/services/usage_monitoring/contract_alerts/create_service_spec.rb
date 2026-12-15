@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
   subject(:result) { described_class.call(organization:, contract:, params:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog contract_lifetime_alerts]) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:product) { create(:product, organization:) }
   let_it_be(:product_filter) { create(:product_filter, organization:, product:) }
@@ -52,6 +52,7 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
       product:,
       product_filter:,
       with_product_filters: false,
+      window_type: "contract_interval",
       direction: "increasing",
       previous_value: 0,
       previous_windows: {},
@@ -227,6 +228,115 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
     it "returns a validation failure on product_filter_codes with its limit" do
       expect(result.error.messages).to eq({"scope[0].product_filter_codes": ["value_is_invalid"]})
       expect(result.error.meta).to eq({"scope[0].product_filter_codes": {max_items: 1}})
+    end
+  end
+
+  context "with a lifetime window" do
+    let(:params) { super().merge(window: {type: "lifetime"}) }
+
+    it "creates a lifetime alert" do
+      expect(result).to be_success
+      expect(result.alert).to have_attributes(alert_type: "usage_units", product:, product_filter:, window_type: "lifetime")
+    end
+  end
+
+  [nil, {type: "contract_interval"}].each do |window|
+    context "with window #{window.inspect}" do
+      let(:params) { super().merge(window:) }
+
+      it "creates a contract interval alert" do
+        expect(result).to be_success
+        expect(result.alert.window_type).to eq("contract_interval")
+      end
+    end
+  end
+
+  ["lifetime", ["lifetime"]].each do |window|
+    context "with window #{window.inspect}" do
+      let(:params) { super().merge(window:) }
+
+      it "returns a validation failure on window" do
+        expect(result.error.messages).to eq({window: ["value_is_invalid"]})
+        expect(organization.contract_alerts).to be_empty
+      end
+    end
+  end
+
+  [{}, {type: nil}, {type: "rolling"}, {type: ""}, {type: 1}].each do |window|
+    context "with window #{window.inspect}" do
+      let(:params) { super().merge(window:) }
+
+      it "returns a validation failure on the type, with the types allowed" do
+        expect(result.error.messages).to eq({"window.type": ["value_is_invalid"]})
+        expect(result.error.meta).to eq({"window.type": {allowed_values: %w[contract_interval lifetime]}})
+      end
+    end
+  end
+
+  context "when contract_lifetime_alerts is off" do
+    before { organization.disable_feature_flag!(:contract_lifetime_alerts) }
+
+    it "creates a contract interval alert" do
+      expect(result).to be_success
+      expect(result.alert.window_type).to eq("contract_interval")
+    end
+
+    context "with a lifetime window" do
+      let(:params) { super().merge(window: {type: "lifetime"}) }
+
+      it "returns a forbidden failure" do
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("feature_unavailable")
+        expect(organization.contract_alerts).to be_empty
+      end
+    end
+  end
+
+  %i[custom_billable_metric unique_count_billable_metric].each do |metric_factory|
+    context "with a lifetime window on a product of a #{metric_factory}" do
+      let(:metric_product) { create(:product, organization:, billable_metric: create(metric_factory, organization:)) }
+      let(:entry) { {type: "contract", product_code: metric_product.code} }
+      let(:params) { super().merge(window: {type: "lifetime"}) }
+
+      before { price_on(contract, metric_product) }
+
+      it "returns a validation failure on the type of a units alert, with the window allowed" do
+        expect(result.error.messages).to eq({"window.type": ["value_is_invalid"]})
+        expect(result.error.meta).to eq({"window.type": {allowed_values: ["contract_interval"]}})
+        expect(organization.contract_alerts).to be_empty
+      end
+
+      context "with an amount alert" do
+        let(:params) { super().merge(alert_type: "usage_amount") }
+
+        it "creates the lifetime alert, as billed amounts add up" do
+          expect(result).to be_success
+          expect(result.alert).to have_attributes(alert_type: "usage_amount", product: metric_product, window_type: "lifetime")
+        end
+      end
+
+      context "with a contract interval window" do
+        let(:params) { super().merge(window: {type: "contract_interval"}) }
+
+        it "creates the units alert" do
+          expect(result).to be_success
+          expect(result.alert).to have_attributes(alert_type: "usage_units", product: metric_product, window_type: "contract_interval")
+        end
+      end
+    end
+  end
+
+  context "with lifetime units on a product of a recurring unique count" do
+    let(:metric) { create(:unique_count_billable_metric, :recurring, organization:) }
+    let(:metric_product) { create(:product, organization:, billable_metric: metric) }
+    let(:entry) { {type: "contract", product_code: metric_product.code} }
+    let(:params) { super().merge(window: {type: "lifetime"}) }
+
+    before { price_on(contract, metric_product) }
+
+    it "creates the alert, as the open period carries the value over" do
+      expect(result).to be_success
+      expect(result.alert).to have_attributes(alert_type: "usage_units", product: metric_product, window_type: "lifetime")
     end
   end
 
@@ -460,6 +570,26 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
 
       it "creates the alert" do
         expect(result).to be_success
+      end
+    end
+
+    context "with a lifetime window" do
+      let(:params) { super().merge(window: {type: "lifetime"}) }
+
+      it "creates the lifetime alert next to it" do
+        expect(result).to be_success
+        expect(organization.contract_alerts.where(product:, product_filter:).pluck(:window_type))
+          .to match_array(%w[contract_interval lifetime])
+      end
+
+      context "when the scope already has a lifetime alert of this type too" do
+        before do
+          create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: contract.external_id, product:, product_filter:)
+        end
+
+        it "returns alert_already_exists on base" do
+          expect(result.error.messages).to eq({base: ["alert_already_exists"]})
+        end
       end
     end
   end
