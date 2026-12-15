@@ -11,7 +11,7 @@ module Entitlement
       contract = organization.contracts.find_by(id: filters.contract_id)
       return result.not_found_failure!(resource: "contract") unless contract
 
-      granting_ids = SubscriptionEntitlement.for_contract(contract).map(&:granting_entitlement_id)
+      granting_ids = SubscriptionEntitlement.for_contract(contract, without_privileges: true).map(&:granting_entitlement_id)
       entitlements = Entitlement.where(organization:, id: granting_ids)
       entitlements = with_date_range(entitlements, :created_at)
 

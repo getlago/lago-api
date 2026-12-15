@@ -38,14 +38,15 @@ module Entitlement
     end
 
     # Catalog plans have no parent, so there is no fallback as for subscriptions.
-    # `feature_ids` limits the read to these features.
-    def self.for_contract(contract, feature_ids: nil)
+    # `feature_ids` limits the read to these features. `without_privileges` leaves the privileges unread.
+    def self.for_contract(contract, feature_ids: nil, without_privileges: false)
       SubscriptionEntitlementQuery.call(
         organization: contract.organization,
         filters: {
           contract_id: contract.id,
           catalog_plan_id: contract.catalog_plan_id,
-          entitlement_feature_ids: feature_ids
+          entitlement_feature_ids: feature_ids,
+          without_privileges:
         }
       ).each { it.contract = contract }
     end

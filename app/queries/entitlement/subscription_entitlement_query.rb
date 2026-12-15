@@ -3,7 +3,7 @@
 module Entitlement
   class SubscriptionEntitlementQuery < BaseQuery
     Result = BaseResult[:entitlements]
-    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id, :entitlement_feature_ids]
+    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id, :entitlement_feature_ids, :without_privileges]
 
     # Owner columns interpolated into the SQL. They only come from this list, never from input.
     OWNERS = {
@@ -21,6 +21,8 @@ module Entitlement
       features = features_result.map do |row|
         SubscriptionEntitlement.new(row)
       end
+      # Callers that only need the rows that grant each feature skip the read of the privileges.
+      return features if filters.without_privileges
 
       plan_entitlement_ids = features.map(&:plan_entitlement_id).compact.uniq
       sub_entitlement_ids = features.map(&:sub_entitlement_id).compact.uniq

@@ -154,6 +154,23 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
         end
       end
 
+      context "without privileges" do
+        subject do
+          described_class.call(organization:, filters: {subscription_id:, plan_id:, without_privileges: true})
+        end
+
+        it "returns the features without reading their privileges" do
+          queries = []
+          callback = ->(*, payload) { queries << payload[:name] }
+          features = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { subject }
+
+          expect(features.map(&:code)).to match_array(%w[seats storage support])
+          expect(features.map(&:privileges)).to eq([nil, nil, nil])
+          expect(queries).to include("subscription_entitlement_features")
+          expect(queries).not_to include("subscription_entitlement_privileges")
+        end
+      end
+
       context "when a plan feature was removed" do
         it "doesn't return the removed feature" do
           create(:subscription_feature_removal, subscription:, feature: seats)
