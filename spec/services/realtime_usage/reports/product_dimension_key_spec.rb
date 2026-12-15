@@ -84,6 +84,21 @@ RSpec.describe RealtimeUsage::Reports::ProductDimensionKey do
     end
   end
 
+  context "with a kept filter whose values were replaced" do
+    let(:matched_filter_ids) { [set(region_eu)] }
+    let(:params) { {values: [{billable_metric_filter_id: region.id, value: "us"}]} }
+
+    before do
+      region_eu
+      # Time stands still, so the update discards the old values at the instant it creates the new ones.
+      travel_to(1.day.from_now) { ProductFilters::UpdateService.call!(product_filter: region_eu, params:) }
+    end
+
+    it "keys it on its new values only" do
+      expect(dimension_key.sql).to include(%(['#{set(region_eu)}'], ['{"region":["us"]}']))
+    end
+  end
+
   context "with a deleted filter whose values were replaced while it was used" do
     let(:matched_filter_ids) { [set(region_eu)] }
 

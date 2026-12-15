@@ -387,7 +387,7 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
         expect(report.dimensions.map { |dimension| [dimension.name, dimension.values, dimension.units.to_f] }).to eq(
           [["eu, gold", {"region" => ["eu"], "tier" => ["gold"]}, 10.0], ["eu", {"region" => ["eu"]}, 5.0], [nil, {}, 2.0]]
         )
-        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 7.0, 0.0])
+        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 7.0, 0.0]) # 09:00: 10; 10:00: 5 + 2; 11:00: none
       end
 
       context "with dimension keys" do
@@ -413,8 +413,9 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
         report = result.billable_metrics.sole
 
         expect(report.units).to eq(13) # 6 + 4 from the filtered product at 09:30, 3 from the other at 10:30
+        # 7: 4 unfiltered at 09:30 + 3 from second_product at 10:30
         expect(report.dimensions.map { |dimension| [dimension.name, dimension.units.to_f] }).to eq([[nil, 7.0], ["eu", 6.0]])
-        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 3.0, 0.0])
+        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 3.0, 0.0]) # 09:00: 6 + 4; 10:00: 3; 11:00: none
       end
     end
 
@@ -481,6 +482,14 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
       it "fails with a validation error" do
         expect(result.error).to be_a(BaseService::ValidationFailure)
         expect(result.error.messages).to eq({external_subscription_id: ["not_on_pipeline"]})
+      end
+    end
+
+    context "with a blank external subscription id" do
+      let(:external_subscription_id) { "" }
+
+      it "ignores it" do
+        expect(result).to be_success
       end
     end
   end

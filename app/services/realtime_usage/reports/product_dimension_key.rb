@@ -2,10 +2,8 @@
 
 module RealtimeUsage
   module Reports
-    # A product bucket holds every filter its events matched. Its dimension is the winner of that
-    # set by the static precedence billing falls back to, so a page names an event once, with the
-    # values and key a charge filter would have. Billing ranks a segment's priced filters first,
-    # which can split overlapping filters differently from an invoice; the units per metric match.
+    # A bucket's dimension is the winner of its matched filters by the static precedence billing falls
+    # back to; billing ranks a segment's priced filters first, so overlapping filters can split differently.
     class ProductDimensionKey < DimensionKey
       # FilterPrecedence ranks a filter on its values, which a deleted filter only has discarded.
       Filter = Struct.new(:id, :created_at, :to_h_with_all_values, :to_h) do
@@ -24,10 +22,8 @@ module RealtimeUsage
         new(filters: sets)
       end
 
-      # Buckets outlive the filters they matched, so a deleted filter keeps the values it had when
-      # it was deleted: an update discards the previous values before creating the next ones, so
-      # those are the values kept, or discarded after the last one was created. A value on
-      # every value of its key is written as a charge filter writes it, which its name reads as.
+      # Buckets outlive their filters, so a filter keeps the values of its last update (which discards
+      # the previous ones before creating the next), discarded or not.
       def self.load_filters(organization, filter_ids)
         values = ProductFilterValue.with_discarded
           .where(organization_id: organization.id, product_filter_id: filter_ids)

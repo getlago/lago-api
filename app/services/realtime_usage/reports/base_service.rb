@@ -49,8 +49,8 @@ module RealtimeUsage
       # answer an empty page.
       def pipeline_errors
         field = if bucket_source.is_a?(ProductSource)
-          :external_subscription_id if external_subscription_id
-        elsif external_contract_id
+          :external_subscription_id if external_subscription_id.present?
+        elsif external_contract_id.present?
           :external_contract_id
         end
 

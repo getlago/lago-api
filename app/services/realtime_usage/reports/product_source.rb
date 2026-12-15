@@ -45,12 +45,8 @@ module RealtimeUsage
         ProductDimensionKey.build(organization:, matched_filter_ids:)
       end
 
-      # An event lands in every product of its contract that reads its metric, so one product is
-      # read per contract, metric and bucket. Products are ranked over the whole window, the one
-      # splitting the usage the finest first, then the smallest id, so a bucket only moves to
-      # another product when the first one has no rows there: a product swapped or added within
-      # the window keeps the buckets it was read on. A rank per bucket would move ties between
-      # products, splitting the same usage under other dimensions and adding up their maxes.
+      # An event lands in every product of its contract reading its metric, so one product is read per
+      # bucket; products rank over the whole window, so a product swapped within it keeps its buckets.
       def read_items_condition(metric_scope)
         ranks = metric_scope
           .group(:code, :contract_id, :product_id)

@@ -163,6 +163,7 @@ RSpec.describe RealtimeUsage::Reports::EventsService, clickhouse: {clean_before:
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
     it "counts the events of a metric once per contract, whatever the products reading it" do
+      # 09:00: the max of the two products' 4 on one contract; 11:00: 3 on the other contract
       expect(result.events.points.map(&:events_count)).to eq([4, 0, 3, 0])
       expect(result.events.last_ingested_at).to eq(Time.zone.parse("2026-08-24 11:16:00"))
     end
