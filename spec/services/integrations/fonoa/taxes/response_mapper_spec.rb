@@ -255,6 +255,51 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
+    context "with a us line taxed by its state and its county" do
+      let(:fee_amounts) { [10_000] }
+      let(:line_tax) { "6.25" }
+      let(:response_items) do
+        [
+          response_item("1", net: 100, tax: line_tax, breakdown: [
+            {"type" => "indirect", "tax_type" => "SALES_TAX", "name" => "State", "rate" => BigDecimal("0.05"), "amount" => BigDecimal("5.00")},
+            {"type" => "indirect", "tax_type" => "SALES_TAX", "name" => "County", "rate" => BigDecimal("0.0125"), "amount" => BigDecimal("1.25")}
+          ])
+        ]
+      end
+      let(:result_overrides) { {"total_net" => BigDecimal("100"), "total_indirect_tax_amount" => BigDecimal("6.25")} }
+
+      it "maps each breakdown entry" do
+        # 5.00 + 1.25 = 6.25, so 625 cents
+        expect(results).to eq(
+          [
+            Integrations::Aggregator::Taxes::TaxResult.new(
+              item_key: fees[0].item_key,
+              item_id: fees[0].item_id,
+              item_code: tax_code,
+              amount_cents: 10_000,
+              tax_amount_cents: 625,
+              tax_breakdown: [
+                Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem.new(
+                  name: "State", rate: "0.05", tax_amount: 500, type: "indirect", allocated_amount_cents: 500
+                ),
+                Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem.new(
+                  name: "County", rate: "0.0125", tax_amount: 125, type: "indirect", allocated_amount_cents: 125
+                )
+              ]
+            )
+          ]
+        )
+      end
+
+      context "when the entries do not add up to the line tax" do
+        let(:line_tax) { "6.24" }
+
+        it "raises amount_mismatch" do
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+        end
+      end
+    end
+
     context "with 3 lines of 10.03 at 20% and a total of 6.02" do
       let(:fee_amounts) { [1003, 1003, 1003] }
       let(:response_items) do
