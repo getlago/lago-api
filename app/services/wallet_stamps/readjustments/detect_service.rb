@@ -11,10 +11,6 @@ module WalletStamps
       Result = BaseResult[:items, :overflow]
 
       Item = Data.define(:subscription_id, :period_start, :billable_metric_id, :code, :share, :payers) do
-        def overflow
-          payers.sum { |_code, cents| cents }
-        end
-
         def key
           [subscription_id, period_start, billable_metric_id, code]
         end

@@ -88,13 +88,21 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
       expect(change?({key => {"wallet_b" => 300, "wallet_c" => 200}}, {key => {"wallet_b" => 250, "wallet_c" => 250}})).to be(false)
     end
 
-    it "is true when a payer disappears with 100 subunits or more, and false under that" do
-      expect(change?({key => {"wallet_b" => 500, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(true)
-      expect(change?({key => {"wallet_b" => 50, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(false)
+    it "is true when a payer disappears with 100 subunits, and false with 99" do
+      expect(change?({key => {"wallet_b" => 100, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(true)
+      expect(change?({key => {"wallet_b" => 99, "wallet_c" => 200}}, {key => {"wallet_c" => 200}})).to be(false)
     end
 
-    it "is true for a payer that is new to the key, whatever it covers" do
-      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500, "wallet_c" => 1}})).to be(true)
+    it "is false for a payer that is new to the key at a cent, as the rounding of the allocator makes it flicker" do
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500, "wallet_c" => 1}})).to be(false)
+    end
+
+    it "is true for a payer that is new to the key at 100 subunits" do
+      expect(change?({key => {"wallet_b" => 500}}, {key => {"wallet_b" => 500, "wallet_c" => 100}})).to be(true)
+    end
+
+    it "is true when two payers each move 99 the same way, the total moving 198" do
+      expect(change?({key => {"wallet_b" => 300, "wallet_c" => 300}}, {key => {"wallet_b" => 399, "wallet_c" => 399}})).to be(true)
     end
 
     it "is false when the overflow only lost a key" do
@@ -183,12 +191,12 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     it "keeps the keys of both entries that are asked for, with the time they were skipped" do
       earlier = 30.minutes.ago
       described_class.write(customer, overflow: {key => {"wallet_b" => 500}, other => {"wallet_b" => 100}})
-      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}, other => {"wallet_b" => 100}}, skipped_at: {key => earlier})
+      described_class.write_skip(customer, overflow: {key => {"wallet_b" => 700}, other => {"wallet_b" => 100}}, skipped_at: {other => earlier})
 
       described_class.prune(customer, keys: [other])
 
       expect(described_class.read(customer)).to eq({overflow: {other => {"wallet_b" => 100}}})
-      expect(described_class.known(customer)).to include(skipped: {other => {"wallet_b" => 100}}, skipped_at: {other => Time.current})
+      expect(described_class.known(customer)).to include(skipped: {other => {"wallet_b" => 100}}, skipped_at: {other => earlier})
     end
 
     it "writes nothing when no key has gone" do

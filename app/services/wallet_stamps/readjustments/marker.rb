@@ -73,9 +73,10 @@ module WalletStamps
         changed(previous:, current:).any?
       end
 
-      # The keys of current that are new or whose payers changed: a payer that is new to the key, one that
-      # moved by MEANINGFUL_CHANGE_CENTS or more, or one that disappeared with that much. The total of a key
-      # can stay the same while another wallet takes the bucket, which is a change.
+      # The keys of current that are new or whose payers changed: a payer that moved by
+      # MEANINGFUL_CHANGE_CENTS or more (one that is new or gone moves from or to 0), or the total of the key
+      # moving that much, which several payers each under it can add up to. The total of a key can stay the
+      # same while another wallet takes the bucket, which is a change.
       def self.changed(previous:, current:)
         current.select { |key, payers| moved?(previous[key], payers) }
       end
@@ -83,8 +84,9 @@ module WalletStamps
       def self.moved?(before, after)
         return true unless before
 
-        after.any? { |code, cents| !before.key?(code) || (cents - before[code]).abs >= MEANINGFUL_CHANGE_CENTS } ||
-          before.any? { |code, cents| !after.key?(code) && cents >= MEANINGFUL_CHANGE_CENTS }
+        moved_by_payer = (before.keys | after.keys).any? { |code| (after.fetch(code, 0) - before.fetch(code, 0)).abs >= MEANINGFUL_CHANGE_CENTS }
+
+        moved_by_payer || (after.values.sum - before.values.sum).abs >= MEANINGFUL_CHANGE_CENTS
       end
 
       # Drops the keys that are not in keys from both entries, so a key that stopped overflowing does not
