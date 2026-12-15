@@ -89,16 +89,21 @@ RSpec.describe "API v2 routing parity" do
   it "routes the plan entitlement routes to the v2 controllers under /api/v2" do
     {
       [:get, "/plans/foo/entitlements"] => {controller: "api/v2/plans/entitlements", action: "index", plan_code: "foo"},
-      [:post, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "create", plan_code: "foo"},
-      [:patch, "/plans/foo/entitlements"] => {controller: "api/v2/plans/legacy_entitlements", action: "update", plan_code: "foo"},
+      [:post, "/plans/foo/entitlements"] => {controller: "api/v2/plans/entitlements", action: "create", plan_code: "foo"},
+      [:patch, "/plans/foo/entitlements"] => {controller: "api/v2/plans", action: "update", code: "foo/entitlements"},
       [:get, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "show", plan_code: "foo", code: "seats.v2"},
       [:delete, "/plans/foo/entitlements/seats.v2"] => {controller: "api/v2/plans/entitlements", action: "destroy", plan_code: "foo", code: "seats.v2"},
       [:delete, "/plans/foo/entitlements/seats.v2/privileges/max.v1"] => {
-        controller: "api/v2/plans/legacy_entitlements", action: "destroy_privilege", plan_code: "foo", code: "seats.v2", privilege_code: "max.v1"
+        controller: "api/v2/plans/entitlements", action: "destroy", plan_code: "foo", code: "seats.v2/privileges/max.v1"
       }
     }.each do |(method, path), expected|
       expect(Rails.application.routes.recognize_path("/api/v2#{path}", method:)).to eq(expected)
     end
+  end
+
+  it "routes the plan entitlements collection POST to the native v2 controller under /api/v2" do
+    expect(Rails.application.routes.recognize_path("/api/v2/plans/foo/entitlements", method: :post))
+      .to eq(controller: "api/v2/plans/entitlements", action: "create", plan_code: "foo")
   end
 
   it "does not route the plan entitlements collection DELETE to the v1 plan destroy under /api/v2" do
@@ -327,11 +332,11 @@ RSpec.describe "API v2 routing parity" do
     expect(recognized).to include(controller: "api/v2/customers/invoices", customer_external_id: "acme.eu")
   end
 
-  it "routes a contract privilege removal ahead of the greedy feature code" do
+  it "routes the removed phase 1 contract entitlement writes to the not found route and the feature removal" do
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements", method: :patch))
-      .to eq(controller: "api/v2/contracts/legacy_entitlements", action: "update", external_id: "ct.eu")
+      .to eq(controller: "application", action: "not_found", unmatched: "api/v2/contracts/ct.eu/entitlements")
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements/seats.v2/privileges/max.admins", method: :delete))
-      .to eq(controller: "api/v2/contracts/legacy_entitlements", action: "destroy_privilege", external_id: "ct.eu", code: "seats.v2", privilege_code: "max.admins")
+      .to eq(controller: "api/v2/contracts/entitlements", action: "destroy", external_id: "ct.eu", code: "seats.v2/privileges/max.admins")
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements/seats.v2", method: :delete))
       .to eq(controller: "api/v2/contracts/entitlements", action: "destroy", external_id: "ct.eu", code: "seats.v2")
   end
@@ -341,6 +346,8 @@ RSpec.describe "API v2 routing parity" do
       .to eq(controller: "api/v2/contracts/entitlements", action: "show", external_id: "ct.eu", code: "seats.v2")
     expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements", method: :get))
       .to eq(controller: "api/v2/contracts/entitlements", action: "index", external_id: "ct.eu")
+    expect(Rails.application.routes.recognize_path("/api/v2/contracts/ct.eu/entitlements", method: :post))
+      .to eq(controller: "api/v2/contracts/entitlements", action: "create", external_id: "ct.eu")
   end
 
   it "routes a contract wallet transaction create to its v2 controller, whatever the wallet code" do

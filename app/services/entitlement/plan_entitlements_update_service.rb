@@ -25,8 +25,8 @@ module Entitlement
     # NOTE: send_webhook gates the activity log too: both represent the same plan.updated event.
     #       It is set to false when invoked from the plan create/update mutations, where the plan
     #       service already emits the plan event, to avoid duplicates.
-    #       A catalog plan gets no plan.updated event: with the entitlement_events flag, each entitlement it changes
-    #       gets its own activity log and webhook, and without it nothing is sent.
+    #       A catalog plan gets no plan.updated event: each entitlement it changes gets its own activity log and
+    #       webhook instead.
     activity_loggable(
       action: "plan.updated",
       record: -> { plan },
@@ -79,15 +79,10 @@ module Entitlement
       catalog_plan? ? {catalog_plan: plan} : {plan:}
     end
 
-    # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-    def entitlement_events?
-      catalog_plan? && organization.feature_flag_enabled?(:entitlement_events)
-    end
-
     # The logs and the webhooks render every entitlement of the plan before and after the call, so they are only
     # built when one of them can be sent.
     def render_entitlement_changes?
-      entitlement_events? && (Utils::ActivityLog.available? || send_entitlement_webhooks?)
+      catalog_plan? && (Utils::ActivityLog.available? || send_entitlement_webhooks?)
     end
 
     # The jobs are enqueued in one bulk push, which skips the endpoint check of SendWebhookJob.perform_later.

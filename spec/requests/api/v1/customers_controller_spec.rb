@@ -931,6 +931,73 @@ RSpec.describe Api::V1::CustomersController do
       end
     end
 
+    context "when an existing Stripe customer replaces customer_balance" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
+      let(:funding_section) do
+        create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+      end
+      let(:manual_section) { create(:invoice_custom_section, organization:) }
+      let(:create_params) do
+        {
+          external_id: customer.external_id,
+          billing_configuration: {
+            payment_provider: "stripe",
+            payment_provider_code: stripe_provider.code,
+            provider_customer_id: "cus_funding",
+            provider_payment_methods: %w[sepa_debit card]
+          }
+        }
+      end
+
+      before do
+        create(
+          :stripe_customer,
+          customer:,
+          payment_provider: stripe_provider,
+          provider_customer_id: "cus_funding",
+          provider_payment_methods: %w[customer_balance]
+        )
+        create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+        create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+
+        allow(::Stripe::Customer).to receive(:update).and_return(BaseService::Result.new)
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:customer][:billing_configuration][:provider_payment_methods]).to eq(%w[sepa_debit card])
+        expect(json[:customer][:applicable_invoice_custom_sections].map { it[:code] }).to eq([manual_section.code])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+
+      context "when the payment methods keep customer_balance" do
+        let(:create_params) do
+          {
+            external_id: customer.external_id,
+            billing_configuration: {
+              payment_provider: "stripe",
+              payment_provider_code: stripe_provider.code,
+              provider_customer_id: "cus_funding",
+              provider_payment_methods: %w[customer_balance]
+            }
+          }
+        end
+
+        it "keeps the funding instructions section attached" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:customer][:applicable_invoice_custom_sections].map { it[:code] })
+            .to match_array([manual_section.code, funding_section.code])
+          expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+        end
+      end
+    end
+
     context "when billing_entity_code is provided" do
       let(:billing_entity) { create(:billing_entity, organization:) }
       let(:create_params) do

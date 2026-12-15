@@ -416,6 +416,16 @@ RSpec.describe Credits::AppliedCouponService do
           expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
         end
 
+        it "refreshes the invoice fees already loaded by the caller" do
+          invoice.fees.reload.to_a
+
+          credit_service.call
+
+          # the whole fixed 12 cents coupon goes to the only plan fee
+          expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(12)
+          expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(0)
+        end
+
         context "when plan limitation does not applies" do
           let(:subscription) { create(:subscription, customer:) }
 
@@ -493,6 +503,17 @@ RSpec.describe Credits::AppliedCouponService do
             expect(fee1.reload.precise_coupons_amount_cents).to eq(18)
             expect(fee2.reload.precise_coupons_amount_cents).to eq(54)
             expect(fee3.reload.precise_coupons_amount_cents).to eq(0)
+          end
+
+          it "refreshes the invoice fees already loaded by the caller" do
+            invoice.fees.reload.to_a
+
+            credit_service.call
+
+            # 12 cents weighted on what is left of each metric fee: (50 - 15) and (150 - 45), out of 140
+            expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(15 + 12 * 35 / 140) # 18
+            expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(45 + 12 * 105 / 140) # 54
+            expect(invoice.fees.find { it.id == fee3.id }.precise_coupons_amount_cents).to eq(0)
           end
         end
 

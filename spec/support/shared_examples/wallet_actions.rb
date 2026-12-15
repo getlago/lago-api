@@ -738,6 +738,20 @@ RSpec.shared_examples "a wallet create endpoint" do
       expect(response).to have_http_status(:unprocessable_content)
       expect(json[:error_details][:code]).to eq(["value_already_exist"])
     end
+
+    context "when a concurrent request wrote it after the uniqueness check" do
+      before do
+        # The uniqueness validation ran before the concurrent request committed.
+        allow_any_instance_of(Wallet).to receive(:validate_unique_code_per_customer) # rubocop:disable RSpec/AnyInstance
+      end
+
+      it "returns an error and writes nothing" do
+        expect { subject }.not_to change(Wallet, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:code]).to eq(["value_already_exist"])
+      end
+    end
   end
 
   context "with applied_invoice_custom_sections in response" do

@@ -20,7 +20,7 @@ module Mutations
       def resolve(id:, cascade_updates: false)
         charge = current_organization.charges.parents.find_by(id:)
 
-        result = ::Charges::DestroyService.call(charge:, cascade_updates:)
+        result = ::Charges::DestroyService.call(charge:, cascade_updates:, notify_plan_update: true)
 
         result.success? ? result.charge : result_error(result)
       end
