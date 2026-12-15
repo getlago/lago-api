@@ -4512,6 +4512,8 @@ input CreatePaymentProviderCustomerInput {
 Apply rate card to plan input arguments
 """
 input CreatePlanAppliedRateCardInput {
+  billingScope: ContractAppliedRateCardBillingScopeEnum
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -4955,6 +4957,11 @@ type CreditNote {
   description: String
   errorDetails: [ErrorDetail!]
   externalIntegrationId: String
+
+  """
+  Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt
+  """
+  externalIntegrationResourceType: CreditNoteExternalIntegrationResourceTypeEnum
   fileUrl: String
   fileUrlExpiresAt: ISO8601DateTime
   id: ID!
@@ -5039,6 +5046,11 @@ type CreditNoteEstimate {
 enum CreditNoteExportTypeEnum {
   credit_note_items
   credit_notes
+}
+
+enum CreditNoteExternalIntegrationResourceTypeEnum {
+  credit_note
+  refund_receipt
 }
 
 type CreditNoteItem {
@@ -13082,6 +13094,7 @@ type Plan {
 Rate card applied to a plan
 """
 type PlanAppliedRateCard {
+  billingScope: ContractAppliedRateCardBillingScopeEnum!
   catalogPlan: CatalogPlan!
   createdAt: ISO8601DateTime!
   id: ID!
@@ -14583,27 +14596,27 @@ type Query {
   """
   Query the real-time usage of a billable metric, per period and per dimension
   """
-  realtimeUsageBillableMetric(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetric!
+  realtimeUsageBillableMetric(billableMetricCode: String!, dimensionKeys: [String!], externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetric!
 
   """
   Query the real-time usage of the billable metrics of the organization, per period and per dimension
   """
-  realtimeUsageBillableMetrics(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetricCollection!
+  realtimeUsageBillableMetrics(externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageBillableMetricCollection!
 
   """
   Query the dimensions of a billable metric, biggest first, over the longest window by default
   """
-  realtimeUsageDimensionNames(billableMetricCode: String!, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, toDatetime: ISO8601DateTime): [RealtimeUsageDimensionName!]!
+  realtimeUsageDimensionNames(billableMetricCode: String!, externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, toDatetime: ISO8601DateTime): [RealtimeUsageDimensionName!]!
 
   """
   Query every dimension of a billable metric, with its real-time usage per period
   """
-  realtimeUsageDimensions(billableMetricCode: String!, dimensionKeys: [String!], externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageDimensionRowCollection!
+  realtimeUsageDimensions(billableMetricCode: String!, dimensionKeys: [String!], externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, limit: Int, page: Int, toDatetime: ISO8601DateTime): RealtimeUsageDimensionRowCollection!
 
   """
   Query the events counted on the usage-based charges of the organization, per period
   """
-  realtimeUsageEvents(externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageEvents!
+  realtimeUsageEvents(externalContractId: String, externalCustomerId: String, externalSubscriptionId: String, fromDatetime: ISO8601DateTime, toDatetime: ISO8601DateTime): RealtimeUsageEvents!
 
   """
   Query a single role
@@ -18301,6 +18314,8 @@ input UpdatePaymentProviderCustomerInput {
 Update plan applied rate card input arguments
 """
 input UpdatePlanAppliedRateCardInput {
+  billingScope: ContractAppliedRateCardBillingScopeEnum
+
   """
   A unique identifier for the client performing the mutation.
   """

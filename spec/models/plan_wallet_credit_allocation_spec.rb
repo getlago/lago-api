@@ -27,6 +27,43 @@ describe PlanWalletCreditAllocation do
     end
   end
 
+  describe "Scopes" do
+    describe ".naming_slice_of" do
+      let(:plan_wallet) { create(:plan_wallet) }
+      let(:organization) { plan_wallet.organization }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:) }
+      let(:filter_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: nil, product_filter:) }
+      let(:other_product_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: create(:product, organization:)) }
+      let(:ongoing_balance_allocation) { create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:) }
+      let(:allocations) { described_class.where(plan_wallet:).naming_slice_of(rate_card) }
+
+      before do
+        product_allocation
+        filter_allocation
+        other_product_allocation
+        ongoing_balance_allocation
+      end
+
+      context "with a product rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:) }
+
+        it "returns the credit allocation naming the product only" do
+          expect(allocations).to eq([product_allocation])
+        end
+      end
+
+      context "with a filter rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+
+        it "returns the credit allocation naming the filter only" do
+          expect(allocations).to eq([filter_allocation])
+        end
+      end
+    end
+  end
+
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)
