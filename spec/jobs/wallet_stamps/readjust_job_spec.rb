@@ -154,6 +154,18 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     end
   end
 
+  describe "#remember" do
+    let(:other_code_key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
+    let(:overflow) { {key => 500, other_code_key => 700} }
+
+    it "puts the left out keys, at the grain of the overflow, into the skip entry and the others into the marker" do
+      described_class.new(customer).send(:remember, customer, overflow, [other_code_key])
+
+      expect(marker).to eq({overflow: {key => 500}})
+      expect(WalletStamps::Readjustments::Marker.read_skip(customer)).to eq({overflow: {other_code_key => 700}})
+    end
+  end
+
   context "when the refresh found no overflow" do
     let(:overflow) { {} }
 

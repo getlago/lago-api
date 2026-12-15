@@ -46,7 +46,7 @@ module WalletStamps
       return unless refresh.overflow
       plan = WalletStamps::Readjustments::PlanService.call!(customer:, watermark: refresh.watermark, amounts: refresh.billable_metric_amounts)
 
-      remember(customer, refresh.overflow, plan.skipped)
+      remember(customer, refresh.overflow, left_out_keys(refresh.overflow, plan.skipped))
       rearm_if_moved(customer, refresh.overflow)
 
       plan
@@ -56,16 +56,23 @@ module WalletStamps
 
     private
 
-    # The keys the plan skipped go to the skip entry, which expires, so that once the reason is gone a
-    # refresh asks the guard again; only the planned ones go to the marker, which a refresh trusts for 30 days.
-    def remember(customer, overflow, skipped)
+    # The plan skips a (subscription, period, metric); the overflow keys of those groups are what it left out.
+    def left_out_keys(overflow, skipped)
+      groups = skipped.map { [it[:subscription_id], it[:period_start], it[:billable_metric_id]] }
+
+      overflow.keys.select { groups.include?(it.first(3)) }
+    end
+
+    # The left out keys, at the grain of the overflow (subscription, period, metric, code), go to the skip
+    # entry, which expires, so that once the reason is gone a refresh asks the guard again; the others go
+    # to the marker, which a refresh trusts for 30 days.
+    def remember(customer, overflow, left_out_keys)
       marker = WalletStamps::Readjustments::Marker
       return marker.clear(customer) if overflow.empty?
 
-      skipped_groups = skipped.map { [it[:subscription_id], it[:period_start], it[:billable_metric_id]] }
-      left_out, planned = overflow.partition { |(subscription_id, period_start, metric_id, _), _| skipped_groups.include?([subscription_id, period_start, metric_id]) }.map(&:to_h)
+      left_out = overflow.slice(*left_out_keys)
 
-      marker.write(customer, overflow: planned)
+      marker.write(customer, overflow: overflow.except(*left_out_keys))
       left_out.empty? ? marker.clear_skip(customer) : marker.write_skip(customer, overflow: left_out)
     end
 
