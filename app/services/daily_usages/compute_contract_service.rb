@@ -17,21 +17,16 @@ module DailyUsages
     end
 
     def call
-      # Different hourly jobs can cover the same card day.
-      result.daily_usages = Customers::LockService.call!(customer_id: contract.customer_id, scope: :daily_usage) do
-        days = card_days.reject { |day| terminated_before_usage_date?(day) }
-        usages_by_day = rate_card_usages_by_day(days)
-        daily_usages = days.flat_map { |day| build_daily_usages(day, usages_by_day.fetch(day)) }
+      days = card_days.reject { |day| terminated_before_usage_date?(day) }
+      result.daily_usages = []
+      return result if days.empty?
 
-        daily_usages.each do |daily_usage|
-          daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
-          daily_usage.save!
-        end
-
-        after_commit { cache_empty_card_days(days, daily_usages) } if days.any?
-        daily_usages
+      candidates_by_day = rate_card_usages_by_day(days).to_h do |day, usages|
+        [day, build_daily_usages(day, usages)]
+      end
+      result.daily_usages = ContractLockService.call!(contract:) do
+        candidates_by_day.flat_map { |day, candidates| persist_card_day(day, candidates) }
       end.value
-
       result
     end
 
@@ -39,14 +34,25 @@ module DailyUsages
 
     attr_reader :contract, :timestamp
 
-    # A card without usage saves no row, so the dedup on existing rows would let the next runs
-    # of the scheduling window compute it again.
-    def cache_empty_card_days(days, daily_usages)
-      recorded_card_ids = daily_usages.map(&:contract_rate_card_id).to_set
-      days.each do |day|
-        day.cards.reject { |card| recorded_card_ids.include?(card.id) }.each do |card|
-          Rails.cache.write(card_cache_key(card, day.usage_date), true, expires_in: 3.days)
-        end
+    def persist_card_day(day, candidates)
+      # Another hourly job may have saved all of a card's windows while we read the events.
+      recorded_ids = recorded_card_ids(day.cards, day.usage_date)
+      daily_usages = candidates.reject { |daily_usage| recorded_ids.include?(daily_usage.contract_rate_card_id) }
+      daily_usages.each do |daily_usage|
+        daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
+        daily_usage.save!
+      end
+
+      recorded_ids.merge(daily_usages.map(&:contract_rate_card_id))
+      empty_cards = day.cards.reject { |card| recorded_ids.include?(card.id) }
+      after_commit { cache_empty_card_days(empty_cards, day.usage_date) } if empty_cards.any?
+      daily_usages
+    end
+
+    # A card without usage saves no row to skip later runs of the scheduling window.
+    def cache_empty_card_days(cards, usage_date)
+      cards.each do |card|
+        Rails.cache.write(card_cache_key(card, usage_date), true, expires_in: 3.days)
       end
     end
 
@@ -56,15 +62,19 @@ module DailyUsages
       metered_cards.group_by(&:applicable_billing_timezone).filter_map do |timezone, cards|
         usage_date = timestamp.in_time_zone(timezone).to_date - 1.day
 
-        recorded_ids = contract.daily_usages
-          .where(contract_rate_card_id: cards.map(&:id), usage_date:)
-          .distinct
-          .pluck(:contract_rate_card_id).to_set
+        recorded_ids = recorded_card_ids(cards, usage_date)
         cards = cards.reject do |card|
           recorded_ids.include?(card.id) || Rails.cache.exist?(card_cache_key(card, usage_date))
         end
         CardDay.new(timezone:, usage_date:, cards:) if cards.any?
       end
+    end
+
+    def recorded_card_ids(cards, usage_date)
+      contract.daily_usages
+        .where(contract_rate_card_id: cards.map(&:id), usage_date:)
+        .distinct
+        .pluck(:contract_rate_card_id).to_set
     end
 
     def metered_cards

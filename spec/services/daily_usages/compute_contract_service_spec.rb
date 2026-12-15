@@ -160,27 +160,90 @@ RSpec.describe DailyUsages::ComputeContractService do
   end
 
   context "when the day was already recorded" do
-    before { described_class.call!(contract:, timestamp:) }
+    before do
+      described_class.call!(contract:, timestamp:)
+      allow(Contracts::CurrentUsageService).to receive(:call).and_call_original
+    end
 
-    it "records nothing more" do
+    it "skips computing usage" do
       expect { result }.not_to change(DailyUsage, :count)
       expect(result.daily_usages).to eq([])
+      expect(Contracts::CurrentUsageService).not_to have_received(:call)
     end
   end
 
-  context "when hourly runs for the same card day overlap", transaction: false do
-    it "does not record a second row after the first run commits" do
+  context "when another run commits during pricing", transaction: false do
+    let(:billing_scope) { "segment" }
+    let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "EUR") }
+    let(:boundary) { Time.utc(2027, 2, 10, 6) }
+    let(:competing_timestamp) { timestamp + 1.hour }
+    let(:competing_rows) { [] }
+    let(:pricing_lock_counts) { [] }
+    let(:held_advisory_locks) do
+      "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+    end
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: boundary, rate_properties: {"amount" => "3"})
+      create_event(boundary - 2.hours)
+
+      competing_run_started = false
+      allow(Contracts::CurrentUsageService).to receive(:call).and_wrap_original do |compute, **args|
+        pricing_lock_counts << ApplicationRecord.uncached { ApplicationRecord.connection.select_value(held_advisory_locks) }
+        usage = compute.call(**args)
+
+        # The outer run has passed the early dedup check but has not yet written any rows.
+        unless competing_run_started
+          competing_run_started = true
+          competing_rows.concat(described_class.call!(contract:, timestamp: competing_timestamp).daily_usages)
+        end
+
+        usage
+      end
+    end
+
+    it "keeps both windows from the competing run without writing either twice" do
+      expect(result.daily_usages).to eq([])
+      expect(pricing_lock_counts).to all(eq(0))
+
+      persisted_rows = contract.daily_usages.where(contract_rate_card:, usage_date: Date.new(2027, 2, 10)).order(:from_datetime)
+      expect(persisted_rows.to_a).to eq(competing_rows.sort_by(&:from_datetime))
+      expect(persisted_rows.map { it.usage.fetch("amount_cents") }).to eq([400, 300]) # Two events at 2 EUR, one at 3 EUR.
+    end
+
+    context "when the competing run records an earlier day" do
+      let(:competing_timestamp) { Time.utc(2027, 2, 6, 0, 5) }
+
+      it "deducts the newly persisted usage only from its matching window" do
+        ended, started = result.daily_usages.map(&:reload).sort_by(&:from_datetime)
+
+        expect(pricing_lock_counts).to all(eq(0))
+        expect(competing_rows.sole.usage.fetch("amount_cents")).to eq(200) # The Feb 5 event at 2 EUR.
+        expect(ended.to_datetime).to eq(BillingSegment.inclusive_end(boundary))
+        expect(ended.usage.fetch("amount_cents")).to eq(400) # The Feb 5 and Feb 10 04:00 events at 2 EUR.
+        expect(ended.usage_diff.fetch("amount_cents")).to eq(200) # 400 - 200 on Feb 5.
+        expect(started.from_datetime).to eq(boundary)
+        expect(started.usage_diff).to eq(started.usage)
+      end
+    end
+  end
+
+  context "when hourly runs for the same card day overlap on separate connections", transaction: false do
+    let(:next_run_ready) { Queue.new }
+
+    before do
       first_run = Thread.current
-      next_run_ready = Queue.new
-      allow(Customers::LockService).to receive(:call!).and_wrap_original do |lock, **args, &block|
-        # Release the first run only after the next run reaches the lock (or finishes without it).
+      allow(DailyUsages::ContractLockService).to receive(:call!).and_wrap_original do |lock, **args, &block|
         next_run_ready << true unless Thread.current == first_run
         lock.call(**args, &block)
       end
+    end
 
+    it "does not record a second row after the first run commits" do
       contract_id = contract.id
       next_timestamp = timestamp + 1.hour
       next_run = nil
+
       ApplicationRecord.transaction do
         result
         next_run = Thread.new do
@@ -190,11 +253,14 @@ RSpec.describe DailyUsages::ComputeContractService do
         ensure
           next_run_ready << true
         end
+        # Keep the first row uncommitted until the second run reaches the write lock.
         Timeout.timeout(10) { next_run_ready.pop }
       end
 
       expect(Timeout.timeout(10) { next_run.value }.daily_usages).to eq([])
       expect(contract.daily_usages.where(contract_rate_card:, usage_date: Date.new(2027, 2, 10)).count).to eq(1)
+    ensure
+      next_run&.kill
     end
   end
 
