@@ -8,14 +8,24 @@ module Api
       class EntitlementsController < Api::V2::BaseController
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
+        cursor_paginated_index(::Entitlement::Entitlement)
+
         # Before the lookup, like the cursor of the paginated lists.
-        before_action :reject_pagination!
+        before_action :reject_pagination!, except: :index
         before_action :find_catalog_plan
 
-        # Bounded by the entitlement limit of a catalog plan: returned whole, without pagination.
-        # The join drops the entitlements of a discarded feature, as v1 does.
         def index
-          render_plan_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
+          result = ::Entitlement::PlanEntitlementsQuery.call(
+            organization: current_organization,
+            pagination: cursor,
+            filters: {catalog_plan_id: catalog_plan.id}
+          )
+
+          if result.success?
+            render_plan_entitlements(result.entitlements)
+          else
+            render_error_response(result)
+          end
         end
 
         def show

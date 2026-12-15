@@ -66,6 +66,7 @@ class BillingOperation < ApplicationRecord
 
   validates :action_type, inclusion: {in: ACTION_TYPES.values}
   validates :billing_at, :target_cycle_started_at, :coverage_started_at, :coverage_ended_at, presence: true
+  validates :cycle_duration_in_days, numericality: {only_integer: true, greater_than: 0}, allow_nil: true
   validates :coverage_ended_at, comparison: {greater_than: :coverage_started_at}, if: -> { coverage_started_at.present? && coverage_ended_at.present? }
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
@@ -82,6 +83,8 @@ class BillingOperation < ApplicationRecord
   def due_for_processing?(timestamp:)
     processed_at.nil? && cancelled_at.nil? && billing_at <= timestamp
   end
+
+  def cycle_coverage_window = coverage_started_at...coverage_ended_at
 
   private
 
@@ -139,6 +142,7 @@ end
 #  cancelled_at            :datetime
 #  coverage_ended_at       :datetime
 #  coverage_started_at     :datetime
+#  cycle_duration_in_days  :integer
 #  processed_at            :datetime
 #  reason                  :enum             not null
 #  target_cycle_started_at :datetime         not null

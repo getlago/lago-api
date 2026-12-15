@@ -26,6 +26,7 @@ module Billing
 
           result.schedule = Schedule.new(
             rates:,
+            billable_metric: rate_card.product.metered? ? rate_card.product.billable_metric : nil,
             terms:,
             phases:,
             starts_at: contract_rate_card.effective_date_in_customer_timezone,

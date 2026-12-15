@@ -7,8 +7,9 @@ module CatalogWallets
         check_tax_application!(tax_application)
 
         booked_tax = Hash.new { |taxes, invoice| taxes[invoice] = invoice.booked_tax_by_fee }
+        credited = Hash.new { |shares, invoice| shares[invoice] = credited_by_fee(invoice) }
         ranked = fee_inputs
-          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax)) }
+          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax, credited)) }
 
         round_per_invoice(FeeOrder.sort(ranked))
       end
@@ -20,13 +21,29 @@ module CatalogWallets
           "Invalid tax_application: #{tax_application}. Valid values are: #{CatalogWalletSettings::TAX_APPLICATIONS.values.join(", ")}"
       end
 
-      def self.precise_amount(fee, tax_application, booked_tax)
+      def self.precise_amount(fee, tax_application, booked_tax, credited)
         if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
           fee.sub_total_excluding_taxes_amount_cents
+        elsif fee.invoice
+          # A fee its invoice has not booked yet, such as one built outside `invoice.fees`, keeps its own tax and credit.
+          tax = booked_tax[fee.invoice].fetch(fee, fee.taxes_amount_cents)
+          fee.sub_total_excluding_taxes_amount_cents + tax - credited[fee.invoice].fetch(fee, fee.precise_credit_notes_amount_cents)
         else
-          # A fee its invoice has not booked yet, such as one built outside `invoice.fees`, keeps its own tax.
-          tax = fee.invoice ? booked_tax[fee.invoice].fetch(fee, fee.taxes_amount_cents) : fee.taxes_amount_cents
-          fee.sub_total_excluding_taxes_amount_cents + tax - fee.precise_credit_notes_amount_cents
+          fee.sub_total_excluding_taxes_amount_cents + fee.taxes_amount_cents - fee.precise_credit_notes_amount_cents
+        end
+      end
+
+      # Credits::CreditNoteService spreads each credit by the fees' amounts after their own rounded tax and stores the
+      # shares rounded, so they can add up to more or less than the invoice was credited. Spread again from the invoice's
+      # credit by the same weights, the fees owe what the invoice does, to the half cent.
+      def self.credited_by_fee(invoice)
+        weights = invoice.fees.index_with { it.amount_cents - it.precise_coupons_amount_cents + it.taxes_amount_cents }
+        total = weights.values.sum
+
+        if total.positive? && invoice.credit_notes_amount_cents.positive?
+          weights.transform_values { invoice.credit_notes_amount_cents * it / total }
+        else
+          {}
         end
       end
 
@@ -43,7 +60,7 @@ module CatalogWallets
         amounts.delete_if { |_input, amount| amount <= 0 }
       end
 
-      private_class_method :precise_amount, :round_per_invoice
+      private_class_method :precise_amount, :credited_by_fee, :round_per_invoice
     end
   end
 end
