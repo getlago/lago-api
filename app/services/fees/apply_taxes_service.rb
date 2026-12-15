@@ -85,7 +85,9 @@ module Fees
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan)
+        # Periodic fees used to receive the segment's plan directly. Instant fees keep their own tax sources.
+        periodic_plan = fee.contract&.catalog_plan unless fee.pay_in_advance_event_transaction_id
+        catalog_fallback_taxes(plan || periodic_plan)
       end
     end
 

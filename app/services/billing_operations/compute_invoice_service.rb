@@ -24,8 +24,8 @@ module BillingOperations
       end
 
       load_invoice_fees
-      totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
+        totals_result = compute_taxes_and_totals
         if context == :finalize && totals_result.success?
           apply_credit_notes
           pay_with_contract_wallets
@@ -92,7 +92,6 @@ module BillingOperations
           # Load while the fee is new so the tax guard need not query after the insert.
           fee.applied_taxes.load
           fee.save!
-          apply_taxes(fee, segment)
         end
         outputs[segment] = fees
       end
@@ -124,21 +123,7 @@ module BillingOperations
         filtered_aggregations: filtered_aggregations[segment.target_key]&.keys || []
       )
 
-      fees_result.fees.each do |fee|
-        apply_taxes(fee, segment)
-      end
       fees_result.fees
-    end
-
-    def apply_taxes(fee, segment)
-      return if customer_provider_taxation?
-
-      ::Fees::ApplyTaxesService.call!(
-        fee:,
-        customer: invoice.customer,
-        plan: segment.contract.catalog_plan
-      )
-      fee.save!
     end
 
     def compute_taxes_and_totals

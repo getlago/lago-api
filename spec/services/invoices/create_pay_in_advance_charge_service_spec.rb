@@ -230,6 +230,18 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
 
         before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 100) }
 
+        context "when credit was taxed on purchase" do
+          let(:wallet) do
+            create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100, tax_application: "tax_on_purchase")
+          end
+
+          it "pays the instant fee without its usual two cents of tax" do
+            expect(invoice_service.call.invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 10,
+              taxes_amount_cents: 0, prepaid_credit_amount_cents: 0, total_amount_cents: 0)
+            expect(wallet.reload.balance_cents).to eq(100 - 10)
+          end
+        end
+
         it "pays the instant invoice from the contract wallet" do
           invoice = invoice_service.call.invoice
 

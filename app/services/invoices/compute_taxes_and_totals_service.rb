@@ -24,8 +24,9 @@ module Invoices
       vies_result = Invoices::EnsureCompletedViesCheckService.call(invoice:, finalizing:)
       return vies_result if vies_result.failure?
 
-      # Apply local taxes
-      Invoices::ComputeAmountsFromFees.call(invoice:)
+      # Both periodic and instant contract fees are taxed once, after the wallet payment.
+      Credits::ApplyWalletsService.call!(invoice:, before_tax: true) if finalizing && invoice.contract?
+      Invoices::ComputeAmountsFromFees.call!(invoice:)
 
       result.invoice = invoice
       result
