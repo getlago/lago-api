@@ -8,7 +8,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
   let(:service) { described_class.new(membership.user) }
 
   let_it_be(:membership) { create(:membership) }
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization) { create_default(:organization, premium_integrations: ["fonoa"]) }
 
   describe "#call" do
     subject(:service_call) { service.call(**create_args) }
@@ -70,6 +70,16 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
     context "without premium license" do
       it_behaves_like "a failure that saves nothing", BaseService::ForbiddenFailure
+    end
+
+    context "when the organization does not have the Fonoa premium integration", :premium do
+      let(:create_args) { super().merge(organization_id: create(:organization, premium_integrations: []).id) }
+
+      it_behaves_like "a failure that saves nothing", BaseService::ForbiddenFailure
+
+      it "returns the premium integration missing code" do
+        expect(service_call.error.code).to eq("premium_integration_missing")
+      end
     end
 
     context "with premium license", :premium do
@@ -282,7 +292,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
         end
 
         context "when the organization is a sandbox" do
-          let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+          let(:sandbox) { create(:organization, :sandbox, production_organization: organization, premium_integrations: ["fonoa"]) }
           let(:create_args) { super().merge(organization_id: sandbox.id) }
 
           it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
@@ -294,7 +304,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
       end
 
       context "with the test environment in a sandbox" do
-        let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+        let(:sandbox) { create(:organization, :sandbox, production_organization: organization, premium_integrations: ["fonoa"]) }
         let(:create_args) { super().merge(organization_id: sandbox.id) }
 
         it "creates the integration" do
