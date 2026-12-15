@@ -30,6 +30,12 @@ module WalletStamps
 
     include WalletRefreshHandling
 
+    # The key of the runtime lock of a customer, for another job that has to take the same lock: the gem
+    # builds it apart from lock_key, so overriding lock_key in that job would not share it.
+    def self.runtime_lock_key_for(customer)
+      new(customer).runtime_lock_key
+    end
+
     def self.arm(customer)
       set(wait: WalletStamps::RecomputeService.delay + 30.seconds).perform_later(customer)
     end
