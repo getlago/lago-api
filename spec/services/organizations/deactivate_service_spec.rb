@@ -36,6 +36,12 @@ RSpec.describe Organizations::DeactivateService do
     )
   end
 
+  it "tells the CS Slack channel" do
+    result
+
+    expect(Admin::SlackNotificationJob).to have_been_enqueued.with(result.audit_log.id)
+  end
+
   it "records the change in the audit trail", versioning: true do
     expect { result }.to change { organization.versions.count }.by(1)
   end
@@ -164,6 +170,10 @@ RSpec.describe Organizations::DeactivateService do
   context "with an organization already deactivated" do
     let(:organization) { create(:organization, :deactivated) }
     let(:reason) { "fraud" }
+
+    it "does not tell the CS Slack channel" do
+      expect { result }.not_to have_enqueued_job(Admin::SlackNotificationJob)
+    end
 
     it "refuses and keeps the first reason" do
       expect(result).to be_failure

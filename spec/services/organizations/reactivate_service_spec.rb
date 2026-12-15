@@ -34,6 +34,12 @@ RSpec.describe Organizations::ReactivateService do
     )
   end
 
+  it "tells the CS Slack channel" do
+    result
+
+    expect(Admin::SlackNotificationJob).to have_been_enqueued.with(result.audit_log.id)
+  end
+
   context "with a note" do
     let(:note) { "Customer paid the overdue invoice" }
 
