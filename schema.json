@@ -78166,6 +78166,18 @@
               "description": "Query the real-time usage of a billable metric, per period and per dimension",
               "args": [
                 {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
                   "name": "externalCustomerId",
                   "description": null,
                   "type": {
@@ -78267,6 +78279,18 @@
               "description": "Query the real-time usage of the billable metrics of the organization, per period and per dimension",
               "args": [
                 {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
                   "name": "externalCustomerId",
                   "description": null,
                   "type": {
@@ -78355,6 +78379,18 @@
               "name": "realtimeUsageDimensionNames",
               "description": "Query the dimensions of a billable metric, biggest first, over the longest window by default",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
@@ -78456,6 +78492,18 @@
               "name": "realtimeUsageDimensions",
               "description": "Query every dimension of a billable metric, with its real-time usage per period",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
@@ -78581,6 +78629,18 @@
               "name": "realtimeUsageEvents",
               "description": "Query the events counted on the usage-based charges of the organization, per period",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
