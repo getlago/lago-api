@@ -22,6 +22,27 @@ RSpec.describe ::V1::IntegrationCustomerSerializer do
     )
   end
 
+  context "with a Fonoa customer" do
+    let(:integration_customer) do
+      create(:fonoa_customer, settings: {sync_with_provider: true, lookup_status: "valid", lookup_validation_id: "lv_1"})
+    end
+
+    it "serializes it without the tax ID check results" do
+      result = JSON.parse(serializer.to_json)
+
+      expect(result["integration_customer"]).to eq(
+        "lago_id" => integration_customer.id,
+        "external_customer_id" => integration_customer.external_customer_id,
+        "type" => "fonoa",
+        "integration_code" => integration_customer.integration.code,
+        "code" => integration_customer.code,
+        "is_default" => integration_customer.is_default,
+        "category" => integration_customer.category,
+        "sync_with_provider" => true
+      )
+    end
+  end
+
   describe "#type" do
     subject(:type_call) { serializer.__send__(:type) }
 

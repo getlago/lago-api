@@ -6,11 +6,5 @@ FactoryBot.define do
     association :integration, factory: :netsuite_integration
     organization { integration&.organization || association(:organization) }
     external_id { SecureRandom.uuid }
-
-    trait :fonoa_tax_calculation do
-      resource_type { "tax_calculation" }
-      syncable { association(:invoice, organization:) }
-      association :integration, factory: :fonoa_integration
-    end
   end
 end

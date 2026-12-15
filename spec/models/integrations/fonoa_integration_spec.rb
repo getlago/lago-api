@@ -95,5 +95,13 @@ RSpec.describe Integrations::FonoaIntegration do
 
       it { expect(fonoa_integration.base_url).to eq("https://api-demo.fonoa.com") }
     end
+
+    context "with the production environment in a sandbox" do
+      subject(:fonoa_integration) do
+        build(:fonoa_integration, organization: build(:organization, :sandbox), settings: {environment: "production"})
+      end
+
+      it { expect(fonoa_integration.base_url).to eq("https://api-demo.fonoa.com") }
+    end
   end
 end
