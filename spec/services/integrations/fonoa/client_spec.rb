@@ -111,13 +111,15 @@ RSpec.describe Integrations::Fonoa::Client do
       expect(result.calculation["data"]["result"]["items"].first["tax_breakdown"].first["rate"]).to eq(BigDecimal("0.2"))
     end
 
-    it "builds the HTTP client with the timeouts and the SSL retry" do
-      allow(LagoHttpClient::Client).to receive(:new).and_call_original
+    context "when building the HTTP client" do
+      before { allow(LagoHttpClient::Client).to receive(:new).and_call_original }
 
-      result
+      it "sets the timeouts and the SSL retry" do
+        result
 
-      expect(LagoHttpClient::Client).to have_received(:new)
-        .with(calculations_url, open_timeout: 5, read_timeout: 30, retries_on: [OpenSSL::SSL::SSLError])
+        expect(LagoHttpClient::Client).to have_received(:new)
+          .with(calculations_url, open_timeout: 5, read_timeout: 30, retries_on: [OpenSSL::SSL::SSLError])
+      end
     end
 
     context "when the integration is in production" do
