@@ -428,6 +428,17 @@ describe CatalogWalletCreditAllocations::UpdateService do
       expect { result }.not_to have_enqueued_job
     end
 
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+      let(:customer) { create(:customer, organization:, currency: "USD") }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+
+      it "edits the billing cycles, which have no grant date to move" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.billing_cycles).to eq(6)
+      end
+    end
+
     it "logs the update" do
       result
 
