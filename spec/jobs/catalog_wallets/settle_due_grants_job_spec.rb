@@ -86,6 +86,20 @@ describe CatalogWallets::SettleDueGrantsJob do
     end
   end
 
+  context "with a deleted customer" do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:, deleted_at: 1.day.ago) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:) }
+
+    before { allow(CatalogWallets::SettleDueGrantsService).to receive(:call!) }
+
+    it "skips the wallet" do
+      settle_job.perform_now(catalog_wallet.id)
+
+      expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call!)
+    end
+  end
+
   context "with an unknown wallet id" do
     before { allow(CatalogWallets::SettleDueGrantsService).to receive(:call!) }
 

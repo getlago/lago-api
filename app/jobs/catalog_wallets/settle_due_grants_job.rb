@@ -16,7 +16,7 @@ module CatalogWallets
       attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
 
     def perform(catalog_wallet_id)
-      catalog_wallet = CatalogWallet.find_by(id: catalog_wallet_id)
+      catalog_wallet = CatalogWallet.joins(:customer).where(customers: {deleted_at: nil}).find_by(id: catalog_wallet_id)
 
       if catalog_wallet
         CatalogWallets::SettleDueGrantsService.call!(catalog_wallet:)
