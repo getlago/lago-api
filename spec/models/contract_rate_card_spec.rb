@@ -281,6 +281,50 @@ RSpec.describe ContractRateCard do
     end
   end
 
+  describe "#cycle_closing_units?" do
+    subject(:cycle_closing_units) { card.cycle_closing_units? }
+
+    let(:card) { build(:contract_rate_card, rate_card:, billing_scope:) }
+    let(:rate_card) { build(:rate_card, product:, billing_timing:) }
+    let(:product) { build(:product, billable_metric: metric) }
+    let(:metric) { build(:billable_metric, aggregation_type:) }
+    let(:aggregation_type) { :max_agg }
+    let(:billing_scope) { :cycle }
+    let(:billing_timing) { :arrears }
+
+    it { is_expected.to be(true) }
+
+    context "with a Latest metric" do
+      let(:aggregation_type) { :latest_agg }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "with another metric" do
+      let(:aggregation_type) { :sum_agg }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with segment billing" do
+      let(:billing_scope) { :segment }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with advance billing" do
+      let(:billing_timing) { :advance }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with a fixed product" do
+      let(:product) { build(:product, :fixed) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#effective_date_in_customer_timezone" do
     subject(:effective_at) { card.effective_date_in_customer_timezone }
 

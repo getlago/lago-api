@@ -64,6 +64,26 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
             perform_enqueued_jobs(only: Payments::SetPaymentMethodAndCreateReceiptJob) { event_service.call }
           end.to have_enqueued_job(PaymentReceipts::CreateJob)
         end
+
+        context "when the invoice is an open credit purchase" do
+          let(:invoice) { create(:invoice, :credit_purchase, organization:, customer: create(:customer, organization:), status: :open) }
+          let(:payment) { create(:payment, payable: invoice, provider_payment_id: event.data.object.id) }
+
+          before { payment }
+
+          it "stores the payment method without creating a payment receipt" do
+            result = nil
+            expect do
+              perform_enqueued_jobs(only: [Payments::SetPaymentMethodAndCreateReceiptJob, PaymentReceipts::CreateJob]) do
+                result = event_service.call
+              end
+            end.not_to change(PaymentReceipt, :count)
+
+            expect(result).to be_success
+            expect(payment.reload.provider_payment_method_data["last4"]).to eq("4242")
+            expect(invoice.reload).to have_attributes(status: "open", payment_status: "succeeded")
+          end
+        end
       end
     end
 

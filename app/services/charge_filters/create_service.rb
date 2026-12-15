@@ -3,16 +3,20 @@
 module ChargeFilters
   class CreateService < BaseService
     include ChargeFilters::FilterCascadable
+    include Plans::NotifiesPlanUpdate
 
     Result = BaseResult[:charge_filter]
 
-    def initialize(charge:, params:, cascade_updates: false)
+    def initialize(charge:, params:, cascade_updates: false, notify_plan_update: false)
       @charge = charge
       @params = params
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { charge&.plan })
 
     def call
       return result.not_found_failure!(resource: "charge") unless charge
@@ -29,6 +33,7 @@ module ChargeFilters
         charge_filter.assign_code!
 
         result.charge_filter = charge_filter
+        notify_plan_update!(charge.plan)
       end
 
       trigger_filter_cascade(
@@ -46,7 +51,7 @@ module ChargeFilters
 
     private
 
-    attr_reader :charge, :params, :cascade_updates
+    attr_reader :charge, :params, :cascade_updates, :notify_plan_update
 
     def filtered_properties
       ChargeModels::FilterPropertiesService.call(

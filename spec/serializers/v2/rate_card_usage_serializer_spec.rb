@@ -5,7 +5,9 @@ require "rails_helper"
 RSpec.describe V2::RateCardUsageSerializer do
   subject(:payload) { described_class.new(usage).serialize }
 
-  let(:usage) { RateCardUsage.new(contract_rate_card:, obligation:, rate_phase:, segments: usage_segments) }
+  let(:usage) do
+    RateCardUsage.new(contract_rate_card:, obligation:, rate_phase:, segments: usage_segments, timestamp: Time.utc(2027, 2, 15))
+  end
   let(:usage_segments) do
     segments.zip(segment_fees).map do |segment, fees|
       RateCardUsageSegment.new(
@@ -78,6 +80,24 @@ RSpec.describe V2::RateCardUsageSerializer do
 
   it "serializes the card on its window, with its fees summed" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "when reading card totals and segment usage" do
+    let(:units_reads) { [] }
+
+    before do
+      segment_fees.flatten.each do |fee|
+        allow(fee).to receive(:units).and_wrap_original do |original|
+          units_reads << fee
+          original.call
+        end
+      end
+    end
+
+    it "reads fee units once for the card and once for its segment" do
+      expect(payload).to eq(flat_payload)
+      expect(units_reads).to eq(segment_fees.flatten * 2)
+    end
   end
 
   context "with multiple priced segments" do

@@ -23,7 +23,6 @@ module Api
           # Reload to eager-load relationships, like :entitlements
           plan = Plan.includes(
             :usage_thresholds,
-            :fixed_charges,
             entitlements: [:feature, values: :privilege]
           ).find(result.plan.id)
 

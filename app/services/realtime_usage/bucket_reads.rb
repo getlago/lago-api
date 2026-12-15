@@ -6,7 +6,7 @@ module RealtimeUsage
     private
 
     def quote(value)
-      Clickhouse::UsageBucket.connection.quote(value)
+      Clickhouse::BaseRecord.connection.quote(value)
     end
 
     def quote_list(values)

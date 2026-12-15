@@ -19,8 +19,8 @@ module DailyUsages
       return result if Rails.cache.exist?(computed_cache_key)
 
       daily_usages = rate_card_usages.filter_map do |rate_card_usage|
-        rate_card_usage = with_usage_only(rate_card_usage)
-        next if rate_card_usage.segments.empty?
+        rate_card_usage = rate_card_usage.with_usage_only
+        next if rate_card_usage.fees.empty?
 
         DailyUsage.new(
           organization: contract.organization,
@@ -64,7 +64,7 @@ module DailyUsages
     # A segment-scoped card's window also ends inside the day when a rate takes effect then. Each
     # window aggregates from its own start, so the one that ended is read at its last instant too,
     # otherwise its events since the previous day would be in no row. A cycle-scoped card keeps
-    # its window across the rate change, and prices both segments in it.
+    # its window across the rate change.
     def rate_card_usages
       day_start = usage_date.in_time_zone(timezone).beginning_of_day
 
@@ -81,15 +81,6 @@ module DailyUsages
         end
         usages
       end
-    end
-
-    def with_usage_only(rate_card_usage)
-      segments = rate_card_usage.segments.filter_map do |segment|
-        fees = segment.fees.select(&:non_zero?)
-        segment.with(fees:) if fees.any?
-      end
-
-      rate_card_usage.with(segments:)
     end
 
     def current_usages(at)

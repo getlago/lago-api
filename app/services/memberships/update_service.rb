@@ -17,7 +17,7 @@ module Memberships
         return result.not_found_failure!(resource: "membership") unless membership
 
         # Under the lock, so the last admin check holds until the write commits.
-        Organizations::SandboxLockService.call!(organization:)
+        Organizations::SandboxLockService.call!(organization:, allow_sandbox: true)
         # Every membership write takes the lock: reloaded, an update loaded before a revoke finds it revoked.
         membership.reload
         return result.not_found_failure!(resource: "membership") unless membership.active?
@@ -29,7 +29,6 @@ module Memberships
         roles_to_remove = old_roles - new_roles
         (new_roles - old_roles).each { |role| MembershipRole.create!(organization:, membership:, role:) }
         MembershipRole.where(membership:, role: roles_to_remove).discard_all! if roles_to_remove.present?
-        Memberships::SyncSandboxService.call!(organization:, user: membership.user, actor: user)
       end
 
       # A running agent turn must not keep the permissions the member had.

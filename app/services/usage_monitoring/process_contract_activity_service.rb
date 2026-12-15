@@ -16,11 +16,17 @@ module UsageMonitoring
       alerts = contract.contract_alerts.load
       return delete_activity if alerts.empty?
 
-      # Read once, before the usage: the usage holds at least the events ingested until then and prices the windows
-      # open at that instant, so it is never stamped with a time from the other side of a renewal.
+      # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
+      # Bucket-served segments may trail it by the pipeline lag; the contract's next activity catches up.
       measured_at = Time.current
       begin
-        usage = Contracts::CurrentUsageService.call!(contract:, timestamp: measured_at, apply_taxes: false) # Never use taxes for alerting
+        usage = Contracts::CurrentUsageService.call!(
+          contract:,
+          timestamp: measured_at,
+          apply_taxes: false, # Never use taxes for alerting
+          use_usage_buckets: true,
+          latency_caller: "alerts"
+        )
       rescue
         # As for subscriptions, a usage that failed to build is not retried: the next activity evaluates the contract again
         delete_activity

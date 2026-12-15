@@ -51,6 +51,11 @@ class CatalogWalletTransaction < ApplicationRecord
   validates :remaining_credit_amount_cents,
     numericality: {only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: :credit_amount_cents},
     allow_nil: true
+
+  # Only an explicit false settles before the payment: true and nil both wait for it.
+  def settles_at_finalization?
+    invoice_requires_successful_payment == false
+  end
 end
 
 # == Schema Information

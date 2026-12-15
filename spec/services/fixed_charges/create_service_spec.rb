@@ -499,5 +499,75 @@ RSpec.describe FixedCharges::CreateService do
         expect(result.error.code).to eq("plan_sold_by_agent_storefront")
       end
     end
+
+    context "with notify_plan_update" do
+      subject(:result) { described_class.call(plan:, params:, notify_plan_update:) }
+
+      let(:notify_plan_update) { true }
+      let(:params) { {add_on_id: add_on.id, code: "notified_fixed_charge", charge_model: "standard", properties: {amount: "100"}} }
+      let(:notified_plan) { plan }
+
+      it "sends the plan.updated webhook after commit, logs the activity and flags the plan's draft invoices" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(result).to be_success
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
+      end
+
+      context "when notify_plan_update is not given" do
+        subject(:result) { described_class.call(plan:, params:) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is a child plan" do
+        let(:plan) { create(:plan, organization:, parent: create(:plan, organization:)) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_success
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is not found" do
+        let(:plan) { nil }
+        let(:notified_plan) { create(:plan, organization:) }
+
+        it "notifies nothing and does not raise" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("plan_not_found")
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the write fails" do
+        let(:params) { {add_on_id: add_on.id, code: "notified_fixed_charge", charge_model: "standard", units: -1} }
+
+        before do
+          allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+          allow(Utils::KafkaProducer).to receive(:produce_async)
+        end
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result).to be_failure
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
   end
 end

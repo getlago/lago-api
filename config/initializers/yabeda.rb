@@ -45,9 +45,9 @@ Yabeda.configure do
       tags: %i[lane],
       buckets: [0.1, 0.25, 0.5, 1, 2, 5]
 
-    # caller is rest or graphql; path is events, buckets, mixed or none (no metered segment).
+    # caller is rest, graphql or alerts; path is events, buckets, mixed or none (no metered segment).
     histogram :contract_usage_duration,
-      comment: "Time spent computing a contract's current usage for the API, taxes excluded",
+      comment: "Time spent computing a contract's current usage for the API and the alert sweep, taxes excluded",
       unit: :seconds,
       tags: %i[caller path],
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10]

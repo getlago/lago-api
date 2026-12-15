@@ -15,7 +15,7 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
 
     # The organization factory also creates a webhook endpoint.
     let(:organization) { create(:organization, feature_flags:) }
-    let(:feature_flags) { %w[entitlement_events] }
+    let(:feature_flags) { [] }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer:, catalog_plan:, external_id: "contract_123") }
     let(:max) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
@@ -52,9 +52,13 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
       let(:sso) { create(:privilege, organization:, feature:, code: "sso", value_type: "boolean") }
       let(:privilege_removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: sso) }
 
-      # sso is removed from the contract, so only max applies: 20 on the contract over 10 on the plan.
+      # max applies, 20 on the contract over 10 on the plan; sso, removed from the contract before, shows its plan
+      # value with a null value. sso is the newer privilege (created after max in the before block).
       let(:render) do
-        contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: 20, plan_value: 10, source: "contract"}])
+        contract_entitlement_render(source: "plan", values: [
+          {privilege_code: "sso", value: nil, plan_value: true, source: "contract"},
+          {privilege_code: "max", value: 20, plan_value: 10, source: "contract"}
+        ])
       end
 
       before do
@@ -118,18 +122,6 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
             activity_object: render,
             changes: {"values" => [render[:values], nil]}
           ).once
-        end
-      end
-
-      context "without the entitlement_events feature flag" do
-        let(:feature_flags) { [] }
-
-        it "removes the feature, returns it and sends nothing" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(render)
-          expect(contract_entitlement.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
         end
       end
 

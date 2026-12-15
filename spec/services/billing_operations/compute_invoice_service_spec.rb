@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe BillingOperations::ComputeInvoiceService do
-  subject(:result) { described_class.call!(invoice:, billing_segments:, context:) }
+  subject(:result) { described_class.call!(invoice:, segments_by_operation: {operation => billing_segments}, context:) }
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
@@ -54,10 +54,9 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       .to eq([[1_000, cents_per_fee, tax ? [[tax.code, cents_per_fee]] : []]] * segment_count)
   end
 
-  def expect_batched_applied_tax_read(queries)
-    reads = queries.grep(/SELECT .* FROM "fees_taxes"/)
-    expect(reads.grep(/SELECT 1 AS one/)).to be_empty
-    expect(reads.size).to eq(1)
+  # The computed fees keep the applied taxes they were saved with, so totals do not read them again.
+  def expect_no_applied_tax_read(queries)
+    expect(queries.grep(/SELECT .* FROM "fees_taxes"/)).to be_empty
   end
 
   def tax_source_reads(queries)
@@ -67,8 +66,43 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
   it "invoices fees with no taxes when no source applies" do
     queries = ActiveRecord::Base.uncached { capture_sql { result } }
 
-    expect_batched_applied_tax_read(queries)
+    expect_no_applied_tax_read(queries)
     expect_invoice_taxes(tax: nil, cents_per_fee: 0)
+  end
+
+  it "keeps the computed fee instances on the invoice" do
+    computed_fees = result.outputs.values.flatten
+
+    expect(computed_fees).not_to be_empty
+    expect(result.invoice.fees.map(&:object_id)).to match_array(computed_fees.map(&:object_id))
+  end
+
+  context "when the invoice already has another fee" do
+    let(:other_fee) { create(:fee, invoice:, organization:, billing_entity:, amount_cents: 500) }
+
+    before { other_fee }
+
+    it "keeps it with the computed fees" do
+      computed_fees = result.outputs.values.flatten
+
+      expect(result.invoice.fees.map(&:id)).to match_array(computed_fees.map(&:id) + [other_fee.id])
+      expect(result.invoice.fees_amount_cents).to eq(1_500) # $10 computed fee + $5 other fee
+    end
+
+    context "when a concurrent refresh deletes it after its id is read" do
+      before do
+        allow(invoice.association(:fees)).to receive(:scope).and_wrap_original do |original|
+          original.call.tap do |scope|
+            allow(scope).to receive(:pluck).and_wrap_original { |pluck, *args| pluck.call(*args).tap { other_fee.delete } }
+          end
+        end
+      end
+
+      it "keeps the fees that remain" do
+        expect(result.invoice.fees).to match_array(result.outputs.values.flatten)
+        expect(result.invoice.fees_amount_cents).to eq(1_000) # $10 computed fee
+      end
+    end
   end
 
   context "with different invoice and customer billing entities" do
@@ -84,7 +118,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         # 9 = 2 rate-card + 1 plan + 1 customer + 2 billing-entity link reads,
         # plus 2 tax-record reads by the preloaders and 1 invoice tax lookup.
         expect(tax_source_reads(queries).size).to be <= 9
-        expect_batched_applied_tax_read(queries)
+        expect_no_applied_tax_read(queries)
         expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
       end
     end
@@ -144,6 +178,117 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
       expect(invoice).to have_attributes(taxes_amount_cents: 150, total_amount_cents: 1_150) # 15% of $10.
       expect(invoice.fees.sole).to have_attributes(taxes_amount_cents: 150)
+    end
+  end
+
+  context "with a contract wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:context) { :finalize }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: credit) }
+    let(:credit) { 600 }
+
+    before do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: credit, settled_at: started_at)
+    end
+
+    it "pays the finalized invoice from the wallet, after tax" do
+      expect(result.invoice).to have_attributes(
+        prepaid_credit_after_tax_amount_cents: 600,
+        prepaid_credit_amount_cents: 0,
+        total_amount_cents: 1_000 - 600, # the fixed fee, no tax, minus the wallet's credit
+        payment_status: "pending"
+      )
+      expect(invoice.reload.total_amount_cents).to eq(1_000 - 600)
+      expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(600)
+      expect(wallet.reload.balance_cents).to eq(0)
+    end
+
+    context "when the wallet holds more than the invoice" do
+      let(:credit) { 1_500 }
+
+      it "pays the whole invoice and marks it paid" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0, payment_status: "succeeded")
+        expect(wallet.reload.balance_cents).to eq(1_500 - 1_000)
+      end
+    end
+
+    context "with a tax on the rate card" do
+      let(:credit) { 1_500 }
+
+      before { create(:rate_card_applied_tax, organization:, rate_card:, tax: rate_card_tax) }
+
+      it "pays the fee and its tax" do
+        expect(result.invoice).to have_attributes(
+          taxes_amount_cents: 300, # 30% of $10
+          prepaid_credit_after_tax_amount_cents: 1_000 + 300,
+          total_amount_cents: 0
+        )
+        expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(1_000 + 300)
+        expect(wallet.reload.balance_cents).to eq(1_500 - 1_300)
+      end
+    end
+
+    context "with a credit note of the customer" do
+      let(:credit) { 1_500 }
+
+      before do
+        create(:credit_note, customer:, invoice: create(:invoice, customer:, currency: "USD"), balance_amount_cents: 300,
+          balance_amount_currency: "USD", total_amount_currency: "USD", credit_amount_currency: "USD")
+      end
+
+      it "pays what the credit note leaves" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 1_000 - 300, total_amount_cents: 0)
+        expect(wallet.reload.balance_cents).to eq(1_500 - (1_000 - 300))
+      end
+    end
+
+    context "with a credit note spread over each fee's own rounded tax" do
+      let(:credit) { 1_500 }
+      let(:segment_count) { 2 }
+      let(:unit_amount) { "10.03" }
+
+      before do
+        create(:rate_card_applied_tax, organization:, rate_card:, tax: plan_tax)
+        create(:credit_note, customer:, invoice: create(:invoice, customer:, currency: "USD"), balance_amount_cents: 2_400,
+          balance_amount_currency: "USD", total_amount_currency: "USD", credit_amount_currency: "USD")
+      end
+
+      it "pays what the credit note leaves on the invoice" do
+        expect(result.invoice).to have_attributes(
+          taxes_amount_cents: 401, # 20% of 2 x 1,003, rounded once, while each fee's own tax rounds to 201
+          credit_notes_amount_cents: 2_400,
+          prepaid_credit_after_tax_amount_cents: (2 * 1_003) + 401 - 2_400, # the fees and the invoice's tax, less the credit note
+          total_amount_cents: 0
+        )
+      end
+    end
+
+    context "when computing a draft" do
+      let(:context) { :draft }
+
+      it "applies no wallet credit, as v1" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+
+    context "without the catalog_wallets flag" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "applies no wallet credit" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+
+    context "when the customer has a tax provider" do
+      before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+      it "leaves the wallet to the provider tax job" do
+        expect(result.invoice).to have_attributes(tax_status: "pending", prepaid_credit_after_tax_amount_cents: 0)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
     end
   end
 

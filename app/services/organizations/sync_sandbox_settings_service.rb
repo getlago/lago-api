@@ -1,17 +1,21 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Copies a production organization's premium integrations, feature flags and authentication methods to its
-  # sandbox, so the sandbox never accepts a weaker login nor gets features its production lacks. A full overwrite,
-  # idempotent; `changes` lists, per setting, what was added and removed.
+  # Copies a production organization's premium integrations and feature flags to its sandbox, so the sandbox never
+  # gets features its production lacks. A full overwrite, idempotent; `changes` lists, per setting, what was added and
+  # removed.
+  #
+  # The sandbox keeps its own login methods, except that its SSO ones can only be served by its production: the ones
+  # production no longer serves are dropped (production's served methods replace them when none would be left), and the
+  # `enabled_sso_methods` production just turned on are added, so its SSO users still reach the sandbox.
   class SyncSandboxSettingsService < BaseService
     Result = BaseResult[:sandbox_organization, :changes]
 
-    SETTINGS = %i[premium_integrations feature_flags authentication_methods].freeze
+    SETTINGS = %i[premium_integrations feature_flags].freeze
 
-    def initialize(organization:, actor: nil)
+    def initialize(organization:, enabled_sso_methods: [])
       @organization = organization
-      @actor = actor
+      @enabled_sso_methods = enabled_sso_methods
       super
     end
 
@@ -38,16 +42,16 @@ module Organizations
 
     private
 
-    attr_reader :organization, :actor
+    attr_reader :organization, :enabled_sso_methods
 
     def copy(production, sandbox)
       wanted = {
         premium_integrations: production.premium_integrations,
         feature_flags: production.feature_flags.select { FeatureFlag.valid?(it) },
-        authentication_methods: production.authentication_methods
+        authentication_methods: sandbox_authentication_methods(production, sandbox)
       }
 
-      SETTINGS.each do |setting|
+      (SETTINGS + [:authentication_methods]).each do |setting|
         added = wanted[setting] - sandbox.public_send(setting)
         removed = sandbox.public_send(setting) - wanted[setting]
         result.changes[setting] = {added:, removed:} if added.any? || removed.any?
@@ -55,23 +59,15 @@ module Organizations
       return if result.changes.empty?
 
       sandbox.update!(wanted)
-      log_authentication_methods(sandbox) if result.changes.key?(:authentication_methods)
       after_commit { ApiKeys::CacheService.expire_all_cache(sandbox) }
     end
 
-    def log_authentication_methods(sandbox)
-      change = result.changes[:authentication_methods]
-      user = actor || Membership.find_by(id: CurrentContext.membership.to_s.split("/").last)&.user
+    def sandbox_authentication_methods(production, sandbox)
+      served = production.served_sso_authentication_methods
+      unserved = AuthenticationMethods::PREMIUM_AUTHENTICATION_METHODS - served
+      methods = (sandbox.authentication_methods - unserved) | (enabled_sso_methods & served)
 
-      after_commit do
-        Utils::SecurityLog.produce(
-          organization: sandbox,
-          log_type: "organization",
-          log_event: "organization.authentication_methods_updated",
-          user:,
-          resources: {authentication_methods: {deleted: change[:removed].presence, added: change[:added].presence}.compact}
-        )
-      end
+      methods.presence || (production.authentication_methods - unserved).presence || production.authentication_methods.dup
     end
   end
 end

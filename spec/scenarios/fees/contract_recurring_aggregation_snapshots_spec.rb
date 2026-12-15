@@ -28,6 +28,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
   # One read per segment, nil when it falls back to the full history
   let(:invoice_reads) { [nil, march_snapshot, april_snapshot] }
   let(:usage_reads) { [march_snapshot, april_snapshot] }
+  # Segments of the March invoice, each one read with reads on
+  let(:march_buckets) { 1 }
   # Bucket of the snapshot row edited by "bills from the stored snapshot"
   let(:edited_filter) { nil }
 
@@ -271,36 +273,14 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
   end
 
   shared_examples "bills the same with every snapshot flag" do
-    context "with both flags off" do
-      it "bills from the full history" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to be_empty
-        expect(read_periods).to eq(usage: [], invoice: [])
-      end
+    it "bills what the full history bills, starting from the snapshots" do
+      expect(bill.slice(*billed.keys)).to eq(billed)
+      expect(written_snapshots).to match_array(expected_snapshots)
+      expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
     end
 
-    context "with snapshot writes only" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots] }
-
-      it "writes the snapshots and bills from the full history" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(usage: [], invoice: [])
-      end
-    end
-
-    context "with snapshot writes and reads" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
-
-      it "bills what the full history bills, starting from the snapshots" do
-        expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to match_array(expected_snapshots)
-        expect(read_periods).to eq(invoice: invoice_reads, usage: usage_reads)
-      end
-    end
-
-    context "with snapshot writes and reads skipped by the opt-out" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values skip_recurring_aggregation_snapshots] }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots persisted_recurring_values] }
 
       it "bills from the full history without writing snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
@@ -309,13 +289,20 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       end
     end
 
-    context "with snapshot reads only" do
-      let(:snapshot_flags) { %w[persisted_recurring_values] }
+    context "when opted out for the March invoice, then back in" do
+      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots] }
 
-      it "finds no snapshot and bills from the full history" do
+      def bill_at(time)
+        super.tap { organization.update!(feature_flags: organization.feature_flags - %w[skip_recurring_aggregation_snapshots]) if time == march_billed_at }
+      end
+
+      it "bills what the full history bills, starting from the April snapshot" do
         expect(bill.slice(*billed.keys)).to eq(billed)
-        expect(written_snapshots).to be_empty
-        expect(read_periods).to eq(invoice: invoice_reads.map { nil }, usage: usage_reads.map { nil })
+        expect(written_snapshots).to match_array(expected_snapshots.reject { it[:to] == march_snapshot })
+        expect(read_periods).to eq(
+          invoice: invoice_reads.drop(march_buckets).map { (it == march_snapshot) ? nil : it },
+          usage: usage_reads.map { (it == march_snapshot) ? nil : it }
+        )
       end
     end
   end
@@ -377,8 +364,8 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     let(:billed) do
       {
         march_invoice: [{amount_cents: 1600, units: 16, events_count: 4}],
-        # The card's usage adds up the running totals of its slices: 28 at $1 + 32 at $2
-        april_usage: [{amount_cents: 2800 + 6400, units: 28 + 32, events_count: 6 + 7}],
+        # Report the active slice's balance (28 + 4) and event count, but sum both slices' amounts.
+        april_usage: [{amount_cents: 2800 + 6400, units: 32, events_count: 7}],
         # One close at the end of April bills both slices: 16 + 7 + 5 by 15 April, then + 4
         april_invoice: [
           {amount_cents: 2800, units: 28, events_count: 6},
@@ -419,7 +406,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
       # 100 more units and 1 more event than the March snapshot holds, in both slices
       let(:edited_billed) do
         {
-          april_usage: [{amount_cents: 12800 + 26400, units: 128 + 132, events_count: 7 + 8}],
+          april_usage: [{amount_cents: 12800 + 26400, units: 132, events_count: 8}],
           april_invoice: [
             {amount_cents: 12800, units: 128, events_count: 7},
             {amount_cents: 26400, units: 132, events_count: 8}
@@ -444,16 +431,16 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
         {code: "raise", effective_from: Time.utc(2026, 4, 15), amount: "2"}
       ]
     end
-    # Slice 1, 1 to 15 April at $1: (16 × 9 + 21 × 5) / 14 days = 17.79
-    # Slice 2, 15 April to 1 May at $2, from slice 1's closing level 21: (21 × 5 + 25 × 11) / 16 days = 23.75
+    # Both slices use April's full 30 days: (16 × 9 + 21 × 5) / 30 = 8.3 units at $1,
+    # then (21 × 5 + 25 × 11) / 30 = 12.6666666667 units at $2, from the closing level 21.
     let(:billed) do
       {
-        # Both slices on one card: 17.79 + 23.75 units, 1779 + 2 × 2375 cents.
+        # Both slices on one card: (249 + 380) / 30 units, 830 + 2533 cents.
         # Slice 2 starts from the unbilled 21, not the March 16.
-        april_usage: [{amount_cents: 1779 + 4750, units: BigDecimal("41.5357142857"), events_count: 2}],
+        april_usage: [{amount_cents: 830 + 2533, units: BigDecimal("20.9666666667"), events_count: 2}],
         april_invoice: [
-          {amount_cents: 1779, units: BigDecimal("17.7857142857"), events_count: 1},
-          {amount_cents: 4750, units: BigDecimal("23.75"), events_count: 1}
+          {amount_cents: 2533, units: BigDecimal("12.6666666667"), events_count: 1},
+          {amount_cents: 830, units: BigDecimal("8.3"), events_count: 1}
         ]
       }
     end
@@ -643,6 +630,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     # Both cards start with the contract, so only the March segment prices the EU filter
     # (BillingSegment#priced_product_filter_ids): April reads the March snapshots as stale.
     let(:invoice_reads) { [nil, nil, nil, nil, april_snapshot, april_snapshot] }
+    let(:march_buckets) { 2 }
     let(:usage_reads) { [nil, nil, april_snapshot, april_snapshot] }
 
     def create_product_filters

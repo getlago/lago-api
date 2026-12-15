@@ -693,8 +693,8 @@ RSpec.describe BillingOperations::ProcessService do
 
   context "when billing produces no fees" do
     before do
-      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |billing_segments:, **|
-        double(outputs: billing_segments.index_with { [] })
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |segments_by_operation:, **|
+        double(outputs: segments_by_operation.values.flatten(1).index_with { [] })
       end
     end
 
@@ -799,6 +799,24 @@ RSpec.describe BillingOperations::ProcessService do
       expect(result.invoices.map(&:total_amount_cents)).to eq([3100, 3100])
     end
 
+    context "when the second batch is computed" do
+      let(:computed_invoices) { [] }
+      let(:previous_fees_loaded) { [] }
+
+      before do
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+          previous_fees_loaded << computed_invoices.last.association(:fees).loaded? if computed_invoices.any?
+          computed_invoices << args[:invoice]
+          original.call(**args)
+        end
+      end
+
+      it "no longer holds the fees of the first invoice" do
+        expect(result.invoices.size).to eq(2)
+        expect(previous_fees_loaded).to eq([false])
+      end
+    end
+
     context "with consolidation" do
       let(:consolidate_invoice) { true }
 
@@ -807,6 +825,14 @@ RSpec.describe BillingOperations::ProcessService do
         expect(invoice.total_amount_cents).to eq(6200) # Two $31 cards.
         expect(invoice.billing_operations.pluck(:contract_rate_card_id)).to match_array([contract_rate_card.id, other_card.id])
         expect(other_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
+      end
+
+      it "validates the completed operations against the customer it bills instead of loading it again" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.invoices.sole.billing_operations.count).to eq(2)
+        # Finalizing the invoice reads its customer once; completing each operation reads none.
+        expect(queries.grep(/FROM "customers" WHERE "customers"."id" = \$1 LIMIT/).size).to eq(1)
       end
 
       shared_examples "separate invoice groups" do
@@ -1537,7 +1563,9 @@ RSpec.describe BillingOperations::ProcessService do
       let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
 
       before do
-        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)))
+        # The January close, which the February one starts from
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:,
+          to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), units: 3, events_count: 1)
         other_contract_snapshot
       end
 
@@ -1600,7 +1628,9 @@ RSpec.describe BillingOperations::ProcessService do
           expect(invoice).to be_draft
           expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
-          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+            Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          end
 
           expect(invoice.reload).to be_finalized
           expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])

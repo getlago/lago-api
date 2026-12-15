@@ -16,7 +16,7 @@ module Roles
       return result.forbidden_failure!(code: "predefined_role") if predefined_role?
 
       ActiveRecord::Base.transaction do
-        Organizations::SandboxLockService.call!(organization: role.organization)
+        Organizations::SandboxLockService.call!(organization: role.organization, allow_sandbox: true)
         # Every role write takes the lock: reloaded, the checks and the logged diff see the last committed edit.
         role.reload
         return result.not_found_failure!(resource: "role") if role.discarded?
@@ -24,7 +24,6 @@ module Roles
         return result.forbidden_failure!(code: "cannot_grant_permissions") if adding_permissions_not_held?
 
         role.update!(params.slice(:name, :description, :permissions).compact)
-        Roles::SyncSandboxService.call!(role:, actor: acting_membership.user)
 
         changes = role.previous_changes
         after_commit { register_security_log(changes) }
@@ -53,7 +52,7 @@ module Roles
       role.organization_id.nil?
     end
 
-    # Takes the changes of the update: the sync reloads nothing, but logs run after commit.
+    # Takes the changes of the update, as logs run after commit.
     def register_security_log(changes)
       diff = changes.slice("name", "description").to_h
         .transform_keys(&:to_sym)
