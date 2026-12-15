@@ -391,6 +391,105 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
 
         expect(fetch.usage_buckets).to be_nil
       end
+
+      context "with a contract created after its first segment opened" do
+        # The segment opens at midnight; the contract and its card are created at 14:00, starting then.
+        let(:created_at) { Time.zone.parse("2027-02-01 14:00") }
+        let(:contract_started_at) { created_at }
+        let(:card_created_at) { created_at + 1.second }
+        let(:now) { created_at + 1.hour }
+        let(:contract) do
+          travel_to(created_at) { create(:contract, organization:, customer:, started_at: contract_started_at) }
+        end
+        let(:contract_rate_card) do
+          travel_to(card_created_at) do
+            create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:, billing_anchor_date: effective_date)
+          end
+        end
+
+        before { travel_to(now) }
+
+        def create_event(timestamp:, enriched_at:, external_contract_id: contract.external_id)
+          create(:clickhouse_product_events_enriched, organization:, external_contract_id:,
+            code: billable_metric.code, timestamp:, enriched_at:)
+        end
+
+        it "serves the segment when no event was processed before the contract existed" do
+          create_event(timestamp: created_at + 10.minutes, enriched_at: created_at + 10.minutes)
+          create_event(timestamp: created_at - 1.hour, enriched_at: created_at - 1.hour,
+            external_contract_id: "another_contract")
+
+          expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+        end
+
+        it "refuses the segment when an event in it was processed before the contract existed" do
+          create_event(timestamp: created_at - 1.hour, enriched_at: created_at - 1.hour)
+
+          expect(fetch.usage_buckets).to be_nil
+        end
+
+        it "serves the segment when the event processed before the contract is timestamped before the segment" do
+          create_event(timestamp: started_at - 1.minute, enriched_at: created_at - 1.hour)
+
+          expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+        end
+
+        it "refuses the segment when an event processed before the contract is timestamped up to a day ahead" do
+          create_event(timestamp: created_at + 23.hours, enriched_at: created_at - 1.hour)
+
+          expect(fetch.usage_buckets).to be_nil
+        end
+
+        context "when the contract was created less than the margin ago" do
+          let(:now) { created_at + described_class::DIMENSION_CHANGE_MARGIN - 1.second }
+
+          it "refuses the segment, as events received just before may not have landed yet" do
+            expect(fetch.usage_buckets).to be_nil
+          end
+        end
+
+        context "when the contract is backdated" do
+          let(:contract_started_at) { created_at - described_class::DIMENSION_CHANGE_MARGIN - 1.second }
+
+          it "refuses the segment without looking for early events" do
+            allow(Clickhouse::ProductEventsEnriched).to receive(:where).and_call_original
+
+            expect(fetch.usage_buckets).to be_nil
+            expect(Clickhouse::ProductEventsEnriched).not_to have_received(:where)
+          end
+        end
+
+        context "when the card was added after the contract's creation" do
+          let(:card_created_at) { created_at + described_class::CREATED_WITH_CONTRACT_MARGIN + 1.second }
+
+          it "refuses the segment" do
+            expect(fetch.usage_buckets).to be_nil
+          end
+        end
+
+        context "when the check cannot read ClickHouse" do
+          before do
+            allow(Clickhouse::ProductEventsEnriched).to receive(:where).and_raise(ActiveRecord::ConnectionNotEstablished)
+            allow(Sentry).to receive(:capture_exception)
+          end
+
+          it "refuses the segment" do
+            expect(fetch).to be_success
+            expect(fetch.usage_buckets).to be_nil
+            expect(Sentry).to have_received(:capture_exception).with(an_instance_of(ActiveRecord::ConnectionNotEstablished))
+          end
+        end
+
+        context "with a cache", cache: :memory do
+          it "looks for early events once" do
+            allow(Clickhouse::ProductEventsEnriched).to receive(:where).and_call_original
+
+            2.times { described_class.call(contract:, billing_segments:) }
+
+            expect(Clickhouse::ProductEventsEnriched).to have_received(:where).once
+          end
+        end
+      end
     end
 
     context "without any segment" do

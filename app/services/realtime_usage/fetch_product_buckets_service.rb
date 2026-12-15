@@ -21,6 +21,10 @@ module RealtimeUsage
     # left earlier events out, or under another filter, so that segment reads its events. The margin
     # covers the replication lag of a change made just before.
     DIMENSION_CHANGE_MARGIN = 15.minutes
+    # The cards a contract is created with are saved seconds after it (6.7 s at most in production).
+    CREATED_WITH_CONTRACT_MARGIN = 1.minute
+    # How far ahead of the contract's creation an event processed before it is looked for.
+    EARLY_EVENT_HORIZON = 1.day
 
     def self.segment_key(billing_segment)
       "#{billing_segment.contract_rate_card_id}/#{billing_segment.started_at.utc.iso8601(6)}"
@@ -122,11 +126,13 @@ module RealtimeUsage
           .reorder(nil).group(:billable_metric_id)
           .maximum(Arel.sql(last_change_sql("billable_metric_filters")))
 
+        exempt_ids = exempt_product_ids(products, first_cards)
+
         products.to_h do |product|
           [
             product.id,
             [
-              first_cards[product.id],
+              (first_cards[product.id] unless exempt_ids.include?(product.id)),
               product.deleted_at,
               product.billable_metric.deleted_at,
               product_filters[product.id],
@@ -136,6 +142,52 @@ module RealtimeUsage
           ]
         end
       end
+    end
+
+    # A contract's first segment opens at the local midnight, before the contract and its cards are
+    # created. RisingWave tied every event of that segment to the contract unless one was processed
+    # before the contract existed, as the events of a backdated contract often were.
+    def exempt_product_ids(products, first_cards)
+      return Set.new if contract.started_at.nil? || contract.started_at < contract.created_at - DIMENSION_CHANGE_MARGIN
+      # Events received just before the creation may not have reached ClickHouse yet.
+      return Set.new if Time.current < contract.created_at + DIMENSION_CHANGE_MARGIN
+
+      exempt = products.select do |product|
+        first_card_at = first_cards[product.id]
+        first_card_at.present? &&
+          first_card_at <= contract.created_at + CREATED_WITH_CONTRACT_MARGIN &&
+          first_card_at > segments_of(product).map(&:started_at).min - DIMENSION_CHANGE_MARGIN
+      end
+      return Set.new if exempt.empty? || events_before_contract?(exempt)
+
+      exempt.map(&:id).to_set
+    end
+
+    # No event can be processed in the past, so the answer holds until the segments end.
+    def events_before_contract?(products)
+      segments = products.flat_map { segments_of(it) }
+      from = segments.map(&:started_at).min
+      codes = products.map { it.billable_metric.code }.uniq.sort
+      cache_key = ["realtime_usage/events_before_contract", contract.id, from.to_i, *codes].join("/")
+
+      Rails.cache.fetch(cache_key, expires_at: segments.map { BillingSegment.exclusive_end(it.ended_at) }.max) do
+        Events::Stores::Utils::ClickhouseConnection.with_retry do
+          Clickhouse::ProductEventsEnriched
+            .where(organization_id: organization.id, code: codes, external_contract_id: contract.external_id)
+            .where(timestamp: from...(contract.created_at + EARLY_EVENT_HORIZON))
+            .where("enriched_at < ?", contract.created_at)
+            .limit(1)
+            .pluck(Arel.sql("1"))
+            .any?
+        end
+      end
+    rescue *READ_ERRORS => e
+      Sentry.capture_exception(e)
+      true
+    end
+
+    def segments_of(product)
+      billing_segments.select { product_id_of(it) == product.id }
     end
 
     # A discard may skip `updated_at`.
