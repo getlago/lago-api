@@ -78,5 +78,18 @@ RSpec.describe Customers::TerminateRelationsService do
 
       expect(wallet.reload).to be_terminated
     end
+
+    context "when the customer has a top wallet code" do
+      let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+      let(:customer) { create(:customer, :deleted, organization:, top_wallet_code: "wallet_a") }
+      let(:wallet) { create(:wallet, customer:, organization:, code: "wallet_a", ongoing_balance_cents: 100) }
+
+      it "terminates the wallet and clears the code of the deleted customer" do
+        terminate_service.call
+
+        expect(wallet.reload).to be_terminated
+        expect(Customer.with_discarded.find(customer.id).top_wallet_code).to be_nil
+      end
+    end
   end
 end

@@ -109,3 +109,7 @@ contract_alerts:
 omit_large_invoice_webhook_fees:
   description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]
+
+top_prio_wallet_stamping:
+  description: "Keep the code of each customer's top wallet (first by priority, not expired, ongoing balance above zero), which the events processor sets as the target wallet of events sent without one"
+  owners: ["@annvelents"]

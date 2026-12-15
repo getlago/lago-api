@@ -18,6 +18,8 @@ module Wallets
             Wallets::RecurringTransactionRules::TerminateService.call(recurring_transaction_rule: recurring_transaction_rule)
           end
           wallet.customer.flag_wallets_for_refresh
+          # No refresh runs for a customer left without an active wallet.
+          Customers::UpdateTopWalletCodeService.call!(customer: wallet.customer)
           SendWebhookJob.perform_after_commit("wallet.terminated", wallet)
         end
       end

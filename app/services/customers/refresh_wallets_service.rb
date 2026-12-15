@@ -39,6 +39,8 @@ module Customers
 
       hand_off_reservations(reservations)
 
+      Customers::UpdateTopWalletCodeService.call!(customer:)
+
       customer.update!(awaiting_wallet_refresh: false)
 
       deliver_streaming_events

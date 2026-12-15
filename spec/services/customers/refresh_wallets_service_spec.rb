@@ -716,6 +716,25 @@ RSpec.describe Customers::RefreshWalletsService do
         expect(wallet_a.ongoing_usage_balance_cents).to eq(30)
       end
 
+      context "with top_prio_wallet_stamping on" do
+        let(:cascade_org) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+
+        it "moves the top wallet code to the next wallet once the refresh leaves the first one at zero" do
+          cascade_customer.update!(top_wallet_code: wallet_b.code)
+
+          expect(result).to be_success
+
+          expect(wallet_b.reload.ongoing_balance_cents).to eq(0)
+          expect(cascade_customer.reload.top_wallet_code).to eq(wallet_a.code)
+        end
+      end
+
+      it "sets no top wallet code without top_prio_wallet_stamping" do
+        expect(result).to be_success
+
+        expect(cascade_customer.reload.top_wallet_code).to be_nil
+      end
+
       context "when the priority wallet has an active threshold-based recurring rule" do
         before { create(:recurring_transaction_rule, wallet: wallet_b, organization: cascade_org, trigger: :threshold) }
 

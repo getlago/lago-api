@@ -47,6 +47,26 @@ RSpec.describe Wallets::TerminateService do
       end
     end
 
+    context "with top_prio_wallet_stamping on" do
+      let(:organization) { create(:organization, feature_flags: ["top_prio_wallet_stamping"]) }
+      let(:customer) { create(:customer, organization:, top_wallet_code: "wallet_a") }
+      let(:wallet) { create(:wallet, customer:, organization:, code: "wallet_a", priority: 1, ongoing_balance_cents: 100) }
+
+      it "clears the top wallet code when terminating the last wallet" do
+        terminate_service.call
+
+        expect(customer.reload.top_wallet_code).to be_nil
+      end
+
+      it "moves the top wallet code to the next wallet" do
+        create(:wallet, customer:, organization:, code: "wallet_b", priority: 2, ongoing_balance_cents: 100)
+
+        terminate_service.call
+
+        expect(customer.reload.top_wallet_code).to eq("wallet_b")
+      end
+    end
+
     context "when wallet has recurring transaction rules" do
       let(:recurring_transaction_rule) { create(:recurring_transaction_rule, wallet:) }
       let(:another_rule) { create(:recurring_transaction_rule, wallet:) }
