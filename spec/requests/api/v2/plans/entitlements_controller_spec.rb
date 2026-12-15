@@ -29,11 +29,11 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     include_examples "requires API permission", "plan", "read"
 
-    it "lists every entitlement of the catalog plan, newest first, without pagination", :bullet do
+    it "lists the entitlements of the catalog plan, newest first", :bullet do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(plan_entitlements: [seats_body, sso_body])
+      expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body, sso_body])
     end
 
     context "with two values on an entitlement" do
@@ -59,11 +59,11 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: sso, created_at: entitlement.created_at)
       end
 
-      it "orders them by id" do
+      it "orders them by id, last first" do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json[:plan_entitlements]).to eq([[entitlement.id, seats_body], [sso_entitlement.id, sso_body]].sort_by(&:first).map(&:last))
+        expect(json[:plan_entitlements]).to eq([[entitlement.id, seats_body], [sso_entitlement.id, sso_body]].sort_by(&:first).reverse.map(&:last))
       end
     end
 
@@ -74,7 +74,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body])
       end
     end
 
@@ -85,7 +85,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body])
         expect(sso_entitlement.reload).not_to be_discarded
       end
     end
@@ -104,7 +104,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body, sso_body])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body, sso_body])
       end
     end
 
@@ -117,7 +117,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [seats_body])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body])
       end
     end
 
@@ -128,7 +128,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(plan_entitlements: [])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [])
       end
     end
 
@@ -146,23 +146,10 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       end
     end
 
-    [
-      ["limit", "1"],
-      ["page", "1"],
-      ["per_page", "1"],
-      ["after", "x"],
-      ["before", "x"],
-      ["include_total_count", "true"]
-    ].each do |name, value|
-      context "with the #{name} pagination parameter" do
-        let(:query) { "?#{name}=#{value}" }
-
-        it "returns a not_paginated error" do
-          request
-
-          expect(response).to have_http_status(:bad_request)
-          expect(json).to eq(code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: name, meta: {}}])
-        end
+    it_behaves_like "a cursor paginated v2 endpoint", collection: :plan_entitlements, model: Entitlement::Entitlement do
+      let(:paginated_path) { "/api/v2/plans/#{plan_code}/entitlements" }
+      let(:create_paginated_record) do
+        ->(created_at) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at:) }
       end
     end
 
@@ -449,7 +436,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       request
       get_with_token(organization, "/api/v2/plans/#{catalog_plan.code}/entitlements")
 
-      expect(json).to eq(plan_entitlements: [])
+      expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [])
       expect(other_entitlement.reload).not_to be_discarded
       expect(other_value.reload).to have_attributes(value: "40", deleted_at: nil)
     end
