@@ -402,6 +402,17 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when a key held only by the skip entry stops overflowing" do
+      let(:other_key) { [subscription.id, "2026-10-01T00:00:00Z", billable_metric.id, "wallet_a"] }
+
+      before { WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {key => {"wallet_b" => 500}, other_key => {"wallet_b" => 700}}) }
+
+      it "drops it from the skip entry, the key that still overflows being unchanged" do
+        expect { result }.not_to change { enqueued_count }
+        expect(skipped).to eq({overflow: {key => {"wallet_b" => 500}}})
+      end
+    end
+
     context "when the marker holds another key" do
       before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => {"wallet_b" => 500}}) }
 
