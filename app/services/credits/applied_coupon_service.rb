@@ -32,7 +32,7 @@ module Credits
       )
 
       weighting_base_amount_cents = base_amount_cents # Ensure that base remains the same during weighting process
-      fees.reload.each do |fee|
+      fees.each do |fee|
         unless weighting_base_amount_cents.zero?
           fee.precise_coupons_amount_cents += fee.compute_precise_credit_amount_cents(credit_amount, weighting_base_amount_cents)
         end
@@ -40,8 +40,6 @@ module Credits
         fee.precise_coupons_amount_cents = fee.amount_cents if fee.amount_cents < fee.precise_coupons_amount_cents
         fee.save!
       end
-      # Limited fees are separate instances: callers that loaded invoice.fees would tax stale coupon amounts
-      invoice.fees.reset if coupon.limited_billable_metrics? || coupon.limited_plans?
 
       decrement_frequency_duration_remaining if applied_coupon.recurring?
 
@@ -115,18 +113,20 @@ module Credits
       end
     end
 
+    # Filtered in memory so the fees stay the invoice.fees instances that the tax step reads
     def plan_related_fees
-      invoice
-        .fees
-        .joins(subscription: :plan)
-        .where(plan: {id: applied_coupon.coupon.parent_and_overriden_plans.map(&:id)})
+      plan_ids = coupon.parent_and_overriden_plans.map(&:id).to_set
+      preloaded_invoice_fees(:subscription).select { plan_ids.include?(it.subscription&.plan_id) }
     end
 
     def billable_metric_related_fees
-      invoice
-        .fees
-        .joins(charge: :billable_metric)
-        .where(billable_metric: {id: applied_coupon.coupon.coupon_targets.select(:billable_metric_id)})
+      billable_metric_ids = coupon.coupon_targets.pluck(:billable_metric_id).to_set
+      preloaded_invoice_fees(:charge).select { billable_metric_ids.include?(it.charge&.billable_metric_id) }
+    end
+
+    def preloaded_invoice_fees(association)
+      ActiveRecord::Associations::Preloader.new(records: invoice.fees.to_a, associations: association).call
+      invoice.fees
     end
   end
 end
