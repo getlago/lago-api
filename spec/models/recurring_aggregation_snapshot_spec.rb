@@ -307,7 +307,7 @@ RSpec.describe RecurringAggregationSnapshot do
 
       before do
         create(:contract_rate_card, organization:, contract:, effective_date: from_datetime.to_date,
-          rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+          rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
       end
 
       it "returns the contract key, the product filter and the filters the segment prices" do

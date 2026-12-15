@@ -260,9 +260,9 @@ RSpec.describe BillingSegment do
 
     it "returns every filter priced at the segment's end" do
       eu_card = create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
-        rate_card: create(:rate_card, organization:, product:, product_filter: eu_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: eu_filter))
       create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 10),
-        rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
       segment = described_class.new(customer:, contract:, contract_rate_card: eu_card,
         started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
 
@@ -271,11 +271,11 @@ RSpec.describe BillingSegment do
 
     it "leaves out a filter whose version in effect at the segment's end has no rate yet" do
       eu_card = create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
-        rate_card: create(:rate_card, organization:, product:, product_filter: eu_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: eu_filter))
       create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
-        rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
       create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 20),
-        rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 9, 10)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, rate_effective_from: Time.utc(2026, 9, 10)))
       segment = described_class.new(customer:, contract:, contract_rate_card: eu_card,
         started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
 
@@ -292,7 +292,7 @@ RSpec.describe BillingSegment do
     let(:product) { create(:product, organization:) }
     let(:eu_card) do
       create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
-        rate_card: create(:rate_card, organization:, product:, product_filter: create(:product_filter, organization:, product:)).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: create(:product_filter, organization:, product:)))
     end
     let(:us_filter) { create(:product_filter, organization:, product:) }
     let(:us_effective_date) { Date.new(2026, 7, 1) }
@@ -303,7 +303,7 @@ RSpec.describe BillingSegment do
 
     before do
       create(:contract_rate_card, organization:, contract:, effective_date: us_effective_date,
-        rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) })
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
     end
 
     it { is_expected.to be(false) }
@@ -317,7 +317,7 @@ RSpec.describe BillingSegment do
     context "when a new version without a rate yet takes over a filter during the segment" do
       before do
         create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 15),
-          rate_card: create(:rate_card, organization:, product:, product_filter: us_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 9, 10)) })
+          rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, rate_effective_from: Time.utc(2026, 9, 10)))
       end
 
       it { is_expected.to be(true) }

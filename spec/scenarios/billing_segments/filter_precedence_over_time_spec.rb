@@ -9,8 +9,7 @@ describe "Overlapping product filters priced over time" do
   # Bills as the hourly clock does: due operations are persisted first, then processed.
   def bill_due_operations(timestamp)
     travel_to(timestamp) do
-      BillingOperations::ScheduleService.call!(customer:, timestamp:)
-      BillingOperations::ProcessService.call!(customer:, timestamp:)
+      clock_job { BillingOperations::ScheduleJob.perform_now(customer.id) }
     end
   end
 

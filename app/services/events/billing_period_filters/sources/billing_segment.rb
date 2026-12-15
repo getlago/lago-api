@@ -14,9 +14,10 @@ module Events
         #
         # An event ranks the filters as priced at its own instant, the segment's start by default, so
         # a card starting, or a version without a rate yet taking over, during the segment only
-        # changes the rank of the events from then on. An aggregation carrying state from one event
-        # to the next (a recurring metric, a weighted sum, unique counts with removals) cannot be split
-        # that way, so it ranks them as priced at the segment's end.
+        # changes the rank of the events from then on. The other aggregations cannot be split that
+        # way, so they rank them as priced at the segment's end: a recurring metric, a weighted sum or
+        # a custom aggregation carries state from one event to the next, and a unique count would
+        # count a value seen on both sides of the instant twice.
         def filter_precedence(filter, at: nil)
           at = event_wise? ? (at || billing_segment.started_at) : billing_segment.ended_at
           windows = billing_segment.priced_product_filters[filter.id]

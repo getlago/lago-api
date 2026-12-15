@@ -461,7 +461,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         end
 
         context "when an ignored filter applies only during parts of the window" do
-          let(:windows) { [[subscription_started_at + 6.days, nil]] }
+          let(:windows) { [[subscription_started_at + 10.days, nil]] }
           let(:ignored_filters) do
             [
               {"city" => ["caen"]},
@@ -473,7 +473,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           end
 
           it "keeps the events it matches before them" do
-            # The london event of day 5 is counted, the united kingdom cambridge one of day 10 is not
+            # The london event of day 5 is counted, the united kingdom cambridge one of day 10, at the part's start, is not
             expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
           end
 
@@ -487,10 +487,10 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           end
 
           context "with a part ending before the last event it matches" do
-            let(:windows) { [[subscription_started_at + 6.days, subscription_started_at + 9.days]] }
+            let(:windows) { [[subscription_started_at + 6.days, subscription_started_at + 10.days]] }
 
-            it "keeps the events it matches after the part" do
-              # The london event of day 5 and the united kingdom cambridge one of day 10 are both counted
+            it "keeps the events it matches from the part's end" do
+              # The london event of day 5 and the united kingdom cambridge one of day 10, at the part's end, are both counted
               expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 6, events_count: 6))
             end
           end
