@@ -29,14 +29,18 @@ RSpec.describe Mutations::Integrations::Destroy do
   let_it_be(:user) { create_default(:user) }
   let_it_be(:membership) { create_default(:membership) }
 
-  before { integration }
+  before do
+    integration
+    stub_request(:delete, %r{\Ahttps://api\.nango\.dev/connection/}).to_return(status: 204)
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "organization:integrations:delete"
 
-  it "deletes an integration" do
+  it "deletes an integration and its Nango connection" do
     expect { result }.to change(::Integrations::BaseIntegration, :count).by(-1)
+    expect(WebMock).to have_requested(:delete, "https://api.nango.dev/connection/#{integration.connection_id}?provider_config_key=netsuite-tba").once
   end
 
   it_behaves_like "produces a security log", "integration.deleted" do

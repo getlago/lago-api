@@ -48,10 +48,9 @@ module Integrations
       )
     end
 
+    # Skips the integrations that have no Nango connection.
     def delete_nango_connection(integration)
-      if integration.is_a?(Integrations::QuickbooksIntegration)
-        Integrations::Aggregator::DeleteConnectionService.call(integration:)
-      end
+      Integrations::Aggregator::DeleteConnectionService.call(integration:)
     end
   end
 end

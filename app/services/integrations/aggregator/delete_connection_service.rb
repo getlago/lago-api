@@ -2,7 +2,7 @@
 
 module Integrations
   module Aggregator
-    # NOTE: Deletes the Nango connection of a destroyed QuickBooks integration, and the OAuth tokens it holds.
+    # NOTE: Deletes the Nango connection of a destroyed integration, and the credentials it holds.
     #       Best effort: it runs inside a GraphQL request, so the HTTP client has short timeouts and no retry,
     #       and a failure never fails the destroy. Only the organization id, the provider config key,
     #       the error class and the status may reach a log.
@@ -14,6 +14,8 @@ module Integrations
       end
 
       def call
+        # Okta, Entra ID, Salesforce and agent storefronts have no Nango connection.
+        return result if provider_key.nil?
         return result if integration.connection_id.blank?
         return result if connection_shared?
 
@@ -44,10 +46,11 @@ module Integrations
         LagoHttpClient::Client.new(endpoint_url, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0)
       end
 
-      # Across organizations: a connection id is global in Nango, so another integration may still use it.
-      # The id is encrypted, so the rows are compared in Ruby, loading only the columns the check needs.
+      # Across organizations: a connection id is global in Nango, so another integration of the same type
+      # may still use it. The id is encrypted, so the rows are compared in Ruby, loading only the columns
+      # the check needs.
       def connection_shared?
-        Integrations::QuickbooksIntegration.where.not(id: integration.id).select(:id, :type, :secrets).find_each.any? do |other|
+        integration.class.where.not(id: integration.id).select(:id, :type, :secrets).find_each.any? do |other|
           other.connection_id == integration.connection_id
         end
       end
@@ -61,7 +64,7 @@ module Integrations
           status:
         }.compact
 
-        Rails.logger.warn("QuickBooks connection deletion failed #{details.to_json}")
+        Rails.logger.warn("Nango connection deletion failed #{details.to_json}")
       end
     end
   end

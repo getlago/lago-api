@@ -50,7 +50,7 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
 
       lines = log_output.string.lines
       expect(lines.size).to eq(1)
-      expect(lines.first).to include("QuickBooks connection deletion failed")
+      expect(lines.first).to include("Nango connection deletion failed")
       expect(lines.first).to include(organization.id)
       expect(lines.first).to include('"provider_config_key":"quickbooks"')
       expect(lines.first).to include(%("error":"#{error_class}"))
@@ -160,6 +160,32 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
       expect(result).to be_success
       expect(WebMock).to have_requested(:delete, connection_url).once
     end
+  end
+
+  context "with an integration of another Nango-backed type" do
+    let(:connection_id) { "netsuite-delete-connection" }
+    let(:provider_config_key) { "netsuite-tba" }
+    let(:integration) { create(:netsuite_integration, organization:, secrets: {connection_id:, client_secret: "secret"}.to_json) }
+
+    it "deletes the connection with that type's provider config key" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).with(headers: request_headers).once
+      expect(log_output.string).to be_empty
+    end
+
+    context "when another integration of that type uses the connection" do
+      before do
+        create(:netsuite_integration, organization: create(:organization), secrets: {connection_id:, client_secret: "other"}.to_json)
+      end
+
+      it_behaves_like "a silent skip"
+    end
+  end
+
+  context "with an integration that has no Nango connection" do
+    let(:integration) { create(:okta_integration, organization:) }
+
+    it_behaves_like "a silent skip"
   end
 
   context "when Nango returns a 404" do

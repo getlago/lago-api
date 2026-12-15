@@ -10,7 +10,7 @@ RSpec.describe Integrations::DestroyService do
   let_it_be(:membership) { create(:membership) }
   let_it_be(:membership) { create(:membership) }
   let_it_be(:organization) { create_default(:organization) }
-  let(:integration) { create(:netsuite_integration, organization:) }
+  let(:integration) { create(:okta_integration, organization:) }
 
   describe ".call" do
     before { integration }
@@ -24,10 +24,61 @@ RSpec.describe Integrations::DestroyService do
       before { destroy_service.call }
     end
 
-    it "sends no request to Nango" do
+    it "sends no request to Nango, as it has no Nango connection" do
       destroy_service.call
 
       expect(a_request(:delete, /api\.nango\.dev/)).not_to have_been_made
+    end
+
+    [
+      [:netsuite_integration, "netsuite-tba"],
+      [:xero_integration, "xero"],
+      [:anrok_integration, "anrok"],
+      [:avalara_integration, "avalara-sandbox"],
+      [:hubspot_integration, "hubspot"]
+    ].each do |factory, provider_config_key|
+      context "with a #{factory}" do
+        let(:integration) { create(factory, organization:) }
+        let(:connection_url) do
+          "https://api.nango.dev/connection/#{integration.connection_id}?provider_config_key=#{provider_config_key}"
+        end
+        let(:nango_status) { 204 }
+
+        before { stub_request(:delete, connection_url).to_return(status: nango_status) }
+
+        it "destroys it and deletes its Nango connection" do
+          result = destroy_service.call
+
+          expect(result).to be_success
+          expect(Integrations::BaseIntegration.exists?(integration.id)).to be(false)
+          expect(WebMock).to have_requested(:delete, connection_url)
+            .with(headers: {"Authorization" => "Bearer #{ENV["NANGO_SECRET_KEY"]}", "Provider-Config-Key" => provider_config_key}).once
+        end
+
+        context "when Nango answers that the connection is already gone" do
+          let(:nango_status) { 404 }
+
+          it "still destroys the integration" do
+            result = destroy_service.call
+
+            expect(result).to be_success
+            expect(Integrations::BaseIntegration.exists?(integration.id)).to be(false)
+            expect(WebMock).to have_requested(:delete, connection_url).once
+          end
+        end
+
+        context "when Nango fails" do
+          let(:nango_status) { 500 }
+
+          it "still destroys the integration" do
+            result = destroy_service.call
+
+            expect(result).to be_success
+            expect(Integrations::BaseIntegration.exists?(integration.id)).to be(false)
+            expect(WebMock).to have_requested(:delete, connection_url).once
+          end
+        end
+      end
     end
 
     context "with a QuickBooks integration" do
