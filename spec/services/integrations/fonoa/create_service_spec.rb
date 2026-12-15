@@ -102,13 +102,24 @@ RSpec.describe Integrations::Fonoa::CreateService do
         end
 
         context "with a byte order mark" do
-          let(:body) { "﻿code,label\nFR-1,Standard\n" }
+          let(:body) { "\uFEFFcode,label\nFR-1,Standard\n" }
 
           it "reads the file" do
             result = service_call
 
             expect(result).to be_success
             expect(IntegrationItem.pluck(:external_id, :external_name)).to eq([%w[FR-1 Standard]])
+          end
+        end
+
+        context "with blank rows" do
+          let(:body) { "code,label\nFR-1,Standard\n\n,\n , \nFR-2,Reduced\n\n" }
+
+          it "ignores them" do
+            result = service_call
+
+            expect(result).to be_success
+            expect(IntegrationItem.pluck(:external_id, :external_name)).to match_array([%w[FR-1 Standard], %w[FR-2 Reduced]])
           end
         end
       end
@@ -155,6 +166,40 @@ RSpec.describe Integrations::Fonoa::CreateService do
         it_behaves_like "a download failure"
       end
 
+      context "when the network is unreachable" do
+        before { stub_request(:get, url).to_raise(Errno::ENETUNREACH) }
+
+        it_behaves_like "a download failure"
+      end
+
+      context "when the request write times out" do
+        before { stub_request(:get, url).to_raise(Net::WriteTimeout) }
+
+        it_behaves_like "a download failure"
+      end
+
+      context "when the URL is malformed" do
+        let(:env_url) { "https://codes.example.com:port/fonoa.csv" }
+
+        it_behaves_like "a download failure"
+
+        it "names the error class only" do
+          expect(service_call.error.error_message).to eq("URI::InvalidURIError")
+        end
+      end
+
+      context "when the URL has no path" do
+        let(:env_url) { "https://codes.example.com" }
+
+        it_behaves_like "a download failure"
+      end
+
+      context "when the URL is not HTTP" do
+        let(:env_url) { "ftp://codes.example.com/fonoa.csv" }
+
+        it_behaves_like "a download failure"
+      end
+
       context "when the file has no headers" do
         let(:body) { "" }
 
@@ -195,6 +240,35 @@ RSpec.describe Integrations::Fonoa::CreateService do
         let(:environment) { "unknown" }
 
         it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+        it "does not download the file" do
+          service_call
+
+          expect(a_request(:get, url)).not_to have_been_made
+        end
+
+        context "when the file host is down" do
+          before { stub_request(:get, url).to_timeout }
+
+          it "returns the validation errors" do
+            expect(service_call.error.messages).to eq(environment: ["value_is_invalid"])
+          end
+        end
+      end
+
+      context "when a concurrent request creates the same code" do
+        before do
+          create(:fonoa_integration, organization:, code: "fonoa1")
+          # The uniqueness validation ran before the concurrent request committed.
+          allow_any_instance_of(ActiveRecord::Validations::UniquenessValidator).to receive(:validate_each) # rubocop:disable RSpec/AnyInstance
+        end
+
+        it "returns the validation error of a taken value and saves no tax code" do
+          result = service_call
+
+          expect(result.error.messages).to eq(code: ["value_already_exist"])
+          expect(IntegrationItem.count).to eq(0)
+        end
       end
 
       context "with the production environment" do

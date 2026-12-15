@@ -7,8 +7,15 @@ module Integrations
     class CreateService < Integrations::CreateService
       THIRD_PARTY = "fonoa_tax_codes"
       DOWNLOAD_TIMEOUT = 10
-      DOWNLOAD_ERRORS = [LagoHttpClient::HttpError, *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES].freeze
-      BYTE_ORDER_MARK = "﻿"
+      DOWNLOAD_ERRORS = [
+        LagoHttpClient::HttpError,
+        URI::InvalidURIError,
+        Net::WriteTimeout,
+        IOError,
+        *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+        *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
+      ].uniq.freeze
+      BYTE_ORDER_MARK = "\uFEFF"
       SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
 
       class InvalidFile < StandardError; end
@@ -21,9 +28,6 @@ module Integrations
         url = ENV["LAGO_FONOA_TAX_CODES_URL"]
         return result.forbidden_failure!(code: "fonoa_tax_codes_not_configured") if url.blank?
 
-        # Downloaded before any write, so a failure leaves nothing behind.
-        codes = parse(download(url))
-
         integration = Integrations::FonoaIntegration.new(
           organization:,
           name: args[:name],
@@ -32,6 +36,11 @@ module Integrations
           environment: args[:environment],
           lookup_enabled: args[:lookup_enabled]
         )
+        # Checked before the download, so invalid input gets its own errors without a request to the file host.
+        return result.record_validation_failure!(record: integration) unless integration.valid?
+
+        # Downloaded before any write, so a failure leaves nothing behind.
+        codes = parse(download(url))
 
         ActiveRecord::Base.transaction do
           if production_in_sandbox?(integration)
@@ -47,6 +56,8 @@ module Integrations
         result
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
+      rescue ActiveRecord::RecordNotUnique => e
+        unique_index_failure!(e, "index_integrations_on_code_and_organization_id" => :code)
       rescue InvalidFile => e
         result.third_party_failure!(third_party: THIRD_PARTY, error_code: "tax_codes_file_invalid", error_message: e.message)
       rescue *DOWNLOAD_ERRORS => e
@@ -67,6 +78,10 @@ module Integrations
       end
 
       def download(url)
+        # The client sends only the URL path, and raises ArgumentError on an empty one.
+        uri = URI(url)
+        raise URI::InvalidURIError unless uri.is_a?(URI::HTTP) && uri.path.present?
+
         LagoHttpClient::Client.new(url, open_timeout: DOWNLOAD_TIMEOUT, read_timeout: DOWNLOAD_TIMEOUT)
           .get(json: false)
           .body
@@ -74,10 +89,16 @@ module Integrations
 
       def parse(body)
         # Spreadsheet exports often start with a byte order mark, which would hide the "code" header.
-        table = CSV.parse(body.to_s.dup.force_encoding(Encoding::UTF_8).delete_prefix(BYTE_ORDER_MARK), headers: true)
+        table = CSV.parse(
+          body.to_s.dup.force_encoding(Encoding::UTF_8).delete_prefix(BYTE_ORDER_MARK),
+          headers: true,
+          skip_blanks: true
+        )
         raise InvalidFile, "missing code or label header" unless (%w[code label] - table.headers).empty?
 
-        codes = table.map { |row| [row["code"].to_s.strip, row["label"].to_s.strip] }
+        # Spreadsheet exports write empty rows as lines of commas.
+        filled_rows = table.reject { |row| row.fields.all?(&:blank?) }
+        codes = filled_rows.map { |row| [row["code"].to_s.strip, row["label"].to_s.strip] }
         raise InvalidFile, "no tax codes" if codes.empty?
         raise InvalidFile, "a row has no code" if codes.any? { |code, _| code.empty? }
         raise InvalidFile, "duplicated code" if codes.uniq(&:first).size != codes.size
