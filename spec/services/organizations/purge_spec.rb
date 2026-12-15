@@ -12,35 +12,6 @@ RSpec.describe Organizations::Purge do
   let(:kept) { described_class::KEPT.keys }
   let(:declared) { [*purged, *purged_by_owner, *kept, described_class::ROOT] }
 
-  # Foreign keys to a purged table whose column has no index, on purpose: their tables hold about a thousand rows or
-  # fewer in production, so the scan that each deleted parent row runs on them costs less than an index's writes.
-  let(:unindexed_foreign_keys) do
-    %w[
-      billing_segments.pricing_unit_id
-      billing_segments.rate_card_rate_id
-      catalog_wallet_credit_allocations.catalog_wallet_id
-      catalog_wallet_credit_allocations.product_filter_id
-      catalog_wallet_credit_allocations.product_id
-      catalog_wallet_selectors.product_filter_id
-      catalog_wallet_selectors.product_id
-      catalog_wallets.contract_id
-      entitlement_subscription_feature_removals.contract_id
-      integration_mappings.billing_entity_id
-      plan_rate_cards.catalog_plan_id
-      plan_wallet_credit_allocations.plan_wallet_id
-      plan_wallet_credit_allocations.product_filter_id
-      plan_wallet_credit_allocations.product_id
-      plan_wallets.catalog_plan_id
-      rate_phases.rate_override_id
-      usage_monitoring_catalog_wallet_triggered_alerts.catalog_wallet_id
-      usage_monitoring_contract_alerts.product_filter_id
-      usage_monitoring_contract_alerts.product_id
-      usage_monitoring_contract_triggered_alerts.contract_id
-      x402_settlements.subscription_id
-      x402_settlements.wallet_transaction_id
-    ]
-  end
-
   let(:tables) do
     connection.select_values(<<~SQL)
       SELECT relname FROM pg_class
@@ -132,7 +103,7 @@ RSpec.describe Organizations::Purge do
 
   # Each deleted parent row makes PostgreSQL look for its children on every foreign key that references it. A partial
   # index skips only the rows without a parent.
-  it "has an index for every foreign key to a purged table, unless left out on purpose" do
+  it "has an index for every foreign key to a purged table" do
     unindexed = plan.foreign_keys
       .select { it.columns.one? && (purged.include?(it.parent) || it.parent == described_class::ROOT) }
       .map { |foreign_key| [foreign_key.child, foreign_key.columns.first] }
@@ -140,8 +111,7 @@ RSpec.describe Organizations::Purge do
       .map { it.join(".") }
       .uniq
 
-    expect(unindexed - unindexed_foreign_keys).to eq([])
-    expect(unindexed_foreign_keys - unindexed).to eq([])
+    expect(unindexed).to eq([])
   end
 
   it "knows every delete trigger of a purged table" do
