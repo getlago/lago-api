@@ -18,73 +18,17 @@ module Invoices
         return result unless invoice.tax_pending?
 
         invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
-        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-        taxes_result = if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
-          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
-        else
-          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
-        end
 
-        unless taxes_result.success?
-          if invoice.credit_purchase?
-            Invoices::CloseCreditPurchaseService.call!(
-              invoice:,
-              error_code: taxes_result.error.code,
-              error_message: taxes_result.error.error_message,
-              notify_customer: true
-            )
-            return result
-          end
-
-          Invoices::ProviderTaxes::RecordTaxErrorService.call!(
-            invoice:,
-            code: taxes_result.error.code,
-            message: taxes_result.error.error_message
-          )
-          invoice.tax_status = "failed"
-          invoice.status = "failed" unless invoice.draft?
-          invoice.save!
-
-          notify_ready_to_finalize
-          return result
-        end
-
-        provider_taxes = taxes_result.fees
         settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
 
-        ActiveRecord::Base.transaction do
-          invoice.reload
-          return result if invoice.finalized? || invoice.voided? || invoice.closed?
-
-          old_total_amount_cents = invoice.total_amount_cents
-
-          unless invoice.draft?
-            invoice.issuing_date = issuing_date
-            invoice.payment_due_date = payment_due_date
-          end
-
-          Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
-
-          create_credit_note_credit if should_create_credit_note_credit?
-          create_applied_prepaid_credit if should_create_applied_prepaid_credit?
-
-          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
-          invoice.tax_status = "succeeded"
-
-          skip_payment_gating_for_zero_amount if invoice.subscription_payment_gated? && invoice.total_amount_cents.zero?
-
-          Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
-
-          invoice.save!
-          # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
-          # would skip the finalized invoice's webhook, documents and payment below.
-          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
-          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
-          invoice.reload
-
-          result.invoice = invoice
+        # A finalize call stores the calculation Fonoa will commit, so it runs under the lock CommitService takes.
+        # The lock holds no transaction, which keeps the HTTP call outside of any.
+        applied = if fonoa_finalize?
+          Integrations::Fonoa::Taxes::InvoiceLockService.call(invoice:) { calculate_and_apply(settles_at_finalization) }.value
+        else
+          calculate_and_apply(settles_at_finalization)
         end
+        return result unless applied
 
         if invoice.gated?
           # A purchase that settles at finalization requests its payment once finalized.
@@ -101,6 +45,11 @@ module Invoices
         end
 
         result
+      rescue Integrations::Fonoa::Taxes::Error => e
+        # The transaction rolled back, but the in-memory invoice still holds the recomputed amounts.
+        invoice.reload
+        fail_taxes(code: e.code, message: e.message)
+        result
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ActiveRecord::InvalidForeignKey
@@ -114,6 +63,136 @@ module Invoices
       private
 
       attr_accessor :invoice
+
+      # Returns true when the taxes were applied and the side effects of the new status must run.
+      def calculate_and_apply(settles_at_finalization)
+        taxes_result = fetch_taxes
+
+        unless taxes_result.success?
+          fail_taxes(code: taxes_result.error.code, message: taxes_result.error.error_message)
+          return false
+        end
+
+        provider_taxes = taxes_result.fees
+
+        ActiveRecord::Base.transaction do
+          invoice.reload
+          return false if invoice.finalized? || invoice.voided? || invoice.closed?
+
+          old_total_amount_cents = invoice.total_amount_cents
+
+          unless invoice.draft?
+            invoice.issuing_date = issuing_date
+            invoice.payment_due_date = payment_due_date
+          end
+
+          Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
+          check_fonoa_taxes!(provider_taxes)
+
+          create_credit_note_credit if should_create_credit_note_credit?
+          create_applied_prepaid_credit if should_create_applied_prepaid_credit?
+
+          invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
+          invoice.tax_status = "succeeded"
+
+          skip_payment_gating_for_zero_amount if invoice.subscription_payment_gated? && invoice.total_amount_cents.zero?
+
+          Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
+
+          invoice.save!
+          store_fonoa_calculation(taxes_result)
+          # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
+          # would skip the finalized invoice's webhook, documents and payment below.
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          invoice.reload
+
+          result.invoice = invoice
+        end
+
+        true
+      end
+
+      def fetch_taxes
+        if fonoa_customer?
+          Integrations::Fonoa::Taxes::CalculateService.call(invoice:, fees: invoice.fees, finalized: fonoa_finalize?)
+        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
+        elsif invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
+          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+        else
+          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+        end
+      end
+
+      def fail_taxes(code:, message:)
+        if invoice.credit_purchase?
+          Invoices::CloseCreditPurchaseService.call!(
+            invoice:,
+            error_code: code,
+            error_message: message,
+            notify_customer: true
+          )
+          return
+        end
+
+        Invoices::ProviderTaxes::RecordTaxErrorService.call!(invoice:, code:, message:)
+        invoice.tax_status = "failed"
+        invoice.status = "failed" unless invoice.draft?
+        invoice.save!
+
+        # The aggregator services send this webhook themselves.
+        send_fonoa_error_webhook(code:, message:)
+        notify_ready_to_finalize
+      end
+
+      def send_fonoa_error_webhook(code:, message:)
+        return unless fonoa_customer?
+
+        SendWebhookJob.perform_later(
+          "customer.tax_provider_error",
+          customer,
+          **Integrations::Aggregator::BaseService.tax_error_webhook_options(
+            integration: customer.fonoa_customer.integration, code:, message:
+          )
+        )
+      end
+
+      def fonoa_customer?
+        customer.tax_customer.is_a?(IntegrationCustomers::FonoaCustomer)
+      end
+
+      # The credit purchase takes the draft calculation: its taxes are recomputed when it settles.
+      def fonoa_finalize?
+        fonoa_customer? &&
+          !(invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges? || invoice.credit_purchase?)
+      end
+
+      def check_fonoa_taxes!(provider_taxes)
+        return unless fonoa_customer?
+        return if invoice.taxes_amount_cents == provider_taxes.sum(&:tax_amount_cents)
+
+        raise Integrations::Fonoa::Taxes::Error.new(
+          code: "amount_mismatch",
+          message: "Invoice taxes do not match the Fonoa line taxes"
+        )
+      end
+
+      def store_fonoa_calculation(taxes_result)
+        return unless fonoa_finalize? && invoice.finalized?
+
+        calculation_id = taxes_result.calculation_id
+        return if calculation_id.blank?
+
+        IntegrationResource.create!(
+          organization_id: invoice.organization_id,
+          integration: customer.fonoa_customer.integration,
+          syncable: invoice,
+          external_id: calculation_id,
+          resource_type: :invoice
+        )
+        Integrations::Fonoa::Taxes::CommitJob.perform_after_commit(invoice)
+      end
 
       def notify_ready_to_finalize
         return unless invoice.draft?
