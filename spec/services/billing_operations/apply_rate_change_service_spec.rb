@@ -783,6 +783,44 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
         end
       end
 
+      context "when the contract was terminated after the rate change" do
+        let(:effective_from) { Time.utc(2026, 12, 1) }
+        let(:contract) do
+          create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 11, 1),
+            terminated_at: Time.utc(2026, 12, 1, 0, 3))
+        end
+        let(:rate) do
+          travel_to(Time.utc(2026, 11, 30, 23, 59))
+          create(:rate_card_rate, organization:, rate_card:, effective_from:)
+        end
+
+        before { travel_to(Time.utc(2026, 12, 1, 0, 5)) }
+
+        it "dates the credit allocation at the cycle that started before the termination" do
+          expect(result).to be_success
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 1))
+        end
+
+        it "leaves the card's billing clock to termination" do
+          expect(result).to be_success
+          expect(card.reload.next_billing_at).to eq(clock)
+        end
+
+        context "when the contract was terminated before the rate change" do
+          let(:contract) do
+            create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 11, 1),
+              terminated_at: Time.utc(2026, 11, 30, 23))
+          end
+
+          before { allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_call_original }
+
+          it "leaves the credit allocation to termination" do
+            expect(result).to be_success
+            expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).not_to have_received(:call!)
+          end
+        end
+      end
+
       context "when the card was priced before the rate change" do
         let(:old_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 1)) }
 
