@@ -130,11 +130,11 @@ module Contracts
 
       # Replace the old plan's materialised cards. The destroy service also
       # discards each card's soft-deletable phases and overrides, which a bare
-      # discard_all! would orphan. The old wallets go first, as their credit allocations would block removing the old cards.
+      # discard_all! would orphan. The old wallets and their credit allocations go first, so removing a card does not check them.
       if plan_changed
         discard_wallets
         contract.applied_rate_cards.to_a.each do |card|
-          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false)
+          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false, check_credit_allocations: false)
         end
         Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
         if contract.catalog_plan && organization.catalog_wallets_enabled?

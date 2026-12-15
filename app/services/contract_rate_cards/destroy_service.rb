@@ -12,9 +12,10 @@ module ContractRateCards
       condition: -> { emit_events }
     )
 
-    def initialize(contract_rate_card:, emit_events: true)
+    def initialize(contract_rate_card:, emit_events: true, check_credit_allocations: true)
       @contract_rate_card = contract_rate_card
       @emit_events = emit_events
+      @check_credit_allocations = check_credit_allocations
       super
     end
 
@@ -33,7 +34,7 @@ module ContractRateCards
         # A concurrent request removed it while this one waited for the lock.
         return result.not_found_failure!(resource: "applied_rate_card") if contract_rate_card.discarded?
 
-        if attached_to_credit_allocations?
+        if check_credit_allocations && attached_to_credit_allocations?
           return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_credit_allocations")
         end
 
@@ -52,7 +53,7 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract_rate_card, :emit_events
+    attr_reader :contract_rate_card, :emit_events, :check_credit_allocations
 
     def attached_to_credit_allocations?
       contract = contract_rate_card.contract

@@ -132,6 +132,18 @@ RSpec.describe ContractRateCards::DestroyService do
       expect(activity_log_calls).to be_empty
     end
 
+    context "when the caller turns the check off" do
+      subject(:result) { described_class.call(contract_rate_card:, check_credit_allocations: false) }
+
+      it "discards the card without reading the credit allocations" do
+        statements = capture_sql { result }
+
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to be_discarded
+        expect(statements).not_to include(a_string_matching(/FROM "catalog_wallet_credit_allocations"/))
+      end
+    end
+
     context "when the credit allocation is deleted" do
       let(:allocation) do
         create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: contract_rate_card.rate_card.product,

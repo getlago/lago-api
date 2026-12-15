@@ -504,6 +504,13 @@ RSpec.describe Contracts::UpdateService do
             expect(wallet).not_to eq(old_wallet)
             expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
           end
+
+          it "looks for no credit allocation on each old card" do
+            statements = capture_sql { result }
+
+            expect(result).to be_success
+            expect(statements).not_to include(a_string_matching(/SELECT 1 AS one FROM "catalog_wallet_credit_allocations".*"product_id" =/))
+          end
         end
       end
 
