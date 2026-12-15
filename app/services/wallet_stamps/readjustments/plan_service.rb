@@ -163,11 +163,8 @@ module WalletStamps
           end
 
           unless replacement
-            # The reversal netted the original out and nothing replaced it: the usage is billed to nobody.
-            # It is walked as an event of the original's code that was moved, so past the share it is
-            # planned as a rewrite, which produces the replacement.
-            Rails.logger.warn("[wallet_stamps] readjustment lost replacement customer_id=#{customer.id} transaction_id=#{base_id}")
-            next [Entry.new(base_id:, timestamp: original.timestamp, value: original.value, price_bucket: original.price_bucket, code: original.wallet_code, original_code: original.wallet_code, moved: true)]
+            Rails.logger.warn("[wallet_stamps] readjustment lost replacement, left to the writer's read-back customer_id=#{customer.id} transaction_id=#{base_id}")
+            next []
           end
 
           if reversal.value != -original.value || reversal.wallet_code != original.wallet_code

@@ -442,9 +442,9 @@ RSpec.describe WalletStamps::Readjustments::PlanService, :premium, cache: :memor
       allow(Rails.logger).to receive(:warn)
     end
 
-    it "plans the event as a rewrite to the payer, so the usage netted out by the reversal is billed again" do
-      expect(moves).to eq((11..15).map { ["e-#{it}", "wallet_a", "wallet_b", (it == 11) ? :rewrite : :move] })
-      expect(Rails.logger).to have_received(:warn).with(a_string_including("lost replacement", "transaction_id=e-11"))
+    it "logs it for the writer's read-back and plans no move for that id" do
+      expect(result.moves.map(&:transaction_id)).not_to include("e-11")
+      expect(Rails.logger).to have_received(:warn).with(a_string_including("lost replacement", "transaction_id=e-11", "read-back"))
     end
   end
 
