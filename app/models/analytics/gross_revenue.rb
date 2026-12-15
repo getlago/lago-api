@@ -35,56 +35,17 @@ module Analytics
           select_currency_sql = "cd.currency"
         end
 
-        instant_charges_columns_sql = <<~SQL.squish
-          SELECT
-            f.id,
-            f.created_at AS issuing_date,
-            f.amount_cents AS amount_cents,
-            f.amount_currency AS currency,
-            f.billing_entity_id,
-            0 AS invoices_count,
-            0 AS total_refund_amount_cents
-        SQL
-
-        # Shared by every branch, so the customer-filtered and org-wide totals count the same fees.
-        instant_charges_where_sql = <<~SQL.squish
-          WHERE f.organization_id = :organization_id
-          AND f.invoice_id IS NULL
-          AND f.pay_in_advance IS TRUE
-          AND f.deleted_at IS NULL
-        SQL
-
-        # Under a customer filter, join fees to customers by equality on each side,
-        # so the customer drives the plan through the fee indexes.
-        instant_charges_sql = if args[:external_customer_id].present?
+        # An organization bills either subscription fees or contract fees, never both.
+        # Joining customers by equality on one side lets a customer filter drive the plan.
+        instant_charges_join_sql = if Organization.find(organization_id).product_catalog_enabled?
           <<~SQL.squish
-            #{instant_charges_columns_sql}
-            FROM fees f
-            LEFT JOIN subscriptions s ON f.subscription_id = s.id
-            LEFT JOIN customers c ON c.id = s.customer_id
-            #{instant_charges_where_sql}
-            AND f.contract_id IS NULL
-            #{and_external_customer_id_sql}
-            #{and_fee_billing_entity_id_sql}
-            UNION ALL
-            #{instant_charges_columns_sql}
-            FROM fees f
-            JOIN contracts ct ON f.contract_id = ct.id
-            JOIN customers c ON c.id = ct.customer_id
-            #{instant_charges_where_sql}
-            AND f.contract_id IS NOT NULL
-            #{and_external_customer_id_sql}
-            #{and_fee_billing_entity_id_sql}
+            LEFT JOIN contracts ct ON f.contract_id = ct.id
+            LEFT JOIN customers c ON c.id = ct.customer_id
           SQL
         else
           <<~SQL.squish
-            #{instant_charges_columns_sql}
-            FROM fees f
             LEFT JOIN subscriptions s ON f.subscription_id = s.id
-            LEFT JOIN contracts ct ON f.contract_id = ct.id
-            LEFT JOIN customers c ON c.id = COALESCE(s.customer_id, ct.customer_id)
-            #{instant_charges_where_sql}
-            #{and_fee_billing_entity_id_sql}
+            LEFT JOIN customers c ON c.id = s.customer_id
           SQL
         end
 
@@ -125,7 +86,22 @@ module Analytics
             ORDER BY i.issuing_date ASC
           ),
           instant_charges AS (
-            #{instant_charges_sql}
+            SELECT
+              f.id,
+              f.created_at AS issuing_date,
+              f.amount_cents AS amount_cents,
+              f.amount_currency AS currency,
+              f.billing_entity_id,
+              0 AS invoices_count,
+              0 AS total_refund_amount_cents
+            FROM fees f
+            #{instant_charges_join_sql}
+            WHERE f.organization_id = :organization_id
+            AND f.invoice_id IS NULL
+            AND f.pay_in_advance IS TRUE
+            AND f.deleted_at IS NULL
+            #{and_external_customer_id_sql}
+            #{and_fee_billing_entity_id_sql}
           ),
           combined_data AS (
             SELECT

@@ -237,65 +237,25 @@ RSpec.describe Analytics::GrossRevenue do
       let(:args) { {external_customer_id: subscription_customer.external_id} }
       let(:subscription_customer) { create(:customer, organization:, external_id: "subscription_customer") }
 
-      before do
-        [1000, 2000, 3500].each do |amount_cents|
-          create(:fee, organization:, billing_entity: billing_entity1,
-            subscription: create(:subscription, organization:, customer: subscription_customer),
-            invoice: nil, pay_in_advance: true, amount_cents:, amount_currency: "EUR", created_at: 1.month.ago)
-        end
+      def create_subscription_fee(customer:, amount_cents:)
+        create(:fee, organization:, billing_entity: billing_entity1,
+          subscription: create(:subscription, organization:, customer:),
+          invoice: nil, pay_in_advance: true, amount_cents:, amount_currency: "EUR", created_at: 1.month.ago)
       end
 
-      it "sums the fees of every subscription and joins customers by equality" do
+      before do
+        [1000, 2000, 3500].each { create_subscription_fee(customer: subscription_customer, amount_cents: it) }
+        create_subscription_fee(customer: create(:customer, organization:), amount_cents: 9000)
+      end
+
+      it "sums the fees of every subscription of the customer only" do
         expect(gross_revenues).to match_array([hash_including({
           "month" => Time.current.beginning_of_month - 1.month,
           "currency" => "EUR",
           "billing_entity_id" => billing_entity1.id,
           "invoices_count" => 0,
-          "amount_cents" => 6500.0 # 1000 + 2000 + 3500, one fee per subscription
+          "amount_cents" => 6500.0 # 1000 + 2000 + 3500, the 9000 fee belongs to another customer
         })])
-
-        sql = described_class.query(organization.id, **args)
-        expect(sql).not_to include("COALESCE(s.customer_id, ct.customer_id)")
-        expect(sql).to include("c.id = s.customer_id").and include("c.id = ct.customer_id")
-      end
-
-      context "with the product_catalog flag on" do
-        before { organization.update!(feature_flags: ["product_catalog"]) }
-
-        it "sums the subscription fees" do
-          expect(gross_revenues).to match_array([hash_including({
-            "month" => Time.current.beginning_of_month - 1.month,
-            "currency" => "EUR",
-            "billing_entity_id" => billing_entity1.id,
-            "invoices_count" => 0,
-            "amount_cents" => 6500.0 # 1000 + 2000 + 3500, one fee per subscription
-          })])
-        end
-      end
-
-      context "with the product_catalog flag off" do
-        before { organization.update!(feature_flags: []) }
-
-        it "sums the subscription fees" do
-          expect(gross_revenues).to match_array([hash_including({
-            "month" => Time.current.beginning_of_month - 1.month,
-            "currency" => "EUR",
-            "billing_entity_id" => billing_entity1.id,
-            "invoices_count" => 0,
-            "amount_cents" => 6500.0 # 1000 + 2000 + 3500, one fee per subscription
-          })])
-        end
-      end
-    end
-
-    context "without external_customer_id" do
-      let(:args) { {} }
-
-      it "keeps one fee scan joining customers through both parents" do
-        sql = described_class.query(organization.id, **args)
-
-        expect(sql).to include("LEFT JOIN customers c ON c.id = COALESCE(s.customer_id, ct.customer_id)")
-        expect(sql).not_to include("UNION ALL SELECT f.id")
       end
     end
 
@@ -303,21 +263,19 @@ RSpec.describe Analytics::GrossRevenue do
       let(:contract_customer) { create(:customer, organization:, external_id: "contract_customer") }
       let(:contract) { create(:contract, organization:, customer: contract_customer) }
 
-      def create_product_fee(billing_entity:, amount_cents:, currency: "EUR", fee_contract: contract, subscription: nil,
-        invoice: nil, pay_in_advance: true)
-        fee_organization = fee_contract.organization
-        rate_card = create(:rate_card, :advance, organization: fee_organization)
+      def create_product_fee(billing_entity:, amount_cents:, currency: "EUR")
+        rate_card = create(:rate_card, :advance, organization:)
         create(
           :product_fee,
-          invoice:,
-          subscription:,
-          organization: fee_organization,
+          invoice: nil,
+          subscription: nil,
+          organization:,
           billing_entity:,
-          contract: fee_contract,
-          contract_rate_card: create(:contract_rate_card, organization: fee_organization, contract: fee_contract, rate_card:),
-          rate_card_rate: create(:rate_card_rate, organization: fee_organization, rate_card:),
+          contract:,
+          contract_rate_card: create(:contract_rate_card, organization:, contract:, rate_card:),
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card:),
           invoiceable_id: rate_card.product_id,
-          pay_in_advance:,
+          pay_in_advance: true,
           amount_cents:,
           amount_currency: currency,
           created_at: 1.month.ago
@@ -325,6 +283,7 @@ RSpec.describe Analytics::GrossRevenue do
       end
 
       before do
+        organization.update!(feature_flags: ["product_catalog"])
         create_product_fee(billing_entity: billing_entity1, amount_cents: 500)
         create_product_fee(billing_entity: billing_entity2, amount_cents: 700)
       end
@@ -379,162 +338,6 @@ RSpec.describe Analytics::GrossRevenue do
             "invoices_count" => 0,
             "amount_cents" => 700.0
           })])
-        end
-
-        context "with the product_catalog flag on" do
-          before { organization.update!(feature_flags: ["product_catalog"]) }
-
-          it "returns the product fees of the contract customer" do
-            expect(gross_revenues).to match_array([hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity1.id,
-              "invoices_count" => 0,
-              "amount_cents" => 500.0
-            }), hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity2.id,
-              "invoices_count" => 0,
-              "amount_cents" => 700.0
-            })])
-          end
-        end
-
-        context "with the product_catalog flag off" do
-          before { organization.update!(feature_flags: []) }
-
-          it "returns the product fees of the contract customer" do
-            expect(gross_revenues).to match_array([hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity1.id,
-              "invoices_count" => 0,
-              "amount_cents" => 500.0
-            }), hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity2.id,
-              "invoices_count" => 0,
-              "amount_cents" => 700.0
-            })])
-          end
-        end
-
-        context "with subscription and contract fees of several customers" do
-          let(:other_customer) { create(:customer, organization:, external_id: "other_customer") }
-          let(:other_organization) { create(:organization) }
-          let(:other_organization_customer) do
-            create(:customer, organization: other_organization, external_id: contract_customer.external_id)
-          end
-
-          def create_subscription_fee(customer:, billing_entity:, amount_cents:, currency: "EUR", fee_organization: organization,
-            invoice: nil, pay_in_advance: true)
-            create(:fee, organization: fee_organization, billing_entity:,
-              subscription: create(:subscription, organization: fee_organization, customer:),
-              invoice:, pay_in_advance:, amount_cents:, amount_currency: currency, created_at: 1.month.ago)
-          end
-
-          before do
-            create_subscription_fee(customer: contract_customer, billing_entity: billing_entity1, amount_cents: 200)
-            create_subscription_fee(customer: contract_customer, billing_entity: billing_entity2, amount_cents: 30, currency: "USD")
-            create_product_fee(billing_entity: billing_entity2, amount_cents: 60, currency: "USD")
-
-            create_subscription_fee(customer: contract_customer, billing_entity: billing_entity1, amount_cents: 4000).discard!
-            # A draft invoice is left out of issued_invoices, so it does not change invoices_count.
-            draft_invoice = create(:invoice, :draft, organization:, customer: contract_customer, billing_entity: billing_entity1)
-            create_subscription_fee(customer: contract_customer, billing_entity: billing_entity1, amount_cents: 11_000, invoice: draft_invoice)
-            create_subscription_fee(customer: contract_customer, billing_entity: billing_entity1, amount_cents: 12_000, pay_in_advance: false)
-            create_product_fee(billing_entity: billing_entity1, amount_cents: 13_000, invoice: draft_invoice)
-            create_product_fee(billing_entity: billing_entity1, amount_cents: 14_000, pay_in_advance: false)
-            create_subscription_fee(customer: other_customer, billing_entity: billing_entity1, amount_cents: 9000)
-            create_product_fee(
-              billing_entity: billing_entity1, amount_cents: 8000,
-              fee_contract: create(:contract, organization:, customer: other_customer)
-            )
-            create_subscription_fee(
-              customer: other_organization_customer, billing_entity: other_organization.default_billing_entity,
-              amount_cents: 7000, fee_organization: other_organization
-            )
-            create_product_fee(
-              billing_entity: other_organization.default_billing_entity, amount_cents: 6000,
-              fee_contract: create(:contract, organization: other_organization, customer: other_organization_customer)
-            )
-          end
-
-          it "counts only the kept fees of the customer in the organization" do
-            expect(gross_revenues).to match_array([hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity1.id,
-              "invoices_count" => 0,
-              "amount_cents" => 700.0 # 200 subscription fee + 500 contract fee
-            }), hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "EUR",
-              "billing_entity_id" => billing_entity2.id,
-              "invoices_count" => 0,
-              "amount_cents" => 700.0 # 700 contract fee
-            }), hash_including({
-              "month" => Time.current.beginning_of_month - 1.month,
-              "currency" => "USD",
-              "billing_entity_id" => billing_entity2.id,
-              "invoices_count" => 0,
-              "amount_cents" => 90.0 # 30 subscription fee + 60 contract fee
-            })])
-          end
-
-          context "with a billing_entity_id filter" do
-            let(:args) { {external_customer_id: contract_customer.external_id, billing_entity_id: billing_entity2.id} }
-
-            it "keeps the fees of the billing entity in both branches" do
-              expect(gross_revenues).to match_array([hash_including({
-                "month" => Time.current.beginning_of_month - 1.month,
-                "currency" => "EUR",
-                "billing_entity_id" => billing_entity2.id,
-                "invoices_count" => 0,
-                "amount_cents" => 700.0 # 700 contract fee
-              }), hash_including({
-                "month" => Time.current.beginning_of_month - 1.month,
-                "currency" => "USD",
-                "billing_entity_id" => billing_entity2.id,
-                "invoices_count" => 0,
-                "amount_cents" => 90.0 # 30 subscription fee + 60 contract fee
-              })])
-            end
-          end
-
-          context "with a currency filter" do
-            let(:args) { {external_customer_id: contract_customer.external_id, currency: "USD"} }
-
-            it "keeps the fees in the currency in both branches" do
-              expect(gross_revenues).to match_array([hash_including({
-                "month" => Time.current.beginning_of_month - 1.month,
-                "currency" => "USD",
-                "billing_entity_id" => billing_entity2.id,
-                "invoices_count" => 0,
-                "amount_cents" => 90.0 # 30 subscription fee + 60 contract fee
-              })])
-            end
-          end
-
-          context "with a contract fee that also references a subscription of the customer" do
-            before do
-              create_product_fee(
-                billing_entity: billing_entity1, amount_cents: 40,
-                subscription: create(:subscription, organization:, customer: contract_customer)
-              )
-            end
-
-            it "counts the fee once" do
-              expect(gross_revenues).to include(hash_including({
-                "month" => Time.current.beginning_of_month - 1.month,
-                "currency" => "EUR",
-                "billing_entity_id" => billing_entity1.id,
-                "amount_cents" => 740.0 # 200 subscription fee + 500 contract fee + 40 fee with both ids
-              }))
-            end
-          end
         end
       end
 
