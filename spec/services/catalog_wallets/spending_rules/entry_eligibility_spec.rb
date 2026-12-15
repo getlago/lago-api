@@ -145,6 +145,12 @@ describe CatalogWallets::SpendingRules::EntryEligibility do
 
         it { is_expected.to be(false) }
       end
+
+      context "without a window, as an invoiced fee" do
+        let(:window_started_at) { nil }
+
+        it { is_expected.to be(true) }
+      end
     end
 
     context "with a contract terminated on 15 April after its planned end on 10 April" do

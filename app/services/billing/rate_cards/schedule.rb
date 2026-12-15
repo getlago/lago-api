@@ -6,8 +6,9 @@ module Billing
     class Schedule
       def initialize(
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
-        ends_at: nil, termination_billing_at: nil
+        ends_at: nil, termination_billing_at: nil, billable_metric: nil
       )
+        @billable_metric = billable_metric
         @terms = terms
         @ends_at = ends_at
         # When to bill the final outstanding obligation, separately from when coverage ends.
@@ -24,9 +25,7 @@ module Billing
         return unless cycle && (cycle.started_at...cycle.ended_at).cover?(timestamp)
 
         if terms.cycle_scope?
-          obligations_for(cycle).find do |obligation|
-            obligation.segments.any? { |segment| (segment.started_at...segment.ended_at).cover?(timestamp) }
-          end
+          obligations_for(cycle).find { |obligation| obligation.segment_at(timestamp) }
         elsif (segment = segment_at(cycle, timestamp))
           build_obligation(cycle:, window: segment, segments: [segment])
         end
@@ -66,7 +65,7 @@ module Billing
 
       private
 
-      attr_reader :terms, :walker, :ends_at, :termination_billing_at
+      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
 
       def first_priced_instant(from)
         [from, walker.ordered_rates.first.effective_from].compact.max
@@ -118,7 +117,10 @@ module Billing
 
       def build_obligation(cycle:, window:, segments:)
         billing_at = terms.obligation_billing_at_for(window:, segments:)
-        Obligation.new(cycle:, segments:, billing_at:, terms:, termination_billing_at: termination_date_for(billing_at))
+        Obligation.new(
+          cycle:, segments:, billing_at:, terms:, billable_metric:,
+          termination_billing_at: termination_date_for(billing_at)
+        )
       end
 
       # Only the final natural billing date carries termination metadata; earlier closes stay unchanged.

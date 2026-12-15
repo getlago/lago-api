@@ -64,6 +64,30 @@ RSpec.describe ContractRateCard do
       end
     end
 
+    describe ".for_slice" do
+      let(:organization) { create(:organization) }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_card) { create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, product:)) }
+      let(:filter_card) do
+        create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, product:, product_filter:))
+      end
+
+      before do
+        product_card
+        filter_card
+        create(:contract_rate_card, organization:)
+      end
+
+      it "takes the cards whose rate card prices the product alone" do
+        expect(described_class.for_slice(product.id, nil)).to eq([product_card])
+      end
+
+      it "takes the cards whose rate card prices the product filter" do
+        expect(described_class.for_slice(product.id, product_filter.id)).to eq([filter_card])
+      end
+    end
+
     describe ".starting_before_contract_end" do
       let(:organization) { create(:organization) }
       let(:contract) { create(:contract, organization:, started_at: Time.utc(2026, 1, 1), ended_at:, terminated_at:) }
@@ -278,6 +302,50 @@ RSpec.describe ContractRateCard do
       expect(discarded_card.deleted_at).to be_present
       expect(described_class.all).not_to include(discarded_card)
       expect(described_class.with_discarded).to include(discarded_card)
+    end
+  end
+
+  describe "#cycle_closing_units?" do
+    subject(:cycle_closing_units) { card.cycle_closing_units? }
+
+    let(:card) { build(:contract_rate_card, rate_card:, billing_scope:) }
+    let(:rate_card) { build(:rate_card, product:, billing_timing:) }
+    let(:product) { build(:product, billable_metric: metric) }
+    let(:metric) { build(:billable_metric, aggregation_type:) }
+    let(:aggregation_type) { :max_agg }
+    let(:billing_scope) { :cycle }
+    let(:billing_timing) { :arrears }
+
+    it { is_expected.to be(true) }
+
+    context "with a Latest metric" do
+      let(:aggregation_type) { :latest_agg }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "with another metric" do
+      let(:aggregation_type) { :sum_agg }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with segment billing" do
+      let(:billing_scope) { :segment }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with advance billing" do
+      let(:billing_timing) { :advance }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with a fixed product" do
+      let(:product) { build(:product, :fixed) }
+
+      it { is_expected.to be(false) }
     end
   end
 

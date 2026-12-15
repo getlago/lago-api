@@ -21308,6 +21308,18 @@
               "deprecationReason": null
             },
             {
+              "name": "billingScope",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "ContractAppliedRateCardBillingScopeEnum",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "units",
               "description": null,
               "type": {
@@ -24657,6 +24669,18 @@
               "deprecationReason": null
             },
             {
+              "name": "externalIntegrationResourceType",
+              "description": "Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt",
+              "args": [],
+              "type": {
+                "kind": "ENUM",
+                "name": "CreditNoteExternalIntegrationResourceTypeEnum",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "fileUrl",
               "description": null,
               "args": [],
@@ -25554,6 +25578,29 @@
             },
             {
               "name": "credit_note_items",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "possibleTypes": null
+        },
+        {
+          "kind": "ENUM",
+          "name": "CreditNoteExternalIntegrationResourceTypeEnum",
+          "description": null,
+          "fields": null,
+          "inputFields": null,
+          "interfaces": null,
+          "enumValues": [
+            {
+              "name": "credit_note",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "refund_receipt",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
@@ -65301,6 +65348,22 @@
           "description": "Rate card applied to a plan",
           "fields": [
             {
+              "name": "billingScope",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "ENUM",
+                  "name": "ContractAppliedRateCardBillingScopeEnum",
+                  "ofType": null
+                }
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "catalogPlan",
               "description": null,
               "args": [],
@@ -78350,6 +78413,18 @@
               "description": "Query the real-time usage of a billable metric, per period and per dimension",
               "args": [
                 {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
                   "name": "externalCustomerId",
                   "description": null,
                   "type": {
@@ -78451,6 +78526,18 @@
               "description": "Query the real-time usage of the billable metrics of the organization, per period and per dimension",
               "args": [
                 {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
                   "name": "externalCustomerId",
                   "description": null,
                   "type": {
@@ -78539,6 +78626,18 @@
               "name": "realtimeUsageDimensionNames",
               "description": "Query the dimensions of a billable metric, biggest first, over the longest window by default",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
@@ -78640,6 +78739,18 @@
               "name": "realtimeUsageDimensions",
               "description": "Query every dimension of a billable metric, with its real-time usage per period",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
@@ -78765,6 +78876,18 @@
               "name": "realtimeUsageEvents",
               "description": "Query the events counted on the usage-based charges of the organization, per period",
               "args": [
+                {
+                  "name": "externalContractId",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
                 {
                   "name": "externalCustomerId",
                   "description": null,
@@ -98168,6 +98291,18 @@
                   "name": "ID",
                   "ofType": null
                 }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "billingScope",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "ContractAppliedRateCardBillingScopeEnum",
+                "ofType": null
               },
               "defaultValue": null,
               "isDeprecated": false,

@@ -10,13 +10,28 @@ module Api
 
         serializable_with ::V2::ContractEntitlementSerializer, root: :contract_entitlement, expand_on: []
 
+        cursor_paginated_index(::Entitlement::Entitlement)
+
         # Before the lookup, like the cursor of the paginated lists.
-        before_action :reject_pagination!
+        before_action :reject_pagination!, except: :index
         before_action :load_contract
 
-        # The list is returned whole.
+        # Pages on the plan or contract row that grants each feature, newest first, then renders the effective
+        # entitlement of the features of the page.
         def index
-          render_contract_entitlements(::Entitlement::SubscriptionEntitlement.for_contract(contract))
+          result = ::Entitlement::ContractEntitlementsQuery.call(
+            organization: current_organization,
+            pagination: cursor,
+            filters: {contract_id: contract.id}
+          )
+
+          if result.success?
+            render_contract_entitlements(result.entitlements) do |entitlements|
+              ::Entitlement::SubscriptionEntitlement.for_contract_entitlements(contract, entitlements)
+            end
+          else
+            render_error_response(result)
+          end
         end
 
         # A feature that does not apply to the contract (unknown, never granted or removed) is not found.

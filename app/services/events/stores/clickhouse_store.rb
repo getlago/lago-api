@@ -190,6 +190,18 @@ module Events
         end
       end
 
+      def weighted_events_values
+        Events::Stores::Utils::ClickhouseConnection.with_retry do
+          # Match the whole-second duration used by weighted_sum.
+          seconds = sql_condition("date_diff('seconds', events_enriched.timestamp, toDateTime64(?, 5, 'UTC'))", to_datetime.ceil)
+          scope = events(force_from: true, ordered: true)
+            .where("events_enriched.decimal_value IS NOT NULL")
+            .order(Arel.sql("events_enriched.transaction_id"))
+
+          scope.pluck(Arel.sql("#{wide_decimal_value} * #{seconds} / #{charges_duration.days.to_i}")).map { |value| BigDecimal(value) }
+        end
+      end
+
       def count
         value = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           connection.select_value(count_query).to_i
@@ -739,6 +751,14 @@ module Events
           rows_count: result["rows_count"].to_i,
           initial_value:
         )
+      end
+
+      def weighted_opening_units(initial_value:)
+        return BigDecimal(0) if initial_value.to_d.zero?
+
+        # ClickHouse date_diff counts whole-second boundaries, even when the start is fractional.
+        seconds = to_datetime.ceil.to_i - from_datetime.to_i
+        initial_value.to_d * seconds / charges_duration.days.to_i
       end
 
       def grouped_weighted_sum(columns = grouped_by, initial_value: 0, initial_values: [])

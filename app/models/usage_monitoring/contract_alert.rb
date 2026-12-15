@@ -10,10 +10,13 @@ module UsageMonitoring
       "usage_units" => "UsageMonitoring::ContractUsageUnitsAlert"
     }.freeze
 
+    WINDOW_TYPES = {contract_interval: "contract_interval", lifetime: "lifetime"}.freeze
+
     self.discard_column = :deleted_at
     self.inheritance_column = :alert_type
 
     enum :direction, Alert::DIRECTIONS, validate: true
+    enum :window_type, WINDOW_TYPES, prefix: :window, validate: true
 
     belongs_to :organization
     belongs_to :product, -> { with_discarded }, optional: true
@@ -133,6 +136,7 @@ end
 #  name                 :string
 #  previous_value       :decimal(30, 5)   default(0.0), not null
 #  previous_windows     :jsonb            not null
+#  window_type          :enum             default("contract_interval"), not null
 #  with_product_filters :boolean          default(FALSE), not null
 #  created_at           :datetime         not null
 #  updated_at           :datetime         not null

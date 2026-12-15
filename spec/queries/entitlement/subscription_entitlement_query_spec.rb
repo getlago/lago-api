@@ -154,6 +154,23 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
         end
       end
 
+      context "without privileges" do
+        subject do
+          described_class.call(organization:, filters: {subscription_id:, plan_id:, without_privileges: true})
+        end
+
+        it "returns the features without reading their privileges" do
+          queries = []
+          callback = ->(*, payload) { queries << payload[:name] }
+          features = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { subject }
+
+          expect(features.map(&:code)).to match_array(%w[seats storage support])
+          expect(features.map(&:privileges)).to eq([nil, nil, nil])
+          expect(queries).to include("subscription_entitlement_features")
+          expect(queries).not_to include("subscription_entitlement_privileges")
+        end
+      end
+
       context "when a plan feature was removed" do
         it "doesn't return the removed feature" do
           create(:subscription_feature_removal, subscription:, feature: seats)
@@ -586,6 +603,36 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
 
           it "returns only its own rows" do
             expect(summary).to eq("seats" => [nil, contract.id, {"max" => ["60", nil, "60"]}])
+          end
+        end
+      end
+
+      context "with entitlement_feature_ids" do
+        subject do
+          described_class.call(
+            organization:,
+            filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_ids: feature_ids}
+          )
+        end
+
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(contract:, feature: storage)
+        end
+
+        context "with a feature id" do
+          let(:feature_ids) { [seats.id] }
+
+          it "returns only the entitlements of these features" do
+            expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          end
+        end
+
+        context "with an empty list" do
+          let(:feature_ids) { [] }
+
+          it "returns an empty list" do
+            expect(subject).to eq([])
           end
         end
       end
