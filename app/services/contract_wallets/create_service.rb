@@ -32,7 +32,8 @@ module ContractWallets
 
       # Locked so the status check holds: the clock may end the contract meanwhile.
       # Unlike FOR UPDATE, it lets rows that reference the contract be inserted meanwhile.
-      contract.with_lock("FOR NO KEY UPDATE") do
+      # requires_new so a failure rolls back this block even inside a caller's transaction.
+      contract.with_lock("FOR NO KEY UPDATE", requires_new: true) do
         return result.forbidden_failure!(code: "contract_not_live") unless Contract::LIVE_STATUSES.include?(contract.status)
 
         contract_wallet = contract.wallets.create!(

@@ -106,9 +106,13 @@ describe ContractWallets::CreateService do
       }
     end
 
+    let(:rate_starts_at) { Time.current.beginning_of_day }
     let(:card_dates) { {effective_date: Date.current} }
 
-    before { create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates) }
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: rate_starts_at, billing_interval_unit: "month")
+      create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates)
+    end
 
     it "creates the wallet with its credit allocations in request order" do
       expect(result).to be_success
@@ -135,15 +139,11 @@ describe ContractWallets::CreateService do
       let(:customer) { create(:customer, organization:, currency: "USD") }
       let(:product) { create(:product, organization:, code: "api_calls") }
       let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+      let(:rate_starts_at) { Time.utc(2026, 1, 1) }
       let(:card_dates) { {effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)} }
       let(:params) { {code: "ai_credits", currency: "USD", credit_allocations:} }
 
       around { |example| travel_to(Time.utc(2026, 3, 15)) { example.run } }
-
-      before do
-        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
-          billing_interval_count: 1, billing_interval_unit: "month")
-      end
 
       it "dates the first billing_cycle grant at the next cycle start" do
         expect(result).to be_success
@@ -161,6 +161,16 @@ describe ContractWallets::CreateService do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].credit_amount": ["value_is_invalid"]})
         expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+
+      context "when the caller holds a transaction" do
+        subject(:result) { ApplicationRecord.transaction { described_class.call(contract:, params:) } }
+
+        it "writes nothing" do
+          expect { result }.not_to change(&written_rows)
+
+          expect(result).not_to be_success
+        end
       end
     end
 

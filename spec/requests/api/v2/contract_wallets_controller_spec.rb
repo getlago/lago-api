@@ -530,7 +530,10 @@ describe Api::V2::ContractWalletsController do
       let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params] }
       let(:create_params) { super().merge(credit_allocations:) }
 
-      before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current) }
+      before do
+        create(:rate_card_rate, organization:, rate_card:)
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.current)
+      end
 
       it "adds the wallet with its credit allocations and renders the wallet alone" do
         subject
