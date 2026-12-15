@@ -1801,6 +1801,7 @@ DROP TYPE IF EXISTS public.x402_asset;
 DROP TYPE IF EXISTS public.usage_monitoring_triggered_alert_resolution_reasons;
 DROP TYPE IF EXISTS public.usage_monitoring_triggered_alert_kinds;
 DROP TYPE IF EXISTS public.usage_monitoring_plan_wallet_alert_alert_type;
+DROP TYPE IF EXISTS public.usage_monitoring_contract_alert_window_type;
 DROP TYPE IF EXISTS public.usage_monitoring_contract_alert_alert_type;
 DROP TYPE IF EXISTS public.usage_monitoring_catalog_wallet_alert_alert_type;
 DROP TYPE IF EXISTS public.usage_monitoring_alert_types;
@@ -2653,6 +2654,16 @@ CREATE TYPE public.usage_monitoring_catalog_wallet_alert_alert_type AS ENUM (
 CREATE TYPE public.usage_monitoring_contract_alert_alert_type AS ENUM (
     'usage_amount',
     'usage_units'
+);
+
+
+--
+-- Name: usage_monitoring_contract_alert_window_type; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.usage_monitoring_contract_alert_window_type AS ENUM (
+    'contract_interval',
+    'lifetime'
 );
 
 
@@ -7796,7 +7807,8 @@ CREATE TABLE public.usage_monitoring_contract_alerts (
     deleted_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    with_product_filters boolean DEFAULT false NOT NULL
+    with_product_filters boolean DEFAULT false NOT NULL,
+    window_type public.usage_monitoring_contract_alert_window_type DEFAULT 'contract_interval'::public.usage_monitoring_contract_alert_window_type NOT NULL
 );
 
 
@@ -19598,6 +19610,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261215101551'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
