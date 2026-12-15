@@ -13,7 +13,7 @@ module WalletStamps
       TTL = 30.days
       SKIP_TTL = 1.hour
       # What an event can cost is not known to a refresh, so a move of the overflow smaller than 100 subunits
-      # (a cent of USD, a unit of a zero-decimal currency) is taken for the rounding of the allocator's
+      # (1 USD, or 100 units of a zero-decimal currency) is taken for the rounding of the allocator's
       # running total.
       MEANINGFUL_CHANGE_CENTS = 100
 
@@ -38,8 +38,7 @@ module WalletStamps
       end
 
       def self.clear(customer)
-        Rails.cache.delete(key(customer))
-        clear_skip(customer)
+        Rails.cache.delete_multi([key(customer), skip_key(customer)])
       end
 
       def self.meaningful_change?(previous:, current:)
