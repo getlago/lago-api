@@ -2,7 +2,6 @@
 
 module IntegrationCollectionMappings
   class XeroCollectionMapping < BaseCollectionMapping
-    settings_accessors :tax_nexus, :tax_type, :tax_code
   end
 end
 

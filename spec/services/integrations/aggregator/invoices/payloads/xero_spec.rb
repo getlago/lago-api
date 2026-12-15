@@ -114,75 +114,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
         ]
       end
 
-      context "when the tax collection mapping has a tax_type" do
-        let(:tax_mapping_on_billing_entity) do
-          settings = {external_id: "tax_on_billing_entity", external_account_code: "18", external_name: "tax_on_billing_entity", tax_type: "OUTPUT2"}
-          create_collection_mapping(:tax, billing_entity:, settings:)
-        end
-
-        it "sends the tax_type on every line item without changing the amounts" do
-          expected = build_expected_payload(default_mapping_codes)
-          expected.first["fees"].each { |line| line["tax_type"] = "OUTPUT2" }
-
-          expect(payload).to match(expected)
-        end
-      end
-
-      context "when both the billing entity and the organization tax mappings have a tax_type" do
-        let(:tax_mapping_on_billing_entity) do
-          settings = {external_id: "tax_on_billing_entity", external_account_code: "18", external_name: "tax_on_billing_entity", tax_type: "OUTPUT2"}
-          create_collection_mapping(:tax, billing_entity:, settings:)
-        end
-
-        let(:tax_mapping_on_organization) do
-          settings = {external_id: "tax_on_organization", external_account_code: "118", external_name: "tax_on_organization", tax_type: "INPUT2"}
-          create_collection_mapping(:tax, billing_entity: nil, settings:)
-        end
-
-        it "sends the billing entity tax_type on every line item" do
-          expected = build_expected_payload(default_mapping_codes)
-          expected.first["fees"].each { |line| line["tax_type"] = "OUTPUT2" }
-
-          expect(payload).to match(expected)
-        end
-      end
-
-      context "when only the organization tax mapping has a tax_type" do
-        let(:tax_mapping_on_billing_entity) { nil }
-
-        let(:tax_mapping_on_organization) do
-          settings = {external_id: "tax_on_organization", external_account_code: "118", external_name: "tax_on_organization", tax_type: "INPUT2"}
-          create_collection_mapping(:tax, billing_entity: nil, settings:)
-        end
-
-        it "sends the organization tax_type on every line item" do
-          expected = build_expected_payload(default_mapping_codes)
-          expected.first["fees"].each { |line| line["tax_type"] = "INPUT2" }
-
-          expect(payload).to match(expected)
-        end
-      end
-
-      context "when the tax collection mapping has a blank tax_type" do
-        let(:tax_mapping_on_billing_entity) do
-          settings = {external_id: "tax_on_billing_entity", external_account_code: "18", external_name: "tax_on_billing_entity", tax_type: ""}
-          create_collection_mapping(:tax, billing_entity:, settings:)
-        end
-
-        it "sends no tax_type key on any line item" do
-          expect(payload).to match(build_expected_payload(default_mapping_codes))
-          expect(payload.first["fees"]).to all(satisfy { |line| !line.key?("tax_type") })
-        end
-      end
-
-      context "when there is no tax collection mapping" do
-        let(:tax_mapping_on_billing_entity) { nil }
-        let(:tax_mapping_on_organization) { nil }
-
-        it "sends no tax_type key on any line item" do
-          expect(payload).to match(build_expected_payload(default_mapping_codes))
-        end
-      end
+      it_behaves_like "a payload with the xero tax type"
     end
 
     context "with a single billable metric charge" do
@@ -378,26 +310,16 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           expect(zero_item["precise_unit_amount"]).to eq(0.0)
         end
 
-        context "when the tax collection mapping has a tax_type" do
+        context "when only the paid fee has a mapped tax" do
+          let(:tax) { create(:tax, organization:) }
+
           before do
-            create(
-              :xero_collection_mapping,
-              integration:,
-              billing_entity:,
-              mapping_type: :tax,
-              settings: {external_id: "tax", external_account_code: "18", external_name: "tax", tax_type: "OUTPUT2"}
-            )
+            create(:fee_applied_tax, fee: positive_fee, tax:)
+            create(:xero_mapping, integration:, mappable: tax, settings: {external_id: "OUTPUT2"})
           end
 
-          it "sends the tax_type on the zero-tax and zero-amount fee lines without changing the amounts" do
-            fees = payload.first["fees"]
-
-            expect(fees).to match(
-              [
-                hash_including("description" => "Paid usage", "units" => 2, "precise_unit_amount" => 100.0, "taxes_amount_cents" => 0, "tax_type" => "OUTPUT2"),
-                hash_including("description" => "Free usage", "units" => 5, "precise_unit_amount" => 0.0, "taxes_amount_cents" => 0, "tax_type" => "OUTPUT2")
-              ]
-            )
+          it "sends the tax type on the zero-amount line too" do
+            expect(payload.first["fees"].map { |line| line["tax_type"] }).to eq(%w[OUTPUT2 OUTPUT2])
           end
         end
       end
