@@ -257,6 +257,12 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     it { expect(integration_customer.get_from_settings("foo")).to be_nil }
   end
 
+  describe "#public_settings" do
+    before { integration_customer.push_to_settings(key: "key1", value: "val1") }
+
+    it { expect(integration_customer.public_settings).to eq("key1" => "val1") }
+  end
+
   describe "#sync_with_provider" do
     it "assigns and retrieve a setting" do
       integration_customer.sync_with_provider = true
