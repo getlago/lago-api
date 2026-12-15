@@ -53,6 +53,20 @@ RSpec.describe IntegrationCollectionMappings::FonoaCollectionMapping do
         end
       end
 
+      context "with a currencies mapping" do
+        subject(:mapping) do
+          build(:fonoa_collection_mapping, integration:, mapping_type: :currencies, settings: {"currencies" => {"EUR" => "1"}})
+        end
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with an account mapping and a code that is not a tax code" do
+        subject(:mapping) { build(:fonoa_collection_mapping, integration:, mapping_type: :account, settings: {"external_id" => "4000"}) }
+
+        it { is_expected.to be_valid }
+      end
+
       context "with a saved mapping whose code item was deleted" do
         let(:saved_mapping) do
           tax_code
