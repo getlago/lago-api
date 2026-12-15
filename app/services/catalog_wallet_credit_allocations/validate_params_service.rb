@@ -196,7 +196,7 @@ module CatalogWalletCreditAllocations
     end
 
     def slice_priced?(product, product_filter)
-      catalog_wallet.contract.applied_rate_cards.for_slice(product.id, product_filter&.id).exists?
+      catalog_wallet.contract.applied_rate_cards.for_slice(product.id, product_filter&.id).priced.exists?
     end
 
     def identity_attributes

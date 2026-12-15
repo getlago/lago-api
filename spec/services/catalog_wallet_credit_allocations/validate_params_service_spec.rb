@@ -14,6 +14,7 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
   let(:contract) { create(:contract, organization:, customer:) }
   let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
   let(:rate_card) { create(:rate_card, organization:, product:) }
+  let(:rate_attributes) { {} }
   let(:effective_date) { Date.current }
 
   let(:billing_cycle_params) do
@@ -32,7 +33,10 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
   end
   let(:params) { billing_cycle_params }
 
-  before { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:) }
+  before do
+    create(:rate_card_rate, organization:, rate_card:, **rate_attributes)
+    create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:)
+  end
 
   shared_examples "a refused request" do |errors|
     it "fails with #{errors}" do
@@ -386,12 +390,38 @@ describe CatalogWalletCreditAllocations::ValidateParamsService do
 
   context "with a product whose contract card was removed" do
     let(:rate_card) { create(:rate_card, organization:) }
+    let(:removed_rate_card) { create(:rate_card, organization:, product:) }
 
     before do
-      create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product:), effective_date:, deleted_at: Time.current)
+      create(:rate_card_rate, organization:, rate_card: removed_rate_card)
+      create(:contract_rate_card, organization:, contract:, rate_card: removed_rate_card, effective_date:, deleted_at: Time.current)
     end
 
     it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+  end
+
+  context "with a product whose contract card has no rate" do
+    let(:rate_card) { create(:rate_card, organization:) }
+    let(:unpriced_rate_card) { create(:rate_card, organization:, product:) }
+
+    before { create(:contract_rate_card, organization:, contract:, rate_card: unpriced_rate_card, effective_date:) }
+
+    it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+  end
+
+  context "with a product whose only rate was deleted" do
+    let(:rate_attributes) { {deleted_at: Time.current} }
+
+    it_behaves_like "a refused request", {product_code: ["product_not_priced"]}
+  end
+
+  context "with a product whose only rate starts later" do
+    let(:rate_attributes) { {effective_from: 1.month.from_now.beginning_of_day} }
+
+    it "accepts the slice" do
+      expect(result).to be_success
+      expect(result.attributes).to include(product_id: product.id)
+    end
   end
 
   context "with a product filter not priced on the contract" do
