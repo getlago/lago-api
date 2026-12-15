@@ -356,6 +356,20 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
 
       it_behaves_like "metered fees taxed once"
 
+      it "keeps the stored applied taxes of fees an earlier run created" do
+        result
+        computed_fees.clear
+        # The earlier run's fees stay on the invoice, so the charge service returns them. Invoice taxes are recomputed.
+        invoice.applied_taxes.destroy_all
+
+        rerun = described_class.call!(invoice: invoice.reload, billing_segments:, context:)
+
+        expect(rerun.invoice.taxes_amount_cents).to eq(100 * card_count) # 10% of $10, applied once
+        expect(invoice.fees.reload.map { it.applied_taxes.count }).to eq([1] * card_count)
+        expect(computed_fees.size).to eq(card_count)
+        expect(computed_fees).to all(have_received(:save!).exactly(0).times)
+      end
+
       context "with six cards" do
         let(:card_count) { 6 }
 
