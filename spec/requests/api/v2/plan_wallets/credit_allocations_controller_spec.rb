@@ -227,7 +227,11 @@ describe Api::V2::PlanWallets::CreditAllocationsController do
       {code: "monthly_credits", trigger: "billing_cycle", product_code: "api_calls", credit_amount: "100", priority: 10, billing_cycles: nil}
     end
 
-    before { create(:plan_rate_card, organization:, catalog_plan:, rate_card: create(:rate_card, organization:, product:)) }
+    before do
+      rate_card = create(:rate_card, organization:, product:)
+      create(:rate_card_rate, organization:, rate_card:)
+      create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+    end
 
     include_examples "requires API permission", "plan_wallet", "write"
     include_examples "requires the catalog_wallets flag"
@@ -294,6 +298,51 @@ describe Api::V2::PlanWallets::CreditAllocationsController do
 
       include_examples "refuses the credit allocation", "product_not_priced", "product_code"
     end
+
+    context "with the code of a kept credit allocation" do
+      before { allocation }
+
+      it "returns a validation error on code and creates nothing" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_already_exist", field: "code", meta: {}}])
+        expect(plan_wallet.credit_allocations.sole).to eq(allocation)
+      end
+    end
+
+    context "when the credit_allocation parameter is a string" do
+      subject { post_with_token(organization, path, {credit_allocation: "monthly_credits"}) }
+
+      it "returns a bad request error" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "credit_allocation", meta: {}}])
+      end
+    end
+
+    context "when the credit_allocation parameter is a list" do
+      subject { post_with_token(organization, path, {credit_allocation: [create_params]}) }
+
+      it "returns a bad request error" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "credit_allocation", meta: {}}])
+      end
+    end
+
+    context "without the credit_allocation parameter" do
+      subject { post_with_token(organization, path, {}) }
+
+      it "returns a bad request error" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "credit_allocation", meta: {}}])
+      end
+    end
   end
 
   describe "PUT /api/v2/plans/:plan_code/wallets/:wallet_code/credit_allocations/:code" do
@@ -335,7 +384,20 @@ describe Api::V2::PlanWallets::CreditAllocationsController do
         subject
 
         expect(response).to have_http_status(:ok)
-        expect(json[:credit_allocation]).to include(lago_id: allocation.id, code: "renamed_credits")
+        expect(json).to eq(credit_allocation: allocation_json(allocation.reload, code: "renamed_credits"))
+        expect(allocation.code).to eq("renamed_credits")
+      end
+
+      context "when another credit allocation of the wallet has it" do
+        before { create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "renamed_credits") }
+
+        it "returns a validation error on code and keeps the code" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "value_already_exist", field: "code", meta: {}}])
+          expect(allocation.reload.code).to eq("monthly_credits")
+        end
       end
 
       context "when the plan has a contract" do
@@ -380,6 +442,21 @@ describe Api::V2::PlanWallets::CreditAllocationsController do
         expect(allocation).to be_discarded
 
         get_with_token(organization, "#{path}/#{code}")
+        expect(response).to be_v2_not_found_error("credit_allocation")
+      end
+    end
+
+    context "when another request deletes it first" do
+      before do
+        allow(CatalogWalletCreditAllocations::DestroyService).to receive(:call).and_wrap_original do |original, **args|
+          PlanWalletCreditAllocation.find(allocation.id).discard!
+          original.call(**args)
+        end
+      end
+
+      it "returns a not found error" do
+        subject
+
         expect(response).to be_v2_not_found_error("credit_allocation")
       end
     end
