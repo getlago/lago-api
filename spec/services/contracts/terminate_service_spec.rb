@@ -586,6 +586,106 @@ RSpec.describe Contracts::TerminateService do
     end
   end
 
+  context "with a contract wallet credit allocation" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 1, 1)) }
+    let(:product) { create(:product, :fixed, organization:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:next_grant_at) { Time.utc(2026, 4, 1) }
+    let(:later_next_grant_at) { Time.utc(2026, 5, 1) }
+    let(:credit_allocation) do
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, next_grant_at:)
+    end
+    let(:later_credit_allocation) do
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, next_grant_at: later_next_grant_at)
+    end
+
+    around { |example| travel_to(Time.utc(2026, 4, 1, 0, 10)) { example.run } }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1),
+        billing_interval_count: 1, billing_interval_unit: "month")
+      create(:contract_rate_card, organization:, contract:, rate_card:,
+        effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      credit_allocation
+      later_credit_allocation
+    end
+
+    it "keeps the grant dates" do
+      expect(result).to be_success
+      expect(contract.reload).to have_attributes(status: "terminated", terminated_at: Time.current)
+      expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+      expect(later_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+      it "recomputes the grant date of a cycle starting after the termination" do
+        expect(result).to be_success
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+        expect(later_credit_allocation.reload.next_grant_at).to be_nil
+      end
+
+      context "with a credit allocation without a grant date" do
+        let(:undated_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:, next_grant_at: nil)
+        end
+
+        before { undated_credit_allocation }
+
+        it "keeps nil for the credit allocation" do
+          expect(result).to be_success
+          expect(undated_credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
+
+      context "when recomputing a credit allocation fails" do
+        let(:failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_schedule") }
+
+        before do
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!)
+            .and_raise(failure.error)
+        end
+
+        it "rolls the termination back" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+          expect(result).to be_failure
+          expect(contract.reload).to have_attributes(status: "active", terminated_at: nil)
+          expect(later_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+        end
+      end
+
+      context "when the contract is pending" do
+        let(:contract) do
+          create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 1, 1))
+        end
+
+        before { allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!).and_call_original }
+
+        it "cancels it without recomputing its credit allocations" do
+          expect(result.contract).to be_canceled
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
+          expect(later_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 5, 1))
+          expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).not_to have_received(:call!)
+        end
+
+        context "when its credit allocations have no grant date" do
+          let(:next_grant_at) { nil }
+          let(:later_next_grant_at) { nil }
+
+          it "keeps them without a grant date" do
+            expect(result.contract).to be_canceled
+            expect(credit_allocation.reload.next_grant_at).to be_nil
+            expect(later_credit_allocation.reload.next_grant_at).to be_nil
+            expect(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).not_to have_received(:call!)
+          end
+        end
+      end
+    end
+  end
+
   context "when the contract's wallets have alerts" do
     let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
     let(:alert) { create(:catalog_wallet_alert, organization:, catalog_wallet: wallet, code: "low_balance", name: "Low balance") }
