@@ -116,6 +116,17 @@ RSpec.describe Credits::CreditNoteService do
       expect(fee2.reload.precise_credit_notes_amount_cents).to eq(28)
     end
 
+    context "with before-tax wallet coverage" do
+      let(:amount_cents) { 80 }
+      let(:fee1) { create(:fee, invoice:, subscription:, amount_cents: 60, taxes_amount_cents: 0, precise_wallet_coverage_before_tax_amount_cents: 20) }
+
+      it "splits the two credits by what the fees still owe" do
+        expect(credit_service.call).to be_success
+        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(35)
+        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(35)
+      end
+    end
+
     it "creates credits in the database" do
       expect { credit_service.call }.to change(Credit, :count).by(2)
     end

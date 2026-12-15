@@ -131,8 +131,12 @@ module CreditNotes
     end
 
     def prorated_coupon_amount_cents(item)
-      item_fee_rate = item.fee.amount_cents.zero? ? 0 : item.precise_amount_cents.fdiv(item.fee.amount_cents)
-      item.fee.precise_coupons_amount_cents * item_fee_rate
+      fee = item.fee
+      return 0.to_d if fee.amount_cents.zero?
+
+      # The credit note reverses only the taxable remainder of a wallet-covered fee.
+      (fee.precise_coupons_amount_cents + fee.precise_wallet_coverage_before_tax_amount_cents) *
+        item.precise_amount_cents / fee.amount_cents
     end
 
     def base_amounts

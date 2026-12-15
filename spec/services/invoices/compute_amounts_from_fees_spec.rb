@@ -25,6 +25,25 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     create(:credit, invoice:, amount_cents: 100)
   end
 
+  context "with coupons and wallet coverage" do
+    let(:invoice) { create(:invoice, organization:, customer:, prepaid_credit_before_tax_amount_cents: 251) }
+    let(:fee1) do
+      create(:fee, invoice:, amount_cents: 151, precise_amount_cents: "150.8", precise_wallet_coverage_before_tax_amount_cents: 151)
+    end
+    let(:fee2) do
+      create(:fee, invoice:, amount_cents: 379, precise_amount_cents: 379, precise_coupons_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 100, precise_wallet_coverage_after_tax_amount_cents: 50)
+    end
+
+    it "taxes the uncovered subtotal and leaves the after-tax payment to the caller" do
+      expect(compute_amounts.call).to be_success
+      expect(fee1.reload).to have_attributes(taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+      expect(fee2.reload).to have_attributes(sub_total_excluding_taxes_amount_cents: 179, taxes_amount_cents: 54)
+      expect(invoice).to have_attributes(fees_amount_cents: 530, coupons_amount_cents: 100,
+        sub_total_excluding_taxes_amount_cents: 179, taxes_amount_cents: 54, total_amount_cents: 233)
+    end
+  end
+
   it "applied taxes to the fees" do
     compute_amounts.call
 
