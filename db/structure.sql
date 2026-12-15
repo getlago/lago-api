@@ -1830,6 +1830,7 @@ DROP TYPE IF EXISTS public.quote_order_type;
 DROP TYPE IF EXISTS public.product_type;
 DROP TYPE IF EXISTS public.plan_wallet_tax_application;
 DROP TYPE IF EXISTS public.plan_wallet_credit_allocation_trigger;
+DROP TYPE IF EXISTS public.plan_rate_card_billing_scope;
 DROP TYPE IF EXISTS public.pending_signup_token_status;
 DROP TYPE IF EXISTS public.payment_type;
 DROP TYPE IF EXISTS public.payment_payable_payment_status;
@@ -2365,6 +2366,16 @@ CREATE TYPE public.pending_signup_token_status AS ENUM (
     'pending',
     'consumed',
     'replaced'
+);
+
+
+--
+-- Name: plan_rate_card_billing_scope; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.plan_rate_card_billing_scope AS ENUM (
+    'cycle',
+    'segment'
 );
 
 
@@ -5854,7 +5865,8 @@ CREATE TABLE public.plan_rate_cards (
     deleted_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    catalog_plan_id uuid
+    catalog_plan_id uuid,
+    billing_scope public.plan_rate_card_billing_scope DEFAULT 'cycle'::public.plan_rate_card_billing_scope NOT NULL
 );
 
 
@@ -19639,6 +19651,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261210105003'),
 ('20261210105002'),
 ('20261210105001'),
+('20261209150124'),
 ('20261208141150'),
 ('20261207113004'),
 ('20261207113001'),
