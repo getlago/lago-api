@@ -499,6 +499,17 @@ describe CatalogWalletCreditAllocations::CreateService do
       expect(statements).to include(a_string_matching(/FROM "plan_rate_cards".*FOR SHARE OF plan_rate_cards/))
     end
 
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+      let(:customer) { create(:customer, organization:, currency: "USD") }
+      let(:product) { create(:product, organization:, code: "api_calls") }
+
+      it "creates the billing_cycle credit allocation, which has no grant date" do
+        expect(result).to be_success
+        expect(result.credit_allocation).to be_persisted
+      end
+    end
+
     context "when events are off" do
       subject(:result) { described_class.call(plan_wallet:, params:, emit_events: false) }
 
