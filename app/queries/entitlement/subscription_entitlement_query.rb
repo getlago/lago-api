@@ -3,7 +3,7 @@
 module Entitlement
   class SubscriptionEntitlementQuery < BaseQuery
     Result = BaseResult[:entitlements]
-    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id]
+    Filters = BaseFilters[:subscription_id, :plan_id, :contract_id, :catalog_plan_id, :entitlement_feature_ids, :without_privileges]
 
     # Owner columns interpolated into the SQL. They only come from this list, never from input.
     OWNERS = {
@@ -15,12 +15,14 @@ module Entitlement
       features_result = ActiveRecord::Base.connection.exec_query(
         feature_sql,
         "subscription_entitlement_features",
-        [plan_owner_value, override_owner_value]
+        [plan_owner_value, override_owner_value, *(prepare_ids(filters.entitlement_feature_ids) if feature_ids_filter?)]
       )
 
       features = features_result.map do |row|
         SubscriptionEntitlement.new(row)
       end
+      # Callers that only need the rows that grant each feature skip the read of the privileges.
+      return features if filters.without_privileges
 
       plan_entitlement_ids = features.map(&:plan_entitlement_id).compact.uniq
       sub_entitlement_ids = features.map(&:sub_entitlement_id).compact.uniq
@@ -58,6 +60,11 @@ module Entitlement
       else
         filters.contract_id.present?
       end
+    end
+
+    # An empty list reads no feature, unlike a missing filter.
+    def feature_ids_filter?
+      !filters.entitlement_feature_ids.nil?
     end
 
     def owner
@@ -112,6 +119,7 @@ module Entitlement
             JOIN entitlement_features f ON f.id = COALESCE(pe.entitlement_feature_id, se.entitlement_feature_id)
         WHERE
             f.deleted_at IS NULL
+            #{"AND f.id = ANY ($3::UUID [])" if feature_ids_filter?}
             AND (
                 pe.entitlement_feature_id IS NULL           -- Feature is in sub but not in plan
                 OR pe.entitlement_feature_id NOT IN (       -- Feature is in plan but removed from sub

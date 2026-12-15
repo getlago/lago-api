@@ -42,6 +42,33 @@ RSpec.describe PlanRateCards::CreateService do
     expect(rate_phase.contract_rate_card_id).to be_nil
   end
 
+  context "with a billing scope" do
+    let(:params) { super().merge(billing_scope: "segment") }
+
+    it "stores the scope and supplied units" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 10)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:params) { super().merge(billing_scope: "unknown") }
+
+    it "rejects the scope without creating a card or phases" do
+      expect { result }.to not_change(PlanRateCard, :count).and not_change(RatePhase, :count)
+      expect(result.error.messages[:billing_scope]).to eq(["value_is_invalid"])
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "uses cycle billing" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload.billing_scope).to eq("cycle")
+    end
+  end
+
   it "publishes one plan_rate_card.created pair after creating its phase" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
       expect(args).to eq(["plan_rate_card.created", result.plan_rate_card])

@@ -61,6 +61,10 @@ class ContractRateCard < ApplicationRecord
     )
   }
 
+  scope :for_slice, ->(product_id, product_filter_id) {
+    joins(:rate_card).where(rate_cards: {product_id:, product_filter_id:})
+  }
+
   scope :due_for_billing, ->(timestamp) {
     priced
       .starting_before_contract_end
@@ -78,6 +82,14 @@ class ContractRateCard < ApplicationRecord
 
   def effective_date_in_customer_timezone
     effective_date.in_time_zone(contract.customer.applicable_timezone)
+  end
+
+  def cycle_closing_units?
+    return false unless billing_scope_cycle?
+    return false unless rate_card.arrears? && rate_card.product.metered?
+
+    metric = rate_card.product.billable_metric
+    metric.max_agg? || metric.latest_agg?
   end
 
   # A card seeded from its contract carries the contract's explicit anchor, or

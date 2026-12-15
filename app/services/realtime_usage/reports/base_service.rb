@@ -3,14 +3,28 @@
 module RealtimeUsage
   module Reports
     # The organization-wide reads behind the real-time usage pages. They answer from the usage
-    # buckets alone, so they only see the events the stream matched to a served charge.
+    # buckets alone, so they only see the events the stream matched to a served charge, or to a
+    # product on the product pipeline.
     class BaseService < ::BaseService
       include BucketReads
 
-      def initialize(organization:, from_datetime: nil, to_datetime: nil, external_customer_id: nil, external_subscription_id: nil)
+      def initialize(
+        organization:,
+        from_datetime: nil,
+        to_datetime: nil,
+        external_customer_id: nil,
+        external_subscription_id: nil,
+        external_contract_id: nil
+      )
         @organization = organization
+        @external_subscription_id = external_subscription_id
+        @external_contract_id = external_contract_id
         @window = Window.new(from_datetime:, to_datetime:, timezone: organization.timezone)
-        @bucket_source = SubscriptionSource.new(organization:, window:, external_customer_id:, external_subscription_id:)
+        @bucket_source = if organization.product_events_pipeline?
+          ProductSource.new(organization:, window:, external_customer_id:, external_contract_id:)
+        else
+          SubscriptionSource.new(organization:, window:, external_customer_id:, external_subscription_id:)
+        end
 
         super
       end
@@ -22,13 +36,25 @@ module RealtimeUsage
 
       private
 
-      attr_reader :organization, :window, :bucket_source
+      attr_reader :organization, :external_subscription_id, :external_contract_id, :window, :bucket_source
 
       def validate_request
         return result.forbidden_failure! unless RealtimeUsage.enabled?(organization)
 
-        errors = window.errors
+        errors = window.errors.merge(pipeline_errors)
         result.validation_failure!(errors:) if errors.present?
+      end
+
+      # An organization's usage is on one pipeline, so a filter on the other's entity would only
+      # answer an empty page.
+      def pipeline_errors
+        field = if bucket_source.is_a?(ProductSource)
+          :external_subscription_id if external_subscription_id.present?
+        elsif external_contract_id.present?
+          :external_contract_id
+        end
+
+        field ? {field => ["not_on_pipeline"]} : {}
       end
 
       def validate_billable_metric(billable_metric)

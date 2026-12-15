@@ -36,7 +36,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       request
 
       expect(response).to have_http_status(:success)
-      expect(json).to eq(contract_entitlements: [seats(value: 50, source: "plan")])
+      expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [seats(value: 50, source: "plan")])
     end
 
     context "with an override and a removal on the contract" do
@@ -53,7 +53,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(contract_entitlements: [seats(value: 80, source: "contract")])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [seats(value: 80, source: "contract")])
       end
     end
 
@@ -77,6 +77,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         # admins (1 day old) is newer than max (3 days old), so it comes first.
         expect(response).to have_http_status(:success)
         expect(json).to eq(
+          meta: {next_cursor: nil, prev_cursor: nil},
           contract_entitlements: [
             contract_entitlement_render(feature_code: "seats", source: "plan", values: [
               {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
@@ -96,6 +97,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
           expect(response).to have_http_status(:success)
           expect(json).to eq(
+            meta: {next_cursor: nil, prev_cursor: nil},
             contract_entitlements: [
               contract_entitlement_render(feature_code: "seats", source: "plan", values: [
                 {privilege_code: "admins", value: 5, plan_value: 3, source: "contract"},
@@ -133,7 +135,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(contract_entitlements: [])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [])
       end
 
       context "when the contract has its own entitlements" do
@@ -146,6 +148,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
           expect(response).to have_http_status(:success)
           expect(json).to eq(
+            meta: {next_cursor: nil, prev_cursor: nil},
             contract_entitlements: [
               {
                 lago_contract_id: contract.id,
@@ -183,7 +186,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           request
 
           expect(response).to have_http_status(:success)
-          expect(json).to eq(contract_entitlements: [])
+          expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [])
         end
       end
 
@@ -207,7 +210,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(contract_entitlements: [seats(value: 60, source: "contract")])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [seats(value: 60, source: "contract")])
       end
     end
 
@@ -218,7 +221,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         request
 
         expect(response).to have_http_status(:success)
-        expect(json).to eq(contract_entitlements: [seats(value: 50, source: "plan")])
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, contract_entitlements: [seats(value: 50, source: "plan")])
       end
     end
 
@@ -243,15 +246,22 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
       end
     end
 
-    %w[page per_page limit after].each do |name|
-      context "with the #{name} pagination parameter" do
-        let(:params) { {name => "1"} }
-
-        it "returns a not_paginated error" do
-          request
-
-          expect(response).to have_http_status(:bad_request)
-          expect(json).to eq(code: "invalid_pagination_parameter", details: [{code: "not_paginated", field: name, meta: {}}])
+    # The plan rows and the contract's own rows, mixed, page on the row that grants each feature.
+    it_behaves_like "a cursor paginated v2 endpoint",
+      collection: :contract_entitlements, model: Entitlement::Entitlement, response_id: :feature_code, model_id: :entitlement_feature_id do
+      # A catalog plan of its own, so that every listed feature is a paginated row.
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:paginated_path) { "/api/v2/contracts/#{external_id}/entitlements" }
+      let(:create_paginated_record) do
+        granted = 0
+        lambda do |created_at|
+          granted += 1
+          owner = granted.odd? ? {contract:} : {catalog_plan:}
+          trait = granted.odd? ? :contract : :catalog_plan
+          # The feature id as its code, so that the listed codes match the paginated rows.
+          feature_id = SecureRandom.uuid
+          feature = create(:feature, organization:, id: feature_id, code: feature_id)
+          create(:entitlement, trait, organization:, feature:, created_at:, **owner)
         end
       end
     end
