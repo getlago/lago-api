@@ -14,8 +14,12 @@ RSpec.describe Integrations::Fonoa::Client do
     {
       supplier: {id: "billing_entity_code", taxable: true, country: "fr"},
       customer: {taxable: false, country: "fr"},
-      transaction: {price_includes_tax: false, date: "2026-12-14T00:00:00+01:00", description: "lago_invoice:secret_description"},
-      items: [{id: "1", unit_price: 49.3, quantity: 1, tax_category_code: "fs_0504020000"}]
+      transaction: {
+        price_includes_tax: false,
+        date: "2026-12-14T00:00:00+01:00",
+        description: "lago_invoice:secret_description",
+        items: [{id: "1", unit_price: 49.3, quantity: 1, tax_category_code: "fs_0504020000"}]
+      }
     }
   end
   # Answer of the demo host for one French line of 49.30 at 20 %.
@@ -24,16 +28,36 @@ RSpec.describe Integrations::Fonoa::Client do
       {
         "data": {
           "id": "calc_1",
-          "status": "calculated",
-          "total_net": 49.30,
-          "total_indirect_tax_amount": 9.86,
-          "items": [
-            {
-              "id": "1",
-              "indirect_tax_amount": 9.86,
-              "tax_breakdown": [{"amount": 9.86, "rate": 0.2, "type": "vat"}]
-            }
-          ]
+          "result": {
+            "total_gross": 59.16,
+            "total_net": 49.30,
+            "total_indirect_tax_amount": 9.86,
+            "total_taxes": [{"type": "indirect", "tax_type": "VAT", "amount": 9.86}],
+            "items": [
+              {
+                "id": "1",
+                "quantity": 1,
+                "unit_price": 49.3,
+                "net_amount": 49.3,
+                "indirect_tax_amount": 9.86,
+                "tax_breakdown": [{"type": "indirect", "tax_type": "VAT", "name": "TVA", "rate": 0.2, "amount": 9.86}]
+              }
+            ]
+          }
+        }
+      }
+    JSON
+  end
+  # Answer of the demo host to a GET of a committed calculation: the POST answer sits under output.
+  let(:stored_calculation_body) do
+    <<~JSON
+      {
+        "data": {
+          "uuid": "calc_1",
+          "external_id": null,
+          "status": "commited",
+          "input": {},
+          "output": #{JSON.parse(calculation_body)["data"].to_json}
         }
       }
     JSON
@@ -80,11 +104,11 @@ RSpec.describe Integrations::Fonoa::Client do
       expect(result).to be_success
       expect(result.calculation["data"]["id"]).to eq("calc_1")
 
-      tax_amount = result.calculation["data"]["items"].first["indirect_tax_amount"]
+      tax_amount = result.calculation["data"]["result"]["items"].first["indirect_tax_amount"]
       expect(tax_amount).to be_a(BigDecimal)
       expect(tax_amount).to eq(BigDecimal("9.86"))
-      expect(result.calculation["data"]["total_net"]).to eq(BigDecimal("49.30"))
-      expect(result.calculation["data"]["items"].first["tax_breakdown"].first["rate"]).to eq(BigDecimal("0.2"))
+      expect(result.calculation["data"]["result"]["total_net"]).to eq(BigDecimal("49.30"))
+      expect(result.calculation["data"]["result"]["items"].first["tax_breakdown"].first["rate"]).to eq(BigDecimal("0.2"))
     end
 
     it "builds the HTTP client with the timeouts and the SSL retry" do
@@ -217,7 +241,7 @@ RSpec.describe Integrations::Fonoa::Client do
     subject(:result) { client.get_calculation(calculation_id) }
 
     let(:status) { 200 }
-    let(:body) { calculation_body.sub('"calculated"', '"commited"') }
+    let(:body) { stored_calculation_body }
 
     before { stub_request(:get, calculation_url).to_return(status:, body:, headers: json_headers) }
 
@@ -231,8 +255,8 @@ RSpec.describe Integrations::Fonoa::Client do
     it "returns the calculation with BigDecimal amounts" do
       expect(result).to be_success
       expect(result.calculation["data"]["status"]).to eq("commited")
-      expect(result.calculation["data"]["total_indirect_tax_amount"]).to eq(BigDecimal("9.86"))
-      expect(result.calculation["data"]["total_indirect_tax_amount"]).to be_a(BigDecimal)
+      expect(result.calculation["data"]["output"]["result"]["total_indirect_tax_amount"]).to eq(BigDecimal("9.86"))
+      expect(result.calculation["data"]["output"]["result"]["total_indirect_tax_amount"]).to be_a(BigDecimal)
     end
 
     context "when the success body is not JSON" do
