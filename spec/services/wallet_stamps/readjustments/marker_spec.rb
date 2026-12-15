@@ -84,6 +84,38 @@ RSpec.describe WalletStamps::Readjustments::Marker, cache: :memory do
     end
   end
 
+  describe ".known" do
+    let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
+
+    it "reads what was planned and what is skipped, empty when there is nothing" do
+      expect(described_class.known(customer)).to eq({planned: {}, skipped: {}})
+
+      described_class.write(customer, overflow: {key => 500})
+      described_class.write_skip(customer, overflow: {key => 700})
+
+      expect(described_class.known(customer)).to eq({planned: {key => 500}, skipped: {key => 700}})
+    end
+
+    it "is one cache round trip" do
+      allow(Rails.cache).to receive(:read_multi).and_call_original
+      allow(Rails.cache).to receive(:read).and_call_original
+
+      described_class.known(customer)
+
+      expect(Rails.cache).to have_received(:read_multi).once
+      expect(Rails.cache).not_to have_received(:read)
+    end
+  end
+
+  describe ".changed" do
+    let(:key) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_a"] }
+    let(:other) { ["sub", "2026-12-01T00:00:00Z", "bm", "wallet_b"] }
+
+    it "keeps the keys that are new or moved by 100 subunits, with their current amount" do
+      expect(described_class.changed(previous: {key => 500, other => 500}, current: {key => 501, other => 700, "new" => 1})).to eq({other => 700, "new" => 1})
+    end
+  end
+
   it "clears" do
     described_class.write(customer, overflow:)
     described_class.clear(customer)

@@ -85,29 +85,22 @@ module Customers
     # is a skip, apart from the marker and for an hour, so a reason that goes away is asked about again.
     def arm_readjustment(overflow)
       marker = WalletStamps::Readjustments::Marker
+      return after_commit { marker.clear(customer) } if overflow.empty?
 
-      if overflow.empty?
-        after_commit { marker.clear(customer) }
-      elsif unknown?(overflow)
-        eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow:, subscriptions: subscription_usages.map { it[:subscription] })
+      known = marker.known(customer)
+      changed = marker.changed(previous: known[:planned].merge(known[:skipped]), current: overflow)
+      return if changed.empty?
 
-        if eligibility.plannable
-          after_commit do
-            marker.clear_skip(customer)
-            WalletStamps::ReadjustJob.arm(customer)
-          end
-        else
-          after_commit { marker.write_skip(customer, overflow:) }
+      eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow: changed, subscriptions: subscription_usages.map { it[:subscription] })
+
+      if eligibility.plannable
+        after_commit do
+          marker.clear_skip(customer)
+          WalletStamps::ReadjustJob.arm(customer)
         end
+      else
+        after_commit { marker.write_skip(customer, overflow: known[:skipped].slice(*overflow.keys).merge(changed)) }
       end
-    end
-
-    # What a run planned and what it or a refresh skipped, together, are what the overflow is compared with.
-    def unknown?(overflow)
-      marker = WalletStamps::Readjustments::Marker
-      known = (marker.read(customer)[:overflow] || {}).merge(marker.read_skip(customer)[:overflow] || {})
-
-      marker.meaningful_change?(previous: known, current: overflow)
     end
 
     def recompute_wallet_stamps

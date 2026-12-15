@@ -21,6 +21,13 @@ module WalletStamps
         Rails.cache.read(key(customer)) || {}
       end
 
+      # What a run planned and what is skipped, in one round trip.
+      def self.known(customer)
+        entries = Rails.cache.read_multi(key(customer), skip_key(customer))
+
+        {planned: entries.dig(key(customer), :overflow) || {}, skipped: entries.dig(skip_key(customer), :overflow) || {}}
+      end
+
       def self.write(customer, overflow:)
         Rails.cache.write(key(customer), {overflow:}, expires_in: TTL)
       end
@@ -42,7 +49,11 @@ module WalletStamps
       end
 
       def self.meaningful_change?(previous:, current:)
-        current.any? { |key, cents| !previous.key?(key) || (cents - previous[key]).abs >= MEANINGFUL_CHANGE_CENTS }
+        changed(previous:, current:).any?
+      end
+
+      def self.changed(previous:, current:)
+        current.select { |key, cents| !previous.key?(key) || (cents - previous[key]).abs >= MEANINGFUL_CHANGE_CENTS }
       end
 
       def self.key(customer)

@@ -184,6 +184,40 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when a run planned one key and the skip of the other has expired" do
+      let(:other_period) { "2026-10-01T00:00:00Z" }
+      let(:other_key) { [subscription.id, other_period, billable_metric.id, "wallet_a"] }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 1000}, other_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {subscription.id => {period => {"#{billable_metric.id}/wallet_a" => 500}, other_period => {"#{billable_metric.id}/wallet_a" => 700}}}
+        }
+      end
+
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => 500}) }
+
+      it "asks the guard about the other key alone, and arms nothing while it is still skipped" do
+        allow(WalletStamps::Readjustments::Eligibility).to receive(:call!).and_call_original
+
+        expect { result }.not_to change { enqueued_count }
+        expect(WalletStamps::Readjustments::Eligibility).to have_received(:call!).with(hash_including(overflow: {other_key => 700}))
+        expect(skipped).to eq({overflow: {other_key => 700}})
+        expect(marker).to eq({overflow: {key => 500}})
+      end
+
+      context "when the reason of the skip is gone" do
+        before do
+          invoice = create(:invoice, :draft, customer:, organization:)
+          create(:invoice_subscription, invoice:, subscription:, organization:, charges_from_datetime: Time.zone.parse(other_period), charges_to_datetime: Time.zone.parse("2026-10-31 23:59:59.999999"))
+        end
+
+        it "arms" do
+          expect { result }.to change { enqueued_count }.by(1)
+          expect(skipped).to eq({})
+        end
+      end
+    end
+
     context "when the marker holds another key" do
       before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => 500}) }
 
