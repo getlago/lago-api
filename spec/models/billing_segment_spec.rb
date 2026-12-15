@@ -163,16 +163,17 @@ RSpec.describe BillingSegment do
     end
   end
 
-  describe "#priced_product_filter_ids" do
-    let(:customer) { create(:customer, timezone: "UTC") }
+  describe "#priced_product_filters" do
+    let(:customer) { create(:customer, timezone: "Europe/Paris") }
     let(:organization) { customer.organization }
     let(:contract) { create(:contract, organization:, customer:) }
     let(:product) { create(:product, organization:) }
     let(:eu_filter) { create(:product_filter, organization:, product:) }
     let(:us_filter) { create(:product_filter, organization:, product:) }
 
-    def priced_card(product_filter, card_product: product, effective_date: Date.new(2026, 8, 1))
+    def priced_card(product_filter, card_product: product, effective_date: Date.new(2026, 8, 1), rate_from: Time.utc(2026, 1, 1))
       rate_card = create(:rate_card, organization:, product: card_product, product_filter:)
+      create(:rate_card_rate, organization:, rate_card:, effective_from: rate_from) if rate_from
       create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:)
     end
 
@@ -181,22 +182,151 @@ RSpec.describe BillingSegment do
         started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
     end
 
-    it "returns the filters the contract prices for the segment's product within its dates" do
+    it "returns the filters the contract prices for the segment's product, with the windows it prices them in" do
       other_filter = create(:product_filter, organization:)
-      eu_card = priced_card(eu_filter)
-      priced_card(us_filter, effective_date: Date.new(2026, 9, 2))
+      late_filter = create(:product_filter, organization:, product:)
+      removed_filter = create(:product_filter, organization:, product:)
+      eu_card = priced_card(eu_filter, effective_date: Date.new(2026, 7, 1))
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 10))
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 20))
+      priced_card(late_filter, effective_date: Date.new(2026, 9, 2))
+      priced_card(removed_filter).discard!
       priced_card(nil)
       priced_card(other_filter, card_product: other_filter.product)
 
-      expect(segment_for(eu_card).priced_product_filter_ids).to contain_exactly(eu_filter.id)
+      expect(segment_for(eu_card).priced_product_filters).to eq(
+        eu_filter.id => [[Time.utc(2026, 8, 1), nil]],
+        us_filter.id => [[Time.utc(2026, 8, 9, 22), nil]] # Aug 10 in Paris, its two versions pricing back to back
+      )
+    end
+
+    it "leaves out the parts where the version in effect has no rate yet" do
+      eu_card = priced_card(eu_filter)
+      priced_card(us_filter, effective_date: Date.new(2026, 7, 1))
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 10), rate_from: Time.utc(2026, 8, 20))
+
+      # The Jul 1 version prices until the Aug 10 one takes over at midnight in Paris, which only prices from its first rate
+      expect(segment_for(eu_card).priced_product_filters[us_filter.id])
+        .to eq([[Time.utc(2026, 8, 1), Time.utc(2026, 8, 9, 22)], [Time.utc(2026, 8, 20), nil]])
+    end
+
+    it "leaves out the filter after a version without any rate takes over" do
+      eu_card = priced_card(eu_filter)
+      priced_card(us_filter, effective_date: Date.new(2026, 7, 1))
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 10), rate_from: nil)
+
+      expect(segment_for(eu_card).priced_product_filters[us_filter.id]).to eq([[Time.utc(2026, 8, 1), Time.utc(2026, 8, 9, 22)]])
+    end
+
+    it "prices a filter from the last version created for a day" do
+      eu_card = priced_card(eu_filter)
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 10))
+      priced_card(us_filter, effective_date: Date.new(2026, 8, 10), rate_from: nil)
+
+      expect(segment_for(eu_card).priced_product_filters).not_to have_key(us_filter.id)
+    end
+
+    it "prices a filter from its card's first rate when it starts later, and not without a rate" do
+      eu_card = priced_card(eu_filter, rate_from: Time.utc(2026, 8, 15))
+      priced_card(us_filter, rate_from: nil)
+
+      expect(segment_for(priced_card(create(:product_filter, organization:, product:))).priced_product_filters)
+        .to include(eu_filter.id => [[Time.utc(2026, 8, 15), nil]])
+      expect(segment_for(eu_card).priced_product_filters).not_to have_key(us_filter.id)
+    end
+
+    it "prices the segment's own filter over the whole segment" do
+      us_card = priced_card(us_filter, effective_date: Date.new(2026, 8, 10))
+
+      expect(segment_for(us_card).priced_product_filters).to eq(us_filter.id => [[Time.utc(2026, 8, 1), nil]])
     end
 
     it "queries once for the segments of one product and period" do
       eu_segment = segment_for(priced_card(eu_filter))
       us_segment = segment_for(priced_card(us_filter))
 
-      expect(eu_segment.priced_product_filter_ids).to contain_exactly(eu_filter.id, us_filter.id)
-      expect(capture_sql { expect(us_segment.priced_product_filter_ids).to contain_exactly(eu_filter.id, us_filter.id) }).to be_empty
+      expect(eu_segment.priced_product_filters.keys).to contain_exactly(eu_filter.id, us_filter.id)
+      expect(capture_sql { expect(us_segment.priced_product_filters.keys).to contain_exactly(eu_filter.id, us_filter.id) }).to be_empty
+    end
+  end
+
+  describe "#priced_product_filter_ids" do
+    let(:customer) { create(:customer, timezone: "UTC") }
+    let(:organization) { customer.organization }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:product) { create(:product, organization:) }
+    let(:eu_filter) { create(:product_filter, organization:, product:) }
+    let(:us_filter) { create(:product_filter, organization:, product:) }
+
+    it "returns every filter priced at the segment's end" do
+      eu_card = create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: eu_filter))
+      create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 10),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
+      segment = described_class.new(customer:, contract:, contract_rate_card: eu_card,
+        started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
+
+      expect(segment.priced_product_filter_ids).to contain_exactly(eu_filter.id, us_filter.id)
+    end
+
+    it "leaves out a filter whose version in effect at the segment's end has no rate yet" do
+      eu_card = create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: eu_filter))
+      create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 7, 1),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
+      create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 20),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, rate_effective_from: Time.utc(2026, 9, 10)))
+      segment = described_class.new(customer:, contract:, contract_rate_card: eu_card,
+        started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
+
+      expect(segment.priced_product_filter_ids).to contain_exactly(eu_filter.id)
+    end
+  end
+
+  describe "#product_filter_pricing_changes?" do
+    subject(:changes) { segment.product_filter_pricing_changes? }
+
+    let(:customer) { create(:customer, timezone: "UTC") }
+    let(:organization) { customer.organization }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:product) { create(:product, organization:) }
+    let(:eu_card) do
+      create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: create(:product_filter, organization:, product:)))
+    end
+    let(:us_filter) { create(:product_filter, organization:, product:) }
+    let(:us_effective_date) { Date.new(2026, 7, 1) }
+    let(:segment) do
+      described_class.new(customer:, contract:, contract_rate_card: eu_card,
+        started_at: Time.utc(2026, 8, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 9, 1)))
+    end
+
+    before do
+      create(:contract_rate_card, organization:, contract:, effective_date: us_effective_date,
+        rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter))
+    end
+
+    it { is_expected.to be(false) }
+
+    context "when a card starts to price a filter during the segment" do
+      let(:us_effective_date) { Date.new(2026, 8, 10) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when a new version without a rate yet takes over a filter during the segment" do
+      before do
+        create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 15),
+          rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, rate_effective_from: Time.utc(2026, 9, 10)))
+      end
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when a card starts to price a filter after the segment" do
+      let(:us_effective_date) { Date.new(2026, 9, 1) }
+
+      it { is_expected.to be(false) }
     end
   end
 end
