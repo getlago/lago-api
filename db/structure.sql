@@ -1524,6 +1524,8 @@ ALTER TABLE IF EXISTS ONLY public.cached_aggregations DROP CONSTRAINT IF EXISTS 
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_segments DROP CONSTRAINT IF EXISTS billing_segments_no_overlapping_periods;
 ALTER TABLE IF EXISTS ONLY public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_pkey;
+ALTER TABLE IF EXISTS public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_coverage_started_at_null;
+ALTER TABLE IF EXISTS public.billing_operations DROP CONSTRAINT IF EXISTS billing_operations_coverage_ended_at_null;
 ALTER TABLE IF EXISTS ONLY public.billing_operation_segments DROP CONSTRAINT IF EXISTS billing_operation_segments_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_object_connections DROP CONSTRAINT IF EXISTS billing_object_connections_pkey;
 ALTER TABLE IF EXISTS ONLY public.billing_entities_taxes DROP CONSTRAINT IF EXISTS billing_entities_taxes_pkey;
@@ -1802,6 +1804,7 @@ DROP TYPE IF EXISTS public.x402_asset;
 DROP TYPE IF EXISTS public.usage_monitoring_triggered_alert_resolution_reasons;
 DROP TYPE IF EXISTS public.usage_monitoring_triggered_alert_kinds;
 DROP TYPE IF EXISTS public.usage_monitoring_plan_wallet_alert_alert_type;
+DROP TYPE IF EXISTS public.usage_monitoring_contract_alert_window_type;
 DROP TYPE IF EXISTS public.usage_monitoring_contract_alert_alert_type;
 DROP TYPE IF EXISTS public.usage_monitoring_catalog_wallet_alert_alert_type;
 DROP TYPE IF EXISTS public.usage_monitoring_alert_types;
@@ -2658,6 +2661,16 @@ CREATE TYPE public.usage_monitoring_contract_alert_alert_type AS ENUM (
 
 
 --
+-- Name: usage_monitoring_contract_alert_window_type; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.usage_monitoring_contract_alert_window_type AS ENUM (
+    'contract_interval',
+    'lifetime'
+);
+
+
+--
 -- Name: usage_monitoring_plan_wallet_alert_alert_type; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -3331,7 +3344,8 @@ CREATE TABLE public.billing_operations (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
-    coverage_ended_at timestamp(6) without time zone
+    coverage_ended_at timestamp(6) without time zone,
+    cycle_duration_in_days integer
 );
 
 
@@ -7798,7 +7812,8 @@ CREATE TABLE public.usage_monitoring_contract_alerts (
     deleted_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    with_product_filters boolean DEFAULT false NOT NULL
+    with_product_filters boolean DEFAULT false NOT NULL,
+    window_type public.usage_monitoring_contract_alert_window_type DEFAULT 'contract_interval'::public.usage_monitoring_contract_alert_window_type NOT NULL
 );
 
 
@@ -8351,6 +8366,22 @@ ALTER TABLE ONLY public.billing_object_connections
 
 ALTER TABLE ONLY public.billing_operation_segments
     ADD CONSTRAINT billing_operation_segments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: billing_operations billing_operations_coverage_ended_at_null; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.billing_operations
+    ADD CONSTRAINT billing_operations_coverage_ended_at_null CHECK ((coverage_ended_at IS NOT NULL)) NOT VALID;
+
+
+--
+-- Name: billing_operations billing_operations_coverage_started_at_null; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.billing_operations
+    ADD CONSTRAINT billing_operations_coverage_started_at_null CHECK ((coverage_started_at IS NOT NULL)) NOT VALID;
 
 
 --
@@ -19607,6 +19638,8 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261215101551'),
+('20261211092822'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
@@ -19620,6 +19653,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261207113001'),
 ('20261203133810'),
 ('20261203133807'),
+('20261201165244'),
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
