@@ -13,6 +13,8 @@ class BillingObjectConnection < ApplicationRecord
     skip: "skip"
   }.freeze
 
+  INHERIT_BEHAVIOR = "inherit"
+
   enum :category, CATEGORIES, validate: true
   enum :behavior, BEHAVIORS, validate: true
 

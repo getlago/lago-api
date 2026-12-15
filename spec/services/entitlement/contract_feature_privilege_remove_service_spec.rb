@@ -17,7 +17,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
     # The organization factory also creates a webhook endpoint.
     let(:organization) { create(:organization, feature_flags:) }
-    let(:feature_flags) { %w[entitlement_events] }
+    let(:feature_flags) { [] }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
     let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
@@ -62,7 +62,8 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
     context "when the catalog plan sets the value and the contract overrides it" do
       let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "20") }
 
-      # max is 20 on the contract over 10 on the plan; sso comes from the plan only.
+      # max is 20 on the contract over 10 on the plan; sso comes from the plan only. sso is the newer privilege.
+      # After the removal, max shows its plan value with a null value.
       let(:before_render) do
         contract_entitlement_render(source: "plan", values: [
           {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
@@ -70,7 +71,10 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         ])
       end
       let(:after_render) do
-        contract_entitlement_render(source: "plan", values: [{privilege_code: "sso", value: true, plan_value: true, source: "plan"}])
+        contract_entitlement_render(source: "plan", values: [
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+          {privilege_code: "max", value: nil, plan_value: 10, source: "contract"}
+        ])
       end
 
       before do
@@ -117,6 +121,11 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       context "when the value is already removed" do
         before { described_class.call(contract:, feature_code:, privilege_code:) }
 
+        it "still renders the removed value" do
+          expect(V2::ContractEntitlementSerializer.new(Entitlement::SubscriptionEntitlement.for_contract(contract).sole).serialize)
+            .to eq(after_render)
+        end
+
         it "fails with a privilege not found and sends nothing more" do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::NotFoundFailure)
@@ -135,7 +144,10 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect(result).to be_success
           expect(contract_entitlement.reload).not_to be_discarded
           expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(
-            contract_entitlement_render(source: "plan", values: [{privilege_code: "sso", value: false, plan_value: true, source: "contract"}])
+            contract_entitlement_render(source: "plan", values: [
+              {privilege_code: "sso", value: false, plan_value: true, source: "contract"},
+              {privilege_code: "max", value: nil, plan_value: 10, source: "contract"}
+            ])
           )
         end
       end
@@ -154,26 +166,16 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           ).once
         end
       end
-
-      context "without the entitlement_events feature flag" do
-        let(:feature_flags) { [] }
-
-        it "removes the value, returns the entitlement after and sends nothing" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
-          expect(contract_value.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
-        end
-      end
     end
 
     context "when only the catalog plan sets the value" do
       before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
 
-      it "stores one privilege removal and writes no contract row" do
+      it "stores one privilege removal, writes no contract row and returns the removed value" do
         expect(result).to be_success
-        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(contract_entitlement_render(source: "plan", values: []))
+        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(
+          contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: nil, plan_value: 10, source: "contract"}])
+        )
         expect(removal_rows).to eq([[nil, privilege.id]])
         expect(Entitlement::Entitlement.where(contract:)).to be_empty
       end
@@ -339,7 +341,9 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       end
 
       context "when the catalog plan sets the value" do
-        let(:after_render) { contract_entitlement_render(source: "plan", values: []) }
+        let(:after_render) do
+          contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: nil, plan_value: 10, source: "contract"}])
+        end
 
         before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
 
@@ -482,9 +486,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         end
       end
 
-      context "without a webhook endpoint or the feature flag" do
-        let(:feature_flags) { [] }
-
+      context "without a webhook endpoint" do
         before do
           organization.webhook_endpoints.destroy_all
           create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true")

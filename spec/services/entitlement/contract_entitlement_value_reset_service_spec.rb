@@ -6,7 +6,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
   subject(:result) { described_class.call(contract:, feature_code:, privilege_code:) }
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
   let_it_be(:seats) { create(:feature, organization:, code: "seats") }
@@ -162,17 +162,6 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
           ).once
         end
       end
-
-      context "without the entitlement_events feature flag" do
-        before { organization.update!(feature_flags: []) }
-
-        it "resets the value and sends nothing" do
-          expect(result).to be_success
-          expect(render(result.entitlement)).to eq(plan_render)
-          expect(contract_value.reload).to be_discarded
-          expect_no_event
-        end
-      end
     end
 
     context "with a pinned value equal to the plan value" do
@@ -208,9 +197,13 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
       end
 
       it "discards the removal of this contract and privilege only, returns the plan value and sends one updated event" do
-        # sso stays removed by the contract, so it is hidden before and after.
-        before_render = contract_render(source: "plan", values: [])
-        after_render = contract_render(source: "plan", values: [{privilege_code: "max_admins", value: 3, plan_value: 3, source: "plan"}])
+        # sso stays removed by the contract, so it is listed with a null value before and after.
+        sso_removed = {privilege_code: "sso", value: nil, plan_value: true, source: "contract"}
+        before_render = contract_render(source: "plan", values: [
+          sso_removed,
+          {privilege_code: "max_admins", value: nil, plan_value: 3, source: "contract"}
+        ])
+        after_render = contract_render(source: "plan", values: [sso_removed, {privilege_code: "max_admins", value: 3, plan_value: 3, source: "plan"}])
 
         expect(result).to be_success
         expect(render(result.entitlement)).to eq(after_render)

@@ -26,7 +26,9 @@ module Integrations
 
           integration.save!
           organization.enable_entra_id_authentication!
-          ::Organizations::SyncSandboxSettingsService.call!(organization:)
+          # Production's SSO users keep reaching its sandbox.
+          ::Organizations::SyncSandboxSettingsService.call!(organization:,
+            enabled_sso_methods: [::Organizations::AuthenticationMethods::ENTRA_ID])
           result.integration = integration
         end
 

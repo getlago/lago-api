@@ -641,8 +641,8 @@ RSpec.describe Fees::ChargeService do
       expect(RecurringAggregationSnapshot.count).to eq(0)
     end
 
-    context "without the recurring_aggregation_snapshots feature flag" do
-      let(:organization) { create(:organization) }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
       it "bills the units without persisting snapshots" do
         expect(result.fees.sole.units).to eq(10)
@@ -840,8 +840,8 @@ RSpec.describe Fees::ChargeService do
         end
       end
 
-      context "without the persisted_recurring_values feature flag" do
-        let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+      context "with the skip_recurring_aggregation_snapshots feature flag" do
+        let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
         it "reads the full history" do
           expect(result.fees.sole.units).to eq(4 + 6)

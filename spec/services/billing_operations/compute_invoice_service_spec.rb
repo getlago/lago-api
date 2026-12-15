@@ -181,6 +181,96 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     end
   end
 
+  context "with a contract wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:context) { :finalize }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: credit) }
+    let(:credit) { 600 }
+
+    before do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: credit, settled_at: started_at)
+    end
+
+    it "pays the finalized invoice from the wallet, after tax" do
+      expect(result.invoice).to have_attributes(
+        prepaid_credit_after_tax_amount_cents: 600,
+        prepaid_credit_amount_cents: 0,
+        total_amount_cents: 1_000 - 600, # the fixed fee, no tax, minus the wallet's credit
+        payment_status: "pending"
+      )
+      expect(invoice.reload.total_amount_cents).to eq(1_000 - 600)
+      expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(600)
+      expect(wallet.reload.balance_cents).to eq(0)
+    end
+
+    context "when the wallet holds more than the invoice" do
+      let(:credit) { 1_500 }
+
+      it "pays the whole invoice and marks it paid" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0, payment_status: "succeeded")
+        expect(wallet.reload.balance_cents).to eq(1_500 - 1_000)
+      end
+    end
+
+    context "with a tax on the rate card" do
+      let(:credit) { 1_500 }
+
+      before { create(:rate_card_applied_tax, organization:, rate_card:, tax: rate_card_tax) }
+
+      it "pays the fee and its tax" do
+        expect(result.invoice).to have_attributes(
+          taxes_amount_cents: 300, # 30% of $10
+          prepaid_credit_after_tax_amount_cents: 1_000 + 300,
+          total_amount_cents: 0
+        )
+        expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(1_000 + 300)
+        expect(wallet.reload.balance_cents).to eq(1_500 - 1_300)
+      end
+    end
+
+    context "with a credit note of the customer" do
+      let(:credit) { 1_500 }
+
+      before do
+        create(:credit_note, customer:, invoice: create(:invoice, customer:, currency: "USD"), balance_amount_cents: 300,
+          balance_amount_currency: "USD", total_amount_currency: "USD", credit_amount_currency: "USD")
+      end
+
+      it "pays what the credit note leaves" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 1_000 - 300, total_amount_cents: 0)
+        expect(wallet.reload.balance_cents).to eq(1_500 - (1_000 - 300))
+      end
+    end
+
+    context "when computing a draft" do
+      let(:context) { :draft }
+
+      it "applies no wallet credit, as v1" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+
+    context "without the catalog_wallets flag" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "applies no wallet credit" do
+        expect(result.invoice).to have_attributes(prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 1_000)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+
+    context "when the customer has a tax provider" do
+      before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+      it "leaves the wallet to the provider tax job" do
+        expect(result.invoice).to have_attributes(tax_status: "pending", prepaid_credit_after_tax_amount_cents: 0)
+        expect(wallet.reload.balance_cents).to eq(600)
+      end
+    end
+  end
+
   context "when the customer has a tax provider" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", finalize_zero_amount_invoice:) }
     let(:finalize_zero_amount_invoice) { "skip" }

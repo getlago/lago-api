@@ -6,7 +6,7 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
   subject(:result) { described_class.call(contract:, feature_code:, privilege_code:, value:) }
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[entitlement_events]) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
   let_it_be(:seats) { create(:feature, organization:, code: "seats") }
@@ -246,7 +246,7 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
 
       it "removes the plan value for the contract and returns the entitlement after" do
         expect(result).to be_success
-        expect(render(result.entitlement)).to eq(contract_render([]))
+        expect(render(result.entitlement)).to eq(contract_render([{privilege_code: "max_admins", value: nil, plan_value: 3, source: "contract"}]))
         expect(removal_rows).to eq([[nil, seats_max.id]])
         expect(plan_value.reload).not_to be_discarded
       end

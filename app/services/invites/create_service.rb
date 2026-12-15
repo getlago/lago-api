@@ -11,9 +11,7 @@ module Invites
 
     def call
       ActiveRecord::Base.transaction do
-        # First, so skip_admin_check cannot bypass it, and locked, so no invite lands on an organization being linked as
-        # a sandbox. Acceptance checks again under the lock.
-        Organizations::SandboxLockService.call!(organization: args[:current_organization])
+        Organizations::SandboxLockService.call!(organization: args[:current_organization], allow_sandbox: true)
         return result.forbidden_failure!(code: "cannot_grant_admin") if granting_admin_without_being_admin?
         return result.forbidden_failure!(code: "cannot_grant_permissions") if granting_permissions_not_held?
         return result unless valid?(args)

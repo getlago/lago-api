@@ -33,6 +33,7 @@ module Signups
 
         pair = Organizations::CreateSelfServeService.call!(name:, activation_status:)
         membership = create_admin_membership(pair.organization)
+        create_admin_membership(pair.sandbox_organization)
 
         result.organization = pair.organization
         result.sandbox_organization = pair.sandbox_organization
@@ -64,12 +65,10 @@ module Signups
       end
     end
 
-    # Admin of production, then the sandbox mirrors it, as for every member. No lock first: no other transaction can
-    # see the organization yet, and the sync locks the pair before it reads.
+    # No lock first: no other transaction can see the organization yet.
     def create_admin_membership(organization)
       membership = Membership.create!(user:, organization:)
       MembershipRole.create!(organization:, membership:, role: Role.admins.find_by!(organization_id: nil))
-      Memberships::SyncSandboxService.call!(organization:, user:, actor: user)
       membership
     end
 

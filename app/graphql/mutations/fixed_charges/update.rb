@@ -22,7 +22,7 @@ module Mutations
         params[:properties] = params[:properties].to_h if params[:properties]
 
         cascade_updates = params.delete(:cascade_updates) || false
-        result = ::FixedCharges::UpdateService.call(fixed_charge:, params:, timestamp: Time.current.to_i, cascade_updates:)
+        result = ::FixedCharges::UpdateService.call(fixed_charge:, params:, timestamp: Time.current.to_i, cascade_updates:, notify_plan_update: true)
 
         result.success? ? result.fixed_charge : result_error(result)
       end

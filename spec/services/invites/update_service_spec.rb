@@ -27,11 +27,15 @@ RSpec.describe Invites::UpdateService do
     end
 
     context "when the invite belongs to a sandbox" do
-      let(:invite) { create(:invite, organization: create(:organization, :sandbox), roles: %w[admin]) }
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:acting_user) { create(:membership, organization: sandbox, roles: %i[admin]).user }
+      let(:invite) { create(:invite, organization: sandbox, roles: %w[admin]) }
 
-      it "refuses it" do
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-        expect(invite.reload.roles).to eq(%w[admin])
+      before { create(:role, :manager) }
+
+      it "updates the roles" do
+        expect(result).to be_success
+        expect(invite.reload.roles).to eq(%w[manager])
       end
     end
 

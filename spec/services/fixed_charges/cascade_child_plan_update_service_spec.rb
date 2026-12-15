@@ -397,6 +397,23 @@ RSpec.describe FixedCharges::CascadeChildPlanUpdateService do
 
     before { existing_fixed_charge_2 }
 
+    # The API updates the parent fixed charge with notify_plan_update: true, then the job cascades it to the child plan.
+    it "notifies the parent plan once and never the child plan" do
+      cascade_fixed_charges_payload
+      FixedCharges::UpdateService.call!(
+        fixed_charge: parent_fixed_charge_2,
+        params: {charge_model: "standard", units: new_units, properties: {amount: "100"}},
+        timestamp:,
+        notify_plan_update: true
+      )
+
+      expect(result).to be_success
+      expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", parent_plan).exactly(:once)
+      expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", plan)
+      expect(Utils::ActivityLog).to have_received(:produce).with(parent_plan, "plan.updated", any_args).once
+      expect(Utils::ActivityLog).not_to have_received(:produce).with(plan, "plan.updated", any_args)
+    end
+
     it "calls both create and update services" do
       result
 

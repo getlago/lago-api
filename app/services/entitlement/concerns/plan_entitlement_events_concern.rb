@@ -3,15 +3,11 @@
 module Entitlement
   module Concerns
     # The plan_entitlement.updated activity log and webhook of the services that write catalog plan entitlement values,
-    # so that every write sends the same render. Only sent with the entitlement_events feature flag.
+    # so that every write sends the same render.
     module PlanEntitlementEventsConcern
       extend ActiveSupport::Concern
 
       private
-
-      def catalog_plan_entitlement_events?(organization)
-        organization.feature_flag_enabled?(:entitlement_events)
-      end
 
       def render_plan_entitlement_values(entitlement)
         ::V2::PlanEntitlementSerializer.new(entitlement).serialize[:values]

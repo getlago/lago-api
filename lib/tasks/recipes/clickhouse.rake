@@ -12,11 +12,6 @@ namespace :recipes do
 
       organization = TaskPrompt.ask_for_organization
       abort "The organization is already using ClickHouse events store." if organization.clickhouse_events_store?
-      # Its ClickHouse usage would start from snapshots built on Postgres and fail the comparison below
-      if RecurringAggregationSnapshots.read_enabled?(organization)
-        abort "Disable the persisted_recurring_values feature flag before switching, then enable it again."
-      end
-
       active_subscriptions_count = Subscription.active.where(organization_id: organization.id).count
       puts "Organization has #{active_subscriptions_count} active subscription(s)."
       sample_size_input = TaskPrompt.ask("Number of subscriptions to sample for usage comparison [default: 100]: ")
@@ -110,8 +105,14 @@ namespace :recipes do
       puts "      Confirming below acknowledges this check has been performed."
       puts ""
       TaskPrompt.confirm!("Do you want to proceed? (y/n): ")
+      already_opted_out = nil
       ActiveRecord::Base.transaction do
+        # Reloads the flags others may have changed since the task loaded the organization
+        organization.lock!
+        already_opted_out = organization.feature_flag_enabled?(:skip_recurring_aggregation_snapshots)
         organization.update!(clickhouse_events_store: true)
+        # Until the second deletion, ClickHouse billing must not read a snapshot a Postgres job wrote late
+        organization.enable_feature_flag!(:skip_recurring_aggregation_snapshots)
         delete_recurring_aggregation_snapshots(organization)
       end
       ApiKeys::CacheService.expire_all_cache(organization)
@@ -119,10 +120,13 @@ namespace :recipes do
       puts ""
       puts "  Invoicing or backfill jobs started before the switch still read Postgres and can write"
       puts "  snapshots after the deletion. Wait until they have finished, then delete again."
+      puts "  Snapshots stay off for the organization until then."
       if TaskPrompt.confirm?("Delete the recurring aggregation snapshots again? (y/n): ")
         delete_recurring_aggregation_snapshots(organization)
+        organization.with_lock { organization.disable_feature_flag!(:skip_recurring_aggregation_snapshots) } unless already_opted_out
       else
-        puts "  /!\\ Snapshots written by those jobs are kept and can double count events."
+        puts "  /!\\ skip_recurring_aggregation_snapshots stays on. Delete the organization's snapshots"
+        puts "      before removing it, or those written by the jobs can double count events."
       end
 
       puts "DONE."
@@ -130,7 +134,12 @@ namespace :recipes do
   end
 end
 
+# Snapshots built on Postgres would start the ClickHouse usage from Postgres watermarks
 def compute_usage_totals(subscription)
+  RecurringAggregationSnapshots.with_forced_read(false) { compute_usage_totals_from_events(subscription) }
+end
+
+def compute_usage_totals_from_events(subscription)
   legacy_result = Invoices::CustomerUsageService.call(
     customer: subscription.customer,
     subscription:,

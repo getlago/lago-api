@@ -97,6 +97,42 @@ RSpec.describe Entitlement::SubscriptionEntitlement do
     end
   end
 
+  describe "#removed_privileges" do
+    it "is empty by default" do
+      expect(described_class.new.removed_privileges).to eq([])
+    end
+
+    it "returns the assigned privileges and leaves them out of the hash" do
+      privilege = Entitlement::SubscriptionEntitlementPrivilege.new(code: "max")
+      entitlement = described_class.new(code: "seats", privileges: [])
+      entitlement.removed_privileges = [privilege]
+
+      expect(entitlement.removed_privileges).to eq([privilege])
+      expect(entitlement.to_h).to eq({
+        "organization_id" => nil, "entitlement_feature_id" => nil, "code" => "seats", "name" => nil,
+        "description" => nil, "plan_entitlement_id" => nil, "sub_entitlement_id" => nil, "plan_id" => nil,
+        "subscription_id" => nil, "ordering_date" => nil, "privileges" => {}
+      })
+    end
+  end
+
+  describe "#values_with_removed" do
+    let(:privilege) { Entitlement::SubscriptionEntitlementPrivilege.new(code: "max") }
+
+    it "defaults to the privileges" do
+      expect(described_class.new(privileges: [privilege]).values_with_removed).to eq([privilege])
+      expect(described_class.new.values_with_removed).to eq([])
+    end
+
+    it "returns the assigned values" do
+      removed = Entitlement::SubscriptionEntitlementPrivilege.new(code: "reset")
+      entitlement = described_class.new(privileges: [privilege])
+      entitlement.values_with_removed = [removed, privilege]
+
+      expect(entitlement.values_with_removed).to eq([removed, privilege])
+    end
+  end
+
   describe "#to_h" do
     it "returns a hash" do
       privilege = Entitlement::SubscriptionEntitlementPrivilege.new(code: "max")
