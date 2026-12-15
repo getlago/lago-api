@@ -31,9 +31,7 @@ module Customers
     # raises. Swallowing the error also bypasses Sidekiq's death handler, so the lock must be released
     # explicitly: otherwise the customer stays locked for `lock_ttl` and every re-enqueue from the clock
     # job is silently dropped on conflict.
-    def give_up_on_throttling(error)
-      super
-
+    def release_uniqueness_lock
       lock_strategy.unlock(resource: lock_key)
     end
   end

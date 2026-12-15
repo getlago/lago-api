@@ -37,6 +37,19 @@ RSpec.describe WalletRefreshHandling do
         end
       end
 
+      it "gives up on throttling through a hook that unlocks only for the job whose lock is still its own" do
+        job = job_class.new(customer)
+        allow(job.lock_strategy).to receive(:unlock)
+
+        job.release_uniqueness_lock
+
+        if job_class == Customers::RefreshWalletJob
+          expect(job.lock_strategy).to have_received(:unlock).once
+        else
+          expect(job.lock_strategy).not_to have_received(:unlock)
+        end
+      end
+
       it "records a tax error for an invalid customer address and swallows the failure" do
         failure = BaseService::ValidationFailure.new(
           BaseService::Result.new,

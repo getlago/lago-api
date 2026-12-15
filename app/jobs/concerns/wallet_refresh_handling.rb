@@ -14,6 +14,7 @@ module WalletRefreshHandling
       attempts: 10
     ) do |job, error|
       job.give_up_on_throttling(error)
+      job.release_uniqueness_lock
     end
 
     retry_on(*Integrations::Aggregator::BaseService.retryable_errors, wait: :polynomially_longer, attempts: 6) do |job, error|
@@ -26,15 +27,18 @@ module WalletRefreshHandling
 
   # Giving up is not a failure: the provider rate limit is shared and the clock job will pick the
   # customer up again. Logged rather than raised to keep sustained throttling out of the dead set.
-  # Releasing the uniqueness lock stays with the job that needs it (RefreshWalletJob): under
-  # until_and_while_executing the enqueue lock was released when the run started, so an unlock here
-  # could delete the lock of the run queued after it. A retry that must unlock when it gives up follows
-  # the same pattern: the retry in this concern calls a hook, and RefreshWalletJob overrides it.
   def give_up_on_throttling(error)
     Rails.logger.warn(
       "#{self.class.name.demodulize} reached max throttling retry attempts " \
       "customer_id=#{arguments.first&.id} provider=#{error.provider_name}"
     )
+  end
+
+  # Called when a retry gives up without raising. Releasing the uniqueness lock stays with the job that
+  # needs it (RefreshWalletJob overrides this): under until_and_while_executing the enqueue lock was
+  # released when the run started, so an unlock here could delete the lock of the run queued after it.
+  # Any other retry of this concern that gives up by swallowing the error calls it the same way.
+  def release_uniqueness_lock
   end
 
   private
