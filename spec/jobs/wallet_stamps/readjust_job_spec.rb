@@ -17,7 +17,12 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
     end
   end
   let(:skipped) { [] }
-  let(:plan_result) { WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = []; it.skipped = skipped } }
+  let(:plan_result) do
+    WalletStamps::Readjustments::PlanService::Result.new.tap do
+      it.moves = []
+      it.skipped = skipped
+    end
+  end
   let(:stored_overflow) { overflow }
   let(:marker) { WalletStamps::Readjustments::Marker.read(customer) }
 
@@ -134,10 +139,12 @@ RSpec.describe WalletStamps::ReadjustJob, cache: :memory do
       expect(WalletStamps::Readjustments::Marker.meaningful_change?(previous: known, current: overflow)).to be(false)
     end
 
-    context "when nothing was skipped on an earlier run" do
-      it "clears a skip entry that held the key" do
+    context "when the plan no longer skips the key" do
+      let(:skipped) { [] }
+
+      it "clears a skip entry that held it" do
         WalletStamps::Readjustments::Marker.write_skip(customer, overflow: {skipped_key => 700})
-        allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(WalletStamps::Readjustments::PlanService::Result.new.tap { it.moves = []; it.skipped = [] })
+        allow(WalletStamps::Readjustments::PlanService).to receive(:call!).and_return(plan_result)
 
         described_class.perform_now(customer)
 
