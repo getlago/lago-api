@@ -379,6 +379,29 @@ RSpec.describe Customers::RefreshWalletsService, cache: :memory do
       end
     end
 
+    context "when a key stops overflowing and the other one is unchanged" do
+      let(:other_period) { "2026-10-01T00:00:00Z" }
+      let(:other_key) { [subscription.id, other_period, billable_metric.id, "wallet_a"] }
+      let(:split) do
+        {
+          wallet_a => {subscription.id => {other_period => {"#{billable_metric.id}/wallet_a" => 1000}}},
+          wallet_b => {subscription.id => {other_period => {"#{billable_metric.id}/wallet_a" => 700}}}
+        }
+      end
+
+      before { WalletStamps::Readjustments::Marker.write(customer, overflow: {key => {"wallet_b" => 500}, other_key => {"wallet_b" => 700}}) }
+
+      it "drops the key from the marker though nothing arms, so it arms when it comes back at the amount it had" do
+        expect { result }.not_to change { enqueued_count }
+        expect(marker).to eq({overflow: {other_key => {"wallet_b" => 700}}})
+
+        split[wallet_a][subscription.id][period] = {"#{billable_metric.id}/wallet_a" => 1000}
+        split[wallet_b][subscription.id][period] = {"#{billable_metric.id}/wallet_a" => 500}
+
+        expect { described_class.call(customer:) }.to change { enqueued_count }.by(1)
+      end
+    end
+
     context "when the marker holds another key" do
       before { WalletStamps::Readjustments::Marker.write(customer, overflow: {[subscription.id, period, billable_metric.id, "wallet_z"] => {"wallet_b" => 500}}) }
 

@@ -88,11 +88,11 @@ module Customers
       return after_commit { marker.clear(customer) } if overflow.empty?
 
       known = marker.known(customer)
-      changed = marker.changed(previous: known[:planned].merge(known[:skipped]), current: overflow)
-      return if changed.empty?
-
       gone = (known[:planned].keys + known[:skipped].keys).uniq - overflow.keys
       after_commit { marker.prune(customer, keys: overflow.keys) } if gone.any?
+
+      changed = marker.changed(previous: known[:planned].merge(known[:skipped]), current: overflow)
+      return if changed.empty?
 
       eligibility = WalletStamps::Readjustments::Eligibility.call!(customer:, overflow: changed, subscriptions: subscription_usages.map { it[:subscription] })
 
