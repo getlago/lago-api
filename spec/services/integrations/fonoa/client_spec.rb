@@ -373,6 +373,24 @@ RSpec.describe Integrations::Fonoa::Client do
         end
       end
 
+      context "with errors that hold no field, code or message" do
+        let(:body) { '{"errors": [{"type": "validation"}], "message": "Invalid request"}' }
+
+        it "uses the top-level message" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq("Invalid request")
+        end
+      end
+
+      context "with errors that hold no text and no top-level message" do
+        let(:body) { '{"errors": [{"type": "validation"}]}' }
+
+        it "falls back to the status" do
+          expect(result.error.code).to eq("validation")
+          expect(result.error.error_message).to eq("Fonoa answered HTTP 400")
+        end
+      end
+
       context "with a body that is not JSON" do
         let(:body) { "Bad Request" }
 
