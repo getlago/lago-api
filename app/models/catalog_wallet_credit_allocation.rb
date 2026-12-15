@@ -48,10 +48,13 @@ end
 #
 # Indexes
 #
-#  index_catalog_wallet_credit_allocations_on_next_grant_at     (next_grant_at) WHERE (deleted_at IS NULL)
-#  index_catalog_wallet_credit_allocations_on_organization_id   (organization_id)
-#  index_catalog_wallet_credit_allocations_on_wallet_and_code   (catalog_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
-#  index_catalog_wallet_credit_allocations_one_ongoing_balance  (catalog_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::catalog_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
+#  index_catalog_wallet_credit_allocations_on_catalog_wallet_id  (catalog_wallet_id)
+#  index_catalog_wallet_credit_allocations_on_next_grant_at      (next_grant_at) WHERE (deleted_at IS NULL)
+#  index_catalog_wallet_credit_allocations_on_organization_id    (organization_id)
+#  index_catalog_wallet_credit_allocations_on_product_filter_id  (product_filter_id) WHERE (product_filter_id IS NOT NULL)
+#  index_catalog_wallet_credit_allocations_on_product_id         (product_id) WHERE (product_id IS NOT NULL)
+#  index_catalog_wallet_credit_allocations_on_wallet_and_code    (catalog_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
+#  index_catalog_wallet_credit_allocations_one_ongoing_balance   (catalog_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::catalog_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
 #
 # Foreign Keys
 #
