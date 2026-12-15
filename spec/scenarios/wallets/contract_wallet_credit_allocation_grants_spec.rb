@@ -203,20 +203,32 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       travel_to(Time.zone.parse("2027-03-01 00:05")) do
         create_event({
           code: "grants-instant-usage", transaction_id: SecureRandom.uuid, external_contract_id: "grants-contract",
-          properties: {quantity: 3}
+          properties: {quantity: 250}
         })
       end
 
       invoice = Invoice.where(customer:).sole
-      expect(invoice).to have_attributes(invoice_type: "contract", issuing_date: Date.new(2027, 3, 1))
+      expect(invoice).to have_attributes(
+        invoice_type: "contract",
+        issuing_date: Date.new(2027, 3, 1),
+        prepaid_credit_after_tax_amount_cents: 250 * 100,
+        total_amount_cents: 0
+      )
       expect(invoice.fees.sole).to have_attributes(
         pay_in_advance: true,
-        units: 3,
-        amount_cents: 3 * 100
+        units: 250,
+        amount_cents: 250 * 100
       )
-      expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 3)
+      expect(transactions_json.map { it.slice(*grant_entry.keys) }).to match_array(
+        [grant_entry] * 3 + [
+          {
+            direction: "outbound", status: "settled", reason: "invoice_application", allocation_type: nil,
+            credit_allocation_code: nil, credit_amount_cents: 250 * 100
+          }
+        ]
+      )
       expect(granted_cycles).to eq([january, Time.zone.parse("2027-02-01"), Time.zone.parse("2027-03-01")])
-      expect(wallet_json[:balance_cents]).to eq(3 * 10_000)
+      expect(wallet_json[:balance_cents]).to eq(3 * 10_000 - 250 * 100) # three grants less an invoice above the first two
     end
   end
 end
