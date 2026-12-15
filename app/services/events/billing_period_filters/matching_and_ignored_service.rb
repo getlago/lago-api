@@ -33,13 +33,15 @@ module Events
           next if filter.id == selected_filter.id
 
           child = target_filter.filter_values(filter)
-          next child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
+          windows = target_filter.precedence_windows(filter)
+          next (child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?) unless windows
 
-          # A filter priced from inside the window can only take precedence over the events from then on.
-          from = target_filter.priced_from_within(filter)
-          next unless from && (target_filter.filter_precedence(filter, at: from) <=> selected_precedence).negative?
+          # A filter whose rank changes inside the window only takes precedence over the events of the
+          # parts where it ranks first.
+          preceding = windows.filter_map { |from, to, precedence| [from, to] if (precedence <=> selected_precedence).negative? }
+          next child if preceding.size == windows.size
 
-          IgnoredFilter.from(child, from)
+          IgnoredFilter.within(child, preceding) if preceding.any?
         end
       end
     end

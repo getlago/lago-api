@@ -43,8 +43,8 @@ module Events
       def normalized_filters
         ignored_filters.filter_map do |filter|
           normalized = filter.filter_map { |key, values| [key, values.uniq] if values.present? }.to_h
-          # The instants a clause applies from narrow its property conditions, never replace them.
-          normalized if normalized.except(IgnoredFilter::FROM_KEY).present?
+          # The parts of the window a clause applies in narrow its property conditions, never replace them.
+          normalized if normalized.except(IgnoredFilter::WITHIN_KEY).present?
         end
       end
 
@@ -120,11 +120,13 @@ module Events
         end
       end
 
+      # The parts of the window under IgnoredFilter::WITHIN_KEY are pairs that can end with nil, which
+      # do not sort.
       def comparable(filter)
-        filter.transform_values(&:sort).sort_by { |key, _| key.to_s }.to_h
+        filter.transform_values { |values| values.sort_by(&:to_s) }.sort_by { |key, _| key.to_s }.to_h
       end
 
-      # IgnoredFilter::FROM_KEY is a Symbol among the String property keys.
+      # IgnoredFilter::WITHIN_KEY is a Symbol among the String property keys.
       def sorted_keys(filter)
         filter.keys.sort_by(&:to_s)
       end

@@ -13,23 +13,28 @@ module Events
         # Usage matching only unpriced filters still stays out of the default bucket.
         #
         # An event ranks the filters as priced at its own instant, the segment's start by default, so
-        # a card starting during the segment takes over only the events from then on. An aggregation
-        # carrying state from one event to the next (a recurring metric, a weighted sum, unique counts
-        # with removals) cannot be split that way, so it ranks them as priced by the segment's end.
+        # a card starting, or a version without a rate yet taking over, during the segment only
+        # changes the rank of the events from then on. An aggregation carrying state from one event
+        # to the next (a recurring metric, a weighted sum, unique counts with removals) cannot be split
+        # that way, so it ranks them as priced at the segment's end.
         def filter_precedence(filter, at: nil)
           at = event_wise? ? (at || billing_segment.started_at) : billing_segment.ended_at
-          from = billing_segment.priced_product_filters[filter.id]
+          windows = billing_segment.priced_product_filters[filter.id]
+          priced = windows&.any? { |from, to| from <= at && (to.nil? || at < to) }
 
-          [(from && from <= at) ? 0 : 1, *super(filter)]
+          [priced ? 0 : 1, *super(filter)]
         end
 
-        # The instant a card starts to price the filter, when it falls inside the segment: before it,
-        # the filter ranks as unpriced.
-        def priced_from_within(filter)
+        # The [from, to) parts of the segment the filter ranks the same in, each with that rank, when
+        # its rank changes inside the segment.
+        def precedence_windows(filter)
           return unless event_wise?
 
-          from = billing_segment.priced_product_filters[filter.id]
-          from if from && from > billing_segment.started_at
+          windows = billing_segment.priced_product_filters[filter.id]
+          return if windows.nil? || windows == [[billing_segment.started_at, nil]]
+
+          instants = [billing_segment.started_at, *windows.flatten.compact].sort.slice_when { |a, b| a != b }.map(&:first)
+          instants.zip(instants.drop(1)).map { |from, to| [from, to, filter_precedence(filter, at: from)] }
         end
 
         def with_filter(filter)

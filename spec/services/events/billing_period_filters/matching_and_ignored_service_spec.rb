@@ -671,8 +671,24 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
 
       it "ignores the narrower filter only from when its card starts" do
         expect(service_result.ignored_filters).to eq([
-          {"size" => ["512"], "steps" => ["25"], Events::BillingPeriodFilters::IgnoredFilter::FROM_KEY => [Time.utc(2026, 11, 10)]}
+          {"size" => ["512"], "steps" => ["25"], Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => [[Time.utc(2026, 11, 10), nil]]}
         ])
+      end
+
+      context "when a new version of the narrower card takes over before its first rate" do
+        before do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 11, 15),
+            rate_card: create(:rate_card, organization:, product:, product_filter: narrow_filter).tap { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 11, 20)) })
+        end
+
+        it "does not ignore the narrower filter while no version of it has a rate" do
+          expect(service_result.ignored_filters).to eq([
+            {
+              "size" => ["512"], "steps" => ["25"],
+              Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => [[Time.utc(2026, 11, 10), Time.utc(2026, 11, 15)], [Time.utc(2026, 11, 20), nil]]
+            }
+          ])
+        end
       end
 
       context "with a recurring metric" do

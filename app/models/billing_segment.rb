@@ -84,20 +84,26 @@ class BillingSegment
     ProductFilter.new(organization:, product: contract_rate_card.rate_card.product)
   end
 
-  # The product filters a card of the contract prices during the segment, each with the instant it
-  # starts to. The segment's own card prices its filter over the whole segment.
+  # The product filters a card of the contract prices during the segment, each with the windows it
+  # prices them in (Contract#priced_product_filters). The segment's own card prices its filter over
+  # the whole segment.
   def priced_product_filters
     @priced_product_filters ||= begin
       priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
       own_filter_id = contract_rate_card.rate_card.product_filter_id
+      whole_segment = [[started_at, nil]].freeze
 
-      (own_filter_id.nil? || priced[own_filter_id] == started_at) ? priced : priced.merge(own_filter_id => started_at).freeze
+      if own_filter_id.nil? || priced[own_filter_id] == whole_segment
+        priced
+      else
+        priced.merge(own_filter_id => whole_segment).freeze
+      end
     end
   end
 
-  # The filters priced by the segment's end, as recurring aggregations rank them.
+  # The filters priced at the segment's end, as recurring aggregations rank them.
   def priced_product_filter_ids
-    priced_product_filters.keys
+    priced_product_filters.filter_map { |filter_id, windows| filter_id if windows.last.last.nil? }
   end
 
   def product_filter_pricing_changes?

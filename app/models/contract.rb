@@ -168,13 +168,21 @@ class Contract < ApplicationRecord
     }
   end
 
-  # The product filters a card prices during the window, each with the instant it starts to: the
-  # window start for a card that started before it. A product priced per filter has one billing
-  # segment per filter, all asking for the same window.
+  # The product filters a card of the contract prices during the window, each with the windows it
+  # prices them in: [from, to) pairs clipped to the window, `to` nil when the card prices the filter
+  # through the window's end. A product priced per filter has one billing segment per filter, all
+  # asking for the same window.
   def priced_product_filters(product_id:, started_at:, ended_at:)
     @priced_product_filters ||= {}
-    @priced_product_filters[[product_id, started_at, ended_at]] ||= product_filters_priced_from(product_id:)
-      .each_with_object({}) { |(filter_id, from), priced| priced[filter_id] = [from, started_at].max if from <= ended_at }
+    @priced_product_filters[[product_id, started_at, ended_at]] ||= product_filter_pricing_windows(product_id:)
+      .each_with_object({}) do |(filter_id, windows), priced|
+        clipped = windows.filter_map do |from, to|
+          next if from > ended_at || (to && to <= started_at)
+
+          [[from, started_at].max, (to if to && to <= ended_at)]
+        end
+        priced[filter_id] = clipped.freeze if clipped.any?
+      end
       .freeze
   end
 
@@ -182,36 +190,57 @@ class Contract < ApplicationRecord
     @product_filter_pricing_changes ||= {}
     @product_filter_pricing_changes.fetch([product_id, started_at, ended_at]) do |key|
       @product_filter_pricing_changes[key] = priced_product_filters(product_id:, started_at:, ended_at:)
-        .each_value.any? { it > started_at }
+        .each_value.any? { it != [[started_at, nil]] }
     end
   end
 
   private
 
-  # A card prices its product filter from the start of its first customer-local day, or from its
-  # first rate when that starts later, and not at all without a rate (Billing::RateCards::Schedule).
-  # The earliest card of a filter counts.
-  def product_filters_priced_from(product_id:)
-    @product_filters_priced_from ||= {}
-    @product_filters_priced_from[product_id] ||= begin
+  # A filter is priced by the version of its card in effect (ContractRateCards::SelectEffectiveService):
+  # the last one created for the latest customer-local day reached. A version prices it from the
+  # start of that day, or from its first rate when that starts later, until the next version takes
+  # over, and not at all without a rate (Billing::RateCards::Schedule).
+  def product_filter_pricing_windows(product_id:)
+    @product_filter_pricing_windows ||= {}
+    @product_filter_pricing_windows[product_id] ||= begin
       timezone = customer.applicable_timezone
       cards = applied_rate_cards
         .joins(:rate_card)
         .where(rate_cards: {product_id:})
         .where.not(rate_cards: {product_filter_id: nil})
-        .reorder(nil)
-      first_rate_at = RateCardRate.where(organization_id:, rate_card_id: cards.select(:rate_card_id))
+      first_rate_at = RateCardRate.where(organization_id:, rate_card_id: cards.reorder(nil).select(:rate_card_id))
         .reorder(nil)
         .group(:rate_card_id)
         .minimum(:effective_from)
 
-      cards.pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date)
-        .each_with_object({}) do |(filter_id, rate_card_id, effective_date), priced_from|
-          next unless first_rate_at.key?(rate_card_id)
+      cards
+        .reorder("contract_rate_cards.effective_date", "contract_rate_cards.created_at", "contract_rate_cards.id")
+        .pluck("rate_cards.product_filter_id", :rate_card_id, "contract_rate_cards.effective_date")
+        .group_by(&:first)
+        .transform_values { |versions| pricing_windows(versions, first_rate_at, timezone) }
+        .reject { |_, windows| windows.empty? }
+    end
+  end
 
-          from = [effective_date.in_time_zone(timezone), first_rate_at[rate_card_id]].max
-          priced_from[filter_id] = from if priced_from[filter_id].nil? || from < priced_from[filter_id]
-        end
+  def pricing_windows(versions, first_rate_at, timezone)
+    in_effect = versions.group_by(&:last).values.map(&:last)
+    starts = in_effect.map { |*, effective_date| effective_date.in_time_zone(timezone) }
+
+    windows = in_effect.each_with_index.filter_map do |(_, rate_card_id, _), index|
+      next unless first_rate_at.key?(rate_card_id)
+
+      from = [starts[index], first_rate_at[rate_card_id]].max
+      to = starts[index + 1]
+      [from, to] if to.nil? || from < to
+    end
+
+    # Versions pricing back to back form one window.
+    windows.each_with_object([]) do |(from, to), merged|
+      if merged.last && merged.last.last == from
+        merged.last[1] = to
+      else
+        merged << [from, to]
+      end
     end
   end
 

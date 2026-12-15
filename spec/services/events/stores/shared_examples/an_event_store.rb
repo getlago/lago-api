@@ -460,20 +460,39 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           end
         end
 
-        context "when an ignored filter applies from an instant" do
+        context "when an ignored filter applies only during parts of the window" do
+          let(:windows) { [[subscription_started_at + 6.days, nil]] }
           let(:ignored_filters) do
             [
               {"city" => ["caen"]},
               {
                 "city" => ["cambridge", "london"], "country" => ["united kingdom"],
-                Events::BillingPeriodFilters::IgnoredFilter::FROM_KEY => [subscription_started_at + 6.days]
+                Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => windows
               }
             ]
           end
 
-          it "keeps the events it matches before that instant" do
+          it "keeps the events it matches before them" do
             # The london event of day 5 is counted, the united kingdom cambridge one of day 10 is not
             expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+          end
+
+          context "with a part ending inside the window" do
+            let(:windows) { [[subscription_started_at + 1.day, subscription_started_at + 5.days], [subscription_started_at + 9.days, nil]] }
+
+            it "keeps the events it matches outside the parts" do
+              # The london event of day 5 is counted, as the first part ends then, the cambridge one of day 10 is not
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+            end
+          end
+
+          context "with a part ending before the last event it matches" do
+            let(:windows) { [[subscription_started_at + 6.days, subscription_started_at + 9.days]] }
+
+            it "keeps the events it matches after the part" do
+              # The london event of day 5 and the united kingdom cambridge one of day 10 are both counted
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 6, events_count: 6))
+            end
           end
         end
 

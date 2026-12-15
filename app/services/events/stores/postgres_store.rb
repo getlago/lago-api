@@ -544,7 +544,7 @@ module Events
         end
 
         conditions = ignored_filters.filter_map do |filters|
-          properties, from = BillingPeriodFilters::IgnoredFilter.split(filters)
+          properties, windows = BillingPeriodFilters::IgnoredFilter.split(filters)
 
           clause = properties.filter_map do |key, values|
             next if values.empty?
@@ -555,7 +555,15 @@ module Events
           end
           next if clause.empty?
 
-          clause << sanitize_sql_for_conditions(["(events.timestamp >= ?)", from]) if from
+          if windows
+            clause << windows.map do |from, to|
+              if to
+                sanitize_sql_for_conditions(["(events.timestamp >= ? AND events.timestamp < ?)", from, to])
+              else
+                sanitize_sql_for_conditions(["(events.timestamp >= ?)", from])
+              end
+            end.join(" OR ").then { "(#{it})" }
+          end
           clause.join(" AND ")
         end
         sql = conditions.map { "(#{it})" }.join(" OR ")

@@ -17,7 +17,7 @@ module Events
         :filter_index,
         :filter_values,
         :filters,
-        :priced_from_within,
+        :precedence_windows,
         :selected_filter,
         :target_key,
         :with_filter,

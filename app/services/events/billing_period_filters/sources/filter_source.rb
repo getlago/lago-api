@@ -32,7 +32,7 @@ module Events
         end
 
         # Filters rank the same over the whole window unless a source says otherwise.
-        def priced_from_within(_filter)
+        def precedence_windows(_filter)
           nil
         end
 
