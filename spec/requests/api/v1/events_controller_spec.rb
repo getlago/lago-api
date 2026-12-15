@@ -412,13 +412,15 @@ RSpec.describe Api::V1::EventsController do
       before { create(:event, organization:) }
 
       it "reuses the cached count for the same filters" do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         subject
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         create(:event, organization:)
 
+        travel(1.minute)
         get_with_token(organization, "/api/v1/events", params)
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         get_with_token(organization, "/api/v1/events", params.merge(code: event.code))
         expect(json[:meta][:total_count]).to eq(1)
@@ -442,7 +444,7 @@ RSpec.describe Api::V1::EventsController do
 
         travel(2.seconds)
         get_with_token(organization, "/api/v1/events", params)
-        expect(json[:meta][:total_count]).to eq(3)
+        expect(json[:meta]).to include(total_count: 3, total_count_cached_at: Time.current.utc.iso8601)
       end
     end
 
@@ -473,6 +475,7 @@ RSpec.describe Api::V1::EventsController do
       it "counts the subscription's events on every request" do
         subject
         expect(json[:meta][:total_count]).to eq(3)
+        expect(json[:meta]).not_to have_key(:total_count_cached_at)
       end
     end
 

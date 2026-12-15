@@ -319,15 +319,17 @@ RSpec.describe Api::V1::FeesController do
 
       it "ignores unknown params for caching" do
         # First request populates the cache
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         get_with_token(organization, "/api/v1/fees", page: 1, per_page: 1)
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         # Add a third fee
         create(:fee, subscription:, invoice: nil)
 
         # Request with unknown param should return cached count (2), not fresh count (3)
+        travel(1.minute)
         get_with_token(organization, "/api/v1/fees", page: 1, per_page: 1, unknown_param: "value")
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
       end
     end
   end

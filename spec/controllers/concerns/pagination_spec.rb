@@ -76,20 +76,28 @@ RSpec.describe Pagination do
     let(:params) { {"per_page" => "10", "page" => "1", "status" => "active"}.with_indifferent_access }
     let(:records) { double("records", length: 10, current_page: 1, limit_value: 10) }
 
-    before { instance._count_total(key:, organization_id:, params:) { 99 } }
+    before do
+      travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
+      instance._count_total(key:, organization_id:, params:) { 99 }
+      travel(1.minute)
+    end
 
     it "uses cached count instead of records.total_count" do
       expect(result["total_count"]).to eq(99)
       expect(result["total_pages"]).to eq(10)
+      expect(result["total_count_cached_at"]).to eq("2026-12-15T10:00:00Z")
     end
 
     context "when the page is short" do
       let(:records) { double("records", length: 3, total_count: 3, current_page: 1, limit_value: 10) }
 
+      before { travel(2.minutes) }
+
       it "re-calculates from records" do
         expect(result["total_count"]).to eq(3)
         expect(result["total_pages"]).to eq(1)
         expect(result["next_page"]).to be_nil
+        expect(result["total_count_cached_at"]).to eq("2026-12-15T10:03:00Z")
       end
     end
   end
