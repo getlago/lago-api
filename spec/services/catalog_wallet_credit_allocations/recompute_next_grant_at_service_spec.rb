@@ -84,10 +84,10 @@ describe CatalogWalletCreditAllocations::RecomputeNextGrantAtService do
     context "with a grant" do
       before { grant(Time.utc(2026, 1, 1)) }
 
-      it "starts at the cycle after the last grant" do
+      it "starts at the first cycle start at or after the floor" do
         result
 
-        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 4, 1))
       end
     end
   end
