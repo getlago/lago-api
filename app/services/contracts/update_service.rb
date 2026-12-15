@@ -13,6 +13,7 @@ module Contracts
   class UpdateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     # An allowlist, so a field added later starts locked on active contracts.
     EDITABLE_WHILE_ACTIVE = %i[
@@ -104,6 +105,9 @@ module Contracts
       end
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
+      # Waits for a deletion of the new plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+      lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if plan_changed && catalog_plan
+
       previous_billing_anchor_date = contract.billing_anchor_date
 
       contract.name = params[:name] if params.key?(:name)

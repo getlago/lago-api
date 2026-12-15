@@ -890,6 +890,48 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  context "when the new plan is being deleted", transaction: false do
+    let(:other_plan) { create(:catalog_plan, organization:) }
+    let(:params) { {plan_code: other_plan.code} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    after { release << true }
+
+    def hold_plan_deletion(catalog_plan_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan_id))
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    before do
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      contract
+    end
+
+    it "waits for the deletion, then returns a not found plan failure" do
+      holder = hold_plan_deletion(other_plan.id)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      updater.join
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("plan")
+      expect(contract.reload.catalog_plan).to eq(catalog_plan)
+    end
+  end
+
   context "when the plan code is unknown" do
     let(:params) { {plan_code: "unknown"} }
 
