@@ -122,16 +122,18 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     let(:xero_customer) { create(:xero_customer) }
     let(:anrok_customer) { create(:anrok_customer) }
     let(:avalara_customer) { create(:avalara_customer) }
+    let(:fonoa_customer) { create(:fonoa_customer) }
 
     before do
       netsuite_customer
       xero_customer
       anrok_customer
       avalara_customer
+      fonoa_customer
     end
 
     it "returns only tax kind customers" do
-      expect(described_class.tax_kind).to contain_exactly(anrok_customer, avalara_customer)
+      expect(described_class.tax_kind).to contain_exactly(anrok_customer, avalara_customer, fonoa_customer)
     end
   end
 
@@ -359,6 +361,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
           end
 
           it "is invalid for a different tax integration" do
+            expect(integration_customer).not_to be_valid
+            expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+          end
+        end
+
+        context "with existing fonoa integration" do
+          before { create(:fonoa_customer, customer:) }
+
+          it "is invalid for an Anrok link" do
             expect(integration_customer).not_to be_valid
             expect(integration_customer.errors[:type]).to include("tax_integration_exists")
           end
