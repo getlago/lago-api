@@ -88,7 +88,10 @@ describe PlanWallets::CreateService do
       }
     end
 
-    before { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+    before do
+      create(:rate_card_rate, organization:, rate_card:)
+      create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+    end
 
     it "creates the wallet template with its credit allocations in request order" do
       expect(result).to be_success
@@ -119,6 +122,16 @@ describe PlanWallets::CreateService do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].credit_amount": ["value_is_invalid"]})
         expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+
+      context "when the caller holds a transaction" do
+        subject(:result) { ApplicationRecord.transaction { described_class.call(catalog_plan:, params:) } }
+
+        it "writes nothing" do
+          expect { result }.not_to change(&written_rows)
+
+          expect(result).not_to be_success
+        end
       end
     end
 

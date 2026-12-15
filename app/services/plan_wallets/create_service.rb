@@ -30,7 +30,7 @@ module PlanWallets
 
       return unknown_tax_application_failure unless params[:tax_application].nil? || known_tax_application?
 
-      ActiveRecord::Base.transaction do
+      ActiveRecord::Base.transaction(requires_new: true) do
         plan_wallet = catalog_plan.wallets.create!(organization:, **params.slice(*ATTRIBUTES).compact.symbolize_keys)
 
         replace_metadata!(plan_wallet, params[:metadata]) unless params[:metadata].nil?

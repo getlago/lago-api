@@ -529,7 +529,10 @@ describe Api::V2::PlanWalletsController do
       let(:credit_allocations) { [billing_cycle_params, ongoing_balance_params] }
       let(:create_params) { super().merge(credit_allocations:) }
 
-      before { create(:plan_rate_card, organization:, catalog_plan:, rate_card:) }
+      before do
+        create(:rate_card_rate, organization:, rate_card:)
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+      end
 
       it "adds the wallet template with its credit allocations and renders the wallet template alone" do
         subject
