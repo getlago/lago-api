@@ -66,6 +66,35 @@ RSpec.describe Api::V1::PaymentsController do
         expect(json[:error_details]).to eq(error_details)
       end
     end
+
+    context "when invoice is a credit purchase", :premium do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, status: :open, total_amount_cents: 1000, tax_status:)
+      end
+      let(:tax_status) { "succeeded" }
+
+      context "when its taxes are pending" do
+        let(:tax_status) { "pending" }
+        let(:params) { {invoice_id: invoice.id, amount_cents: 1000, reference: "ref1"} }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("invoice_taxes_pending")
+        end
+      end
+
+      context "when the amount does not cover the whole invoice" do
+        it "returns an unprocessable entity error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:code]).to eq("validation_errors")
+          expect(json[:error_details]).to eq({amount_cents: %w[invalid_amount]})
+        end
+      end
+    end
   end
 
   describe "GET /api/v1/payments" do

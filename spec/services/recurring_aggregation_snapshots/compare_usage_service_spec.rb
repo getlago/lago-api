@@ -74,7 +74,7 @@ RSpec.describe RecurringAggregationSnapshots::CompareUsageService do
   it "leaves the read gate and the organization untouched" do
     result
 
-    expect(RecurringAggregationSnapshots.read_enabled?(organization)).to be(false)
+    expect(Thread.current[RecurringAggregationSnapshots::FORCED_READ_KEY]).to be_nil
     expect(RecurringAggregationSnapshot.count).to eq(1)
   end
 

@@ -14,15 +14,24 @@ module V2
 
     private
 
-    # In the order of the contract read: newest privilege first.
+    # In the order of the contract read: newest privilege first. A catalog plan value removed for the contract
+    # appears with a null value, set by the contract.
     def values
-      model.privileges.map do |privilege|
-        {
-          privilege_code: privilege.code,
-          value: Utils::Entitlement.cast_value(privilege.value, privilege.value_type),
-          plan_value: Utils::Entitlement.cast_value(privilege.plan_value, privilege.value_type),
-          source: privilege.sub_entitlement_value_id ? "contract" : "plan"
-        }
+      removed = model.removed_privileges
+
+      model.values_with_removed.map do |privilege|
+        plan_value = Utils::Entitlement.cast_value(privilege.plan_value, privilege.value_type)
+
+        if removed.include?(privilege)
+          {privilege_code: privilege.code, value: nil, plan_value:, source: "contract"}
+        else
+          {
+            privilege_code: privilege.code,
+            value: Utils::Entitlement.cast_value(privilege.value, privilege.value_type),
+            plan_value:,
+            source: privilege.sub_entitlement_value_id ? "contract" : "plan"
+          }
+        end
       end
     end
   end

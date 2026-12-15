@@ -2,6 +2,12 @@
 
 module Customers
   class RefreshWalletJob < ApplicationJob
+    RETRIED_ERRORS = [
+      ActiveRecord::StaleObjectError,
+      ActiveRecord::LockWaitTimeout,
+      *Integrations::Aggregator::BaseService.retryable_errors
+    ].freeze
+
     queue_as do
       customer = arguments.first
       Utils::DedicatedWorkerConfig.queue_for(
@@ -13,7 +19,14 @@ module Customers
 
     unique :until_executed, on_conflict: :log, lock_ttl: 2.hours
 
-    retry_on ActiveRecord::StaleObjectError, wait: :polynomially_longer, attempts: 6
+    # One retry budget for every transient error: a mix of them shares the same 6 attempts.
+    retry_on(*RETRIED_ERRORS, wait: :polynomially_longer, attempts: 6) do |job, error|
+      # Release the uniqueness lock before flagging: the flag writes the customer row, which can time out as well.
+      # The flag lets the clock job refresh a top-up that was not flagged, and the raise keeps the failure visible.
+      job.lock_strategy.unlock(resource: job.lock_key)
+      job.arguments.first.flag_wallets_for_refresh
+      raise error
+    end
 
     retry_on(
       BaseService::TooManyProviderRequestsFailure,
@@ -21,25 +34,25 @@ module Customers
       attempts: 10
     ) do |job, error|
       # Giving up is not a failure: the provider rate limit is shared and the clock job will
-      # pick the customer up again.
+      # pick the customer up again, as the customer is flagged below (a top-up may not be).
       # Logged rather than raised to keep sustained throttling out of the dead set.
-      Rails.logger.warn(
-        "RefreshWalletJob reached max throttling retry attempts" \
-        "customer_id=#{job.arguments.first&.id} provider=#{error.provider_name}"
-      )
+      # One JSON object per line, so log queries can filter on its keys.
+      customer = job.arguments.first
+      Rails.logger.warn({
+        message: "RefreshWalletJob reached max throttling retry attempts",
+        job: job.class.name,
+        organization_id: customer&.organization_id,
+        customer_id: customer&.id,
+        provider: error.provider_name.to_s,
+        executions: job.executions
+      }.to_json)
 
       # The uniqueness lock is only released by the `after_perform` callback, which is skipped
       # when the job raises. Swallowing the error here also bypasses Sidekiq's death handler, so
       # the lock must be released explicitly: otherwise the customer stays locked for `lock_ttl`
       # and every re-enqueue from the clock job is silently dropped on conflict.
       job.lock_strategy.unlock(resource: job.lock_key)
-    end
-
-    retry_on(*Integrations::Aggregator::BaseService.retryable_errors, wait: :polynomially_longer, attempts: 6) do |job, error|
-      # A top-up refresh can run for a customer that is not flagged: flag it so the next clock run
-      # refreshes its wallets, then raise so the failure ends in the dead set and stays counted.
-      job.arguments.first.flag_wallets_for_refresh
-      raise error
+      customer&.flag_wallets_for_refresh
     end
 
     def perform(customer, wallet_ids: nil)

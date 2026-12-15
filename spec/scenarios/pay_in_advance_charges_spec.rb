@@ -1211,7 +1211,7 @@ describe "Pay in advance charges Scenarios", transaction: false do
 
   describe "with recurring sum_agg / graduated" do
     let(:organization) { create(:organization, webhook_url: nil, feature_flags:) }
-    let(:feature_flags) { [] }
+    let(:feature_flags) { ["skip_recurring_aggregation_snapshots"] }
     let(:customer) { create(:customer, organization:, timezone: "UTC") }
     let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }
     let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "amount") }
@@ -1285,7 +1285,7 @@ describe "Pay in advance charges Scenarios", transaction: false do
     end
 
     context "with snapshots" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+      let(:feature_flags) { [] }
       let(:read_periods) { [] }
 
       before do
@@ -1305,7 +1305,7 @@ describe "Pay in advance charges Scenarios", transaction: false do
 
   describe "with prorated recurring sum_agg / standard" do
     let(:organization) { create(:organization, webhook_url: nil, feature_flags:) }
-    let(:feature_flags) { [] }
+    let(:feature_flags) { ["skip_recurring_aggregation_snapshots"] }
     let(:customer) { create(:customer, organization:, timezone: "UTC") }
     let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }
     let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "amount") }
@@ -1375,7 +1375,7 @@ describe "Pay in advance charges Scenarios", transaction: false do
     end
 
     context "with snapshots" do
-      let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
+      let(:feature_flags) { [] }
       let(:read_periods) { [] }
 
       before do

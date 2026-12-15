@@ -16,7 +16,7 @@ module Memberships
 
       ActiveRecord::Base.transaction do
         # Under the lock, so the last admin check holds until the revoke commits.
-        Organizations::SandboxLockService.call!(organization: membership.organization)
+        Organizations::SandboxLockService.call!(organization: membership.organization, allow_sandbox: true)
         # Every revoke takes the lock: reloaded, a second revoke of the same membership finds it done.
         membership.reload
         if membership.revoked?
@@ -28,8 +28,6 @@ module Memberships
 
         membership.mark_as_revoked!
         ApiKeys::ExpireMemberKeyService.expire_all(membership)
-        # A failure here rolls the revoke back: it never commits while the sandbox keeps access.
-        Memberships::SyncSandboxService.call!(organization: membership.organization, user: membership.user, actor: user)
         after_commit { register_security_log }
       end
 

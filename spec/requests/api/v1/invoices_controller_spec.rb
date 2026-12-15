@@ -878,6 +878,20 @@ RSpec.describe Api::V1::InvoicesController do
         expect(json[:meta][:total_count]).to eq(2)
       end
     end
+
+    context "with a customer filter after the organization's count is cached", cache: :memory do
+      before do
+        create_list(:invoice, 2, customer: create(:customer, organization:), organization:)
+        create(:invoice, customer:, organization:)
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1)
+      end
+
+      it "counts the customer's invoices apart" do
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, external_customer_id: customer.external_id)
+
+        expect(json[:meta][:total_count]).to eq(1)
+      end
+    end
   end
 
   describe "PUT /api/v1/invoices/:id/refresh" do

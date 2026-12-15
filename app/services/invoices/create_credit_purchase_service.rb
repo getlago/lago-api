@@ -40,7 +40,12 @@ module Invoices
           # A purchase waiting for VIES is picked up by Customers::ViesCheckJob once the check ends.
           case tax_source
           when :lago
-            Invoices::Payments::CreateService.call_async(invoice:)
+            if wallet_transaction.settles_at_finalization?
+              # Its total is final: the step settles the entry, then requests the payment itself.
+              Invoices::FinalizeCreditPurchaseService.call!(invoice:)
+            else
+              Invoices::Payments::CreateService.call_async(invoice:)
+            end
           when :provider
             Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
           end

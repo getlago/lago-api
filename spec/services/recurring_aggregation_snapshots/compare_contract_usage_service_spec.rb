@@ -55,7 +55,7 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
 
   it "persists nothing and leaves the read gate untouched" do
     expect { result }.not_to change { [Fee.count, CachedAggregation.count, ContractRecurringAggregationSnapshot.count] }
-    expect(RecurringAggregationSnapshots.read_enabled?(organization)).to be(false)
+    expect(Thread.current[RecurringAggregationSnapshots::FORCED_READ_KEY]).to be_nil
   end
 
   context "when the snapshot disagrees with the full history" do

@@ -83,12 +83,14 @@ Rails.application.routes.draw do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
-        # Ahead of the legacy nested routes: every entitlement action, privilege destroy included, is native.
-        # The privilege destroy stays in the block, which is drawn before the greedy :code destroy.
-        resources :entitlements, only: %i[index show create destroy], param: :code, code: /.*/, controller: "plans/entitlements" do
-          delete "privileges/:privilege_code", action: :destroy_privilege, on: :member, privilege_code: /.*/
+        # The grant and the value routes are drawn before the wallets and the greedy :code destroy, so a privilege code
+        # `entitlements` or `wallets/...` stays theirs and a feature code containing `/values/` reaches the value destroy.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: %i[create], controller: "plans/entitlements" do
+          match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+          delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
         end
-        patch :entitlements, controller: "plans/entitlements", action: :update
+        # The greedy :code takes the rest of the path, so `.../seats/privileges/max` is the removal of a feature.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
         # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
         # wallet code by the index.
         resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do
@@ -115,9 +117,15 @@ Rails.application.routes.draw do
         post :publish, on: :member
         resources :alerts, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "contracts/alerts"
         get :entitlements, on: :member, to: "contracts/entitlements#index"
-        patch :entitlements, on: :member, to: "contracts/entitlements#update"
-        # Drawn before the feature removal, so that the greedy feature code does not swallow the privilege path.
-        delete "entitlements/:code/privileges/:privilege_code", on: :member, to: "contracts/entitlements#destroy_privilege",
+        post :entitlements, on: :member, to: "contracts/entitlements#create"
+        # The constraint keeps a dotted feature code whole instead of reading its suffix as a format.
+        get "entitlements/:code", on: :member, to: "contracts/entitlements#show", constraints: {code: /.*/}
+        # Sets one privilege value; both codes are greedy.
+        match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
+        # Resets one privilege value to the plan; drawn before the feature removal, whose greedy code would take it.
+        # That greedy code reads `seats/privileges/max` as one feature code.
+        delete "entitlements/:code/values/:privilege_code", on: :member, to: "contracts/entitlements#destroy_value",
           constraints: {code: /.*/, privilege_code: /.*/}
         delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_rate_cards" do
@@ -132,7 +140,10 @@ Rails.application.routes.draw do
             resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
             resources :alerts, only: %i[index create]
             # Drawn before the wallet routes, so a path that ends with `transactions` is not read as a wallet code.
-            resources :transactions, only: %i[index show]
+            resources :transactions, only: %i[index show create] do
+              post :void, on: :member
+            end
+            resources :consumptions, only: %i[index]
           end
         end
       end
@@ -221,6 +232,11 @@ Rails.application.routes.draw do
     get "claims", to: "claims#show"
     post "claims/start", to: "claims#start"
     post "claims/verify", to: "claims#verify"
+  end
+
+  scope "scim/v2", module: :scim, as: :scim do
+    # SCIM resource routes go above this catch-all.
+    match "(*path)", to: "base#not_found", via: :all, format: false
   end
 
   if Rails.env.local?

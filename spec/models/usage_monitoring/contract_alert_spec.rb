@@ -64,6 +64,11 @@ RSpec.describe UsageMonitoring::ContractAlert do
         .backed_by_column_of_type(:enum)
         .validating
         .with_values(increasing: "increasing", decreasing: "decreasing")
+      expect(alert).to define_enum_for(:window_type)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(contract_interval: "contract_interval", lifetime: "lifetime")
+        .with_prefix(:window)
     end
   end
 

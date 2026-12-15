@@ -44,7 +44,8 @@ module PlanRateCards
         plan_rate_card = catalog_plan.applied_rate_cards.create!(
           organization:,
           rate_card:,
-          units: params[:units]
+          units: params[:units],
+          **params.slice(:billing_scope).compact
         )
 
         # Phases can be authored atomically with the entry: a provided sequence

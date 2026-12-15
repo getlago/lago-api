@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Contracts::FlagRefreshedService, :premium do
   subject(:result) { described_class.call(organization_id:, external_contract_id:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:) }
 
   let(:organization_id) { organization.id }
@@ -47,7 +47,7 @@ RSpec.describe Contracts::FlagRefreshedService, :premium do
   end
 
   context "when the contract belongs to another organization" do
-    let(:other_organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+    let(:other_organization) { create(:organization, feature_flags: %w[product_catalog]) }
     let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
 
     before do
@@ -87,18 +87,8 @@ RSpec.describe Contracts::FlagRefreshedService, :premium do
     end
   end
 
-  context "when the contract_alerts flag is off" do
-    let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
-    let(:customer) { create(:customer, organization:) }
-
-    it "does not track the contract activity" do
-      expect { result }.not_to change(UsageMonitoring::ContractActivity, :count)
-      expect(result).to be_success
-    end
-  end
-
   context "when the product_catalog flag is off" do
-    let(:organization) { create(:organization, feature_flags: %w[contract_alerts]) }
+    let(:organization) { create(:organization, feature_flags: []) }
     let(:customer) { create(:customer, organization:) }
 
     it "does not track the contract activity" do

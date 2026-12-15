@@ -5,6 +5,7 @@ class Charge < ApplicationRecord
   include Currencies
   include ChargePropertiesValidation
   include Discard::Model
+  include IndexedFilters
 
   EVENT_TARGET_WALLET_CODE = "target_wallet_code"
 

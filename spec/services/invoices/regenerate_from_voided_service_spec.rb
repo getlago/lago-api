@@ -60,6 +60,36 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect(regenerated_fee.amount_cents).to eq 10 * 5050
     end
 
+    context "when a unit amount does not fit the bigint columns" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 1, unit_amount_cents: "1#{"0" * 15}"}]
+      end
+
+      it "returns a validation failure without regenerating the invoice" do
+        result = nil
+        expect { result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+          .not_to change(Invoice, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({unit_amount_cents: ["value_is_out_of_range"]})
+      end
+    end
+
+    context "when a units-only adjustment gives an amount that does not fit the bigint columns" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: "1#{"0" * 21}"}]
+      end
+
+      it "returns a validation failure without regenerating the invoice" do
+        result = nil
+        expect { result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+          .not_to change(Invoice, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+      end
+    end
+
     context "with billing entity resolution" do
       it "carries the voided invoice's billing_entity to the regenerated invoice" do
         other_billing_entity = create(:billing_entity, organization:)
@@ -701,6 +731,30 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(regenerated_fee.units).to eq 3
         expect(regenerated_fee.unit_amount_cents).to eq original_fee.unit_amount_cents
         expect(regenerated_fee.amount_cents).to eq 3 * original_fee.unit_amount_cents
+      end
+    end
+
+    context "with updated units on a plan amount with no exact Float representation" do
+      let(:plan) { create(:plan, organization:, amount_cents: 9032, pay_in_advance: true) }
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: 3
+          }
+        ]
+      end
+
+      it "regenerates the fee with the exact unit amount" do
+        regenerated_fee = regenerate_result.invoice.fees.first
+
+        expect(regenerated_fee.reload).to have_attributes(
+          units: 3,
+          amount_cents: 27_096, # 3 units * 9032 cents
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
       end
     end
 
