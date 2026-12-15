@@ -293,6 +293,8 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
   end
 
   context "with metered products on several cards" do
+    subject(:result) { described_class.call!(invoice:, segments_by_operation:, context:) }
+
     let(:card_count) { 3 }
     let(:metered_cards) do
       Array.new(card_count) do
@@ -306,15 +308,16 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
           effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
       end
     end
-    let(:billing_segments) do
-      metered_cards.flat_map do |card|
+    let(:segments_by_operation) do
+      metered_cards.to_h do |card|
         schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
         planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(schedule.obligation_at(started_at))
         card_operation = BillingOperations::CreateService.call!(contract_rate_card: card, action_type: card.periodic_billing_action,
           reason: :periodic_continuation, planned_operation:).operation
-        BillingOperations::ResolveSegmentsService.call!(operation: card_operation.reload).billing_segments
+        [card_operation, BillingOperations::ResolveSegmentsService.call!(operation: card_operation.reload).billing_segments]
       end
     end
+    let(:billing_segments) { segments_by_operation.values.flatten }
     let(:computed_fees) { [] }
 
     before do
@@ -362,7 +365,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         # The earlier run's fees stay on the invoice, so the charge service returns them. Invoice taxes are recomputed.
         invoice.applied_taxes.destroy_all
 
-        rerun = described_class.call!(invoice: invoice.reload, billing_segments:, context:)
+        rerun = described_class.call!(invoice: invoice.reload, segments_by_operation:, context:)
 
         expect(rerun.invoice.taxes_amount_cents).to eq(100 * card_count) # 10% of $10, applied once
         expect(invoice.fees.reload.map { it.applied_taxes.count }).to eq([1] * card_count)
