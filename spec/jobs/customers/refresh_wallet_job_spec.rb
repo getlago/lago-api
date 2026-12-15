@@ -196,8 +196,8 @@ RSpec.describe Customers::RefreshWalletJob do
 
           before do
             last_attempt.lock_strategy.lock(resource: last_attempt.lock_key, ttl: 60_000)
-            # 5 of the 6 attempts of the LockWaitTimeout retry are already used, under its own counter.
-            last_attempt.exception_executions = {"[ActiveRecord::LockWaitTimeout]" => 5}
+            # 5 of the 6 attempts of the shared retry are already used.
+            last_attempt.exception_executions = {described_class::RETRIED_ERRORS.to_s => 5}
           end
 
           it "releases the uniqueness lock when the retries are used up" do
@@ -244,6 +244,40 @@ RSpec.describe Customers::RefreshWalletJob do
 
               expect(customer.reload.awaiting_wallet_refresh).to be(false)
             end
+          end
+        end
+      end
+
+      context "when refresh customer's wallets fails on a stale wallet" do
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:).and_raise(ActiveRecord::StaleObjectError)
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::StaleObjectError)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+
+      context "when refresh customer's wallets fails with different transient errors" do
+        before do
+          errors = [ActiveRecord::LockWaitTimeout, ActiveRecord::StaleObjectError].cycle
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:) { raise errors.next }
+        end
+
+        it "shares one retry budget across the errors" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.to raise_error(ActiveRecord::StaleObjectError) # 6th attempt of the lock, stale, lock... cycle
           end
         end
       end
