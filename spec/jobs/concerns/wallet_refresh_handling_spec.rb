@@ -17,6 +17,26 @@ RSpec.describe WalletRefreshHandling do
         expect(handled).to include(*Integrations::Aggregator::BaseService.retryable_errors.map(&:name))
       end
 
+      context "when the tax provider keeps failing with a retryable error" do
+        let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["top_prio_wallet_stamping"]) }
+        let(:customer) { create(:customer, organization:, awaiting_wallet_refresh: false) }
+        let(:options) { (job_class == Customers::RefreshWalletJob) ? {wallet_ids: [wallet.id]} : {} }
+        let(:wallet) { create(:wallet, customer:) }
+
+        before do
+          wallet
+          allow(Customers::RefreshWalletsService).to receive(:call!).and_raise(Integrations::Aggregator::TimeoutError)
+        end
+
+        it "retries 6 times, then flags the customer for the next clock run and raises the error" do
+          assert_performed_jobs(6, only: [job_class]) do
+            expect { job_class.perform_later(customer, **options) }.to raise_error(Integrations::Aggregator::TimeoutError)
+          end
+
+          expect(customer.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+
       it "records a tax error for an invalid customer address and swallows the failure" do
         failure = BaseService::ValidationFailure.new(
           BaseService::Result.new,
