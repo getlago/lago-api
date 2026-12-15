@@ -69,7 +69,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         tax_amount_cents: tax_cents,
         tax_breakdown: [
           Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem.new(
-            name: "TVA", rate: BigDecimal("0.2"), tax_amount: tax_cents, type: "indirect", allocated_amount_cents: tax_cents
+            name: "TVA", rate: "0.2", tax_amount: tax_cents, type: "indirect", allocated_amount_cents: tax_cents
           )
         ]
       )
@@ -112,6 +112,35 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
+    context "when the results are applied to a saved invoice" do
+      let(:fees) do
+        fee_amounts.map { |cents| create(:fee, invoice:, organization:, billing_entity:, amount_cents: cents, taxes_amount_cents: 0) }
+      end
+      let(:response_items) do
+        line_ids = payload.lines.map(&:line_id)
+        [
+          response_item(line_ids[0], net: 100, tax: 20),
+          response_item(line_ids[1], net: 50, tax: 10),
+          response_item(line_ids[2], net: 30, tax: 6)
+        ]
+      end
+
+      before { integration_customer }
+
+      # The invoice service keys taxes on the rate it reads as a fraction, the fee service on rate * 100.
+      it "gives the invoice and its fees the same tax rate" do
+        results = mapper.call
+        invoice.fees.reload.each do |fee|
+          Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: results.find { it.item_id == fee.id })
+        end
+        Invoices::ApplyProviderTaxesService.call!(invoice:, provider_taxes: results)
+
+        expect(invoice.applied_taxes.map { [it.tax_code, it.tax_rate, it.amount_cents] }).to eq([["tva", 20.0, 3_600]])
+        expect(invoice.fees.flat_map(&:applied_taxes).map(&:tax_rate)).to eq([20.0, 20.0, 20.0])
+        expect(invoice.taxes_amount_cents).to eq(3_600) # 20.00 + 10.00 + 6.00
+      end
+    end
+
     context "when the tax is zero (customer in Japan)" do
       let(:response_items) do
         [
@@ -132,7 +161,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
             tax_amount_cents: 0,
             tax_breakdown: [
               Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem.new(
-                name: "TVA", rate: BigDecimal("0"), tax_amount: 0, type: "indirect", allocated_amount_cents: 0
+                name: "TVA", rate: "0.0", tax_amount: 0, type: "indirect", allocated_amount_cents: 0
               )
             ]
           )

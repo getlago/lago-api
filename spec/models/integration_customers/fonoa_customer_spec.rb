@@ -22,6 +22,18 @@ RSpec.describe IntegrationCustomers::FonoaCustomer do
     end
   end
 
+  describe "#public_settings" do
+    before do
+      fonoa_customer.sync_with_provider = true
+      fonoa_customer.lookup_status = "valid"
+      fonoa_customer.lookup_validation_id = "validation_123"
+    end
+
+    it "leaves out the tax ID check results" do
+      expect(fonoa_customer.public_settings).to eq("sync_with_provider" => true)
+    end
+  end
+
   describe "#fonoa_taxable?" do
     context "when the customer has a tax identification number" do
       let(:tax_identification_number) { "FR12345678901" }

@@ -106,7 +106,7 @@ module Integrations
 
           Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem.new(
             name: entry["name"].presence || entry["tax_type"],
-            rate: decimal(entry["rate"]),
+            rate: decimal(entry["rate"])&.to_s("F"),
             tax_amount: amount_cents,
             type: entry["type"],
             allocated_amount_cents: amount_cents
