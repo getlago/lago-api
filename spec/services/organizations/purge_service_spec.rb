@@ -17,6 +17,11 @@ RSpec.describe Organizations::PurgeService do
     expect { ApplicationRecord.transaction { result } }.to raise_error(ArgumentError, "must not be called inside a transaction")
   end
 
+  it "refuses a batch size below 1" do
+    expect { described_class.call(organization:, time_budget: 1.second, batch_size: 0) }
+      .to raise_error(ArgumentError, "batch_size must be at least 1")
+  end
+
   context "with a production whose sandbox still exists" do
     let(:organization) { create(:organization, :with_sandbox) }
 
@@ -105,24 +110,30 @@ RSpec.describe Organizations::PurgeService do
   end
 
   context "when deleting a file fails" do
+    let(:blob) { organization.logo.blob }
+
     before do
       organization.logo.attach(io: StringIO.new("logo"), filename: "logo.png", content_type: "image/png")
-      allow(organization.logo.blob.service).to receive(:delete).and_raise(Errno::ECONNRESET)
+      allow(blob.service).to receive(:delete).and_raise(Errno::ECONNRESET)
     end
 
-    it "keeps the attachment, so a later call deletes the file" do
-      blob = organization.logo.blob
-
+    it "keeps the attachment and its blob" do
       expect { result }.to raise_error(Errno::ECONNRESET)
       expect(ActiveStorage::Attachment.where(record: organization).count).to eq(1)
       expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
+    end
 
-      allow(blob.service).to receive(:delete).and_call_original
-      resumed = described_class.call(organization:, time_budget:)
+    context "when a later call deletes it" do
+      before do
+        suppress(Errno::ECONNRESET) { described_class.call(organization:, time_budget:) }
+        allow(blob.service).to receive(:delete).and_call_original
+      end
 
-      expect(resumed.finished).to be(true)
-      expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
-      expect(blob.service.exist?(blob.key)).to be(false)
+      it "deletes the file and the blob" do
+        expect(result.finished).to be(true)
+        expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+        expect(blob.service.exist?(blob.key)).to be(false)
+      end
     end
   end
 
@@ -131,8 +142,10 @@ RSpec.describe Organizations::PurgeService do
     let(:left) { create(:customer_applied_tax, customer:).tap(&:destroy!) }
 
     before do
+      # The sweep reads again the chunk below its cursor: one id here, which the cursor puts past the swept versions.
+      stub_const("#{described_class}::VERSIONS_CHUNK", 1)
       swept
-      Rails.cache.write("organizations/purge/#{organization.id}/versions_cursor", detached_version_ids(swept).max)
+      Rails.cache.write("organizations/purge/#{organization.id}/versions_cursor", detached_version_ids(swept).max + 1)
       left
     end
 
@@ -144,6 +157,48 @@ RSpec.describe Organizations::PurgeService do
 
     def detached_version_ids(applied_tax)
       PaperTrail::Version.where(item_type: "Customer::AppliedTax", item_id: applied_tax.id).ids
+    end
+  end
+
+  # A row the app deletes during the sweep writes its `destroy` version, with an id handed out before it commits.
+  context "when a version of the organization is written during the sweep" do
+    let(:item_id) { SecureRandom.uuid }
+    let(:late_item_id) { SecureRandom.uuid }
+    let(:snapshot) { {"organization_id" => organization.id}.to_json }
+
+    before do
+      PaperTrail::Version.create!(item_type: "Customer::AppliedTax", item_id:, event: "destroy", object: JSON.parse(snapshot))
+      # Deleting the version above writes the late one, in the statement of the sweep.
+      ActiveRecord::Base.connection.execute(<<~SQL)
+        CREATE FUNCTION purge_spec_late_version() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF OLD.item_id = '#{item_id}' THEN
+            INSERT INTO versions (id, item_type, item_id, event, object, created_at)
+            VALUES (#{late_id}, 'Customer::AppliedTax', '#{late_item_id}', 'destroy', '#{snapshot}', now());
+          END IF;
+          RETURN OLD;
+        END
+        $$;
+        CREATE TRIGGER purge_spec_late_version AFTER DELETE ON versions FOR EACH ROW EXECUTE FUNCTION purge_spec_late_version();
+      SQL
+    end
+
+    context "with an id above the last one the sweep read" do
+      let(:late_id) { "DEFAULT" }
+
+      it "sweeps it before finishing" do
+        expect(result.finished).to be(true)
+        expect(PaperTrail::Version.where(item_id: [item_id, late_item_id])).to be_empty
+      end
+    end
+
+    context "with an id the sweep already passed" do
+      let(:late_id) { "OLD.id" }
+
+      it "sweeps it before finishing" do
+        expect(result.finished).to be(true)
+        expect(PaperTrail::Version.where(item_id: [item_id, late_item_id])).to be_empty
+      end
     end
   end
 
@@ -242,6 +297,59 @@ RSpec.describe Organizations::PurgeService do
       expect(resumed.deleted_counts).to include("customers" => 1)
       expect(Customer.where(id: customers.map(&:id))).to be_empty
       expect(Organization.exists?(organization.id)).to be(false)
+    end
+  end
+
+  # The clock passes the budget once the first batch of `table` is deleted, and stays there.
+  context "when the time budget ends after the first batch of a table", transaction: false do
+    subject(:result) { described_class.call(organization:, time_budget:, batch_size: 1) }
+
+    let(:clock) { {now: 0.0} }
+    let(:subscriber) do
+      ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+        clock[:now] = 1.hour.to_f if payload[:sql].include?("DELETE FROM \"#{table}\"")
+      end
+    end
+
+    before do
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { clock[:now] }
+      subscriber
+    end
+
+    after { ActiveSupport::Notifications.unsubscribe(subscriber) }
+
+    context "with self references" do
+      let(:table) { "plans" }
+      let(:plans) { create_list(:plan, 4, organization:) }
+
+      before do
+        plans[1].update_column(:parent_id, plans[0].id) # rubocop:disable Rails/SkipsModelValidations
+        plans[3].update_column(:parent_id, plans[2].id) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      # Whichever plan the batch deletes, one of the two pairs is left whole.
+      it "clears only the references to the rows it deleted" do
+        expect(result.finished).to be(false)
+        expect(Plan.where(id: plans.map(&:id)).count).to eq(3)
+        expect(Plan.where(id: plans.map(&:id)).where.not(parent_id: nil).count).to be >= 1
+      end
+    end
+
+    context "with attachments" do
+      let(:table) { "invoices" }
+      let(:invoices) { create_pair(:invoice, organization:) }
+
+      before do
+        invoices.each { it.file.attach(io: StringIO.new("%PDF"), filename: "invoice.pdf", content_type: "application/pdf") }
+      end
+
+      it "deletes only the attachments of the rows it deleted" do
+        expect(result.finished).to be(false)
+        left = Invoice.where(id: invoices.map(&:id)).sole
+        expect(ActiveStorage::Attachment.where(record_type: "Invoice", record_id: invoices.map(&:id)).sole.record_id).to eq(left.id)
+        expect(left.file.blob.service.exist?(left.file.blob.key)).to be(true)
+      end
     end
   end
 

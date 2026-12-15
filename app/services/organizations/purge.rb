@@ -1,22 +1,14 @@
 # frozen_string_literal: true
 
 module Organizations
-  # How each table is purged when an organization is deleted. Every table of the database is declared here, in
-  # TABLES, PURGED_BY_OWNER or KEPT, with no default: a new table fails the declarations spec until it says how it is
-  # purged.
-  # The order is not declared: Plan computes it from the foreign keys.
+  # How each table is purged when an organization is deleted. Every table is declared, with no default, so a new table
+  # cannot keep an organization's data after its deletion; Plan computes the order from the foreign keys.
   module Purge
     # The organization row itself, deleted last by Organizations::PurgeService once every table is empty.
     ROOT = "organizations"
 
-    # Each purged table deletes the rows whose `organization_id` is the organization's, unless it has:
-    # - `through:` the parent table that carries the organization, for a table without `organization_id`;
-    # - `self_references:` the columns pointing at the same table, cleared before its first batch, so a batch never
-    #   deletes a row that a row of a later batch still references;
-    # - `key:` the columns that pick the rows of a batch, for a table without an index on `id`: `tableoid` and `ctid`
-    #   find each row by its physical address, in its partition;
-    # - `batch_size:` the rows deleted per batch, 1,000 by default.
-    # `roles` and `idempotency_records` also hold rows without an organization, which the filter never reaches.
+    # Rows are picked by `organization_id`, or by `through:` the parent that carries it. `self_references:` are cleared
+    # on the rows that reference a batch before it is deleted; `key:` picks rows in a table without an index on `id`.
     TABLES = {
       "add_ons" => {},
       "add_ons_taxes" => {},
@@ -194,7 +186,7 @@ module Organizations
     PURGED_BY_OWNER = {
       "active_storage_attachments" => "polymorphic: deleted before their owner rows",
       "active_storage_blobs" => "deleted with their file and their last attachment",
-      "active_storage_variant_records" => "deleted with their blob",
+      "active_storage_variant_records" => "not deleted: variants are disabled, and enabling them needs the purge to delete them",
       "versions" => "polymorphic: deleted in the batch of their owner row, or by the organization_id of their snapshot"
     }.freeze
 

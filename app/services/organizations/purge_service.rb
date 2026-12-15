@@ -1,27 +1,21 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Deletes every row of an organization from PostgreSQL, table by table in the order of Purge::Plan, then the
-  # organization row. Each batch is its own transaction and leaves the foreign keys valid, so the purge stops once
-  # `time_budget` is spent and a later call resumes it: finished tables cost one index probe each.
-  #
-  # It deletes through SQL, never through models: no callback fires, and soft-deleted rows are deleted too. The
-  # `versions` rows of the deleted rows go in the same batch, and the versions of rows the app deleted earlier are
-  # swept by their snapshot once every table is empty. Attachments go before their owner rows, each file before its
-  # rows, so a run stopped in between finds them again.
+  # Deletes every row of an organization from PostgreSQL, in SQL so that soft-deleted rows go too and no callback fires.
+  # Each batch commits on its own and costs the same whatever the organization's size, so a run can stop at any time.
   class PurgeService < BaseService
     Result = BaseResult[:finished, :deleted_counts]
 
     LOCK_TIMEOUT = "5s"
     STATEMENT_TIMEOUT = "2min"
 
-    # The ids of `versions` read per statement by the sweep of the versions whose row was deleted before the purge.
+    # The ids of `versions` read per statement by the sweep, and swept again below its end.
     VERSIONS_CHUNK = 50_000
 
     def initialize(organization:, time_budget:, batch_size: nil)
       @organization = organization
       @time_budget = time_budget
-      @batch_size_override = batch_size
+      @batch_size_override = batch_size && Integer(batch_size)
       super
     end
 
@@ -31,6 +25,7 @@ module Organizations
       # `record_deletion()` triggers would be written after the organization row is gone. Not `transaction_open?`: the
       # transaction of a test fixture cannot be joined.
       raise ArgumentError, "must not be called inside a transaction" if connection.current_transaction.joinable?
+      raise ArgumentError, "batch_size must be at least 1" if batch_size_override && batch_size_override < 1
       # The sandbox references its production, and is purged first.
       return result.forbidden_failure!(code: "sandbox_not_purged") if Organization.exists?(production_organization_id: organization.id)
 
@@ -66,8 +61,9 @@ module Organizations
       end
 
       return false unless purge_detached_versions
-      return false unless purge_attachments(Purge::ROOT, batch_size(Purge::ROOT))
       return false if out_of_time?
+
+      purge_attachments(Purge::ROOT, [organization.id])
 
       delete_organization
       result.finished = true
@@ -84,14 +80,6 @@ module Organizations
     # Returns false once the time budget is spent, with the table not finished.
     def purge_table(table)
       size = batch_size(table)
-      return false unless purge_attachments(table, size)
-
-      plan.self_references(table).each do |column|
-        loop do
-          return false if out_of_time?
-          break if clear_self_reference(table, column, size) < size
-        end
-      end
 
       loop do
         return false if out_of_time?
@@ -101,19 +89,32 @@ module Organizations
       true
     end
 
-    def clear_self_reference(table, column, size)
-      column = connection.quote_column_name(column)
+    # Returns the number of rows the batch picked: fewer than `size` once the table is empty.
+    def delete_batch(table, size)
+      return delete_rows(table, size) if plan.self_references(table).empty? && plan.attachment_types(table).empty?
 
-      # The rows are deleted right after, so `updated_at` is left as it is.
-      in_batch_transaction do
-        connection.exec_update(<<~SQL, "Organizations::Purge", [organization.id])
-          UPDATE #{quoted(table)} SET #{column} = NULL
-          WHERE id IN (SELECT id FROM #{quoted(table)} WHERE #{plan.scope(table)} AND #{column} IS NOT NULL LIMIT #{size})
+      ids = in_batch_transaction do
+        connection.select_values(<<~SQL, "Organizations::Purge", [organization.id])
+          SELECT id FROM #{quoted(table)} WHERE #{plan.scope(table)} LIMIT #{size}
         SQL
       end
+      return 0 if ids.empty?
+
+      purge_attachments(table, ids)
+
+      in_batch_transaction do
+        clear_self_references(table, ids)
+        deleted = connection.select_values(<<~SQL, "Organizations::Purge")
+          DELETE FROM #{quoted(table)} WHERE id IN (#{quoted_list(ids)}) RETURNING id
+        SQL
+        delete_versions(table, deleted)
+        count(table, deleted.size)
+      end
+
+      ids.size
     end
 
-    def delete_batch(table, size)
+    def delete_rows(table, size)
       key = plan.key(table).map { connection.quote_column_name(it) }.join(", ")
 
       deleted = in_batch_transaction do
@@ -128,6 +129,20 @@ module Organizations
 
       count(table, deleted)
       deleted
+    end
+
+    # A row that a later batch deletes may still reference a row of this one. The rows are read through the column's
+    # index and filtered on the organization once materialized: a filter outside lets the planner walk all its rows.
+    def clear_self_references(table, ids)
+      plan.self_references(table).each do |column|
+        column = connection.quote_column_name(column)
+
+        # The rows are deleted later, so `updated_at` is left as it is.
+        connection.exec_update(<<~SQL, "Organizations::Purge", [organization.id])
+          WITH referencing AS MATERIALIZED (SELECT * FROM #{quoted(table)} WHERE #{column} IN (#{quoted_list(ids)}))
+          UPDATE #{quoted(table)} SET #{column} = NULL WHERE id IN (SELECT id FROM referencing WHERE #{plan.scope(table)})
+        SQL
+      end
     end
 
     def delete_organization
@@ -149,77 +164,81 @@ module Organizations
       SQL
     end
 
-    # The versions of rows the app deleted before the purge: a `destroy` version outlives its row, and its snapshot is
-    # the only link left to the organization. Reads `versions` by id ranges, from where the last run stopped, and takes
-    # every version of a matched item along: a `create` version written before its table had `organization_id` does not
-    # name the organization.
+    # A `destroy` version outlives its row, and its snapshot is the only link left to the organization. Returns false
+    # once the time budget is spent.
     def purge_detached_versions
-      last_id = in_batch_transaction { connection.select_value("SELECT max(id) FROM versions").to_i }
       cursor = Rails.cache.read(versions_cursor_key).to_i
 
-      while cursor < last_id
+      loop do
+        last_id = max_version_id
+
+        while cursor < last_id
+          return false if out_of_time?
+
+          upper = [cursor + VERSIONS_CHUNK, last_id].min
+          sweep_versions(cursor, upper)
+          cursor = upper
+          Rails.cache.write(versions_cursor_key, cursor, expires_in: 30.days)
+        end
+
+        # Ids are handed out before commit, so a version committed late can land below the cursor.
         return false if out_of_time?
 
-        upper = [cursor + VERSIONS_CHUNK, last_id].min
-        deleted = in_batch_transaction do
-          connection.exec_delete(<<~SQL, "Organizations::Purge", [organization.id, cursor, upper])
-            DELETE FROM versions
-            WHERE (item_type, item_id) IN (
-              SELECT item_type, item_id FROM versions
-              WHERE id > $2 AND id <= $3
-                AND (object ->> 'organization_id' = $1 OR object_changes -> 'organization_id' ->> 1 = $1)
-            )
-          SQL
-        end
-        count("versions", deleted)
-
-        cursor = upper
-        Rails.cache.write(versions_cursor_key, cursor, expires_in: 30.days)
+        sweep_versions([cursor - VERSIONS_CHUNK, 0].max, cursor)
+        return true if max_version_id <= cursor
       end
-
-      true
     end
 
-    # Deletes the attachments of the organization's rows of `table` and their blobs, unless another attachment still
-    # holds the blob. The files go first, outside the transaction: a run stopped before the rows are deleted finds the
-    # attachments again, and deleting a file twice is a no-op. Returns false once the time budget is spent.
-    def purge_attachments(table, size)
-      types = plan.attachment_types(table)
-      return true if types.empty?
-
-      owners = (table == Purge::ROOT) ? "$1" : "SELECT id FROM #{quoted(table)} WHERE #{plan.scope(table)}"
-
-      loop do
-        return false if out_of_time?
-
-        attachments, blobs = in_batch_transaction do
-          attachments = connection.select_rows(<<~SQL, "Organizations::Purge", [organization.id])
-            SELECT id, blob_id FROM active_storage_attachments
-            WHERE record_type IN (#{quoted_list(types)}) AND record_id IN (#{owners})
-            LIMIT #{size}
-          SQL
-          next [[], []] if attachments.empty?
-
-          attachment_ids, blob_ids = attachments.transpose
-          shared = ActiveStorage::Attachment.where(blob_id: blob_ids).where.not(id: attachment_ids).distinct.pluck(:blob_id)
-          [attachments, ActiveStorage::Blob.where(id: blob_ids - shared).to_a]
-        end
-        return true if attachments.empty?
-
-        attachment_ids = attachments.map(&:first)
-        blobs.each(&:delete)
-
-        in_batch_transaction do
-          connection.exec_delete(<<~SQL, "Organizations::Purge")
-            DELETE FROM active_storage_attachments WHERE id IN (#{quoted_list(attachment_ids)})
-          SQL
-          blobs.each(&:destroy!)
-        end
-        count("active_storage_attachments", attachment_ids.size)
-        count("active_storage_blobs", blobs.size)
-
-        return true if attachments.size < size
+    # A `create` version written before its table had `organization_id` does not name the organization: every version
+    # of a matched item goes.
+    def sweep_versions(lower, upper)
+      deleted = in_batch_transaction do
+        connection.exec_delete(<<~SQL, "Organizations::Purge", [organization.id, lower, upper])
+          DELETE FROM versions
+          WHERE (item_type, item_id) IN (
+            SELECT item_type, item_id FROM versions
+            WHERE id > $2 AND id <= $3
+              AND (object ->> 'organization_id' = $1 OR object_changes -> 'organization_id' ->> 1 = $1)
+          )
+        SQL
       end
+      count("versions", deleted)
+    end
+
+    def max_version_id
+      in_batch_transaction { connection.select_value("SELECT max(id) FROM versions").to_i }
+    end
+
+    # Files go first, outside the transaction: a run stopped before the owner rows are deleted finds their attachments
+    # again, and deleting a file twice is a no-op.
+    def purge_attachments(table, record_ids)
+      types = plan.attachment_types(table)
+      return if types.empty?
+
+      attachments, blobs = in_batch_transaction do
+        attachments = connection.select_rows(<<~SQL, "Organizations::Purge")
+          SELECT id, blob_id FROM active_storage_attachments
+          WHERE record_type IN (#{quoted_list(types)}) AND record_id IN (#{quoted_list(record_ids)})
+        SQL
+        next [[], []] if attachments.empty?
+
+        attachment_ids, blob_ids = attachments.transpose
+        shared = ActiveStorage::Attachment.where(blob_id: blob_ids).where.not(id: attachment_ids).distinct.pluck(:blob_id)
+        [attachments, ActiveStorage::Blob.where(id: blob_ids - shared).to_a]
+      end
+      return if attachments.empty?
+
+      attachment_ids = attachments.map(&:first)
+      blobs.each(&:delete)
+
+      in_batch_transaction do
+        connection.exec_delete(<<~SQL, "Organizations::Purge")
+          DELETE FROM active_storage_attachments WHERE id IN (#{quoted_list(attachment_ids)})
+        SQL
+        blobs.each(&:destroy!)
+      end
+      count("active_storage_attachments", attachment_ids.size)
+      count("active_storage_blobs", blobs.size)
     end
 
     def remaining?(table)
@@ -243,7 +262,7 @@ module Organizations
     end
 
     def batch_size(table)
-      Integer(batch_size_override || ((table == Purge::ROOT) ? Purge::Plan::DEFAULT_BATCH_SIZE : plan.batch_size(table)))
+      batch_size_override || plan.batch_size(table)
     end
 
     def versions_cursor_key
