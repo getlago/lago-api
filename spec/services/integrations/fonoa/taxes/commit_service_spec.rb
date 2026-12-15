@@ -147,6 +147,20 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
     end
   end
 
+  context "when an accounting integration stored its invoice id before the Fonoa calculation" do
+    let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+
+    before do
+      create(:integration_resource, integration: netsuite_integration, organization:, syncable: invoice, resource_type: :invoice, external_id: "ns_1", created_at: 1.day.ago)
+      stub_request(:get, calculation_url).to_return(status: 200, body: calculation_body("commited"))
+    end
+
+    it "reads the Fonoa calculation" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:get, calculation_url).once
+    end
+  end
+
   context "when the invoice has no stored calculation" do
     before { IntegrationResource.delete_all }
 

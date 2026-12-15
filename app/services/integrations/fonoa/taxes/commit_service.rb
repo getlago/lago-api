@@ -69,11 +69,14 @@ module Integrations
         end
 
         def integration_resource
+          # Accounting integrations store their invoice ids with the same resource type.
           @integration_resource ||= IntegrationResource
+            .joins(:integration)
             .where(
               organization_id: invoice.organization_id,
               syncable: invoice,
-              resource_type: :invoice
+              resource_type: :invoice,
+              integrations: {type: "Integrations::FonoaIntegration"}
             )
             .order(:created_at)
             .first
