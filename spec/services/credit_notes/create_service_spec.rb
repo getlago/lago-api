@@ -806,6 +806,35 @@ RSpec.describe CreditNotes::CreateService do
             expect(notes.last.applied_taxes.sole.amount_cents).to eq(1)
           end
 
+          context "when the invoice also has an untaxed fee" do
+            let(:untaxed_fee) do
+              create(:product_fee, invoice:, subscription: nil, amount_cents: 20, precise_amount_cents: 20,
+                taxes_rate: 0, taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+            end
+
+            before do
+              untaxed_fee
+              invoice.update!(fees_amount_cents: 75 + 20, sub_total_excluding_taxes_amount_cents: 25 + 20,
+                sub_total_including_taxes_amount_cents: 25 + 20 + 3, total_amount_cents: 25 + 20 + 3, total_paid_amount_cents: 25 + 20 + 3)
+            end
+
+            it "credits the last cent of tax before the untaxed fee is credited" do
+              notes = Array.new(3) { credit_part(25) }
+              notes << credit_part(20, fee: untaxed_fee)
+
+              expect(notes.map(&:taxes_amount_cents)).to eq([1, 1, 1, 0])
+              expect(notes.sum(&:total_amount_cents)).to eq(invoice.total_amount_cents)
+            end
+
+            it "credits the same tax when the untaxed fee is credited first" do
+              notes = [credit_part(20, fee: untaxed_fee)]
+              notes.concat(Array.new(3) { credit_part(25) })
+
+              expect(notes.map(&:taxes_amount_cents)).to eq([0, 1, 1, 1])
+              expect(notes.sum(&:total_amount_cents)).to eq(invoice.total_amount_cents)
+            end
+          end
+
           context "when an uncredited fee was fully covered by the wallet" do
             before do
               create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,

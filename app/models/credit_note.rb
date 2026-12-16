@@ -150,11 +150,17 @@ class CreditNote < ApplicationRecord
   end
 
   # Estimates, previews and saved notes must count the current items exactly once.
-  # A fully covered fee can remain uncredited without leaving a taxable balance.
   def credits_remaining_taxable_fees?
     amounts = previously_credited_amounts.dup
     items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item.precise_amount_cents }
-    invoice.fees.all? { |fee| !fee.taxable? || amounts.fetch(fee.id, 0).round >= fee.amount_cents }
+
+    invoice.fees.all? do |fee|
+      next true unless fee.taxable?
+      # An untaxed fee cannot absorb the last tax cent, but a fractional tax can round to zero.
+      next true if fee.taxes_amount_cents.zero? && fee.taxes_precise_amount_cents.zero?
+
+      amounts.fetch(fee.id, 0).round >= fee.amount_cents
+    end
   end
 
   def sub_total_including_taxes_amount_cents
