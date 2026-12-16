@@ -24,7 +24,11 @@ module Invoices
         # A finalize call stores the calculation Fonoa will commit, so it runs under the lock CommitService takes.
         # The lock holds no transaction, which keeps the HTTP call outside of any.
         applied = if fonoa_finalize?
-          Integrations::Fonoa::Taxes::InvoiceLockService.call(invoice:) { calculate_and_apply(settles_at_finalization) }.value
+          Integrations::Fonoa::Taxes::InvoiceLockService.call(invoice:) do
+            # A run that waited for the lock may find the invoice already taxed by the run that held it.
+            invoice.reload
+            invoice.tax_pending? && calculate_and_apply(settles_at_finalization)
+          end.value
         else
           calculate_and_apply(settles_at_finalization)
         end
@@ -69,7 +73,7 @@ module Invoices
         taxes_result = fetch_taxes
 
         unless taxes_result.success?
-          fail_taxes(code: taxes_result.error.code, message: taxes_result.error.error_message)
+          fail_taxes(code: failure_code(taxes_result.error), message: taxes_result.error.error_message)
           return false
         end
 
@@ -116,13 +120,24 @@ module Invoices
 
       def fetch_taxes
         if fonoa_customer?
-          Integrations::Fonoa::Taxes::CalculateService.call(invoice:, fees: invoice.fees, finalized: fonoa_finalize?)
+          # Fonoa stores the transaction date: it is the issuing date the invoice gets below, not the one from its creation.
+          Integrations::Fonoa::Taxes::CalculateService.call(
+            invoice:,
+            fees: invoice.fees,
+            finalized: fonoa_finalize?,
+            issuing_date: (issuing_date unless invoice.draft?)
+          )
         # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
         elsif invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
           Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
         end
+      end
+
+      # The Fonoa client answers third party failures, which name their code error_code.
+      def failure_code(error)
+        error.try(:error_code) || error.code
       end
 
       def fail_taxes(code:, message:)

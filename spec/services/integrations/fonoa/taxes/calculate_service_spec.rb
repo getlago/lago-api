@@ -136,7 +136,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
 
     it "fails with validation" do
       expect(result).not_to be_success
-      expect(result.error.code).to eq("validation")
+      expect(result.error.error_code).to eq("validation")
     end
   end
 
@@ -145,7 +145,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
 
     it "fails with invalid_api_key" do
       expect(result).not_to be_success
-      expect(result.error.code).to eq("invalid_api_key")
+      expect(result.error.error_code).to eq("invalid_api_key")
     end
   end
 

@@ -7,10 +7,11 @@ module Integrations
       class CalculateService < BaseService
         Result = BaseResult[:fees, :calculation_id]
 
-        def initialize(invoice:, fees:, finalized:)
+        def initialize(invoice:, fees:, finalized:, issuing_date: nil)
           @invoice = invoice
           @fees = fees
           @finalized = finalized
+          @issuing_date = issuing_date
 
           super
         end
@@ -38,7 +39,7 @@ module Integrations
 
         private
 
-        attr_reader :invoice, :fees, :finalized
+        attr_reader :invoice, :fees, :finalized, :issuing_date
 
         def integration_customer
           @integration_customer ||= invoice.customer.fonoa_customer
@@ -49,7 +50,7 @@ module Integrations
         end
 
         def payload
-          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees, finalized:)
+          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees, finalized:, issuing_date:)
         end
 
         def taxable_fees

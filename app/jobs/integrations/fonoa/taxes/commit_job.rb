@@ -8,8 +8,9 @@ module Integrations
 
         unique :until_executed, on_conflict: :log
 
-        # Once the retries run out, the invoice stays finalized and carries the error. The uniqueness lock is
-        # released here because until_executed only releases it after a run that did not raise.
+        # Once the retries run out, the invoice stays finalized and carries the error, and the error is raised again
+        # so the job reaches the dead set and the error tracker. The uniqueness lock is released here because
+        # until_executed only releases it after a run that did not raise.
         GIVE_UP = ->(job, error) do
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(
             invoice: job.arguments.first,
@@ -17,6 +18,7 @@ module Integrations
             message: error.message
           )
           job.lock_strategy.unlock(resource: job.lock_key)
+          raise error
         end
 
         retry_on BaseService::ThrottlingError, wait: :polynomially_longer, attempts: 25, &GIVE_UP

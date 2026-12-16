@@ -1588,6 +1588,35 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
         end
 
+        it "sends the issuing date set by the finalization and no invoice number" do
+          travel_to(Time.zone.parse("2026-12-16T23:30:00Z")) do
+            invoice.update!(issuing_date: Date.new(2026, 12, 1))
+
+            pull_taxes_service.call
+          end
+
+          expect(invoice.reload.issuing_date).to eq(Date.new(2026, 12, 17)) # 00:30 in Paris
+          expect(request_bodies.sole.dig("transaction", "date")).to eq("2026-12-17T00:00:00+01:00")
+          expect(request_bodies.sole.dig("transaction", "description")).to eq("lago_invoice:#{invoice.id}")
+        end
+
+        context "when another run taxed the invoice while this one waited for the lock" do
+          before do
+            allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:call).and_wrap_original do |original, **args, &block|
+              Invoice.find(invoice.id).update!(tax_status: "succeeded")
+              original.call(**args, &block)
+            end
+          end
+
+          it "leaves the invoice as the other run saved it" do
+            expect { pull_taxes_service.call }.not_to have_enqueued_job(Integrations::Fonoa::Taxes::CommitJob)
+
+            expect(invoice.reload).to have_attributes(status: "pending", tax_status: "succeeded")
+            expect(invoice.error_details.tax_error).to be_empty
+            expect(request_bodies).to be_empty
+          end
+        end
+
         it "takes the invoice lock around the call, with no open transaction" do
           allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:new).and_call_original
           open_transactions = ActiveRecord::Base.connection.open_transactions

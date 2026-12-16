@@ -33,8 +33,10 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
         .to have_enqueued_job(described_class).with(invoice)
     end
 
-    it "records a commit_failed tax error once the attempts run out" do
-      perform_enqueued_jobs { described_class.perform_later(invoice) }
+    it "records a commit_failed tax error and raises once the attempts run out" do
+      # perform_enqueued_jobs wraps the error raised by the last attempt.
+      expect { perform_enqueued_jobs { described_class.perform_later(invoice) } }
+        .to raise_error(Minitest::UnexpectedError) { |e| expect(e.error).to be_a(Integrations::Fonoa::Taxes::CommitPendingError) }
 
       error = invoice.error_details.tax_error.sole
       expect(error.details).to eq("tax_error" => "commit_failed", "tax_error_message" => "Fonoa still answers calculated")
@@ -46,8 +48,9 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
           .and_raise(BaseService::ThrottlingError.new(provider_name: "fonoa"))
       end
 
-      it "records a commit_failed tax error once the attempts run out" do
-        perform_enqueued_jobs { described_class.perform_later(invoice) }
+      it "records a commit_failed tax error and raises once the attempts run out" do
+        expect { perform_enqueued_jobs { described_class.perform_later(invoice) } }
+          .to raise_error(Minitest::UnexpectedError) { |e| expect(e.error).to be_a(BaseService::ThrottlingError) }
 
         expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "commit_failed")
       end
