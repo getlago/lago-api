@@ -1,0 +1,168 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
+  subject(:result) { described_class.call(organization_ids:, time_budget:) }
+
+  include_context "with clickhouse availability"
+
+  let(:connection) { Clickhouse::BaseRecord.connection }
+  let(:organization_ids) { [SecureRandom.uuid, SecureRandom.uuid] }
+  let(:other_organization_id) { SecureRandom.uuid }
+  let(:time_budget) { 1.minute }
+
+  # The listed tables of the test database that store rows: the self-hosted dead letter queues are Kafka tables.
+  let(:tables) do
+    connection.select_values(Clickhouse::BaseRecord.sanitize_sql_array([<<~SQL, Organizations::Purge::CLICKHOUSE_TABLES.keys]))
+      SELECT name FROM system.tables WHERE database = currentDatabase() AND name IN (?) AND engine LIKE '%MergeTree' ORDER BY name
+    SQL
+  end
+
+  before do
+    stub_const("#{described_class}::POLL_INTERVAL", 0.05.seconds)
+    [*organization_ids, other_organization_id].each { |id| tables.each { insert_row(it, id) } }
+  end
+
+  # One row per organization, with every datetime column set to now so that no TTL drops it.
+  def insert_row(table, organization_id)
+    datetimes = connection.select_values(<<~SQL)
+      SELECT name FROM system.columns
+      WHERE database = currentDatabase() AND table = '#{table}' AND default_kind = '' AND type LIKE '%DateTime%'
+    SQL
+    columns = ["organization_id", *datetimes].join(", ")
+    values = [connection.quote(organization_id), *datetimes.map { "now()" }].join(", ")
+
+    connection.execute("INSERT INTO #{table} (#{columns}) VALUES (#{values})", format: nil)
+  end
+
+  def count(table, ids)
+    connection.select_value(Clickhouse::BaseRecord.sanitize_sql_array(["SELECT count() FROM #{table} WHERE organization_id IN (?)", ids])).to_i
+  end
+
+  def mutations(table)
+    connection.select_value(Clickhouse::BaseRecord.sanitize_sql_array([<<~SQL, table, organization_ids.first])).to_i
+      SELECT count() FROM system.mutations WHERE database = currentDatabase() AND table = ? AND position(command, ?) > 0
+    SQL
+  end
+
+  it "deletes the rows of the organizations from every table, waits for ClickHouse, and keeps the other rows" do
+    expect(tables).to include("events_raw", "events_enriched", "activity_logs", "usage_buckets_15m")
+
+    expect(result.finished).to be(true)
+    expect(result.deleted_counts).to eq(tables.to_h { ["clickhouse.#{it}", 2] }) # one row per organization
+    tables.each do |table|
+      expect(count(table, organization_ids)).to eq(0), table
+      expect(count(table, [other_organization_id])).to eq(1), table
+    end
+  end
+
+  it "issues no delete on a rerun" do
+    described_class.call(organization_ids:, time_budget:)
+
+    expect { expect(result.finished).to be(true) }.not_to change { mutations("events_raw") }
+    expect(result.deleted_counts).to eq({})
+  end
+
+  context "when the time budget is spent before ClickHouse has applied the deletes" do
+    let(:time_budget) { 0 }
+
+    before { connection.execute("SYSTEM STOP MERGES events_raw") }
+    after { connection.execute("SYSTEM START MERGES events_raw") }
+
+    it "is not finished, and the next run waits for the running delete instead of issuing it again" do
+      expect(result.finished).to be(false)
+      expect(result.deleted_counts).to include("clickhouse.events_raw" => 2)
+      expect(count("events_raw", organization_ids)).to eq(2)
+
+      rerun = nil
+      expect { rerun = described_class.call(organization_ids:, time_budget:) }.not_to change { mutations("events_raw") }
+      expect(rerun.finished).to be(false)
+      expect(rerun.deleted_counts).to eq({})
+
+      connection.execute("SYSTEM START MERGES events_raw")
+      expect(described_class.call(organization_ids:, time_budget: 1.minute).finished).to be(true)
+      expect(count("events_raw", organization_ids)).to eq(0)
+    end
+  end
+
+  context "when a delete of the organizations is failing" do
+    let(:time_budget) { 0.2.seconds }
+
+    # Fails on the part holding the row whose code is `boom`, which ClickHouse keeps retrying.
+    before do
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "INSERT INTO events_raw (organization_id, code, ingested_at) VALUES (?, 'boom', now())", organization_ids.first
+      ]), format: nil)
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "ALTER TABLE events_raw DELETE WHERE organization_id IN (?) AND throwIf(code = 'boom') = 0", organization_ids
+      ]))
+
+      Timeout.timeout(10) do
+        sleep(0.05) until connection.select_value(<<~SQL).to_i.positive?
+          SELECT count() FROM system.mutations WHERE database = currentDatabase() AND latest_fail_reason != '' AND command LIKE '%throwIf%'
+        SQL
+      end
+    end
+
+    after do
+      connection.execute("KILL MUTATION WHERE database = currentDatabase() AND table = 'events_raw' AND command LIKE '%throwIf%' SYNC")
+    end
+
+    it "waits for it without issuing another, and raises a temporary error naming it once the time budget is spent" do
+      issued = mutations("events_raw")
+
+      expect { result }.to raise_error(described_class::TemporaryError, /\Amutation mutation_\d+\.txt on events_raw is failing\z/)
+      expect(mutations("events_raw")).to eq(issued)
+    end
+  end
+
+  context "with a dead letter queue storing events in JSON, as in Cloud" do
+    let(:queue) { "purge_spec_dead_letter_queue" }
+
+    before do
+      stub_const("Organizations::Purge::CLICKHOUSE_TABLES", {queue => "toString(event.organization_id)"})
+      connection.execute("CREATE TABLE #{queue} (failed_at DateTime64(3), event JSON) ENGINE = MergeTree ORDER BY failed_at")
+      rows = [*organization_ids, other_organization_id].map { {failed_at: "2026-01-01 00:00:00", event: {organization_id: it, code: "api"}}.to_json }
+      connection.execute("INSERT INTO #{queue} FORMAT JSONEachRow #{rows.join(" ")}", format: nil)
+    end
+
+    after { connection.execute("DROP TABLE IF EXISTS #{queue}") }
+
+    it "deletes the events of the organizations" do
+      expect(result.finished).to be(true)
+      expect(result.deleted_counts).to eq("clickhouse.#{queue}" => 2)
+      expect(connection.select_values("SELECT toString(event.organization_id) FROM #{queue}")).to eq([other_organization_id])
+    end
+  end
+
+  context "without ClickHouse" do
+    let(:clickhouse_enabled) { nil }
+
+    it "deletes nothing" do
+      expect(result.finished).to be(true)
+      expect(result.deleted_counts).to eq({})
+      expect(count("events_raw", organization_ids)).to eq(2)
+    end
+  end
+
+  context "when ClickHouse cannot be reached" do
+    before { allow(connection).to receive(:select_values).and_raise(Net::ReadTimeout) }
+
+    it "raises a temporary error naming the error class" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse unreachable: Net::ReadTimeout")
+    end
+  end
+
+  context "when ClickHouse refuses a statement" do
+    # An unknown column: ClickHouse quotes the statement, with the ids, in its message.
+    before { stub_const("Organizations::Purge::CLICKHOUSE_TABLES", {"events_raw" => "unknown_column"}) }
+
+    it "raises an error naming the ClickHouse error code only" do
+      expect { result }.to raise_error(described_class::Error, "ClickHouse error 47") do |error|
+        expect(error).not_to be_a(described_class::TemporaryError)
+        expect(error.cause.message).to include(organization_ids.first)
+      end
+    end
+  end
+end

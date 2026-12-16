@@ -6,10 +6,10 @@ module OrganizationDeletionRequests
   # A pending request starts once its `purge_at` has passed, unless an invoice of the organization or its sandbox is
   # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
   # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
-  # disconnects what Lago keeps outside its database before any row is deleted, then purges the sandbox, then the
-  # production, for at most `time_budget` per call; `resume` tells the job to run again. The transaction that deletes
-  # the production row also marks the request purged. A run that finds another one purging the organization leaves
-  # the request to it.
+  # disconnects what Lago keeps outside its database before any row is deleted, then deletes both organizations from
+  # ClickHouse and waits for it, then purges the sandbox, then the production, for at most `time_budget` per call;
+  # `resume` tells the job to run again. The transaction that deletes the production row also marks the request purged.
+  # A run that finds another one purging the organization leaves the request to it.
   #
   # A temporary error leaves the request as it was, with the error and the count of temporary failures in a row in
   # `last_error`, for the hourly clock to try again; the MAX_TEMPORARY_FAILURES-th fails it. Any other error fails the
@@ -29,11 +29,15 @@ module OrganizationDeletionRequests
       LagoHttpClient::HttpError,
       *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
       Integrations::Aggregator::DeleteConnectionService::DeletionFailed,
+      Organizations::PurgeClickhouseService::TemporaryError,
       ActiveRecord::LockWaitTimeout,
       ActiveRecord::QueryCanceled
     ].freeze
     # Errors whose message is built by Lago from ids, codes and statuses only.
-    SAFE_MESSAGE_ERRORS = [Integrations::Aggregator::DeleteConnectionService::DeletionFailed].freeze
+    SAFE_MESSAGE_ERRORS = [
+      Integrations::Aggregator::DeleteConnectionService::DeletionFailed,
+      Organizations::PurgeClickhouseService::Error
+    ].freeze
 
     def initialize(deletion_request:, time_budget: TIME_BUDGET)
       @deletion_request = deletion_request
@@ -46,6 +50,7 @@ module OrganizationDeletionRequests
 
       result.deletion_request = deletion_request
       result.resume = false
+      @deadline = monotonic_now + time_budget.to_f
       return result unless start
 
       production = Organization.find_by(id: deletion_request.organization_id)
@@ -54,6 +59,7 @@ module OrganizationDeletionRequests
       sandbox = production.sandbox_organization
       # Before any row is deleted: the credentials to reach the outside go with the rows.
       DisconnectService.call!(organizations: [sandbox, production].compact) if deletion_request.deleted_counts.empty?
+      return result unless purge_clickhouse([sandbox, production].compact)
 
       sandbox ? purge_sandbox(sandbox) : purge_production(production)
       result
@@ -65,7 +71,7 @@ module OrganizationDeletionRequests
 
     private
 
-    attr_reader :deletion_request, :time_budget
+    attr_reader :deletion_request, :time_budget, :deadline
 
     # Whether the request is purging once called: a due pending request starts unless something holds it.
     def start
@@ -97,10 +103,19 @@ module OrganizationDeletionRequests
       trace(:held, reason:)
     end
 
+    # Before the production row goes, and with it the request's `purged` mark, every ClickHouse delete must be applied.
+    # Checked again on each run, which issues again only a delete ClickHouse no longer runs.
+    def purge_clickhouse(organizations)
+      purge = Organizations::PurgeClickhouseService.call!(organization_ids: organizations.map(&:id), time_budget: time_left)
+      save_progress(purge.deleted_counts) if purge.deleted_counts.any? || !purge.finished
+      result.resume = !purge.finished
+      purge.finished
+    end
+
     def purge_sandbox(sandbox)
       return unless (purge = purge_organization(sandbox))
 
-      save_progress(sandbox, purge)
+      save_progress(purge.deleted_counts, versions_cursors: {sandbox.id => purge.versions_cursor})
       result.resume = true
     end
 
@@ -110,7 +125,7 @@ module OrganizationDeletionRequests
       if purge.finished
         trace(:purged, deleted_rows: deletion_request.deleted_counts.values.sum)
       else
-        save_progress(production, purge)
+        save_progress(purge.deleted_counts, versions_cursors: {production.id => purge.versions_cursor})
         result.resume = true
       end
     end
@@ -119,7 +134,7 @@ module OrganizationDeletionRequests
     # still running: that run saves its progress and asks for the next one, so this one leaves the request as it is.
     def purge_organization(organization, **)
       versions_cursor = deletion_request.versions_cursors[organization.id].to_i
-      Organizations::PurgeService.call!(organization:, time_budget:, versions_cursor:, **)
+      Organizations::PurgeService.call!(organization:, time_budget: time_left, versions_cursor:, **)
     rescue BaseService::ConflictFailure => e
       raise unless e.code == "purge_in_progress"
 
@@ -134,14 +149,14 @@ module OrganizationDeletionRequests
 
     # Touches the request even when nothing was deleted: the clock restarts a purging request left untouched. A finished
     # slice also resets the count of temporary failures.
-    def save_progress(organization, purge)
+    def save_progress(deleted_counts, versions_cursors: {})
       deletion_request.update!(
-        deleted_counts: merged_counts(purge.deleted_counts),
-        versions_cursors: deletion_request.versions_cursors.merge(organization.id => purge.versions_cursor),
+        deleted_counts: merged_counts(deleted_counts),
+        versions_cursors: deletion_request.versions_cursors.merge(versions_cursors),
         last_error: nil,
         updated_at: Time.current
       )
-      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{purge.deleted_counts.to_json}")
+      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{deleted_counts.to_json}")
     end
 
     def merged_counts(deleted_counts)
@@ -200,6 +215,15 @@ module OrganizationDeletionRequests
       end
 
       details.compact
+    end
+
+    # What is left of `time_budget` once ClickHouse has been waited for.
+    def time_left
+      [deadline - monotonic_now, 0].max
+    end
+
+    def monotonic_now
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
     # One log line per transition, and a Slack alert for the ones CS follows.

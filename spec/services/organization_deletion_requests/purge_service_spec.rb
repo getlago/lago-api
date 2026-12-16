@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe OrganizationDeletionRequests::PurgeService do
   subject(:result) { described_class.call(deletion_request:, time_budget:) }
 
+  include_context "with clickhouse availability"
+
   let(:organization) { create(:organization, deletion_requested_at: 91.days.ago) }
   let(:deletion_request) do
     create(:organization_deletion_request, organization_id: organization.id, purge_at:, status:, last_error:, deleted_counts:,
@@ -17,6 +19,7 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
   let(:versions_cursors) { {} }
   let(:time_budget) { 1.minute }
   let(:customer) { create(:customer, organization:) }
+  let(:clickhouse_enabled) { nil }
 
   before do
     customer
@@ -208,6 +211,91 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       # One customer in the sandbox, then one in the production.
       expect(deletion_request.deleted_counts["customers"]).to eq(2)
       expect(OrganizationDeletionRequests::DisconnectService).to have_received(:call!).once
+    end
+  end
+
+  context "when ClickHouse holds rows of the organization and its sandbox", clickhouse: true do
+    let(:clickhouse_enabled) { "true" }
+    let(:organization) { create(:organization, :with_sandbox, deletion_requested_at: 91.days.ago) }
+    let(:sandbox) { organization.sandbox_organization }
+    let(:other_organization) { create(:organization) }
+    let(:clickhouse) { Clickhouse::BaseRecord.connection }
+    let(:time_budget) { 0 }
+
+    before do
+      stub_const("Organizations::PurgeClickhouseService::POLL_INTERVAL", 0.05.seconds)
+      [organization, sandbox, other_organization].each do
+        clickhouse.execute(sanitize("INSERT INTO events_raw (organization_id, ingested_at) VALUES (?, now())", it.id), format: nil)
+      end
+    end
+
+    def sanitize(sql, *values)
+      Clickhouse::BaseRecord.sanitize_sql_array([sql, *values])
+    end
+
+    def events(*organizations)
+      clickhouse.select_value(sanitize("SELECT count() FROM events_raw WHERE organization_id IN (?)", organizations.map(&:id))).to_i
+    end
+
+    it "deletes them first, and purges the organizations once ClickHouse has applied the deletes" do
+      expect(result.resume).to be(true)
+      expect(Organization.where(id: [organization.id, sandbox.id]).count).to eq(2)
+      expect(deletion_request.reload).to be_purging
+      expect(deletion_request.deleted_counts).to eq("clickhouse.events_raw" => 2)
+
+      expect(described_class.call(deletion_request: deletion_request.reload, time_budget: 1.minute).resume).to be(true)
+      expect(events(organization, sandbox)).to eq(0)
+      expect(Organization.exists?(sandbox.id)).to be(false)
+
+      expect(described_class.call(deletion_request: deletion_request.reload, time_budget: 1.minute).resume).to be(false)
+      deletion_request.reload
+      expect(deletion_request).to be_purged
+      expect(deletion_request.deleted_counts).to include("clickhouse.events_raw" => 2, "customers" => 1)
+      expect(events(other_organization)).to eq(1)
+    end
+
+    context "without ClickHouse" do
+      let(:clickhouse_enabled) { nil }
+      let(:time_budget) { 1.minute }
+
+      it "purges the organizations without reaching ClickHouse" do
+        described_class.call(deletion_request:, time_budget:)
+        described_class.call(deletion_request: deletion_request.reload, time_budget:)
+
+        expect(deletion_request.reload).to be_purged
+        expect(deletion_request.deleted_counts.keys).not_to include(a_string_starting_with("clickhouse."))
+        expect(events(organization, sandbox)).to eq(2)
+      end
+    end
+
+    context "when ClickHouse cannot be reached" do
+      before { allow(clickhouse).to receive(:select_values).and_raise(Net::ReadTimeout) }
+
+      it "keeps the request purging with a temporary failure, and deletes nothing" do
+        expect(result.resume).to be(false)
+
+        deletion_request.reload
+        expect(deletion_request).to be_purging
+        expect(deletion_request.last_error).to eq(
+          "class" => "Organizations::PurgeClickhouseService::TemporaryError",
+          "message" => "ClickHouse unreachable: Net::ReadTimeout",
+          "temporary_failures" => 1
+        )
+        expect(Organization.exists?(sandbox.id)).to be(true)
+      end
+    end
+
+    context "when ClickHouse refuses a statement" do
+      before { stub_const("Organizations::Purge::CLICKHOUSE_TABLES", {"events_raw" => "unknown_column"}) }
+
+      it "fails the request with the ClickHouse error code, not its message, before deleting anything" do
+        expect { result }.to raise_error(Organizations::PurgeClickhouseService::Error)
+
+        deletion_request.reload
+        expect(deletion_request).to be_failed
+        expect(deletion_request.last_error).to eq("class" => "Organizations::PurgeClickhouseService::Error", "message" => "ClickHouse error 47")
+        expect(Organization.exists?(sandbox.id)).to be(true)
+      end
     end
   end
 
