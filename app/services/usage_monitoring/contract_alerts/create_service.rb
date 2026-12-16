@@ -133,8 +133,9 @@ module UsageMonitoring
         unknown = window.keys - %w[type]
         return validation_error(:"window.#{unknown.first}", "value_is_invalid") if unknown.any?
 
-        if ContractAlert::WINDOW_TYPES.value?(window[:type])
-          window[:type]
+        type = window[:type].to_s
+        if ContractAlert::WINDOW_TYPES.value?(type)
+          type
         else
           validation_error(:"window.type", "value_is_invalid", allowed_values: ContractAlert::WINDOW_TYPES.values)
         end

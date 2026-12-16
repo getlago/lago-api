@@ -231,12 +231,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
     end
   end
 
-  context "with a lifetime window" do
-    let(:params) { super().merge(window: {type: "lifetime"}) }
+  ["lifetime", :lifetime].each do |type|
+    context "with a lifetime window type #{type.inspect}" do
+      let(:params) { super().merge(window: {type:}) }
 
-    it "creates a lifetime alert" do
-      expect(result).to be_success
-      expect(result.alert).to have_attributes(alert_type: "usage_units", product:, product_filter:, window_type: "lifetime")
+      it "creates a lifetime alert" do
+        expect(result).to be_success
+        expect(result.alert).to have_attributes(alert_type: "usage_units", product:, product_filter:, window_type: "lifetime")
+      end
     end
   end
 
