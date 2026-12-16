@@ -1,0 +1,127 @@
+# On a v1 organization, a subscription starts with the entitlements of its
+# plan. An override of one privilege leaves the other on the plan value; an
+# override set back to the plan value is dropped; a null value is refused and
+# changes nothing.
+# Entitlement::SubscriptionEntitlementsUpdateService#call writes the overrides
+# (Entitlement::SubscriptionEntitlementCoreUpdateService#call drops one equal to
+# the plan value), and Entitlement::SubscriptionEntitlementQuery#call merges the
+# plan and subscription values of the read.
+kind: flow
+description: overrides one plan value on a subscription, sets it back, and refuses a null value
+api_version: 1
+organization:
+  premium: true
+  webhook_endpoint: false
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  plan: { code: pro }
+  sub: { type: subscription }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
+
+  # The subscription starts with the plan entitlements.
+  - get: subscriptions/sub/entitlements
+    as: initial
+  - expect:
+      $initial:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, plan_value: 2, override_value: null, config: {} }
+              overrides: {}
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+              overrides: {}
+
+  # Override one privilege: the other keeps the plan value.
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { max: 50 } } }
+  - get: subscriptions/sub/entitlements
+    as: overridden
+  - expect:
+      $overridden:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, plan_value: 2, override_value: null, config: {} }
+              overrides: { max: 50 }
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+              overrides: {}
+
+  # Set the override back to the plan value: the override is dropped.
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { max: 10 } } }
+  - get: subscriptions/sub/entitlements
+    as: set_back
+  - expect:
+      $set_back:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, plan_value: 2, override_value: null, config: {} }
+              overrides: {}
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+              overrides: {}
+
+  # A null privilege value is refused and changes nothing.
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { max: null } } }
+    error:
+      status: 422
+      code: validation_errors
+      details: { privilege.value: [value_is_mandatory] }
+  - get: subscriptions/sub/entitlements
+    as: after_null
+  - expect:
+      $after_null:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, plan_value: 2, override_value: null, config: {} }
+              overrides: {}
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+              overrides: {}

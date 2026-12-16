@@ -1,0 +1,97 @@
+# A contract removes one privilege of a plan feature with a null value, and
+# removes a whole plan feature. The removed value stays listed with a null
+# value and the contract as source; the removed feature leaves the list.
+# Setting the removed privilege again, or granting the removed feature again,
+# brings them back as contract values. The catalog plan does not change.
+# Entitlement::ContractFeaturePrivilegeRemoveService#call removes the value
+# (called by Entitlement::ContractEntitlementValueUpdateService#call for a null
+# value), Entitlement::ContractFeatureRemoveService#call removes the feature,
+# Entitlement::ContractEntitlementGrantService#call grants it again, and
+# Entitlement::SubscriptionEntitlementQuery#call merges the read.
+kind: flow
+description: removes a plan value and a plan feature from a contract, then brings both back
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+  webhook_endpoint: false
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: a.com }] } }
+
+  # Remove one privilege of a plan feature, then the whole other feature.
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+  - delete: contracts/ctr/entitlements/sso
+  # The removed plan value stays listed with a null value; the removed feature leaves the list.
+  - get: contracts/ctr/entitlements
+    as: removed
+  - expect:
+      $removed:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              unordered:
+                - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                - { privilege_code: admins, value: null, plan_value: 2, source: contract }
+
+  # Setting a removed privilege, or granting a removed feature, brings it back.
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: 5 }
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: b.com }] } }
+  - get: contracts/ctr/entitlements
+    as: restored
+  - expect:
+      $restored:
+        unordered:
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values:
+                unordered:
+                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                  - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: domains, value: b.com, plan_value: a.com, source: contract }]
+
+  # The catalog plan never changed through the contract.
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - expect:
+      $plan_entitlements:
+        unordered:
+          - exact:
+              lago_id: { format: uuid }
+              plan_code: pro
+              feature_code: seats
+              values:
+                unordered:
+                  - { privilege_code: max, value: 10 }
+                  - { privilege_code: admins, value: 2 }
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+          - exact:
+              lago_id: { format: uuid }
+              plan_code: pro
+              feature_code: sso
+              values: [{ privilege_code: domains, value: a.com }]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null

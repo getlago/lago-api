@@ -1,0 +1,85 @@
+# On a v1 organization, a subscription removes one privilege of a plan feature
+# and a whole plan feature: both leave the read. Writing the removed privilege
+# or feature again brings them back as overrides. The plan does not change.
+# Entitlement::SubscriptionFeaturePrivilegeRemoveService#call removes the
+# privilege, Entitlement::SubscriptionFeatureRemoveService#call removes the
+# feature, Entitlement::SubscriptionEntitlementsUpdateService#call writes them
+# again, and Entitlement::SubscriptionEntitlementQuery#call merges the read.
+kind: flow
+description: removes a plan privilege and a plan feature from a subscription, then brings both back
+api_version: 1
+organization:
+  premium: true
+  webhook_endpoint: false
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  plan: { code: pro }
+  sub: { type: subscription }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
+
+  # Remove one privilege of a plan feature, then the whole other feature.
+  - delete: subscriptions/sub/entitlements/seats/privileges/admins
+  - delete: subscriptions/sub/entitlements/sso
+  - get: subscriptions/sub/entitlements
+    as: removed
+  - expect:
+      $removed:
+        - exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+            overrides: {}
+
+  # Writing a removed privilege or feature again brings it back.
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { admins: 5 }, sso: { domains: b.com } } }
+  - get: subscriptions/sub/entitlements
+    as: restored
+  - expect:
+      $restored:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
+              overrides: { admins: 5 }
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: b.com, plan_value: a.com, override_value: b.com, config: {} }
+              overrides: { domains: b.com }
+
+  # The plan never changed through the subscription.
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - expect:
+      $plan_entitlements:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges:
+                - { code: domains, name: null, value_type: string, value: a.com, config: {} }
