@@ -63,6 +63,15 @@ RSpec.describe Customers::UpdateTopWalletCodeService do
       expect(customer.reload.top_wallet_code).to eq("wallet_b")
     end
 
+    it "keeps a wallet whose expiration date is still ahead" do
+      create_wallet("wallet_a", priority: 1, expiration_at: 1.hour.from_now)
+      create_wallet("wallet_b", priority: 2)
+
+      result
+
+      expect(customer.reload.top_wallet_code).to eq("wallet_a")
+    end
+
     it "clears the code when no wallet has credit left" do
       create_wallet("wallet_a", ongoing_balance_cents: 0)
 

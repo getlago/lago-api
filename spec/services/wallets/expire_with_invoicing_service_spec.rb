@@ -231,6 +231,7 @@ RSpec.describe Wallets::ExpireWithInvoicingService, :premium, transaction: false
 
     before do
       next_wallet
+      wallet.update!(ongoing_balance_cents: 1000)
       customer.update!(top_wallet_code: wallet.code)
     end
 
@@ -252,6 +253,15 @@ RSpec.describe Wallets::ExpireWithInvoicingService, :premium, transaction: false
 
         expect(wallet.reload.status).to eq("active")
         expect(customer.reload.top_wallet_code).to eq("next_wallet")
+      end
+
+      it "clears the code when the next wallet has no credit left" do
+        next_wallet.update!(ongoing_balance_cents: 0)
+
+        expect(result).to be_success
+
+        expect(wallet.reload.status).to eq("active")
+        expect(customer.reload.top_wallet_code).to be_nil
       end
     end
 
