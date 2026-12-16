@@ -1,0 +1,99 @@
+# With the api_permissions premium integration, the v2 contract entitlement
+# routes need the `contract` permission of the API key: `plan` and `feature`
+# permissions do not open them. A key with `contract: [read]` reads them and
+# gets 403 on every write, which changes nothing and sends no
+# contract_entitlement webhook, while a key with `plan: [write]` still changes
+# the plan value that the contract inherits. Api::BaseController#authorize
+# (ApiKey#permit? with the controller's resource_name, "contract" in
+# Api::V2::Contracts::EntitlementsController) decides it. The contract
+# entitlement request spec has no "requires API permission" example.
+kind: flow
+description: guards contract entitlements with the contract permission of the API key
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+  premium: true
+  premium_integrations: [api_permissions]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+  plan_seats:
+    type: value
+    value: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  contract: { external_id: ctr }
+  contract_reader: { type: api_key, permissions: { contract: [read] } }
+  catalog_writer: { type: api_key, permissions: { plan: [read, write], feature: [read, write] } }
+
+steps:
+  - post: plans/pro/entitlements
+    body: $plan_seats
+  - webhooks
+
+  # Plan and feature permissions do not open the contract routes
+  - get: contracts/ctr/entitlements
+    api_key: $catalog_writer
+    error: { status: 403, code: read_action_not_allowed_for_contract, details: [] }
+  - get: contracts/ctr/entitlements/seats
+    api_key: $catalog_writer
+    error: { status: 403, code: read_action_not_allowed_for_contract, details: [] }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+    api_key: $catalog_writer
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+
+  # A read-only contract key reads
+  - get: contracts/ctr/entitlements
+    api_key: $contract_reader
+    as: entitlements
+  - expect:
+      $entitlements:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+
+  # and is refused on every write
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 50 }] } }
+    api_key: $contract_reader
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+    api_key: $contract_reader
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+  - patch: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+    api_key: $contract_reader
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+  - delete: contracts/ctr/entitlements/seats/values/max
+    api_key: $contract_reader
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+  - delete: contracts/ctr/entitlements/seats
+    api_key: $contract_reader
+    error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
+
+  - get: contracts/ctr/entitlements/seats
+    api_key: $contract_reader
+    as: unchanged
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $unchanged: { exact: $entitlements.0 }
+      $webhooks: []
+
+  # The plan key changes the plan value, which the contract inherits
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+    api_key: $catalog_writer
+  - get: contracts/ctr/entitlements/seats
+    api_key: $contract_reader
+    as: inherited
+  - expect:
+      $inherited:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]

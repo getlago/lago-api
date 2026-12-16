@@ -1,0 +1,114 @@
+# Without the product_catalog flag, every native v2 feature, privilege, catalog
+# plan entitlement and contract entitlement route answers 403
+# feature_unavailable, before any lookup or pagination check, and writes
+# nothing: the feature and the legacy plan entitlement built through v1 read
+# the same afterwards, and no webhook is sent. Api::RequiresProductCatalog#ensure_product_catalog!,
+# included by Api::V2::BaseController ahead of the cursor callback and the
+# record lookups, decides it. The contract routes have no product_catalog: false
+# example in their request spec.
+kind: flow
+description: refuses every v2 entitlement route without the product catalog and writes nothing
+api_version: 2
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  plan: { code: pro }
+
+steps:
+  - post: /api/v1/plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10 } } }
+  - get: /api/v1/features/seats
+    as: feature_before
+  - get: /api/v1/plans/pro/entitlements
+    as: plan_entitlements_before
+  - expect:
+      $plan_entitlements_before:
+        - code: seats
+          privileges: [{ code: max, value_type: integer, value: 10 }]
+  - webhooks
+
+  # Features
+  - get: features
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - post: features
+    body: { feature: { code: storage, name: Storage, privileges: [] } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - get: features/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - patch: features/seats
+    body: { feature: { name: Renamed } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - put: features/seats
+    body: { feature: { name: Renamed } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: features/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+
+  # Privileges
+  - get: features/seats/privileges
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - post: features/seats/privileges
+    body: { privilege: { code: min, value_type: integer } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - get: features/seats/privileges/max
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - patch: features/seats/privileges/max
+    body: { privilege: { name: Maximum } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - put: features/seats/privileges/max
+    body: { privilege: { name: Maximum } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: features/seats/privileges/max
+    error: { status: 403, code: feature_unavailable, details: [] }
+
+  # Catalog plan entitlements, on the code of the legacy plan
+  - get: plans/pro/entitlements
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - get: plans/pro/entitlements/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - patch: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: plans/pro/entitlements/seats/values/max
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: plans/pro/entitlements/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+
+  # Contract entitlements: no contract exists, the 403 comes before the lookup,
+  # and before the offset parameter that the cursor list refuses with a 400.
+  - get: contracts/ctr/entitlements
+    params: { page: 2 }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - get: contracts/ctr/entitlements/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 20 }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - patch: contracts/ctr/entitlements/seats/values/max
+    body: { value: 20 }
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: contracts/ctr/entitlements/seats/values/max
+    error: { status: 403, code: feature_unavailable, details: [] }
+  - delete: contracts/ctr/entitlements/seats
+    error: { status: 403, code: feature_unavailable, details: [] }
+
+  # Nothing was written
+  - get: /api/v1/features/seats
+    as: feature_after
+  - get: /api/v1/plans/pro/entitlements
+    as: plan_entitlements_after
+  - webhooks
+  - expect:
+      $feature_after: { exact: $feature_before }
+      $plan_entitlements_after:
+        - exact: $plan_entitlements_before.0
+      $webhooks: []
