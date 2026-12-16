@@ -139,6 +139,19 @@ describe Api::V2::PlanWalletsController do
       expect(json[:plan_wallet].keys).to eq(flat_keys)
     end
 
+    %w[applied_rate_cards entitlements].each do |other_resource|
+      context "when the wallet template is coded #{other_resource}" do
+        let(:code) { create(:plan_wallet, organization:, catalog_plan:, code: other_resource, currency: "USD").code }
+
+        it "returns the wallet template" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan_wallet]).to include(plan_code: "pro", code: other_resource)
+        end
+      end
+    end
+
     context "when the wallet template has selectors", :bullet do
       before do
         product = create(:product, organization:, code: "api_calls")

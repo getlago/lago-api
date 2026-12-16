@@ -78,27 +78,28 @@ Rails.application.routes.draw do
         resources :rates, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "rate_cards/rates"
       end
       resources :plans, param: :code, code: /.*/, only: %i[index show create update] do
+        # Drawn first, with plan and wallet codes of one path segment: the plan code of the routes below is greedy, so
+        # `{plan}/wallets` would be read as the plan of a wallet coded `applied_rate_cards` or `entitlements`.
+        resources :wallets, param: :code, code: /[^\/]+/, constraints: {plan_code: /[^\/]+/},
+          only: %i[index create show update destroy], controller: "plan_wallets" do
+          scope module: :plan_wallets do
+            resources :credit_allocations, param: :code, code: /.*/, only: %i[index create show update destroy]
+            resources :alerts, param: :code, code: /.*/, only: %i[index create show update destroy]
+          end
+        end
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_rate_cards" do
           scope module: :plan_rate_cards do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
-        # The grant and the value routes are drawn before the wallets and the greedy :code destroy, so a privilege code
-        # `entitlements` or `wallets/...` stays theirs and a feature code containing `/values/` reaches the value destroy.
+        # The grant and the value routes are drawn before the greedy :code destroy, so a privilege code `entitlements` stays
+        # theirs and a feature code containing `/values/` reaches the value destroy.
         resources :entitlements, param: :feature_code, feature_code: /.*/, only: %i[create], controller: "plans/entitlements" do
           match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
           delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
         end
         # The greedy :code takes the rest of the path, so `.../seats/privileges/max` is the removal of a feature.
         resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
-        # The route with an alert code is drawn first, so an alert coded `alerts` is not read as a
-        # wallet code by the index.
-        resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_wallets" do
-          scope module: :plan_wallets do
-            resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
-            resources :alerts, only: %i[index create]
-          end
-        end
         draw(:plan_nested_api)
         # Drawn after the nested charge and entitlement routes (their codes are greedy), and before the entitlements catch-all below.
         scope module: :plans do

@@ -72,16 +72,12 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       }})
     end
 
-    # Stand-in until the credit allocation API exists: the factory creates the plan wallet credit allocation.
-    create(
-      :plan_wallet_credit_allocation,
-      organization:,
-      plan_wallet: PlanWallet.where(organization:).find_by!(code: "grants"),
-      product: organization.products.find_by!(code: "grants-product"),
-      code: "monthly-grant",
-      credit_amount_cents: 10_000,
-      billing_cycles:
-    )
+    api_call do
+      post_with_token(organization, "/api/v2/plans/grants-plan/wallets/grants/credit_allocations", {credit_allocation: {
+        code: "monthly-grant", trigger: "billing_cycle", product_code: "grants-product", credit_amount: "100",
+        priority: 50, billing_cycles:
+      }})
+    end
 
     travel_to(january + 5.minutes) do
       api_call do
