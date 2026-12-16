@@ -150,9 +150,9 @@ class Customer < ApplicationRecord
   has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
-  has_one :netsuite_customer, -> { order(:created_at, id) }, class_name: "IntegrationCustomers::NetsuiteCustomer"
-  has_one :xero_customer, -> { order(:created_at, id) }, class_name: "IntegrationCustomers::XeroCustomer"
-  has_one :quickbooks_customer, -> { order(:created_at, id) }, class_name: "IntegrationCustomers::QuickbooksCustomer"
+  has_one :netsuite_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::NetsuiteCustomer"
+  has_one :xero_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::XeroCustomer"
+  has_one :quickbooks_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::HubspotCustomer"
   has_one :salesforce_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::SalesforceCustomer"
 
