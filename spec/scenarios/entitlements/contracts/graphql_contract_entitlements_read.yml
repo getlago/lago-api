@@ -1,0 +1,133 @@
+# The contractEntitlements and contractEntitlement queries answer the effective entitlements of a contract as
+# GET /api/v2/contracts/{external_id}/entitlements(/{code}) does: the same features, newest granting row first, the
+# same privileges, newest first, with the same source, value and plan value (GraphQL gives values as strings), and
+# without a plan feature removed from the contract. Entitlement::SubscriptionEntitlementQuery#feature_order and
+# #privilege_order decide the order, Types::Entitlement::ContractEntitlementObject#source and
+# Types::Entitlement::ContractEntitlementPrivilegeObject#source the sources.
+# A plan value removed from the contract (`null` through REST) is left out: REST lists it and GraphQL does not yet.
+kind: flow
+description: reads the effective entitlements of a contract through REST and GraphQL
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats:
+    type: feature
+    name: Seats
+    privileges:
+      - { code: max, name: Max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  sso: { type: feature, name: SSO }
+  api:
+    type: feature
+    name: API
+    privileges: [{ code: calls, value_type: integer }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 100 }] } }
+  - delete: contracts/ctr/entitlements/sso
+
+  - get: contracts/ctr/entitlements
+    as: rest_list
+  - get: contracts/ctr/entitlements/seats
+    as: rest_seats
+  - expect:
+      $rest_list:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: api
+            source: contract
+            values: [{ privilege_code: calls, value: 100, plan_value: null, source: contract }]
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
+              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+      $rest_seats:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
+            - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+
+  - graphql: |
+      query($contractId: ID!) {
+        contractEntitlements(contractId: $contractId) {
+          collection {
+            code
+            name
+            description
+            source
+            privileges { code name valueType config { selectOptions } value planValue source }
+          }
+          metadata { totalCount }
+        }
+      }
+    variables: { contractId: $contract.lago_id }
+    permissions: [contracts:view]
+    as: graphql_list
+  - graphql: |
+      query($contractId: ID!, $featureCode: String!) {
+        contractEntitlement(contractId: $contractId, featureCode: $featureCode) {
+          code
+          source
+          privileges { code value planValue source }
+        }
+      }
+    variables: { contractId: $contract.lago_id, featureCode: seats }
+    permissions: [contracts:view]
+    as: graphql_seats
+  - expect:
+      $graphql_list:
+        exact:
+          collection:
+            - code: api
+              name: API
+              description: null
+              source: contract
+              privileges:
+                - { code: calls, name: null, valueType: integer, config: { selectOptions: null }, value: "100", planValue: null, source: contract }
+            - code: seats
+              name: Seats
+              description: null
+              source: plan
+              privileges:
+                - { code: tier, name: null, valueType: select, config: { selectOptions: [basic, gold] }, value: gold, planValue: gold, source: plan }
+                - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "50", planValue: "10", source: contract }
+          metadata: { totalCount: 2 }
+      $graphql_seats:
+        exact:
+          code: seats
+          source: plan
+          privileges:
+            - { code: tier, value: gold, planValue: gold, source: plan }
+            - { code: max, value: "50", planValue: "10", source: contract }
+
+  # A plan feature removed from the contract is not found on either side.
+  - get: contracts/ctr/entitlements/sso
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - graphql: |
+      query($contractId: ID!, $featureCode: String!) {
+        contractEntitlement(contractId: $contractId, featureCode: $featureCode) { code }
+      }
+    variables: { contractId: $contract.lago_id, featureCode: sso }
+    permissions: [contracts:view]
+    error: { code: not_found, details: { feature: [not_found] } }

@@ -1,0 +1,112 @@
+# removeCatalogPlanEntitlement returns the feature code and sends the same plan_entitlement.deleted webhook as
+# DELETE /api/v2/plans/{code}/entitlements/{feature_code}: the entitlement with the values it had and its deleted_at.
+# Both then answer not found for the removed feature. Entitlement::PlanEntitlementDestroyService#call removes the
+# entitlement and #send_deleted_events sends the webhook; Mutations::Entitlement::RemoveCatalogPlanEntitlement#resolve
+# and Api::V2::Plans::EntitlementsController#destroy answer the missing feature.
+kind: flow
+description: removes catalog plan entitlements through GraphQL and REST with the same webhook
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    name: Seats
+    privileges:
+      - { code: max, name: Max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  sso: { type: feature, name: SSO }
+  catalog_plan: { code: pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
+    as: seats_entitlement
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso } }
+    as: sso_entitlement
+  - webhooks
+
+  # GraphQL removal.
+  - graphql: |
+      mutation($input: RemoveCatalogPlanEntitlementInput!) {
+        removeCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
+    permissions: [plans:update]
+    as: removed
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $removed: { exact: { featureCode: seats } }
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.deleted
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $seats_entitlement.lago_id
+              plan_code: pro
+              feature_code: seats
+              values:
+                - { privilege_code: tier, value: gold }
+                - { privilege_code: max, value: 10 }
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: { format: timestamp }
+  - get: plans/pro/entitlements/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - graphql: |
+      mutation($input: RemoveCatalogPlanEntitlementInput!) {
+        removeCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
+    permissions: [plans:update]
+    error: { code: not_found, details: { feature: [not_found] } }
+
+  # REST removal of the other feature, read through GraphQL.
+  - delete: plans/pro/entitlements/sso
+    as: rest_removed
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $rest_removed:
+        exact:
+          lago_id: $sso_entitlement.lago_id
+          plan_code: pro
+          feature_code: sso
+          values: []
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: { format: timestamp_usec }
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.deleted
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $sso_entitlement.lago_id
+              plan_code: pro
+              feature_code: sso
+              values: []
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: { format: timestamp }
+  - graphql: |
+      query($catalogPlanId: ID!) {
+        catalogPlanEntitlements(catalogPlanId: $catalogPlanId) { collection { code } metadata { totalCount } }
+      }
+    variables: { catalogPlanId: $catalog_plan.lago_id }
+    permissions: [plans:view]
+    as: graphql_list
+  - delete: plans/pro/entitlements/sso
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - expect:
+      $graphql_list: { exact: { collection: [], metadata: { totalCount: 0 } } }

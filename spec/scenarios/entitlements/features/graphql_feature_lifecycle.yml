@@ -1,0 +1,228 @@
+# The feature query and mutations agree with /api/v2/features: a feature created through GraphQL reads the same
+# through REST and sends feature.created; a REST rename keeps the privileges, as GraphQL reads them; updateFeature
+# replaces the privileges, so a privilege left out loses its catalog plan values; features(searchTerm:) and
+# ?search_term= find the same features; destroyFeature removes the feature and its plan entitlements.
+# The feature writes send only feature.* webhooks: a catalog plan gets no plan_entitlement.* or plan.updated.
+# Entitlement::FeatureCreateService#call, Entitlement::FeatureUpdateService#call (partial: false through GraphQL,
+# true through REST), Entitlement::FeatureDestroyService#call and Entitlement::FeaturesQuery#call decide it.
+kind: flow
+description: creates, updates, searches and deletes a feature through GraphQL, read through REST
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  sso: { type: feature, name: SSO }
+  catalog_plan: { code: pro }
+
+steps:
+  # Create through GraphQL, read through REST.
+  - graphql: |
+      mutation($input: CreateFeatureInput!) {
+        createFeature(input: $input) {
+          id code name description privilegesCount
+          privileges { code name valueType config { selectOptions } }
+        }
+      }
+    variables:
+      input:
+        code: seats
+        name: Seats
+        description: Seat limits
+        privileges:
+          - { code: max, name: Max, valueType: integer }
+          - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
+    permissions: [features:create]
+    as: created
+  - expect:
+      $created:
+        code: seats
+        name: Seats
+        description: Seat limits
+        privilegesCount: 2
+        privileges:
+          unordered:
+            - { code: max, name: Max, valueType: integer, config: { selectOptions: null } }
+            - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
+  - get: features/seats
+    params: { expands: [privileges] }
+    as: fetched
+  - expect:
+      $fetched:
+        exact:
+          lago_id: $created.id
+          code: seats
+          name: Seats
+          description: Seat limits
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+          privileges:
+            - lago_id: { format: uuid }
+              feature_code: seats
+              code: tier
+              name: Tier
+              value_type: select
+              select_options: [basic, gold]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+            - lago_id: { format: uuid }
+              feature_code: seats
+              code: max
+              name: Max
+              value_type: integer
+              select_options: null
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+  - webhooks: { types: [feature.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.created
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Seats
+              description: Seat limits
+              privileges:
+                unordered:
+                  - { code: max, name: Max, value_type: integer, config: {} }
+                  - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
+              created_at: { format: timestamp }
+
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
+  - webhooks
+
+  # A REST rename keeps the privileges.
+  - put: features/seats
+    body: { feature: { name: Team seats } }
+  - graphql: |
+      query($code: String!) {
+        feature(code: $code) { code name description privilegesCount privileges { code } }
+      }
+    variables: { code: seats }
+    permissions: [features:view]
+    as: graphql_feature
+  - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
+  - expect:
+      $graphql_feature:
+        exact:
+          code: seats
+          name: Team seats
+          description: Seat limits
+          privilegesCount: 2
+          privileges: { unordered: [{ code: max }, { code: tier }] }
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Team seats
+              description: Seat limits
+              privileges:
+                unordered:
+                  - { code: max, name: Max, value_type: integer, config: {} }
+                  - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
+              created_at: { format: timestamp }
+
+  # updateFeature replaces the privileges: tier is left out, so the plan loses its tier value.
+  - graphql: |
+      mutation($input: UpdateFeatureInput!) {
+        updateFeature(input: $input) { code name privilegesCount privileges { code } }
+      }
+    variables:
+      input:
+        id: $created.id
+        name: Team seats
+        description: Seat limits
+        privileges: [{ code: max, name: Max, valueType: integer }]
+    permissions: [features:update]
+    as: updated
+  - get: plans/pro/entitlements/seats
+    as: plan_seats
+  - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
+  - expect:
+      $updated: { exact: { code: seats, name: Team seats, privilegesCount: 1, privileges: [{ code: max }] } }
+      $plan_seats:
+        exact:
+          lago_id: { format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values: [{ privilege_code: max, value: 10 }]
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Team seats
+              description: Seat limits
+              privileges: [{ code: max, name: Max, value_type: integer, config: {} }]
+              created_at: { format: timestamp }
+
+  # The same search through both APIs: sso matches neither its code, name nor description.
+  - graphql: |
+      query($searchTerm: String) {
+        features(searchTerm: $searchTerm) { collection { id code } metadata { totalCount } }
+      }
+    variables: { searchTerm: seat }
+    permissions: [features:view]
+    as: graphql_search
+  - get: features
+    params: { search_term: seat }
+    as: rest_search
+  - expect:
+      $graphql_search: { exact: { collection: [{ id: $created.id, code: seats }], metadata: { totalCount: 1 } } }
+      $rest_search:
+        - exact:
+            lago_id: $created.id
+            code: seats
+            name: Team seats
+            description: Seat limits
+            created_at: { format: timestamp_usec }
+            updated_at: { format: timestamp_usec }
+            deleted_at: null
+
+  # destroyFeature removes the feature and its plan entitlement, with feature.deleted only.
+  - graphql: |
+      mutation($input: DestroyFeatureInput!) {
+        destroyFeature(input: $input) { id code }
+      }
+    variables:
+      input: { id: $created.id }
+    permissions: [features:delete]
+    as: destroyed
+  - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
+  - get: plans/pro/entitlements
+    as: plan_list
+  - expect:
+      $destroyed: { exact: { id: $created.id, code: seats } }
+      # The body of feature.deleted is left out here: it renders the privileges after they are discarded.
+      $webhooks:
+        - webhook_type: feature.deleted
+          object_type: feature
+          organization_id: $organization.id
+          feature: { code: seats, name: Team seats, description: Seat limits }
+      $plan_list: []
+  - get: features/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - graphql: |
+      query($code: String!) {
+        feature(code: $code) { code }
+      }
+    variables: { code: seats }
+    permissions: [features:view]
+    error: { code: not_found, details: { feature: [not_found] } }

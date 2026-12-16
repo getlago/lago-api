@@ -1,0 +1,168 @@
+# createOrUpdateCatalogPlanEntitlement grants a feature to a catalog plan, then replaces its values: a privilege left
+# out of the input loses its value. The REST read gives the same entitlement, and each write sends the same
+# plan_entitlement.* webhook as REST: created, then updated, nothing for the same call again, and no plan.updated.
+# A REST value write is then read through GraphQL.
+# Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement#resolve calls
+# Entitlement::PlanEntitlementsUpdateService#call (partial: true, replace_values: true), whose
+# #send_entitlement_events decides the webhooks.
+kind: flow
+description: grants and replaces catalog plan values through GraphQL, read and notified as through REST
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    name: Seats
+    privileges:
+      - { code: max, name: Max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  catalog_plan: { code: pro }
+
+steps:
+  # Grant through GraphQL.
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code name privileges { code valueType value } }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "10" }, { privilegeCode: tier, value: basic }] }
+    permissions: [plans:update]
+    as: granted
+  - expect:
+      $granted:
+        exact:
+          code: seats
+          name: Seats
+          privileges:
+            - { code: tier, valueType: select, value: basic }
+            - { code: max, valueType: integer, value: "10" }
+  - get: plans/pro/entitlements/seats
+    as: fetched
+  - expect:
+      $fetched:
+        exact:
+          lago_id: { format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values:
+            - { privilege_code: tier, value: basic }
+            - { privilege_code: max, value: 10 }
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.created
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $fetched.lago_id
+              plan_code: pro
+              feature_code: seats
+              values:
+                - { privilege_code: tier, value: basic }
+                - { privilege_code: max, value: 10 }
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  # Replace through GraphQL: tier is left out, so its value is dropped.
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code privileges { code value } }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
+    permissions: [plans:update]
+    as: replaced
+  - expect:
+      $replaced:
+        exact:
+          code: seats
+          privileges: [{ code: max, value: "20" }]
+  - get: plans/pro/entitlements/seats
+    as: fetched
+  - expect:
+      $fetched:
+        exact:
+          lago_id: { format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values: [{ privilege_code: max, value: 20 }]
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $fetched.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 20 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  # The same call again changes nothing and sends nothing.
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code privileges { code value } }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
+    permissions: [plans:update]
+    as: replaced
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $replaced: { exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
+      $webhooks: []
+
+  # A REST value write, read through GraphQL, with the same webhook.
+  - put: plans/pro/entitlements/seats/values/tier
+    body: { value: gold }
+  - graphql: |
+      query($catalogPlanId: ID!) {
+        catalogPlanEntitlements(catalogPlanId: $catalogPlanId) { collection { code privileges { code value } } }
+      }
+    variables: { catalogPlanId: $catalog_plan.lago_id }
+    permissions: [plans:view]
+    as: graphql_list
+  - webhooks: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $graphql_list:
+        exact:
+          collection:
+            - code: seats
+              privileges:
+                - { code: tier, value: gold }
+                - { code: max, value: "20" }
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $fetched.lago_id
+              plan_code: pro
+              feature_code: seats
+              values:
+                - { privilege_code: tier, value: gold }
+                - { privilege_code: max, value: 20 }
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
