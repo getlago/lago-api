@@ -1,0 +1,73 @@
+# Copying a sandbox catalog plan to production (copyToProduction) copies its
+# entitlements and their values to the production plan. The copy passes
+# send_webhook: false, so production gets no plan_entitlement.* webhook and no
+# plan_entitlement.* activity log. Not confirmed by a run:
+# Entitlement::PlanEntitlementsUpdateService#render_entitlement_changes?
+# ignores send_webhook for a catalog plan, so reading the code suggests the copy
+# sends plan_entitlement.created for each entitlement (BUG-4 of the matrix).
+# CopyToProduction::Items::CatalogPlanItem#copy_entitlements! writes the
+# entitlements; CopyToProduction::CopyService#call runs the copy.
+kind: flow
+description: copies a sandbox catalog plan with its entitlements to production, without entitlement events
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+  self_serve: true
+  sandbox: { feature_flags: [product_catalog] }
+
+given:
+  seats: { type: feature, organization: $sandbox, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, organization: $sandbox, privileges: [{ code: enabled, value_type: boolean }] }
+  catalog_plan: { code: pro, name: Pro, organization: $sandbox }
+
+steps:
+  - post: plans/pro/entitlements
+    organization: $sandbox
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    organization: $sandbox
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - webhooks
+  - activity_logs
+
+  - graphql: |
+      mutation($input: CopyToProductionInput!) {
+        copyToProduction(input: $input) { id itemType code name }
+      }
+    variables:
+      input: { itemType: catalog_plan, id: $catalog_plan.lago_id }
+    organization: $sandbox
+    permissions: [copy_to_production:create]
+    as: copied
+  - expect:
+      $copied: { exact: { id: { format: uuid }, itemType: catalog_plan, code: pro, name: Pro } }
+
+  # Production holds the plan with the same entitlements and values.
+  - get: plans/pro/entitlements
+    as: production_list
+  - expect:
+      $production_list:
+        unordered:
+          - exact:
+              lago_id: { format: uuid }
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+          - exact:
+              lago_id: { format: uuid }
+              plan_code: pro
+              feature_code: sso
+              values: [{ privilege_code: enabled, value: true }]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+
+  # No entitlement event in production for a copy.
+  - webhooks: { types: [plan_entitlement.*] }
+  - activity_logs: { types: [plan_entitlement.*] }
+  - expect:
+      $webhooks: []
+      $activity_logs: []

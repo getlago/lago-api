@@ -1,0 +1,122 @@
+# Removing one value of a catalog plan entitlement (DELETE
+# .../values/:privilege_code) keeps the other values and the feature, sends one
+# plan_entitlement.updated webhook and activity log, and a second delete of the
+# same value answers 404 entitlement_value and sends nothing. Removing the last
+# value keeps the feature granted with no values.
+# Entitlement::PlanEntitlementPrivilegeDestroyService#destroy_catalog_plan_value
+# removes the value and sends the events
+# (Entitlement::Concerns::PlanEntitlementEventsConcern).
+kind: flow
+description: removes values of a catalog plan entitlement one by one, keeping the feature
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  catalog_plan: { code: pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }]
+    as: granted
+  - webhooks
+  - activity_logs
+
+  - delete: plans/pro/entitlements/seats/values/tier
+    as: removed
+  - expect:
+      $removed:
+        exact:
+          lago_id: $granted.lago_id
+          plan_code: pro
+          feature_code: seats
+          values: [{ privilege_code: max, value: 10 }]
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+      $activity_logs:
+        - activity_type: plan_entitlement.updated
+          activity_source: api
+          resource_type: Entitlement::Entitlement
+          resource_id: $granted.lago_id
+          activity_object:
+            exact:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+          activity_object_changes:
+            values:
+              - unordered:
+                  - { privilege_code: max, value: 10 }
+                  - { privilege_code: tier, value: gold }
+              - [{ privilege_code: max, value: 10 }]
+
+  # The same delete again: the value is gone.
+  - delete: plans/pro/entitlements/seats/values/tier
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: entitlement_value } }]
+  - webhooks
+  - activity_logs
+  - expect:
+      $webhooks: []
+      $activity_logs: []
+
+  # The last value: the feature stays granted, with no values.
+  - delete: plans/pro/entitlements/seats/values/max
+  - get: plans/pro/entitlements/seats
+    as: shown
+  - expect:
+      $shown:
+        exact:
+          lago_id: $granted.lago_id
+          plan_code: pro
+          feature_code: seats
+          values: []
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: []
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
