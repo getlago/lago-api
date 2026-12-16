@@ -85,7 +85,7 @@ module Fees
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan)
+        catalog_fallback_taxes(plan || fee.contract&.catalog_plan)
       end
     end
 

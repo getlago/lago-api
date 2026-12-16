@@ -223,6 +223,28 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.invoice.fees.sole).to have_attributes(subscription: nil, charge: nil, fee_type: "product")
       end
 
+      context "when the contract plan has taxes" do
+        let(:catalog_plan) { create(:catalog_plan, organization:) }
+        let(:contract) { create(:contract, organization:, customer:, billing_entity:, catalog_plan:) }
+        let(:plan_tax) { create(:tax, organization:, rate: 50) }
+
+        before do
+          create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+          create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 10))
+        end
+
+        it "taxes the invoice with the plan taxes, not the customer's" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.applied_taxes.sole).to have_attributes(tax: plan_tax, amount_cents: 5)
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 10,
+            taxes_amount_cents: 5, # 50% of 10 cents
+            total_amount_cents: 15
+          )
+        end
+      end
+
       context "with a contract wallet" do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:, currency: "EUR") }
