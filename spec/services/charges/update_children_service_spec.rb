@@ -172,6 +172,18 @@ RSpec.describe Charges::UpdateChildrenService do
     context "when a child is updated concurrently", :premium, transaction: false do
       let(:cascade_args) { {charge:, params:, old_parent_attrs:, old_parent_applied_pricing_unit_attrs:} }
       let(:subscription) { create(:subscription, organization:, customer: create(:customer, organization:), plan: child_plan) }
+      let(:plan_overrides) do
+        {
+          charges: [{
+            id: child_charge.id,
+            billable_metric_id: billable_metric.id,
+            charge_model: "standard",
+            invoice_display_name: child_charge.invoice_display_name,
+            properties: {amount: "300"},
+            applied_pricing_unit: {conversion_rate: 9.5}
+          }]
+        }
+      end
       let(:resume) { Queue.new }
       let(:paused) { Queue.new }
 
@@ -189,6 +201,10 @@ RSpec.describe Charges::UpdateChildrenService do
           charge: Charge.find(child_charge.id),
           params:
         )
+      end
+
+      def update_subscription(params)
+        Subscriptions::UpdateService.call!(subscription: Subscription.find(subscription.id), params:)
       end
 
       context "when a cascade is in the middle of updating a child" do
@@ -286,21 +302,11 @@ RSpec.describe Charges::UpdateChildrenService do
 
         it "keeps a price and a conversion rate set with plan_overrides meanwhile" do
           subscription
-          plan_overrides = {
-            charges: [{
-              id: child_charge.id,
-              billable_metric_id: billable_metric.id,
-              charge_model: "standard",
-              properties: {amount: "300"},
-              applied_pricing_unit: {conversion_rate: 9.5}
-            }]
-          }
+          override_params = {plan_overrides:}
           first_args = cascade_args.merge(child_ids: [child_charge.id])
           cascade = in_thread { described_class.call(**first_args) }
           paused.pop(timeout: 10)
-          override = in_thread do
-            Subscriptions::UpdateService.call!(subscription: Subscription.find(subscription.id), params: {plan_overrides:})
-          end
+          override = in_thread { update_subscription(override_params) }
           wait_for_blocked_session
 
           resume << true
@@ -330,6 +336,49 @@ RSpec.describe Charges::UpdateChildrenService do
 
         expect(cascade.value).to be_success
         expect(child_charge.reload.properties).to eq("amount" => "777")
+      end
+
+      it "keeps a conversion rate set on the subscription but not committed yet" do
+        subscription
+        args = cascade_args.merge(child_ids: [child_charge.id])
+        override = in_thread do
+          Charge.transaction do
+            override_child({applied_pricing_unit: {conversion_rate: 9.5}})
+            paused << true
+            resume.pop(timeout: 10)
+          end
+        end
+        paused.pop(timeout: 10)
+        cascade = in_thread { described_class.call(**args) }
+        wait_for_blocked_session
+
+        resume << true
+        override.join
+
+        expect(cascade.value).to be_success
+        expect(child_charge.reload.properties).to eq("amount" => "400")
+        expect(child_charge.applied_pricing_unit.conversion_rate).to eq(9.5)
+      end
+
+      it "does not create a charge again with plan_overrides when it is deleted meanwhile" do
+        subscription
+        override_params = {plan_overrides:}
+        deletion = in_thread do
+          Charge.transaction do
+            Plan.no_touching { Charges::DestroyService.call!(charge: Charge.find(child_charge.id)) }
+            paused << true
+            resume.pop(timeout: 10)
+          end
+        end
+        paused.pop(timeout: 10)
+        override = in_thread { update_subscription(override_params) }
+        wait_for_blocked_session
+
+        resume << true
+        deletion.join
+
+        expect(override.value).to be_success
+        expect(Charge.where(plan: child_plan)).to be_empty
       end
     end
   end

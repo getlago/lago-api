@@ -243,10 +243,12 @@ module Plans
       sanitize_charges(plan, hash_charges, created_charges_ids)
     end
 
-    # A cascade from the parent plan locks the same row: without this, it could overwrite a new conversion rate
+    # A cascade from the parent plan locks the same row: without this, it could overwrite a new conversion rate.
+    # Found first, then locked: a locking query skips a charge deleted while it waits, and it would be created again.
     def find_charge(id)
-      charges = plan.parent_id ? plan.charges.lock("FOR NO KEY UPDATE") : plan.charges
-      charges.find_by(id:)
+      charge = plan.charges.find_by(id:)
+      charge&.lock!("FOR NO KEY UPDATE") if plan.parent_id
+      charge
     end
 
     def sanitize_charges(plan, args_charges, created_charges_ids)
