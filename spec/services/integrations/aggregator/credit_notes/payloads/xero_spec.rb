@@ -95,5 +95,65 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Xero do
 
       it_behaves_like "a payload with the xero tax type"
     end
+
+    context "with taxes in several currencies" do
+      let_it_be(:organization) { create(:organization) }
+      let_it_be(:integration) { create(:xero_integration, organization:) }
+      let_it_be(:customer) { create(:customer, organization:) }
+      let_it_be(:integration_customer) { create(:xero_customer, customer:, integration:) }
+      let_it_be(:fallback_mapping) { create(:xero_collection_mapping, integration:, mapping_type: :fallback_item) }
+
+      let(:invoice) { create(:invoice, customer:, organization:, currency:) }
+      let(:credit_note) { create(:credit_note, customer:, invoice:, taxes_rate:, taxes_amount_cents:, credit_amount_currency: currency, total_amount_currency: currency) }
+      let(:taxes_rate) { 10.0 }
+      let(:taxes_amount_cents) { 300 }
+      let(:item_amounts) { [1000, 2000] }
+      let(:taxes) { payload.first["fees"].map { |line| line["taxes_amount_cents"] } }
+
+      before do
+        item_amounts.each do |amount_cents|
+          fee = create(:fee, invoice:, amount_cents:, amount_currency: currency)
+          create(:credit_note_item, credit_note:, fee:, amount_cents:, amount_currency: currency)
+        end
+        credit_note.reload
+      end
+
+      # Item taxes are 1000 * 10% and 2000 * 10% in the smallest unit, then * 100 / subunit_to_unit.
+      {
+        "EUR" => [100, 200],
+        "JPY" => [100 * 100, 200 * 100],
+        "KWD" => [100 * 100 / 1000, 200 * 100 / 1000]
+      }.each do |currency, expected|
+        context "when the currency is #{currency}" do
+          let(:currency) { currency }
+
+          it "sends the tax of each line in hundredths of the currency unit" do
+            expect(taxes).to match_array(expected)
+          end
+        end
+      end
+
+      context "when the rounded line taxes do not add up to the credit note tax" do
+        let(:taxes_rate) { 10.5 }
+        let(:item_amounts) { [1234, 1234, 1234] }
+        # 3702 * 10.5% = 388.71
+        let(:taxes_amount_cents) { 389 }
+
+        # Each line is 1234 * 10.5% = 129.57, rounded to 130. Their sum is 390, so the first line loses 1.
+        {
+          "EUR" => [129, 130, 130],
+          "JPY" => [129 * 100, 130 * 100, 130 * 100],
+          "KWD" => [129 * 100 / 1000.0, 130 * 100 / 1000.0, 130 * 100 / 1000.0]
+        }.each do |currency, expected|
+          context "when the currency is #{currency}" do
+            let(:currency) { currency }
+
+            it "adjusts the first line by a whole smallest unit" do
+              expect(taxes).to match_array(expected)
+            end
+          end
+        end
+      end
+    end
   end
 end

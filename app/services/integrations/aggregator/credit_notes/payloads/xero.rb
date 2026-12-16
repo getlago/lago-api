@@ -7,6 +7,12 @@ module Integrations
         class Xero < BasePayload
           include XeroTaxType
 
+          def body
+            super.map do |credit_note_payload|
+              credit_note_payload.merge("fees" => with_taxes_in_hundredths(credit_note_payload["fees"], resource: credit_note))
+            end
+          end
+
           private
 
           def item(credit_note_item)
