@@ -14,12 +14,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Destroy do
   end
 
   let(:required_permission) { "contracts:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:contract) { create(:contract, :pending, organization:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
   let!(:rate_phase) { create(:rate_phase, organization:, plan_rate_card: nil, contract_rate_card:) }
-
   let(:mutation) do
     <<~GQL
       mutation($input: DestroyContractAppliedRateCardInput!) {
@@ -30,6 +27,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Destroy do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
