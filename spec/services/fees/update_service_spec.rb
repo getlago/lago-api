@@ -102,5 +102,30 @@ RSpec.describe Fees::UpdateService do
         expect(result.fee.failed_at).to be_nil
       end
     end
+
+    context "with a standalone advance product fee" do
+      subject(:result) { described_class.call(fee:, params:) }
+
+      let(:payment_status) { "failed" }
+
+      include_examples "a standalone advance fee write"
+
+      context "when recovery scheduling fails" do
+        let(:initial_status) { :pending }
+        let(:payment_status) { "succeeded" }
+        let(:failure) { BaseResult.new.service_failure!(code: "invalid_billing_schedule", message: "Invalid interval") }
+
+        before do
+          allow(BillingOperations::ScheduleLatePaymentService).to receive(:call!).and_raise(failure.error)
+        end
+
+        it "rolls back the payment even inside a transaction" do
+          ApplicationRecord.transaction do
+            expect(result.error).to eq(failure.error)
+            expect(fee.reload).to have_attributes(payment_status: "pending", succeeded_at: nil)
+          end
+        end
+      end
+    end
   end
 end

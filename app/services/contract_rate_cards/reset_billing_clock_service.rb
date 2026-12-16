@@ -5,9 +5,10 @@ module ContractRateCards
   class ResetBillingClockService < BaseService
     Result = BaseResult[:contract_rate_card, :schedule, :planned_operation]
 
-    def initialize(contract_rate_card:, timestamp: Time.current)
+    def initialize(contract_rate_card:, timestamp: Time.current, previous_operation: nil)
       @contract_rate_card = contract_rate_card
       @timestamp = timestamp
+      @previous_operation = previous_operation
       super
     end
 
@@ -16,7 +17,8 @@ module ContractRateCards
         result.schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
       end
 
-      pending = contract_rate_card.earliest_pending_periodic_operation
+      # On completion, continue from the exact operation just processed rather than reprojecting from history.
+      pending = contract_rate_card.earliest_pending_periodic_operation unless previous_operation
       next_billing_at = if pending && pending.billing_at <= timestamp
         pending.billing_at
       elsif result.schedule
@@ -36,11 +38,11 @@ module ContractRateCards
 
     private
 
-    attr_reader :contract_rate_card, :timestamp
+    attr_reader :contract_rate_card, :timestamp, :previous_operation
 
     def planning
-      previous_operation = contract_rate_card.latest_completed_periodic_operation
-      previous_operation ? {previous_operation:} : {at: contract_rate_card.effective_date_in_customer_timezone}
+      completed = previous_operation || contract_rate_card.latest_completed_periodic_operation
+      completed ? {previous_operation: completed} : {at: contract_rate_card.effective_date_in_customer_timezone}
     end
   end
 end

@@ -50,24 +50,24 @@ module Fees
       metered_items
         .map { |metered_item| product_fee_relation(metered_item) }
         .reduce { |relation, item_relation| relation.or(item_relation) }
-        .where(invoice_id: nil, payment_status: :succeeded, pay_in_advance: true)
+        .where(invoice_id: nil, fee_type: :product, payment_status: :succeeded, pay_in_advance: true)
     end
 
     def product_fee_relation(metered_item)
-      started_at = metered_item.billing_segment.started_at
-      ended_at = metered_item.billing_segment.ended_at
+      started_at = metered_item.billing_segment.started_at.iso8601(6)
+      ended_at = metered_item.billing_segment.ended_at.iso8601(6)
 
       Fee.where(product_fee_match_attributes(metered_item))
-        .where("fees.succeeded_at <= ?", ended_at)
-        .where("(fees.properties ->> 'charges_from_datetime')::timestamp >= ?", started_at)
+        .where("(fees.properties ->> 'charges_from_datetime')::timestamptz BETWEEN ? AND ?", started_at, ended_at)
         .where("(fees.properties ->> 'charges_to_datetime') IS NULL OR " \
-          "(fees.properties ->> 'charges_to_datetime')::timestamp <= ?", ended_at)
+          "(fees.properties ->> 'charges_to_datetime')::timestamptz <= ?", ended_at)
     end
 
     def product_fee_match_attributes(metered_item)
       billing_segment = metered_item.billing_segment
 
       {
+        organization_id: billing_segment.organization_id,
         contract_id: billing_segment.contract_id,
         contract_rate_card_id: billing_segment.contract_rate_card_id,
         invoiceable_type: metered_item.invoiceable.class.polymorphic_name,

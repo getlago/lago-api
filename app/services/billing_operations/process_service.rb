@@ -83,9 +83,10 @@ module BillingOperations
 
     def invoice_group_key(operation)
       contract = operation.contract_rate_card.contract
+      return operation.id if operation.late_payment? || !contract.consolidate_invoice
+
       [
         operation.billing_at.in_time_zone(customer.applicable_timezone).to_date,
-        contract.consolidate_invoice ? :shared : [operation.contract_rate_card_id, operation.id],
         operation.contract_rate_card.rate_card.currency,
         contract.billing_entity_id || customer.billing_entity_id,
         payment_method_key(contract),
@@ -251,20 +252,12 @@ module BillingOperations
         # Validating the invoice link reads the customer, which would otherwise load once per operation.
         operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
-        operation.contract_rate_card.update!(next_billing_at: next_planned_operation(operation)&.billing_at)
+        next if operation.late_payment?
+
+        ContractRateCards::ResetBillingClockService.call!(
+          contract_rate_card: operation.contract_rate_card, previous_operation: operation, timestamp:
+        )
       end
-    end
-
-    def next_planned_operation(operation)
-      return if obsolete_terminal_renewal?(operation)
-
-      card = operation.contract_rate_card
-      return if card.rate_card.rates.empty?
-
-      Schedule::BuildPlannedOperation.call!(
-        schedule: Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule,
-        previous_operation: operation
-      ).planned_operation
     end
 
     def finalize_generating_invoices

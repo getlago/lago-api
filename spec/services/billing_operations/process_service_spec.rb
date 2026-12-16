@@ -133,6 +133,23 @@ RSpec.describe BillingOperations::ProcessService do
     expect(contract_rate_card.fees.count).to eq(1)
   end
 
+  context "when resetting the billing clock fails" do
+    let(:failure) { BaseService::Result.new.service_failure!(code: "invalid_billing_schedule", message: "Invalid billing schedule") }
+
+    before do
+      allow(ContractRateCards::ResetBillingClockService).to receive(:call!)
+        .and_raise(BaseService::FailedResult.new(failure, "invalid billing schedule"))
+    end
+
+    it "rolls back the invoice and operation completion" do
+      expect(result).to be_failure
+      expect(operation.reload).to have_attributes(processed_at: nil, invoice_id: nil)
+      expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+      expect(customer.invoices).to be_empty
+      expect(contract_rate_card.fees).to be_empty
+    end
+  end
+
   context "with a persisted periodic continuation operation" do
     let(:periodic_operation) { operation }
 
@@ -783,13 +800,14 @@ RSpec.describe BillingOperations::ProcessService do
     let(:other_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
     let(:other_rate_card) { rate_card }
     let(:other_billing_at) { cursor }
+    let(:other_reason) { :periodic_continuation }
     let(:other_card) do
       create(:contract_rate_card, organization:, contract: other_contract, rate_card: other_rate_card, units: 1,
         next_billing_at: other_billing_at, effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
     end
     let(:other_operation) do
       create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: other_card,
-        action_type: "close_fixed_arrears", reason: "periodic_continuation", billing_at: other_billing_at,
+        action_type: "close_fixed_arrears", reason: other_reason, billing_at: other_billing_at,
         target_cycle_started_at:)
     end
 
@@ -843,6 +861,12 @@ RSpec.describe BillingOperations::ProcessService do
           expect(operation.reload.invoice_id).not_to eq(other_operation.reload.invoice_id)
           expect(result.invoices.map(&:id)).to match_array([operation.invoice_id, other_operation.invoice_id])
         end
+      end
+
+      context "when one payment is late" do
+        let(:other_reason) { :late_payment }
+
+        it_behaves_like "separate invoice groups"
       end
 
       context "when billing instants fall on different customer-local dates" do
