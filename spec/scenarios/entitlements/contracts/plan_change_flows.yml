@@ -1,0 +1,87 @@
+# A catalog plan value change reaches every contract that does not set the value itself: a contract that only
+# inherits reads the new value, a contract that pinned the old plan value keeps it, and a contract that removed the
+# value keeps it removed. The change sends one plan_entitlement.updated webhook and no contract_entitlement.* event:
+# no contract service runs on a plan write.
+# Entitlement::PlanEntitlementValueUpdateService#call writes the plan value and
+# Entitlement::PlanEntitlementsUpdateService#send_entitlement_events sends the event;
+# Entitlement::SubscriptionEntitlementQuery#privilege_sql merges the plan values with the contract values on each read.
+kind: flow
+description: a plan value change reaches inheriting contracts and leaves pinned and removed values alone
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+  inherits: { type: contract, external_id: inherits }
+  pinned: { type: contract, external_id: pinned }
+  removed: { type: contract, external_id: removed }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+    as: granted
+  # A pin equal to the plan value is kept as a contract value.
+  - put: contracts/pinned/entitlements/seats/values/max
+    body: { value: 10 }
+  - put: contracts/removed/entitlements/seats/values/max
+    body: { value: null }
+  - webhooks
+
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 20 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  - get: contracts/inherits/entitlements
+    as: inherits_list
+  - get: contracts/pinned/entitlements
+    as: pinned_list
+  - get: contracts/removed/entitlements
+    as: removed_list
+  - expect:
+      $inherits_list:
+        - exact:
+            lago_contract_id: $inherits.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
+      $pinned_list:
+        - exact:
+            lago_contract_id: $pinned.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
+      $removed_list:
+        - exact:
+            lago_contract_id: $removed.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: null, plan_value: 20, source: contract }]
+
+  # Resetting the pin lets the plan value apply again.
+  - delete: contracts/pinned/entitlements/seats/values/max
+  - get: contracts/pinned/entitlements/seats
+    as: pinned_seats
+  - expect:
+      $pinned_seats:
+        exact:
+          lago_contract_id: $pinned.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]

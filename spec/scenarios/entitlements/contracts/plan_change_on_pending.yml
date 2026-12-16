@@ -1,0 +1,143 @@
+# A plan change on a pending or draft contract keeps the contract's own entitlement rows (pinned values, value and
+# feature removals, features only the contract grants), while every plan-sourced value follows the new plan. A
+# feature only the old plan granted leaves the contract. The change sends contract.updated and no
+# contract_entitlement.* event. The dive-in does not specify this behaviour: the scenario records it.
+# Contracts::UpdateService#update_contract replaces the catalog plan and leaves Contract#entitlements and
+# Contract#entitlement_removals alone; Entitlement::SubscriptionEntitlementQuery reads the plan rows of the
+# contract's current catalog plan.
+kind: flow
+description: a plan change on a pending or draft contract keeps its own rows and reads the new plan values
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  api: { type: feature, privileges: [{ code: calls, value_type: integer }] }
+  audit: { type: feature, privileges: [{ code: days, value_type: integer }] }
+  storage: { type: feature, privileges: [{ code: gb, value_type: integer }] }
+  catalog_plan: { code: pro }
+  enterprise: { type: catalog_plan, code: enterprise }
+  contract: { external_id: ctr, started_at: "@now+10d" }
+  draft: { type: contract, external_id: draft_ctr, status: draft, started_at: "@now+10d" }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 1000 }] } }
+  - post: plans/enterprise/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 100 }, { privilege_code: admins, value: 5 }] } }
+  - post: plans/enterprise/entitlements
+    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 5000 }] } }
+  - post: plans/enterprise/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: gb, value: 50 }] } }
+
+  # The pending contract pins one value, removes another, removes a feature and grants one the plan lacks.
+  - get: contracts/ctr
+    as: pending
+  - expect:
+      $pending: { status: pending, plan_code: pro }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+  - delete: contracts/ctr/entitlements/api
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+  - webhooks
+
+  - put: contracts/ctr
+    body: { contract: { plan_code: enterprise } }
+    as: updated
+  - expect:
+      $updated: { status: pending, plan_code: enterprise }
+  - webhooks: { types: [contract_entitlement.*, contract.updated] }
+  - expect:
+      $webhooks:
+        - webhook_type: contract.updated
+          object_type: contract
+          contract: { lago_id: $contract.lago_id, plan_code: enterprise, status: pending }
+
+  # seats keeps its pin and its removal, over the enterprise plan values; api stays removed although enterprise
+  # grants it; sso leaves with pro; storage comes from enterprise; audit stays a contract feature.
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $entitlements:
+        unordered:
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values:
+                unordered:
+                  - { exact: { privilege_code: max, value: 50, plan_value: 100, source: contract } }
+                  - { exact: { privilege_code: admins, value: null, plan_value: 5, source: contract } }
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: storage
+              source: plan
+              values: [{ privilege_code: gb, value: 50, plan_value: 50, source: plan }]
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: audit
+              source: contract
+              values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
+  - get: contracts/ctr/entitlements/sso
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - get: contracts/ctr/entitlements/api
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+
+  # A draft follows the same rule.
+  - put: contracts/draft_ctr/entitlements/seats/values/max
+    body: { value: 10 }
+  - put: contracts/draft_ctr
+    body: { contract: { plan_code: enterprise } }
+    as: updated
+  - expect:
+      $updated: { status: draft, plan_code: enterprise }
+  - get: contracts/draft_ctr/entitlements
+    as: entitlements
+  - expect:
+      $entitlements:
+        unordered:
+          - exact:
+              lago_contract_id: $draft.lago_id
+              feature_code: seats
+              source: plan
+              values:
+                unordered:
+                  - { exact: { privilege_code: max, value: 10, plan_value: 100, source: contract } }
+                  - { exact: { privilege_code: admins, value: 5, plan_value: 5, source: plan } }
+          - exact:
+              lago_contract_id: $draft.lago_id
+              feature_code: api
+              source: plan
+              values: [{ privilege_code: calls, value: 5000, plan_value: 5000, source: plan }]
+          - exact:
+              lago_contract_id: $draft.lago_id
+              feature_code: storage
+              source: plan
+              values: [{ privilege_code: gb, value: 50, plan_value: 50, source: plan }]
+
+  # The old plan is untouched.
+  - get: plans/pro/entitlements/seats
+    as: pro_seats
+  - expect:
+      $pro_seats:
+        feature_code: seats
+        values:
+          unordered:
+            - { exact: { privilege_code: max, value: 10 } }
+            - { exact: { privilege_code: admins, value: 2 } }

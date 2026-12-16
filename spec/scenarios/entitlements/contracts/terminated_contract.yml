@@ -1,0 +1,92 @@
+# Once a contract is terminated, every entitlement write on it (set, reset, remove a value, grant or remove a
+# feature) answers 422 contract_not_editable and sends nothing. Its entitlements stay readable: the read keeps its
+# own rows and still follows its catalog plan, so a later plan value change shows on it.
+# Entitlement::Concerns::OwnerLockConcern#lock_contract! refuses the writes on a contract outside
+# Contract::LIVE_STATUSES; Contracts::TerminateService#call ends the contract; Entitlement::SubscriptionEntitlementQuery
+# reads the entitlements whatever the status.
+kind: flow
+description: a terminated contract refuses entitlement writes and keeps its entitlements readable
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+
+  - travel: "@now+10d"
+  - delete: contracts/ctr
+    as: terminated
+  - expect:
+      $terminated: { status: terminated, terminated_at: { format: timestamp_usec } }
+  - webhooks
+
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: 5 }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/ctr/entitlements/seats/values/max
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/ctr/entitlements/seats
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $webhooks: []
+      $entitlements:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              unordered:
+                - { exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
+                - { exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
+
+  # The read still follows the catalog plan after the end, and sends nothing for the contract.
+  - put: plans/pro/entitlements/seats/values/admins
+    body: { value: 4 }
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - get: contracts/ctr/entitlements/seats
+    as: seats
+  - expect:
+      $webhooks: []
+      $seats:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            unordered:
+              - { exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
+              - { exact: { privilege_code: admins, value: 4, plan_value: 4, source: plan } }

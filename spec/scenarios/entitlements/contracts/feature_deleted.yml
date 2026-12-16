@@ -1,0 +1,102 @@
+# Deleting a feature removes it from every catalog plan and every contract that grants it, pins a value of it or
+# removes it, and leaves the other features alone. The delete sends no plan_entitlement.* or contract_entitlement.*
+# event (left out on purpose) and no plan.updated, which only legacy plans get: a product catalog organization
+# cannot grant a feature on a legacy plan, so that path is not built here. The feature.deleted webhook belongs to
+# the webhooks scenarios.
+# Entitlement::FeatureDestroyService#call discards the values, the entitlements, the removals and the privileges of
+# the feature; Entitlement::SubscriptionEntitlementQuery reads only kept rows.
+kind: flow
+description: a deleted feature leaves the plans and the contracts and sends no entitlement event
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  audit: { type: feature, privileges: [{ code: days, value_type: integer }] }
+  catalog_plan: { code: pro }
+  pinned: { type: contract, external_id: pinned }
+  removed: { type: contract, external_id: removed }
+  granted: { type: contract, external_id: granted }
+  basic: { type: catalog_plan, code: basic }
+  other: { type: contract, external_id: other, plan_code: basic }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+    as: sso_grant
+  - put: contracts/pinned/entitlements/seats/values/max
+    body: { value: 50 }
+  - delete: contracts/removed/entitlements/seats
+  - post: contracts/granted/entitlements
+    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+  # A contract on a plan without the feature grants it itself.
+  - post: contracts/other/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 5 }] } }
+  - webhooks
+
+  - delete: /api/v2/features/seats
+  - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
+  - expect:
+      $webhooks: []
+
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - get: contracts/pinned/entitlements
+    as: pinned_list
+  - get: contracts/removed/entitlements
+    as: removed_list
+  - get: contracts/granted/entitlements
+    as: granted_list
+  - get: contracts/other/entitlements
+    as: other_list
+  - expect:
+      $other_list: []
+      $plan_entitlements:
+        - exact:
+            lago_id: $sso_grant.lago_id
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: enabled, value: true }]
+            created_at: { format: timestamp_usec }
+            updated_at: { format: timestamp_usec }
+            deleted_at: null
+      $pinned_list:
+        - exact:
+            lago_contract_id: $pinned.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+      $removed_list:
+        - exact:
+            lago_contract_id: $removed.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+      $granted_list:
+        unordered:
+          - exact:
+              lago_contract_id: $granted.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+          - exact:
+              lago_contract_id: $granted.lago_id
+              feature_code: audit
+              source: contract
+              values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
+
+  - get: plans/pro/entitlements/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - get: contracts/pinned/entitlements/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
