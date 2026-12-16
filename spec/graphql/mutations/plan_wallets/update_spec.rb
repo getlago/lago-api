@@ -178,10 +178,12 @@ RSpec.describe Mutations::PlanWallets::Update do
   end
 
   context "when the wallet belongs to another organization" do
-    let(:plan_wallet_id) { create(:plan_wallet).id }
+    let(:other_wallet) { create(:plan_wallet, name: "Other", priority: 7) }
+    let(:plan_wallet_id) { other_wallet.id }
 
-    it "returns a not found error" do
+    it "returns a not found error and keeps the wallet" do
       expect_not_found(execution, details: {planWallet: ["not_found"]})
+      expect(other_wallet.reload).to have_attributes(name: "Other", priority: 7)
     end
   end
 
