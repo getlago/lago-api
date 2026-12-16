@@ -1,0 +1,104 @@
+# A contract starts with the values of its catalog plan. A value set on the
+# contract overrides one privilege and leaves the other on the plan value; a
+# reset makes the plan value apply again; an invalid value is refused and
+# changes nothing.
+# Entitlement::ContractEntitlementValueUpdateService#call sets the value,
+# Entitlement::ContractEntitlementValueResetService#call resets it, and
+# Entitlement::SubscriptionEntitlementQuery#call merges the plan and contract
+# values of the read.
+kind: flow
+description: overrides one plan value on a contract, resets it, and refuses an invalid value
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+  webhook_endpoint: false
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: a.com }] } }
+
+  # The contract starts with the catalog plan entitlements.
+  - get: contracts/ctr/entitlements
+    as: initial
+  - expect:
+      $initial:
+        unordered:
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values:
+                unordered:
+                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                  - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
+
+  # Override one privilege: the other keeps the plan value.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - get: contracts/ctr/entitlements/seats
+    as: overridden
+  - expect:
+      $overridden:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            unordered:
+              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+              - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+
+  # Reset the override: the plan value applies again.
+  - delete: contracts/ctr/entitlements/seats/values/max
+  - get: contracts/ctr/entitlements/seats
+    as: reset
+  - expect:
+      $reset:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            unordered:
+              - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+              - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+
+  # An invalid privilege value is refused and changes nothing.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: many }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_invalid, field: value, meta: {} }]
+  - get: contracts/ctr/entitlements
+    as: after_invalid
+  - expect:
+      $after_invalid:
+        unordered:
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values:
+                unordered:
+                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                  - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
