@@ -58,6 +58,14 @@ describe "Organization deletion", clickhouse: true, transaction: false do
 
     invoice.update!(status: :finalized)
 
+    # A job of the organization, such as a retry, writes to ClickHouse after the last run deleted its rows there.
+    allow(Organizations::PurgeService).to receive(:call!).and_wrap_original do |purge, **options|
+      if options[:organization].id == organization.id
+        clickhouse.execute(sanitize("INSERT INTO api_logs (organization_id, logged_at) VALUES (?, now())", organization.id), format: nil)
+      end
+      purge.call(**options)
+    end
+
     travel_to(deletion_request.purge_at + 1.hour + 1.minute) do
       clock_job { Clock::PurgeOrganizationsJob.perform_later }
 

@@ -121,6 +121,7 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         expect(deletion_request.attempts).to eq(1)
         expect(deletion_request.last_error).to be_nil
         expect(deletion_request.deleted_counts).to include("customers" => 1)
+        expect(Organizations::PurgeClickhouseJob).to have_been_enqueued.with([organization.id]).at(1.hour.from_now)
       end
 
       expect(Organization.exists?(organization.id)).to be(false)
@@ -197,6 +198,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
 
     it "disconnects both, purges the sandbox, then the production on the next run" do
       expect(result.resume).to be(true)
+      expect(Organizations::PurgeClickhouseJob).to have_been_enqueued.with([sandbox.id])
+      expect(Organizations::PurgeClickhouseJob).not_to have_been_enqueued.with([organization.id])
       expect(OrganizationDeletionRequests::DisconnectService).to have_received(:call!).with(organizations: [sandbox, organization])
       expect(Organization.exists?(sandbox.id)).to be(false)
       expect(Organization.exists?(organization.id)).to be(true)
@@ -211,6 +214,7 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       # One customer in the sandbox, then one in the production.
       expect(deletion_request.deleted_counts["customers"]).to eq(2)
       expect(OrganizationDeletionRequests::DisconnectService).to have_received(:call!).once
+      expect(Organizations::PurgeClickhouseJob).to have_been_enqueued.with([organization.id])
     end
   end
 
