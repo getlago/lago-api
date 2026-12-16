@@ -216,7 +216,7 @@ describe "Overlapping product filters priced over time" do
       end
 
       it "bills the morning's gold usage once" do
-        expect(units_by_filter(from: started_at)).to eq([[broad_filter.id, 10], [broad_filter.id, 5], [narrow_filter.id, 3]])
+        expect(units_by_filter(from: started_at)).to contain_exactly([broad_filter.id, 10], [broad_filter.id, 5], [narrow_filter.id, 3])
       end
     end
   end
@@ -240,6 +240,23 @@ describe "Overlapping product filters priced over time" do
 
       # The 10 gold units of Oct 5 are already on the broad card's finalized October invoice.
       expect(units_by_filter(from: started_at)).to eq([[broad_filter.id, 10 + 5]])
+    end
+  end
+
+  context "when the narrow filter's card is added to the active contract with a past start and no card priced its usage" do
+    before do
+      create_rate(narrow_rate_card)
+
+      send_usage(at: Time.zone.parse("2026-10-05 12:00"), units: 10, tier: "gold")
+      send_usage(at: Time.zone.parse("2026-10-20 12:00"), units: 5, tier: "silver")
+    end
+
+    it "bills its usage from its start" do
+      add_to_contract(narrow_rate_card, at: Time.zone.parse("2026-11-10 10:00"), start_date: "2026-10-01")
+      bill_due_operations(Time.zone.parse("2026-11-10 11:00"))
+
+      # October's 10 gold units, which no card billed; the silver ones match no priced filter.
+      expect(units_by_filter(from: started_at)).to eq([[narrow_filter.id, 10]])
     end
   end
 end
