@@ -1,0 +1,157 @@
+# Manages the privileges of a feature one by one through REST v2, and deletes
+# one through REST v1. The list is whole and newest first, and refuses
+# pagination. An update renames a privilege and adds a select option, and
+# refuses to remove one. A deleted privilege is gone from the feature and from
+# the list. Every write that passes sends one feature.updated webhook with the
+# whole feature; a refused write sends none.
+# Api::V2::Features::PrivilegesController, Entitlement::PrivilegeCreateService#call,
+# Entitlement::PrivilegeUpdateService#call and Entitlement::PrivilegeDestroyService#call
+# decide it; Entitlement::Feature#ordered_privileges gives the order.
+kind: flow
+description: creates, lists, updates and deletes the privileges of a feature through REST v2 and v1
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    name: Seats
+    privileges: [{ code: max, name: Maximum, value_type: integer }]
+
+steps:
+  - travel: "@now+1h"
+  - post: features/seats/privileges
+    body: { privilege: { code: tier, name: Tier, value_type: select, select_options: [small] } }
+    as: tier
+  - expect:
+      $tier:
+        exact:
+          lago_id: { format: uuid }
+          feature_code: seats
+          code: tier
+          name: Tier
+          value_type: select
+          select_options: [small]
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Seats
+              description: null
+              created_at: { format: timestamp }
+              privileges:
+                unordered:
+                  - { code: max, name: Maximum, value_type: integer, config: {} }
+                  - { code: tier, name: Tier, value_type: select, config: { select_options: [small] } }
+
+  # Without value_type, a privilege is a string.
+  - travel: "@now+1h"
+  - post: features/seats/privileges
+    body: { privilege: { code: sso } }
+    as: sso
+  - expect:
+      $sso: { code: sso, name: null, value_type: string, select_options: null }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
+
+  - get: features/seats/privileges
+    as: privileges
+  - expect:
+      $privileges:
+        - { code: sso }
+        - { code: tier }
+        - { code: max, name: Maximum, value_type: integer, select_options: null }
+  - get: features/seats/privileges
+    params: { limit: 1 }
+    error:
+      status: 400
+      code: invalid_pagination_parameter
+      details: [{ code: not_paginated, field: limit, meta: {} }]
+
+  - get: features/seats/privileges/tier
+    as: shown
+  - expect:
+      $shown: { exact: $tier }
+
+  # v2 replaces the options: the update sends the kept ones with the new one.
+  - patch: features/seats/privileges/tier
+    body: { privilege: { name: Plan tier, select_options: [small, large] } }
+    as: tier_updated
+  - expect:
+      $tier_updated: { lago_id: $tier.lago_id, code: tier, name: Plan tier, value_type: select, select_options: [small, large] }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
+
+  - put: features/seats/privileges/tier
+    body: { privilege: { select_options: [large] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: select_option_removal_not_allowed, field: select_options, meta: {} }]
+  - get: features/seats/privileges/tier
+    as: shown
+  - webhooks
+  - expect:
+      $shown: { name: Plan tier, select_options: [small, large] }
+      $webhooks: []
+
+  - get: features/seats
+    params: { expands: [privileges] }
+    as: feature
+  - expect:
+      $feature.privileges:
+        - { code: sso }
+        - { code: tier, name: Plan tier, select_options: [small, large] }
+        - { code: max }
+
+  - delete: features/seats/privileges/sso
+    as: sso_deleted
+  - expect:
+      $sso_deleted: { lago_id: $sso.lago_id, code: sso, deleted_at: { format: timestamp_usec } }
+  - get: features/seats/privileges/sso
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier }] } } }
+
+  # The v1 delete renders the v1 feature.
+  - delete: /api/v1/features/seats/privileges/tier
+    as: v1_feature
+  - expect:
+      $v1_feature:
+        exact:
+          code: seats
+          name: Seats
+          description: null
+          created_at: { format: timestamp }
+          privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
+  - get: features/seats/privileges
+    as: privileges
+  - webhooks
+  - expect:
+      $privileges: [{ code: max }]
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Seats
+              description: null
+              created_at: { format: timestamp }
+              privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]

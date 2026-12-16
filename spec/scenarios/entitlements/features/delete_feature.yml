@@ -1,0 +1,152 @@
+# Deletes a feature granted by a catalog plan and overridden by a contract (one
+# value set, one plan value removed), through REST v2, then another through
+# GraphQL. The feature, its privileges, the plan and contract entitlements, their
+# values and the contract removals are discarded: the plan and the contract list
+# only the other feature, and a feature created again with the same code is not
+# granted back. The delete sends feature.deleted only. Catalog plans and
+# contracts get no plan_entitlement.* or contract_entitlement.* event: this
+# fan-out is left out on purpose. Legacy plans get plan.updated
+# (legacy_plan_fan_out.yml). Entitlement::FeatureDestroyService#call decides it.
+kind: flow
+description: deletes a feature granted by a catalog plan and a contract, through REST v2 and GraphQL
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats:
+    type: feature
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: admins, value_type: integer }
+  sso:
+    type: feature
+    privileges: [{ code: domains }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }]
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: sso
+        values: [{ privilege_code: domains, value: acme.com }]
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+  - webhooks
+
+  - delete: features/seats
+    as: deleted
+  - expect:
+      $deleted:
+        exact:
+          lago_id: { format: uuid }
+          code: seats
+          name: seats
+          description: null
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: { format: timestamp_usec }
+
+  # The privileges are discarded with the feature, so the render lists none.
+  - webhooks
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.deleted
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: seats
+              description: null
+              created_at: { format: timestamp }
+              privileges: []
+
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - expect:
+      $plan_entitlements:
+        - exact:
+            lago_id: { format: uuid }
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: domains, value: acme.com }]
+            created_at: { format: timestamp_usec }
+            updated_at: { format: timestamp_usec }
+            deleted_at: null
+  - get: plans/pro/entitlements/seats
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
+  - get: contracts/ctr/entitlements
+    as: contract_entitlements
+  - expect:
+      $contract_entitlements:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domains, value: acme.com, plan_value: acme.com, source: plan }]
+  - get: contracts/ctr/entitlements/seats
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
+  - get: features/seats
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
+
+  # The same code again is a new feature: the plan and the contract do not grant it.
+  - post: features
+    body: { feature: { code: seats, privileges: [{ code: max, value_type: integer }] } }
+    as: recreated
+  - expect:
+      $recreated: { code: seats, deleted_at: null }
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - expect:
+      $plan_entitlements: [{ feature_code: sso }]
+  - get: contracts/ctr/entitlements
+    as: contract_entitlements
+  - expect:
+      $contract_entitlements: [{ feature_code: sso }]
+  - get: contracts/ctr/entitlements/seats
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
+  - webhooks
+  - expect:
+      $webhooks: [{ webhook_type: feature.created, feature: { code: seats } }]
+
+  - get: features/sso
+    as: sso_v2
+  - graphql: |
+      mutation($input: DestroyFeatureInput!) {
+        destroyFeature(input: $input) { id }
+      }
+    variables:
+      input: { id: $sso_v2.lago_id }
+    permissions: [features:delete]
+    as: gql_deleted
+  - expect:
+      $gql_deleted: { exact: { id: $sso_v2.lago_id } }
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - get: contracts/ctr/entitlements
+    as: contract_entitlements
+  - webhooks
+  - expect:
+      $plan_entitlements: []
+      $contract_entitlements: []
+      $webhooks:
+        - exact:
+            webhook_type: feature.deleted
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: sso
+              name: sso
+              description: null
+              created_at: { format: timestamp }
+              privileges: []

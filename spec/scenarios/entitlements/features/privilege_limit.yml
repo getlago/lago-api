@@ -1,0 +1,116 @@
+# A feature holds at most 50 privileges, on every path that adds one. A feature
+# create with 51 answers too_many_privileges on `privileges` (v2) or `base` (v1,
+# GraphQL), with meta.max_items 50 in v2, and writes nothing. A feature at 50
+# refuses a 51st through the v2 privilege create and the v1 feature update, but
+# a v1 update that adds no privilege passes. Once one privilege is deleted, the
+# next create passes. Failed writes send no webhook.
+# Entitlement::FeatureCreateService#call, Entitlement::PrivilegeCreateService#call
+# and Entitlement::FeatureUpdateService#check_privileges_limit! decide it.
+kind: flow
+description: refuses a 51st privilege on feature create, privilege create and feature update
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  fifty:
+    type: value
+    value: [
+      { code: p01 }, { code: p02 }, { code: p03 }, { code: p04 }, { code: p05 }, { code: p06 },
+      { code: p07 }, { code: p08 }, { code: p09 }, { code: p10 }, { code: p11 }, { code: p12 },
+      { code: p13 }, { code: p14 }, { code: p15 }, { code: p16 }, { code: p17 }, { code: p18 },
+      { code: p19 }, { code: p20 }, { code: p21 }, { code: p22 }, { code: p23 }, { code: p24 },
+      { code: p25 }, { code: p26 }, { code: p27 }, { code: p28 }, { code: p29 }, { code: p30 },
+      { code: p31 }, { code: p32 }, { code: p33 }, { code: p34 }, { code: p35 }, { code: p36 },
+      { code: p37 }, { code: p38 }, { code: p39 }, { code: p40 }, { code: p41 }, { code: p42 },
+      { code: p43 }, { code: p44 }, { code: p45 }, { code: p46 }, { code: p47 }, { code: p48 },
+      { code: p49 }, { code: p50 }
+    ]
+  fifty_one:
+    type: value
+    value: [
+      { code: p01 }, { code: p02 }, { code: p03 }, { code: p04 }, { code: p05 }, { code: p06 },
+      { code: p07 }, { code: p08 }, { code: p09 }, { code: p10 }, { code: p11 }, { code: p12 },
+      { code: p13 }, { code: p14 }, { code: p15 }, { code: p16 }, { code: p17 }, { code: p18 },
+      { code: p19 }, { code: p20 }, { code: p21 }, { code: p22 }, { code: p23 }, { code: p24 },
+      { code: p25 }, { code: p26 }, { code: p27 }, { code: p28 }, { code: p29 }, { code: p30 },
+      { code: p31 }, { code: p32 }, { code: p33 }, { code: p34 }, { code: p35 }, { code: p36 },
+      { code: p37 }, { code: p38 }, { code: p39 }, { code: p40 }, { code: p41 }, { code: p42 },
+      { code: p43 }, { code: p44 }, { code: p45 }, { code: p46 }, { code: p47 }, { code: p48 },
+      { code: p49 }, { code: p50 }, { code: p51 }
+    ]
+
+steps:
+  - post: features
+    body: { feature: { code: big, privileges: $fifty_one } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: too_many_privileges, field: privileges, meta: { max_items: 50 } }]
+  - get: features/big
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
+
+  - post: /api/v1/features
+    body: { feature: { code: big, privileges: $fifty_one } }
+    error: { status: 422, code: validation_errors, details: { base: [too_many_privileges] } }
+
+  - graphql: |
+      mutation($input: CreateFeatureInput!) {
+        createFeature(input: $input) { id }
+      }
+    variables:
+      input: { code: big, privileges: $fifty_one }
+    permissions: [features:create]
+    error: { code: unprocessable_entity, details: { base: [too_many_privileges] } }
+
+  - webhooks: { types: [feature.*] }
+  - expect:
+      $webhooks: []
+
+  # 50 is the limit, not over it.
+  - post: features
+    body: { feature: { code: big, privileges: $fifty } }
+    as: big
+  - expect:
+      $big: { code: big }
+
+  - post: features/big/privileges
+    body: { privilege: { code: p51 } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: too_many_privileges, field: base, meta: { max_items: 50 } }]
+
+  - put: /api/v1/features/big
+    body: { feature: { privileges: [{ code: p51, value_type: string }] } }
+    error: { status: 422, code: validation_errors, details: { base: [too_many_privileges] } }
+
+  # An update that adds no privilege passes on a feature at the limit.
+  - put: /api/v1/features/big
+    body: { feature: { privileges: [{ code: p01, name: First }] } }
+
+  - get: features/big/privileges/p01
+    as: p01
+  - expect:
+      $p01: { code: p01, name: First }
+  - get: features/big/privileges/p51
+    error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
+
+  # A delete frees one place.
+  - delete: features/big/privileges/p50
+  - post: features/big/privileges
+    body: { privilege: { code: p51 } }
+    as: p51
+  - expect:
+      $p51: { code: p51, feature_code: big, value_type: string }
+
+  # Only the writes that passed sent a webhook. Their bodies list 50 privileges each and are
+  # compared on their type only: the feature.* payload is checked whole in create_feature.yml
+  # and privileges.yml.
+  - webhooks: { types: [feature.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.created, feature: { code: big } }
+        - { webhook_type: feature.updated, feature: { code: big } }
+        - { webhook_type: feature.updated, feature: { code: big } }
+        - { webhook_type: feature.updated, feature: { code: big } }
