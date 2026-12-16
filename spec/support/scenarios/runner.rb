@@ -212,7 +212,7 @@ module Scenarios
       headers = {"Content-Type" => "application/json", "Accept" => "application/json",
                  "Authorization" => "Bearer #{key.value}"}
       body ||= options["body"]
-      send(verb, path, params: (verb == "get") ? nil : body.to_json, headers:)
+      send(verb, path, params: (verb == "get" || body.nil?) ? nil : body.to_json, headers:)
 
       parsed = response_body
       if options.key?("error")
@@ -406,9 +406,15 @@ module Scenarios
       (projected == keys) ? expected : projected
     end
 
+    # Every hash under `exact` is exact too, inside `unordered` and `json` included.
     def exact_hashes(value)
       case value
-      when Hash then Scenarios::MATCHERS.include?(value.keys) ? value : {"exact" => value}
+      when Hash
+        case value.keys
+        when ["unordered"], ["json"] then value.transform_values { |each_value| exact_hashes(each_value) }
+        when *Scenarios::MATCHERS then value
+        else {"exact" => value}
+        end
       when Array then value.map { |item| exact_hashes(item) }
       else value
       end

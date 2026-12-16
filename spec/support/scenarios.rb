@@ -104,8 +104,9 @@ require "yaml"
 # A relative path is called under `/api/v<api_version>/`; a path starting with
 # `/` is called as written (`/api/v2/features`). References in a path are
 # escaped. Options next to the verb:
-#   body:    the JSON body (post, put, patch, delete)
-#   params:  the query string (get, delete)
+#   body:    the JSON body, sent as written (post, put, patch, delete)
+#   params:  the query string, on any verb; references resolved
+#            (`after: $page1.meta.next_cursor`)
 #   raw:     true binds the whole response body; by default the step binds the
 #            value under its root key, `meta` left out (`contract_entitlements`
 #            gives the list)
@@ -124,8 +125,11 @@ require "yaml"
 #   status:  the HTTP status
 #   code:    `code` of the body (REST v1 and v2), or the `code` extension of a GraphQL error
 #   details: `error_details` (v1), `details` (v2) or the `details` extension
-#            (GraphQL), compared like `exact` (every key, in every nested hash)
-# Each key is optional; the ones given must match.
+#            (GraphQL), compared like `exact` (every key, in every nested hash);
+#            in native v2 it is a list:
+#            `details: [{ code: value_is_invalid, field: value, meta: {} }]`
+# Each key is optional; the ones given must match (a GraphQL `error` often
+# gives `code` alone).
 #
 # GraphQL: `graphql`, with the query as argument (a YAML block), run on
 # LagoApiSchema as an app user (execute_graphql). Options:
@@ -204,7 +208,10 @@ require "yaml"
 # - a list: the actual list has exactly these items, in this order;
 # - `{ unordered: [...] }`: the actual list has exactly these items, in any order;
 # - `{ exact: {...} }`: the actual hash has exactly these keys, with matching
-#   values, and so has every hash nested in it;
+#   values, and so has every hash nested in it, in lists, `unordered` and
+#   `json` included; `{}` there is an empty hash. Matchers apply inside it at
+#   any depth (`lago_id: { format: uuid }`, `values: { unordered: [...] }`,
+#   `{ exact: $created }` in a list);
 # - `{ not: value }`: any value but this one;
 # - `{ format: uuid | timestamp | timestamp_usec | date }`: a string of that
 #   format (`timestamp` is `2026-01-01T00:00:00Z`, `timestamp_usec` is

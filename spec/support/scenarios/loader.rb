@@ -85,7 +85,10 @@ module Scenarios
     def given_steps(data, lines, invalid)
       (data.fetch("given", nil) || {}).map do |name, resource|
         line = lines.at("given", name)
-        invalid.call("`#{name}` is not a valid name", line) unless Scenarios::REFERENCE.match?("$#{name}")
+        # YAML reads some bare words (`on`, `yes`) as booleans.
+        unless name.is_a?(String) && Scenarios::REFERENCE.match?("$#{name}")
+          invalid.call("`#{name}` is not a valid name: quote it or pick another", line)
+        end
         action, args, options = case resource
         when nil then [name, nil, {}]
         when String then [resource, nil, {}]

@@ -6,8 +6,8 @@ canary:
   fails_with: 'Actual:   "2026-01-01T00:00:00Z"'
 
 given:
-  on: { type: value, value: "2026-01-01T00:00:00Z" }
+  day: { type: value, value: "2026-01-01T00:00:00Z" }
 
 steps:
   - expect:
-      $on: { format: date }
+      $day: { format: date }
