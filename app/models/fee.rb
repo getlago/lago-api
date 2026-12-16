@@ -282,23 +282,27 @@ class Fee < ApplicationRecord
 
   def sub_total_excluding_taxes_amount_cents
     subtotal = amount_cents - precise_coupons_amount_cents
-    return subtotal if precise_wallet_coverage_before_tax_amount_cents.zero?
-
-    [subtotal - precise_wallet_coverage_before_tax_amount_cents, 0.to_d].max
+    if precise_wallet_coverage_before_tax_amount_cents.zero?
+      subtotal
+    else
+      [subtotal - precise_wallet_coverage_before_tax_amount_cents, 0.to_d].max
+    end
   end
 
   def sub_total_including_taxes_amount_cents
     sub_total_excluding_taxes_amount_cents + taxes_amount_cents
   end
 
+  # Wallets spend whole cents. A fully paid fee must carry no fractional tax weight.
   def sub_total_excluding_taxes_precise_amount_cents
     subtotal = precise_amount_cents - precise_coupons_amount_cents
-    return subtotal if precise_wallet_coverage_before_tax_amount_cents.zero?
-
-    # Wallets spend whole cents. A fully paid fee must carry no fractional tax weight.
-    return 0.to_d unless sub_total_excluding_taxes_amount_cents.positive?
-
-    [subtotal - precise_wallet_coverage_before_tax_amount_cents, 0.to_d].max
+    if precise_wallet_coverage_before_tax_amount_cents.zero?
+      subtotal
+    elsif sub_total_excluding_taxes_amount_cents.positive?
+      [subtotal - precise_wallet_coverage_before_tax_amount_cents, 0.to_d].max
+    else
+      0.to_d
+    end
   end
 
   def total_amount_cents

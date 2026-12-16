@@ -40,30 +40,35 @@ module EInvoices
       end
 
       def allowances
-        return credit_note.precise_adjustment_amount_cents unless credit_note.before_tax_wallet?
-
-        credit_note.items.sum(&:precise_amount_cents).round - credit_note.sub_total_excluding_taxes_amount_cents
+        if credit_note.before_tax_wallet?
+          credit_note.items.sum(&:precise_amount_cents).round - credit_note.sub_total_excluding_taxes_amount_cents
+        else
+          credit_note.precise_adjustment_amount_cents
+        end
       end
 
       def allowances_per_tax_rate
         rates = credit_note.items.each_with_object(Hash.new(0)) do |item, sums|
           sums[item.fee.taxes_rate] += item_allowance(item)
         end.sort.to_h
-        return rates unless credit_note.before_tax_wallet?
-
-        rates.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, rates.values)).to_h
+        if credit_note.before_tax_wallet?
+          rates.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, rates.values)).to_h
+        else
+          rates
+        end
       end
 
       private
 
+      # Match the credit note's split on wallet invoices, preserving the original coupon-only calculation.
       def item_allowance(item)
-        # Match the credit note's split on wallet invoices, preserving the original coupon-only calculation.
         if credit_note.before_tax_wallet?
-          return item.credited_portion(item.fee.precise_coupons_amount_cents) + item.precise_wallet_adjustment_amount_cents
+          item.credited_portion(item.fee.precise_coupons_amount_cents) + item.precise_wallet_adjustment_amount_cents
+        elsif item.fee.amount_cents.zero?
+          0.to_d
+        else
+          item.fee.precise_coupons_amount_cents * item.precise_amount_cents.fdiv(item.fee.precise_amount_cents)
         end
-        return 0.to_d if item.fee.amount_cents.zero?
-
-        item.fee.precise_coupons_amount_cents * item.precise_amount_cents.fdiv(item.fee.precise_amount_cents)
       end
     end
   end

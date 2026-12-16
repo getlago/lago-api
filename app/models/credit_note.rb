@@ -142,15 +142,19 @@ class CreditNote < ApplicationRecord
 
   # Estimates and previews have no sequence yet. Issued notes keep their original position.
   def preceding_credit_notes
-    return invoice.credit_notes unless sequential_id
-
-    invoice.credit_notes.where(sequential_id: ...sequential_id)
+    if sequential_id
+      invoice.credit_notes.where(sequential_id: ...sequential_id)
+    else
+      invoice.credit_notes
+    end
   end
 
   def sub_total_including_taxes_amount_cents
-    return sub_total_excluding_taxes_amount_cents + taxes_amount_cents if before_tax_wallet?
-
-    sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
+    if before_tax_wallet?
+      sub_total_excluding_taxes_amount_cents + taxes_amount_cents
+    else
+      sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
+    end
   end
 
   def precise_wallet_adjustment_amount_cents
@@ -161,9 +165,11 @@ class CreditNote < ApplicationRecord
   end
 
   def wallet_adjustment_amount_cents
-    return 0 unless precise_wallet_adjustment_amount_cents.positive?
-
-    items.sum(&:precise_amount_cents).round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
+    if precise_wallet_adjustment_amount_cents.positive?
+      items.sum(&:precise_amount_cents).round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
+    else
+      0
+    end
   end
 
   def precise_adjustment_amount_cents
@@ -202,12 +208,14 @@ class CreditNote < ApplicationRecord
 
     amounts = CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
       .group(:fee_id).sum(:precise_amount_cents)
-    return 0.to_d if amounts.empty?
+    if amounts.empty?
+      0.to_d
+    else
+      invoice.fees.sum do |fee|
+        next 0.to_d if fee.amount_cents.zero?
 
-    invoice.fees.sum do |fee|
-      next 0.to_d if fee.amount_cents.zero?
-
-      fee.sub_total_excluding_taxes_amount_cents * amounts.fetch(fee.id, 0) / fee.amount_cents
+        fee.sub_total_excluding_taxes_amount_cents * amounts.fetch(fee.id, 0) / fee.amount_cents
+      end
     end
   end
 
