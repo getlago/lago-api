@@ -244,6 +244,25 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
             create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
           end
 
+          context "when a credit note was drafted before the check" do
+            let(:note) { create(:credit_note, :draft, customer:, invoice:, credit_amount_cents: 3_000, total_amount_cents: 3_000) }
+
+            before do
+              [fee_subscription, fee_charge].each do |fee|
+                create(:credit_note_item, credit_note: note, fee:, amount_cents: fee.amount_cents, precise_amount_cents: fee.amount_cents)
+              end
+            end
+
+            it "issues the recalculated credit once when taxes are ready" do
+              expect do
+                finalize_service.call.raise_if_error!
+                described_class.call!(invoice: invoice.reload)
+              end.to have_enqueued_job(SendWebhookJob).with("credit_note.created", note).once
+
+              expect(note.reload).to have_attributes(status: "finalized", balance_amount_cents: 3_000 - 2_500)
+            end
+          end
+
           it "taxes only the amount left after the wallet payment" do
             create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 20))
 

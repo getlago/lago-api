@@ -45,6 +45,10 @@ module Invoices
         invoice.sub_total_including_taxes_amount_cents - invoice.credit_notes_amount_cents
       )
 
+      if provider_taxes && invoice.contract? && invoice.draft?
+        CreditNotes::ProcessDraftsService.call!(invoice:, finalize: false)
+      end
+
       result.invoice = invoice
       result
     end

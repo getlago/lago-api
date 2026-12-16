@@ -12,6 +12,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:top_up_credit) { "60" }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
+  let(:plan_tax) { nil }
   let(:billing_timing) { "arrears" }
   let(:rate_change_at) { nil }
   let(:terminated_at) { nil }
@@ -50,6 +51,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
       end
     end
     api_call { post_with_token(organization, "/api/v2/plans", {plan: {name: "Wallet plan", code: "wallet-plan", currency: "USD"}}) }
+    create(:plan_applied_tax, organization:, plan: nil, catalog_plan: organization.catalog_plans.sole, tax: plan_tax) if plan_tax
     api_call do
       post_with_token(organization, "/api/v2/plans/wallet-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "platform-card", units: 1}})
     end
@@ -135,6 +137,84 @@ describe "A contract invoice paid by its contract wallet", :premium do
     context "when the credit was taxed on purchase" do
       let(:tax_application) { "tax_on_purchase" }
 
+      context "with a credit note on a contract draft" do
+        let(:top_up_credit) { "80" }
+        let(:plan_tax) { create(:tax, organization:, rate: 20) }
+        let(:invoice) { customer.invoices.sole }
+
+        def credit_draft(amount)
+          params = {invoice_id: invoice.id, items: [{fee_id: invoice.fees.sole.id, amount_cents: amount}]}
+          estimate = api_call { post_with_token(organization, "/api/v2/credit_notes/estimate", credit_note: params) }
+          credit = estimate[:estimated_credit_note][:max_creditable_amount_cents]
+          response = api_call do
+            post_with_token(organization, "/api/v2/credit_notes", credit_note: params.merge(reason: "other", credit_amount_cents: credit))
+          end
+          invoice.credit_notes.find(response[:credit_note][:lago_id])
+        end
+
+        def finalize_draft
+          travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+          invoice.reload
+        end
+
+        it "keeps the item through a refresh and credits only the balance and its tax at finalization" do
+          note = credit_draft(10_000)
+          item = note.items.sole
+          expect(note).to have_attributes(status: "draft", total_amount_cents: 10_000 + 2_000)
+
+          api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
+          expect(item.reload.fee_id).to eq(invoice.reload.fees.sole.id)
+          expect(note.reload).to have_attributes(status: "draft", balance_amount_cents: 10_000 + 2_000)
+          expect(wallet_transactions("invoice_application")).to be_empty
+
+          finalize_draft
+          # $100 less $80 of credit, plus 20% tax on the remaining $20.
+          expect(invoice.total_amount_cents).to eq(2_000 + 400)
+          expect(item.reload.fee_id).to eq(invoice.fees.sole.id)
+          expect(note.reload).to have_attributes(status: "finalized", taxes_amount_cents: 400,
+            credit_amount_cents: 2_000 + 400, balance_amount_cents: 2_000 + 400, total_amount_cents: 2_000 + 400)
+          expect(note.applied_taxes.sole.amount_cents).to eq(400)
+        end
+
+        it "keeps a draft offset as a settlement instead of issuing spendable credit" do
+          params = {invoice_id: invoice.id, items: [{fee_id: invoice.fees.sole.id, amount_cents: 10_000}]}
+          api_call do
+            post_with_token(organization, "/api/v2/credit_notes", credit_note: params.merge(reason: "other", offset_amount_cents: 10_000 + 2_000))
+          end
+          finalize_draft
+
+          note = invoice.credit_notes.sole
+          expect(note).to have_attributes(offset_amount_cents: 2_000 + 400, balance_amount_cents: 0)
+          expect(note.invoice_settlements.sole.amount_cents).to eq(note.offset_amount_cents)
+        end
+
+        context "when the wallet covers the entire fee" do
+          let(:top_up_credit) { "100" }
+
+          it "leaves no tax or available credit on the note" do
+            note = credit_draft(10_000)
+            finalize_draft
+
+            expect(note.reload).to have_attributes(taxes_amount_cents: 0, balance_amount_cents: 0, total_amount_cents: 0)
+            expect(note.items.sole.fee_id).to eq(invoice.fees.sole.id)
+          end
+        end
+
+        context "when the wallet pays half" do
+          let(:top_up_credit) { "50" }
+
+          it "recalculates partial notes in issue order, including the rounding cent" do
+            first = credit_draft(4_999)
+            second = credit_draft(5_001)
+            finalize_draft
+
+            # Half of 4,999 rounds to 2,500. The second note gets the other 2,500, plus 20% tax.
+            expect([first.reload, second.reload].map(&:balance_amount_cents)).to eq([2_500 + 500, 2_500 + 500])
+            expect(first.balance_amount_cents + second.balance_amount_cents).to eq(invoice.total_amount_cents)
+          end
+        end
+      end
+
       it "waits for finalization and debits against the refreshed fee" do
         invoice = customer.invoices.sole
         expect(invoice).to have_attributes(status: "draft", prepaid_credit_before_tax_amount_cents: 0)
@@ -168,6 +248,21 @@ describe "A contract invoice paid by its contract wallet", :premium do
     let(:grace_period) { 10 }
     let(:terminated_at) { Time.zone.parse("2026-09-08 00:00:00") }
     let(:top_up_credit) { "500" }
+
+    it "keeps the credited share on each segment when the same card has two fees" do
+      invoice = customer.invoices.sole
+      items = invoice.fees.map { |fee| {fee_id: fee.id, amount_cents: fee.amount_cents / 2} }
+      api_call do
+        post_with_token(organization, "/api/v2/credit_notes", credit_note: {invoice_id: invoice.id, items:, reason: "other",
+                                                                            credit_amount_cents: (10_000 + 20_000) / 2})
+      end
+
+      travel_to(Time.zone.parse("2026-10-01 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+      note = invoice.credit_notes.sole
+      expect(note.items.map { [it.fee.amount_cents, it.amount_cents] }).to match_array([[10_000, 5_000], [20_000, 10_000]])
+      expect(note.balance_amount_cents).to eq((10_000 + 20_000) / 2) # After-tax credit leaves the base unchanged.
+    end
 
     it "pays every fee of the draft once it is finalized, the one starting after the termination included" do
       invoice = customer.invoices.sole

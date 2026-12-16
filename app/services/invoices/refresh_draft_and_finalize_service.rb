@@ -33,10 +33,8 @@ module Invoices
         # A contract fee refresh can cross midnight in the customer's timezone.
         invoice.issuing_date = invoice.issuing_date_on_finalization if invoice.contract?
         invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
-        Invoices::TransitionToFinalStatusService.call(invoice:)
+        Invoices::TransitionToFinalStatusService.call!(invoice:)
         invoice.save!
-
-        invoice.credit_notes.each(&:finalized!)
       end
 
       result.invoice = invoice.reload
@@ -51,37 +49,19 @@ module Invoices
           Invoices::Payments::CreateService.call_async(invoice:)
         end
 
-        invoice.credit_notes.each do |credit_note|
-          track_credit_note_created(credit_note)
-          SendWebhookJob.perform_later("credit_note.created", credit_note)
-          Utils::ActivityLog.produce(credit_note, "credit_note.created")
-          CreditNotes::GenerateDocumentsJob.perform_later(credit_note)
-        end
-
         # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure here
         # would fail a finalization that already committed.
         RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_later(invoice) if invoice.contract?
       end
 
       result
+    rescue BaseService::ValidationFailure => e
+      result.fail_with_error!(e)
     end
 
     private
 
     attr_accessor :invoice, :result
-
-    def track_credit_note_created(credit_note)
-      SegmentTrackJob.perform_later(
-        membership_id: CurrentContext.membership,
-        event: "credit_note_issued",
-        properties: {
-          organization_id: credit_note.organization.id,
-          credit_note_id: credit_note.id,
-          invoice_id: credit_note.invoice_id,
-          credit_note_method: "credit"
-        }
-      )
-    end
 
     def should_deliver_email?
       License.premium? &&

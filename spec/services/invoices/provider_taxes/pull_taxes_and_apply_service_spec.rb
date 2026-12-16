@@ -543,6 +543,26 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             expect(v1_wallet.reload.balance_cents).to eq(10_000)
           end
 
+          context "with a credit note on the fixed fee" do
+            let(:note) { create(:credit_note, :draft, customer:, invoice:, credit_amount_cents: 2_000, total_amount_cents: 2_000) }
+
+            before { create(:credit_note_item, credit_note: note, fee: fixed_product_fee, amount_cents: 2_000, precise_amount_cents: 2_000) }
+
+            it "includes the provider tax when issuing the note" do
+              pull_taxes_service.call.raise_if_error!
+              expect(note.reload).to have_attributes(status: "finalized", balance_amount_cents: 2_000 + 200)
+            end
+
+            context "when only refreshing the draft" do
+              before { invoice.update!(status: :draft) }
+
+              it "refreshes the tax without issuing the note" do
+                pull_taxes_service.call.raise_if_error!
+                expect(note.reload).to have_attributes(status: "draft", balance_amount_cents: 2_000 + 200)
+              end
+            end
+          end
+
           context "when the invoice is a draft" do
             before { invoice.update!(status: :draft) }
 

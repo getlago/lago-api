@@ -227,7 +227,11 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    return (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round unless cumulative_rounding?
+    unless cumulative_rounding?
+      subtotal = items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents
+      # Repricing a contract draft can split an odd cent between notes before any wallet pays.
+      return subtotal.round unless invoice.contract? && subtotal != subtotal.round
+    end
 
     # During creation the note is already finalized when the total is adjusted for rounding.
     return total_amount_cents - taxes_amount_cents if issued_amounts?
