@@ -10,7 +10,7 @@ module Types
         description "A rule that grants credits to a wallet, each billing cycle or when its balance runs low"
 
         field :id, ID, null: false
-        field :wallet_id, ID, null: false, method: :plan_wallet_id
+        field :wallet_id, ID, null: false
 
         field :code, String, null: false
         field :trigger, Types::CatalogWallets::CreditAllocations::TriggerEnum, null: false
@@ -24,13 +24,23 @@ module Types
         field :threshold_credits, String, null: true, description: "Balance under which credits are granted, as a decimal in the wallet currency"
 
         field :billing_cycles, Integer, null: true
+        field :granted_billing_cycles,
+          Integer,
+          null: true,
+          description: "Contract wallets only: billing cycles granted so far, settled or pending. Null for an ongoing_balance allocation and for a plan wallet template."
         field :invoice_requires_successful_payment, Boolean, null: true
         field :priority, Integer, null: false
+        field :remaining_billing_cycles,
+          Integer,
+          null: true,
+          description: "Contract wallets only: billing cycles left to grant. Null when unlimited, for an ongoing_balance allocation and for a plan wallet template."
 
         field :created_at, GraphQL::Types::ISO8601DateTime, null: false
         field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
 
         delegate :currency, to: :wallet
+
+        def wallet_id = plan_credit_allocation? ? object.plan_wallet_id : object.catalog_wallet_id
 
         def credit_amount
           credits(object.credit_amount_cents, wallet.currency)
@@ -44,10 +54,20 @@ module Types
           end
         end
 
+        def granted_billing_cycles
+          plan_credit_allocation? ? nil : object.granted_billing_cycles
+        end
+
+        def remaining_billing_cycles
+          plan_credit_allocation? ? nil : object.remaining_billing_cycles
+        end
+
         private
 
+        def plan_credit_allocation? = object.is_a?(::PlanWalletCreditAllocation)
+
         def wallet
-          dataloader.with(Sources::ActiveRecordAssociation, :plan_wallet).load(object)
+          dataloader.with(Sources::ActiveRecordAssociation, plan_credit_allocation? ? :plan_wallet : :catalog_wallet).load(object)
         end
       end
     end

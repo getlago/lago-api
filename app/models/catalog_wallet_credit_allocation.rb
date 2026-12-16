@@ -21,6 +21,27 @@ class CatalogWalletCreditAllocation < ApplicationRecord
   }
 
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
+
+  # Grants settled or pending: the count that `with_granted_billing_cycles` preloads, or a query when it is absent.
+  def granted_billing_cycles
+    if ongoing_balance?
+      nil
+    elsif has_attribute?(:granted_billing_cycles)
+      self[:granted_billing_cycles]
+    else
+      @granted_billing_cycles ||= transactions.counted_grants.count
+    end
+  end
+
+  def remaining_billing_cycles
+    granted = granted_billing_cycles
+
+    if billing_cycles.nil? || granted.nil?
+      nil
+    else
+      [billing_cycles - granted, 0].max
+    end
+  end
 end
 
 # == Schema Information

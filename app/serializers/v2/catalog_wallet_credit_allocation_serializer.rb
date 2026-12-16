@@ -61,7 +61,7 @@ module V2
       if plan_credit_allocation?
         {}
       else
-        {granted_billing_cycles:, remaining_billing_cycles:}
+        {granted_billing_cycles: model.granted_billing_cycles, remaining_billing_cycles: model.remaining_billing_cycles}
       end
     end
 
@@ -70,24 +70,6 @@ module V2
         nil
       else
         credits(model.threshold_amount_cents, wallet.currency)
-      end
-    end
-
-    def granted_billing_cycles
-      if model.ongoing_balance?
-        nil
-      elsif model.has_attribute?(:granted_billing_cycles)
-        model[:granted_billing_cycles]
-      else
-        @granted_billing_cycles ||= model.transactions.counted_grants.count
-      end
-    end
-
-    def remaining_billing_cycles
-      if model.billing_cycles.nil?
-        nil
-      else
-        [model.billing_cycles - granted_billing_cycles, 0].max
       end
     end
   end

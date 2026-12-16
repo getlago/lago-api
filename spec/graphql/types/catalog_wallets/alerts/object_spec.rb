@@ -19,4 +19,22 @@ RSpec.describe Types::CatalogWallets::Alerts::Object do
     expect(exposed_type).to have_field(:created_at).of_type("ISO8601DateTime!")
     expect(exposed_type).to have_field(:updated_at).of_type("ISO8601DateTime!")
   end
+
+  describe "#wallet_id" do
+    context "with a contract wallet alert" do
+      let(:alert) { create(:catalog_wallet_alert) }
+
+      it "is the contract wallet" do
+        expect(run_graphql_field("WalletAlert.walletId", alert)).to eq(alert.catalog_wallet_id)
+      end
+    end
+
+    context "with a plan wallet alert" do
+      let(:alert) { create(:plan_wallet_alert) }
+
+      it "is the plan wallet" do
+        expect(run_graphql_field("WalletAlert.walletId", alert)).to eq(alert.plan_wallet_id)
+      end
+    end
+  end
 end

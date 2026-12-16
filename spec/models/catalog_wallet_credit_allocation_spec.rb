@@ -305,4 +305,97 @@ describe CatalogWalletCreditAllocation do
       end
     end
   end
+
+  describe "#granted_billing_cycles" do
+    let(:catalog_wallet) { create(:catalog_wallet) }
+    let(:allocation) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization, billing_cycles: 3) }
+    let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+
+    before do
+      attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: allocation}
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, **attributes, source_cycle_started_at: cycle_start + 1.month)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, **attributes, source_cycle_started_at: cycle_start + 2.months)
+    end
+
+    it "counts the grants that did not fail" do
+      expect(allocation.granted_billing_cycles).to eq(2) # settled + pending, the failed grant left out
+    end
+
+    it "counts the grants once when the count and the remaining cycles are both read" do
+      granted_billing_cycles = remaining_billing_cycles = nil
+
+      statements = capture_sql do
+        granted_billing_cycles = allocation.granted_billing_cycles
+        remaining_billing_cycles = allocation.remaining_billing_cycles
+      end
+
+      expect(granted_billing_cycles).to eq(2) # settled + pending, the failed grant left out
+      expect(remaining_billing_cycles).to eq(1) # 3 billing cycles - 2 grants
+      expect(statements.grep(/COUNT/).size).to eq(1)
+    end
+
+    context "when the count is preloaded" do
+      let(:preloaded) { described_class.with_granted_billing_cycles.find(allocation.id) }
+
+      it "reads the preloaded count without a query" do
+        allocation = preloaded
+        granted_billing_cycles = nil
+
+        statements = capture_sql { granted_billing_cycles = allocation.granted_billing_cycles }
+
+        expect(granted_billing_cycles).to eq(2)
+        expect(statements).to be_empty
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      let(:allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:, organization: catalog_wallet.organization) }
+
+      it "returns nil" do
+        expect(allocation.granted_billing_cycles).to be_nil
+      end
+    end
+  end
+
+  describe "#remaining_billing_cycles" do
+    let(:catalog_wallet) { create(:catalog_wallet) }
+    let(:allocation) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization, billing_cycles:) }
+    let(:billing_cycles) { 3 }
+    let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+
+    before do
+      attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: allocation}
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start + 1.month)
+    end
+
+    it "returns the billing cycles left to grant" do
+      expect(allocation.remaining_billing_cycles).to eq(1) # 3 billing cycles - 2 grants
+    end
+
+    context "when more cycles were granted than the credit allocation now allows" do
+      let(:billing_cycles) { 1 }
+
+      it "returns 0" do
+        expect(allocation.remaining_billing_cycles).to eq(0) # 1 billing cycle - 2 grants, floored at 0
+      end
+    end
+
+    context "with unlimited billing cycles" do
+      let(:billing_cycles) { nil }
+
+      it "returns nil" do
+        expect(allocation.remaining_billing_cycles).to be_nil
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      let(:allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:, organization: catalog_wallet.organization) }
+
+      it "returns nil" do
+        expect(allocation.remaining_billing_cycles).to be_nil
+      end
+    end
+  end
 end
