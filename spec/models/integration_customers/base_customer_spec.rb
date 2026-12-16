@@ -5,8 +5,10 @@ require "rails_helper"
 RSpec.describe IntegrationCustomers::BaseCustomer do
   subject(:integration_customer) { described_class.new(integration:, customer:, type:, external_customer_id:, organization:) }
 
-  let_it_be(:organization) { create_default(:organization) }
-  let_it_be(:customer) { create(:customer, organization:) }
+  before_all { create_default(:organization) }
+
+  let_it_be(:customer, refind: true) { create(:customer) }
+  let(:organization) { customer.organization }
   let(:integration) { create(:netsuite_integration) }
   let(:type) { "IntegrationCustomers::NetsuiteCustomer" }
   let(:external_customer_id) { "123" }

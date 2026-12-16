@@ -31,7 +31,12 @@ RSpec.describe Sidekiq::ProfilingMiddleware do
     FileUtils.rm_rf(test_dir)
     example.run
   ensure
-    StackProf.start(mode: profiler.mode, raw: profiler.raw?) if profiler
+    if profiler
+      options = {mode: profiler.mode, raw: profiler.raw}
+      options[:interval] = profiler.interval if profiler.interval
+      options[:ignore_gc] = true if profiler.ignore_gc
+      StackProf.start(**options)
+    end
     FileUtils.rm_rf(test_dir)
   end
 

@@ -17,21 +17,32 @@ spec_log="tmp/rspec-$category.txt"
 rm -f "$dump" "$report/cpu.dump" "$report/cpu.txt" "$report/summary.txt" "$spec_log"
 
 status=0
-# TestProf's factory.create tracker only initializes its counter on the main thread.
 FPROF=1 RD_PROF=1 RD_PROF_TOP=20 EVENT_PROF_TOP=20 \
   EVENT_PROF=sql.active_record,factory_bot.run_factory,perform.active_job \
   TEST_STACK_PROF=1 TEST_STACK_PROF_MODE=cpu TEST_STACK_PROF_RAW=0 TEST_PROF_REPORT="$category" \
   bundle exec rspec "${paths[@]}" --tag '~billing_scale' --format progress --out "$spec_log" \
   | tee "$report/test-prof.txt" || status=$?
-cat "$spec_log"
+if [[ -f "$spec_log" ]]; then
+  cat "$spec_log"
+fi
 
 {
-  grep -Eo 'Finished in .*|[0-9]+ examples?, [0-9]+ failures?[^[:cntrl:]]*|Randomized with seed [0-9]+' "$spec_log"
-  grep -E '^\[TEST PROF INFO\] (RSpecDissect report|EventProf results|Factories usage)|^ ?Total' "$report/test-prof.txt"
+  if [[ -f "$spec_log" ]]; then
+    grep -Eo 'Finished in .*|[0-9]+ examples?, [0-9]+ failures?[^[:cntrl:]]*|Randomized with seed [0-9]+' "$spec_log" || true
+  fi
+  grep -E '^\[TEST PROF INFO\] (RSpecDissect report|EventProf results|Factories usage)|^ ?Total' "$report/test-prof.txt" || true
 } > "$report/summary.txt"
 
 # Preserve profiles even when a spec fails, without hiding the failure.
-mv "$dump" "$report/cpu.dump"
-bundle exec stackprof "$report/cpu.dump" --text --limit 30 | tee "$report/cpu.txt"
+if [[ -f "$dump" ]]; then
+  report_status=0
+  mv "$dump" "$report/cpu.dump" &&
+    bundle exec stackprof "$report/cpu.dump" --text --limit 30 | tee "$report/cpu.txt" || report_status=$?
+  if (( status == 0 )); then
+    status=$report_status
+  fi
+fi
+if (( status != 0 )); then
+  exit "$status"
+fi
 grep -Eq '^[1-9][0-9]* examples?, ' "$report/summary.txt"
-exit "$status"

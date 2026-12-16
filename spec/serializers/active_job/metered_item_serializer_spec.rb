@@ -3,13 +3,23 @@
 require "rails_helper"
 
 RSpec.describe ActiveJob::MeteredItemSerializer do
-  let_it_be(:organization) { create_default(:organization) }
-  let_it_be(:event) { create(:event, organization:) }
-  let_it_be(:charge) { create(:standard_charge, :pay_in_advance, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:charge) do
+    create(
+      :standard_charge,
+      :pay_in_advance,
+      organization:,
+      plan: create(:plan, organization:),
+      billable_metric: create(:billable_metric, organization:)
+    )
+  end
+  let_it_be(:event) do
+    create(:event, organization_id: organization.id, subscription: create(:subscription, customer:, plan: charge.plan))
+  end
   let_it_be(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "amount", recurring: true) }
   let_it_be(:product) { create(:product, organization:, billable_metric:) }
   let_it_be(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", proration: true) }
-  let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:contract) { create(:contract, organization:, customer:) }
   let_it_be(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
   let_it_be(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:, rate_model: "standard", rate_properties: {"amount" => "30"}) }

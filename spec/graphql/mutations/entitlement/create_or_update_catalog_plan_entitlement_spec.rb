@@ -13,7 +13,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     )
   end
 
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:membership) { create(:membership, organization:) }
   let_it_be(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
   let_it_be(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer", created_at: 2.days.ago) }
@@ -285,7 +285,15 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    before { organization.update!(feature_flags: []) }
+    let(:organization) { create(:organization, feature_flags: []) }
+    let(:membership) { create(:membership, organization:) }
+    let(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
+    let(:other_value) { nil }
+
+    before do
+      create(:privilege, organization:, feature:, code: "max", value_type: "integer")
+      create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer")
+    end
 
     it "returns a feature unavailable error and writes nothing" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")

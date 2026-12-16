@@ -14,7 +14,7 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   end
 
   # The organization factory also creates a webhook endpoint.
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:membership) { create(:membership, organization:) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
@@ -264,7 +264,13 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    before { organization.update!(feature_flags: []) }
+    let(:organization) { create(:organization, feature_flags: []) }
+    let(:membership) { create(:membership, organization:) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:seats) { create(:feature, organization:, code: "seats", name: "Seats") }
+
+    before { create(:privilege, organization:, feature: seats, code: "max", value_type: "integer") }
 
     it "returns a feature unavailable error" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")
