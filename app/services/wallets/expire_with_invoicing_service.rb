@@ -14,6 +14,9 @@ module Wallets
     # The expiration can be pushed back after the clock enqueued the job.
     def call
       if wallet.expired?
+        # An unsettled expiration invoice keeps the wallet active, but new usage must not go to it.
+        Customers::UpdateTopWalletCodeService.call!(customer: wallet.customer)
+
         invoice_usage if invoice_usage?
 
         # Applying the wallet credits updates its row, which bumps lock_version.

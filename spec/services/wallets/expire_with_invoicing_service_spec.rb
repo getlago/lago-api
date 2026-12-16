@@ -225,6 +225,51 @@ RSpec.describe Wallets::ExpireWithInvoicingService, :premium, transaction: false
     end
   end
 
+  context "with top_prio_wallet_stamping on" do
+    let(:feature_flags) { ["invoice_usage_on_wallet_expiration", "top_prio_wallet_stamping"] }
+    let(:next_wallet) { create(:wallet, customer:, code: "next_wallet", balance_cents: 1000, ongoing_balance_cents: 1000) }
+
+    before do
+      next_wallet
+      customer.update!(top_wallet_code: wallet.code)
+    end
+
+    context "when an unsettled expiration invoice keeps the wallet active" do
+      before do
+        generating_invoice = create(
+          :invoice,
+          organization:,
+          customer:,
+          invoice_type: :progressive_billing,
+          status: :generating,
+          tax_status: :pending
+        )
+        create(:applied_wallet_expiration, wallet:, invoice: generating_invoice)
+      end
+
+      it "sets the code of the next wallet" do
+        expect(result).to be_success
+
+        expect(wallet.reload.status).to eq("active")
+        expect(customer.reload.top_wallet_code).to eq("next_wallet")
+      end
+    end
+
+    context "when invoicing the usage fails" do
+      before do
+        allow(Invoices::ProgressiveBilling::WalletExpirationService).to receive(:call)
+          .and_return(BaseService::Result.new.service_failure!(code: "error", message: "error"))
+      end
+
+      it "sets the code of the next wallet" do
+        expect { result }.to raise_error(BaseService::ServiceFailure)
+
+        expect(wallet.reload.status).to eq("active")
+        expect(customer.reload.top_wallet_code).to eq("next_wallet")
+      end
+    end
+  end
+
   context "when invoicing is disabled while an expiration invoice of the wallet failed" do
     let(:feature_flags) { [] }
 
