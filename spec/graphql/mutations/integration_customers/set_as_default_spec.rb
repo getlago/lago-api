@@ -17,7 +17,7 @@ RSpec.describe Mutations::IntegrationCustomers::SetAsDefault do
   end
 
   let(:anrok_customer) do
-    create(:anrok_customer, customer:, organization:, category: "tax", code: "xero_eu", is_default: true)
+    create(:anrok_customer, customer:, organization:, code: "xero_eu")
   end
 
   let(:mutation) do

@@ -30,7 +30,7 @@ describe X402::Customers::ResolveService do
       before { create(:anrok_integration, organization:) }
 
       it "links no tax integration" do
-        expect(result.customer.tax_customer).to be_nil
+        expect(result.customer.legacy_tax_customer).to be_nil
         expect(IntegrationCustomers::CreateJob).not_to have_been_enqueued
       end
     end

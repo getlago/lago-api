@@ -144,6 +144,18 @@ module Billing
       end
     end
 
+    # Without multi_connection, the customer's tax link. It is read from the loaded links, as a previewed customer
+    # holds them in memory only.
+    def tax_integration_customer
+      if !organization.feature_flag_enabled?(:multi_connection)
+        customer.integration_customers.find(&:tax_kind?)
+      elsif subscription?
+        record.effective_tax_connection
+      else
+        customer.integration_connection(:tax)
+      end
+    end
+
     private
 
     attr_reader :record
