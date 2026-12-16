@@ -350,6 +350,7 @@ describe "Contract wallet ongoing balance" do
     def run_threshold_top_up
       travel_to(Time.zone.parse("2027-01-10 12:07:00")) do
         perform_enqueued_jobs(only: CatalogWallets::ThresholdTopUp::CreateJob)
+        perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob)
       end
     end
 

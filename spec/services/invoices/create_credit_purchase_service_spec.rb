@@ -112,31 +112,26 @@ describe Invoices::CreateCreditPurchaseService do
     end
   end
 
-  shared_examples "a purchase finalized at build" do
-    before { freeze_time }
-
-    it "finalizes the invoice with a real number" do
+  shared_examples "a purchase finalized in a job" do |total_amount_cents|
+    it "leaves the invoice open with its entry pending" do
       expect(result).to be_success
-      expect(result.invoice).to have_attributes(status: "finalized", finalized_at: Time.current, sequential_id: be_present)
-      expect(result.invoice.number).not_to end_with("-DRAFT")
-      expect(result.invoice.reload.status).to eq("finalized")
+      expect(result.invoice.reload).to have_attributes(status: "open", total_amount_cents:)
+      expect(wallet_transaction.reload).to be_pending
+      expect(wallet.reload.balance_cents).to eq(5_000)
     end
 
-    it "settles the entry" do
-      expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000) # 5_000 + 10_000 credits
+    it "finalizes the invoice in one job once the transaction commits" do
+      expect { result }.to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).exactly(:once)
 
-      expect(wallet_transaction.reload).to have_attributes(
-        status: "settled",
-        settled_at: Time.current,
-        remaining_credit_amount_cents: 10_000
-      )
+      expect(Invoices::FinalizeCreditPurchaseJob).to have_been_enqueued.with(result.invoice)
     end
 
-    it "sends invoice.paid_credit_added once the transaction commits" do
+    it "requests no payment and sends no webhook" do
       expect { result }
-        .to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with("invoice.paid_credit_added", instance_of(Invoice))
+        .to not_have_enqueued_job(Invoices::Payments::CreateJob)
+        .and not_have_enqueued_job(SendWebhookJob)
 
-      expect(SendWebhookJob).to have_been_enqueued.with("invoice.paid_credit_added", result.invoice)
+      expect(result).to be_success
     end
   end
 
@@ -145,6 +140,7 @@ describe Invoices::CreateCreditPurchaseService do
       expect { result }
         .to not_change { wallet.reload.balance_cents }
         .and not_have_enqueued_job(SendWebhookJob)
+        .and not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
 
       expect(result).to be_success
       expect(result.invoice.reload.status).to eq("open")
@@ -206,10 +202,11 @@ describe Invoices::CreateCreditPurchaseService do
     expect(wallet.reload.balance_cents).to eq(5_000)
   end
 
-  it "sends no webhook, tax job or payment yet" do
+  it "sends no webhook, tax job, finalization job or payment yet" do
     expect { result }
       .to not_have_enqueued_job(SendWebhookJob)
       .and not_have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+      .and not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
       .and not_change(Payment, :count)
   end
 
@@ -449,29 +446,16 @@ describe Invoices::CreateCreditPurchaseService do
     it_behaves_like "a purchase paid at build"
   end
 
-  context "when the entry settles at finalization" do
+  context "when the invoice is finalized before its payment" do
     let(:invoice_requires_successful_payment) { false }
 
-    it_behaves_like "a purchase finalized at build"
-    it_behaves_like "a purchase paid at build"
-
-    it "requests the payment once the transaction commits" do
-      expect { result }
-        .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
-        .exactly(:once)
-        .with(invoice: instance_of(Invoice), payment_provider: :stripe, payment_method_params: {})
-    end
-
-    it "sends no invoice.created" do
-      expect { result }.not_to have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
-    end
+    it_behaves_like "a purchase finalized in a job", 8_000
 
     context "when the caller already holds a transaction" do
       subject(:result) { ActiveRecord::Base.transaction { described_class.call(wallet_transaction:) } }
 
-      it "sends invoice.paid_credit_added once the caller commits" do
-        expect { result }
-          .to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with("invoice.paid_credit_added", instance_of(Invoice))
+      it "enqueues the finalization once the caller commits" do
+        expect { result }.to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).exactly(:once)
       end
 
       context "when the caller rolls back" do
@@ -484,13 +468,13 @@ describe Invoices::CreateCreditPurchaseService do
 
         before { wallet_transaction }
 
-        it "settles nothing and sends nothing" do
+        it "enqueues nothing" do
           expect { result }
-            .to not_change { wallet.reload.balance_cents }
+            .to not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
             .and not_have_enqueued_job(SendWebhookJob)
             .and not_have_enqueued_job(Invoices::Payments::CreateJob)
 
-          expect(wallet_transaction.reload.status).to eq("pending")
+          expect(wallet_transaction.reload).to have_attributes(status: "pending", invoice_id: nil)
         end
       end
     end
@@ -498,11 +482,7 @@ describe Invoices::CreateCreditPurchaseService do
     context "when the wallet has a tax" do
       before { create(:catalog_wallet_applied_tax, catalog_wallet: wallet, tax:, organization:) }
 
-      it_behaves_like "a purchase finalized at build"
-
-      it "keeps the taxed total" do
-        expect(result.invoice.reload).to have_attributes(taxes_amount_cents: 1_600, total_amount_cents: 9_600) # 8_000 + 8_000 * 20%
-      end
+      it_behaves_like "a purchase finalized in a job", 9_600 # 8_000 + 8_000 * 20%
     end
 
     context "when the customer is linked to a tax provider" do
@@ -517,8 +497,7 @@ describe Invoices::CreateCreditPurchaseService do
       context "when the wallet is taxed on consumption" do
         let(:tax_application) { "tax_on_consumption" }
 
-        it_behaves_like "a purchase finalized at build"
-        it_behaves_like "a purchase paid at build"
+        it_behaves_like "a purchase finalized in a job", 8_000
 
         it "asks the provider for nothing" do
           expect { result }
@@ -543,20 +522,24 @@ describe Invoices::CreateCreditPurchaseService do
       it_behaves_like "an unpaid purchase"
     end
 
-    context "when the entry already has its finalized invoice" do
-      let(:first_result) { described_class.call(wallet_transaction: CatalogWalletTransaction.find(wallet_transaction.id)) }
+    context "when another invoice holds the numbering lock" do
+      let(:billing_entity) { create(:billing_entity, organization:, document_numbering: "per_billing_entity") }
+      let(:customer) do
+        create(:customer, :with_stripe_payment_provider, organization:, billing_entity:, timezone: "America/New_York")
+      end
 
-      before { first_result }
+      around do |test|
+        with_advisory_lock("billing_entity_sequential_id_#{billing_entity.id}", lock_released_after: 15.seconds) do
+          test.run
+        end
+      end
 
-      it "returns the same invoice without finalizing it again" do
-        expect { result }
-          .to not_change { wallet.reload.balance_cents }
-          .and not_have_enqueued_job(SendWebhookJob)
-          .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+      it "builds the purchase and leaves the numbering to the job" do
+        expect { result }.to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob).exactly(:once)
 
         expect(result).to be_success
-        expect(result.invoice).to eq(first_result.invoice)
-        expect(result.invoice.status).to eq("finalized")
+        expect(result.invoice.reload).to have_attributes(status: "open", billing_entity_sequential_id: nil)
+        expect(wallet_transaction.reload).to be_pending
       end
     end
   end
