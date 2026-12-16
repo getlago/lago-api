@@ -109,9 +109,10 @@ class ContractRateCard < ApplicationRecord
 
   # Without an explicit contract anchor, a card inherits its contract's local start day, before
   # any rounding. A card starting after that day inherited it too, so an anchor on its own start
-  # day was set on it.
+  # day was set on it. A card without a stored timezone starts with its contract: the customer's
+  # current timezone may no longer give the day it was seeded on.
   def inherited_billing_anchor?(contract_billing_anchor_date, contract_started_at: nil)
-    contract_start_day = contract_started_at&.in_time_zone(applicable_billing_timezone)&.to_date
+    contract_start_day = contract_started_at.in_time_zone(billing_timezone).to_date if contract_started_at && billing_timezone
     default_anchor = contract_billing_anchor_date ||
       ((contract_start_day && effective_date > contract_start_day) ? contract_start_day : effective_date)
     billing_anchor_date == default_anchor

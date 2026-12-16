@@ -518,7 +518,7 @@ RSpec.describe ContractRateCard do
   end
 
   describe "#inherited_billing_anchor?" do
-    let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:) }
+    let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:, billing_timezone: "UTC") }
 
     context "with the contract's explicit anchor" do
       let(:billing_anchor_date) { Date.new(2026, 10, 1) }
@@ -560,6 +560,14 @@ RSpec.describe ContractRateCard do
       let(:billing_anchor_date) { Date.new(2026, 10, 5) }
 
       it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 1))).to be(false) }
+    end
+
+    context "with its own start day on a card without a stored timezone" do
+      # Seeded in an earlier customer timezone, where the contract's start fell on the card's day.
+      let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:, billing_timezone: nil) }
+      let(:billing_anchor_date) { Date.new(2026, 10, 15) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 14, 20))).to be(true) }
     end
   end
 

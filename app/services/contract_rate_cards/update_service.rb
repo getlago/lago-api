@@ -3,8 +3,8 @@
 module ContractRateCards
   # Edits a contract's rate card entry. While the contract is pending the
   # entry is freely editable (authoring window). Once the contract is active
-  # its cards are signed; unit versioning on an active contract is a lifecycle
-  # concern priced by the billing engine, not an authoring edit here.
+  # its cards are signed, even one added after activation; unit versioning on
+  # an active contract is a lifecycle concern priced by the billing engine.
   class UpdateService < BaseService
     Result = BaseResult[:contract_rate_card]
 

@@ -84,6 +84,7 @@ module ContractRateCards
           RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false, seeding: true)
         end
         ContractRateCards::ResetBillingClockService.call!(contract_rate_card:)
+        grant_credit_allocations(contract_rate_card) if adding_to_active_contract && organization.catalog_wallets_enabled?
 
         # Elapsed cycles of a past start, and an advance card's current one, are already due:
         # schedule them as the clock would at its next pass, without waiting for it.
@@ -120,6 +121,19 @@ module ContractRateCards
         end
       else
         contract.with_lock(&)
+      end
+    end
+
+    # Activation set the grant date of each allocation, which stays unset on a slice with no card:
+    # the card now pricing it gives its cycles, elapsed ones included.
+    def grant_credit_allocations(contract_rate_card)
+      credit_allocations = contract.billing_cycle_credit_allocations.naming_slice_of(contract_rate_card.rate_card)
+      credit_allocations.order(:id).each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:)
+      end
+
+      credit_allocations.due_for_grant(Time.current).distinct.pluck(:catalog_wallet_id).each do |catalog_wallet_id|
+        CatalogWallets::SettleDueGrantsJob.perform_after_commit(catalog_wallet_id)
       end
     end
 

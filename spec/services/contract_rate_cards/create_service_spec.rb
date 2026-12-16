@@ -465,6 +465,33 @@ RSpec.describe ContractRateCards::CreateService do
           expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 9, 30, 15))
         end
       end
+
+      context "with a billing-cycle credit allocation on the card's product" do
+        let(:params) { super().merge(start_date: "2026-09-15") }
+        let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+        let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: rate_card.product) }
+        let(:other_credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: sibling.rate_card.product) }
+
+        before do
+          credit_allocation
+          other_credit_allocation
+        end
+
+        it "leaves the grant dates unset without catalog wallets" do
+          expect { result }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+          expect(credit_allocation.reload.next_grant_at).to be_nil
+        end
+
+        context "when catalog wallets are enabled" do
+          let(:organization) { create(:organization, feature_flags: %w[catalog_wallets]) }
+
+          it "grants from the card's first elapsed cycle, after commit" do
+            expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 9, 14, 15)) # Sep 15 00:00 in Tokyo: the card's start opens its first cycle
+            expect(other_credit_allocation.reload.next_grant_at).to be_nil
+          end
+        end
+      end
     end
   end
 

@@ -128,9 +128,10 @@ class Contract < ApplicationRecord
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
-  # Rate cards are authored while draft or pending only: once the agreement is
-  # active (or ended) they are signed. Unit changes on an active contract are a
-  # lifecycle concern priced by the billing engine, not an authoring edit.
+  # Rate cards are edited while draft or pending only: once the agreement is
+  # active (or ended) they are signed, and an active one only takes new cards.
+  # Unit changes on an active contract are a lifecycle concern priced by the
+  # billing engine, not an authoring edit.
   # The contract's own settings follow Contracts::UpdateService instead.
   def editable?
     draft? || pending?
