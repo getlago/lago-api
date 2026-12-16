@@ -109,6 +109,50 @@ RSpec.describe BillingOperations::ResolveReconciliationUnitsService do
       expect(result).to be_failure
       expect(result.error.messages).to eq(operation: ["missing_saved_units"])
     end
+
+    it "ignores coverage ending exactly at the change time" do
+      previous_operation.update!(coverage_ended_at: change_time)
+
+      expect(result).to be_success
+      expect(inputs.fetch(:prepaid_units)).to eq(0)
+    end
+  end
+
+  context "when queued coverage ends inside the new adjustment" do
+    let(:boundary) { Time.utc(2026, 3, 20, 4) }
+    let(:prior_change) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+        billing_at: change_time - 1.day, target_cycle_started_at: cycle.started_at,
+        coverage_started_at: change_time - 1.day, coverage_ended_at: boundary, units: 9)
+    end
+
+    before do
+      prior_change.segments.create!(organization:, position: 0, rate_card_rate: rate,
+        started_at: prior_change.billing_at, ended_at: boundary, proration_ratio: 1, units: 9)
+    end
+
+    it "uses the renewal alone after the earlier increase expires" do
+      expect(result.inputs.map { |segment, values| [segment.started_at, segment.ended_at, values[:prepaid_units]] }).to eq([
+        [change_time, boundary, 9], [boundary, cycle.ended_at, 8]
+      ])
+      # 107.5 and 288 hours respectively in a 743-hour March.
+      expect(result.inputs.values.pluck(:proration_ratio)).to match([
+        be_within(1e-25).of(107.5.to_d / 743), be_within(1e-25).of(288.to_d / 743)
+      ])
+    end
+
+    context "without proration" do
+      let(:proration) { false }
+
+      it "does not charge the same full price twice" do
+        expect(inputs).to include(units: 10, prepaid_units: 9, proration_ratio: 1)
+      end
+    end
+
+    it "does not split when an expiring decrease leaves prepaid coverage unchanged" do
+      prior_change.segments.sole.update!(units: 5)
+      expect(inputs).to include(units: 10, prepaid_units: 8)
+    end
   end
 
   context "when only part of billed coverage has a saved quantity" do
@@ -157,6 +201,16 @@ RSpec.describe BillingOperations::ResolveReconciliationUnitsService do
     end
 
     it "returns an error even when the renewal has saved quantities" do
+      expect(result).to be_failure
+      expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+    end
+
+    it "does not hide missing units when another change covers the same window" do
+      earlier = create(:billing_operation, organization:, customer:, contract_rate_card:,
+        action_type: "reconcile_advance_coverage", billing_at: change_time - 2.days, target_cycle_started_at: cycle.started_at)
+      earlier.segments.create!(organization:, position: 0, rate_card_rate: rate,
+        started_at: earlier.billing_at, ended_at: cycle.ended_at, proration_ratio: 1, units: 9)
+
       expect(result).to be_failure
       expect(result.error.messages).to eq(operation: ["missing_saved_units"])
     end

@@ -38,7 +38,7 @@ RSpec.describe BillingOperations::ResolveFixedUnitsService do
     # March has 743 hours in New York. The change comes after 347.5 hours, with 395.5 remaining.
     expect(inputs.fetch(:units)).to be_within(1e-25).of((8 * 347.5.to_d + 5 * 395.5.to_d) / 743)
     expect(inputs).not_to have_key(:proration_ratio) # Keep the schedule's coverage ratio.
-    expect(inputs.fetch(:units_intervals).map { it[:units] }).to eq(["8.0", "5.0"])
+    expect(inputs.fetch(:units_intervals).map(&:units)).to eq([8, 5])
   end
 
   context "when arrears coverage ends during a day" do

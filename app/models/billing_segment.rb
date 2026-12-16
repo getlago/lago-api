@@ -11,12 +11,12 @@ class BillingSegment
     organization_id customer_id contract_id contract_rate_card_id rate_card_rate_id
     rate_override_id pricing_unit_id
     rate_properties currency started_at ended_at cycle_started_at billing_at proration_ratio billable_metric_code
-    units prepaid_units units_intervals
+    units prepaid_units
   ].freeze
 
   attr_accessor :organization, :customer, :contract, :contract_rate_card, :rate_card_rate,
     :rate_override, :pricing_unit, :rate_properties, :currency, :started_at, :ended_at,
-    :cycle_started_at, :billing_at, :billable_metric_code, :units, :prepaid_units, :units_intervals
+    :cycle_started_at, :billing_at, :billable_metric_code, :units, :prepaid_units
 
   attr_reader :proration_ratio
 
@@ -47,7 +47,7 @@ class BillingSegment
     end
     %i[organization customer contract contract_rate_card rate_card_rate rate_override pricing_unit
       rate_properties currency started_at ended_at cycle_started_at billing_at proration_ratio billable_metric_code
-      units prepaid_units units_intervals].each do |attribute|
+      units prepaid_units].each do |attribute|
       public_send("#{attribute}=", values[attribute]) if values.key?(attribute)
     end
   end

@@ -54,6 +54,31 @@ RSpec.describe BillingOperations::SaveSegmentsService do
       expect(result).to be_success
       expect(operation.segments).to be_empty
     end
+
+    context "when closing a month after a decrease halfway through" do
+      let(:second_rate) { nil }
+      let(:obligation) { full_obligation }
+      let(:operation) do
+        create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "close_fixed_arrears",
+          billing_at: finish, target_cycle_started_at: start)
+      end
+
+      before do
+        create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
+          billing_at: boundary, target_cycle_started_at: start, units: 4)
+      end
+
+      it "saves both intervals for audit and sends only the weighted quantity to pricing" do
+        expect(result).to be_success
+        expect(operation.segments.sole.units_intervals).to eq([
+          {"started_at" => start.iso8601(6), "ended_at" => boundary.iso8601(6), "units" => "8.0"},
+          {"started_at" => boundary.iso8601(6), "ended_at" => finish.iso8601(6), "units" => "4.0"}
+        ])
+        segment = BillingOperations::ResolveSegmentsService.call!(operation:).billing_segments.sole
+        expect(segment.units).to eq((8 * 15 + 4 * 15) / 30)
+        expect(segment.attributes).not_to have_key("units_intervals")
+      end
+    end
   end
 
   context "with a metered periodic operation" do
