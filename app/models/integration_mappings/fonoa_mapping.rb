@@ -2,19 +2,13 @@
 
 module IntegrationMappings
   class FonoaMapping < BaseMapping
-    validate :validate_tax_code, if: :tax_code_check_needed?
+    validates :external_id, fonoa_tax_code: true, if: :tax_code_check_needed?
 
     private
 
     # Only on a change: a re-import can remove a code, and mappings saved before stay valid until edited.
     def tax_code_check_needed?
       new_record? || attribute_in_database(:settings)&.dig("external_id") != external_id
-    end
-
-    def validate_tax_code
-      return if IntegrationItem.tax.exists?(integration_id:, external_id:)
-
-      errors.add(:external_id, "value_is_invalid")
     end
   end
 end
