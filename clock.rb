@@ -231,6 +231,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.day, "schedule:clean_finance_exports", at: "01:50") do
+    Clock::FinanceExportsCleanupJob
+      .set(sentry: {"slug" => "lago_clean_finance_exports", "cron" => "50 1 * * *"})
+      .perform_later
+  end
+
   every(1.day, "schedule:clean_pending_signups", at: "01:40") do
     Clock::PendingSignupsCleanupJob
       .set(sentry: {"slug" => "lago_clean_pending_signups", "cron" => "40 1 * * *"})
