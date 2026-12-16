@@ -267,6 +267,42 @@ describe "Billing timestamped contract units changes" do
           expect(customer.invoices.pluck(:total_amount_cents)).to match_array([32_800, 5_400])
         end
 
+        context "when a pending rate is deleted between two increases" do
+          let(:future_rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 20), rate_properties:)
+          end
+
+          it "charges only the units still missing from each prepaid window" do
+            change_units(5, at: Time.utc(2026, 9, 5), mode: "next_billing_cycle")
+            change_units(10, at: Time.utc(2026, 9, 10))
+            travel_to(Time.utc(2026, 9, 11)) do
+              perform_enqueued_jobs do
+                delete_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{future_rate.code}")
+                expect(response).to have_http_status(:success)
+              end
+            end
+            change_units(11, at: Time.utc(2026, 9, 12))
+
+            # At €1 per unit per day, buy 1 for 8 days and 3 for the remaining 11 days.
+            adjustment = contract_rate_card.units_changes.find_by!(billing_at: Time.utc(2026, 9, 12))
+            expect(adjustment.segments.pluck(:started_at, :ended_at, :prepaid_units)).to eq([
+              [Time.utc(2026, 9, 12), Time.utc(2026, 9, 20), 10],
+              [Time.utc(2026, 9, 20), Time.utc(2026, 10, 1), 8]
+            ])
+            expect(adjustment.invoice.fees.pluck(:units, :amount_cents)).to contain_exactly([1, 800], [3, 3_300])
+            expect(customer.invoices.pluck(:total_amount_cents)).to match_array([24_000, 2_000, 4_100])
+
+            travel_to(Time.utc(2026, 9, 13)) do
+              get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage", {apply_taxes: false})
+              expect(response).to have_http_status(:success)
+              expect(json.dig(:current_usage, :amount_cents)).to eq(30_100)
+            end
+
+            bill_at(Time.utc(2026, 10, 1))
+            expect(customer.invoices.pluck(:total_amount_cents)).to match_array([24_000, 2_000, 4_100, 15_000])
+          end
+        end
+
         it "drops the old boundary when its pending price is deleted" do
           change_units(10, at: Time.utc(2026, 9, 10), mode: "next_billing_cycle")
           travel_to(Time.utc(2026, 9, 12)) do
