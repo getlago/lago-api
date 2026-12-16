@@ -169,4 +169,33 @@ describe "Overlapping product filters priced over time" do
       expect(units_by_filter(from: started_at)).to contain_exactly([broad_filter.id, 20], [narrow_filter.id, 10], [narrow_filter.id, 5])
     end
   end
+
+  context "when the narrow filter's card is added to the active contract with a start before an invoiced cycle" do
+    before do
+      travel_to(started_at) { attach(broad_rate_card, effective_date: started_at.to_date) }
+      RateCardRates::CreateService.call!(rate_card: narrow_rate_card, params: {
+        code: "#{narrow_rate_card.code}-rate", effective_from: started_at, rate_model: :standard,
+        rate_properties: {"amount" => "1"}, billing_interval_unit: :month, billing_interval_count: 1
+      })
+
+      send_usage(at: Time.zone.parse("2026-10-05 12:00"), units: 10, tier: "gold")
+      send_usage(at: Time.zone.parse("2026-10-20 12:00"), units: 5, tier: "silver")
+      bill_due_operations(Time.zone.parse("2026-11-01 01:00"))
+    end
+
+    it "bills the invoiced gold usage once" do
+      pending "the narrow card's catch-up bills usage the broad card already invoiced: a product choice is open"
+
+      expect(units_by_filter(from: started_at)).to eq([[broad_filter.id, 10 + 5]])
+      expect(Invoice.where(customer:).sole).to be_finalized
+
+      travel_to(Time.zone.parse("2026-11-10 10:00")) do
+        ContractRateCards::CreateService.call!(contract:, params: {rate_card_code: narrow_rate_card.code, start_date: "2026-10-01"})
+      end
+      bill_due_operations(Time.zone.parse("2026-11-10 11:00"))
+
+      # The 10 gold units of Oct 5 are already on the broad card's finalized October invoice.
+      expect(units_by_filter(from: started_at)).to eq([[broad_filter.id, 10 + 5]])
+    end
+  end
 end
