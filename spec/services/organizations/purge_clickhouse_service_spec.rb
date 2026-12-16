@@ -57,6 +57,16 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
     end
   end
 
+  context "with the query cache on, as in a job" do
+    subject(:result) { Clickhouse::BaseRecord.cache { described_class.call(organization_ids:, time_budget:) } }
+
+    it "sees the rows go, and issues one delete per table" do
+      expect(result.finished).to be(true)
+      expect(result.deleted_counts).to eq(tables.to_h { ["clickhouse.#{it}", 2] }) # one row per organization
+      expect(tables.map { mutations(it) }.uniq).to eq([1])
+    end
+  end
+
   it "issues no delete on a rerun" do
     described_class.call(organization_ids:, time_budget:)
 

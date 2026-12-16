@@ -32,23 +32,26 @@ module Organizations
 
       deadline = monotonic_now + time_budget.to_f
 
-      loop do
-        rows = remaining_rows
-        return finish if rows.empty?
+      # Uncached: the executor turns the query cache on for a job, and each poll would read the first count again.
+      ::Clickhouse::BaseRecord.uncached do
+        loop do
+          rows = remaining_rows
+          return finish if rows.empty?
 
-        running = running_mutations
-        rows.except(*running.keys).each { |table, count| delete_rows(table, count) }
+          running = running_mutations
+          rows.except(*running.keys).each { |table, count| delete_rows(table, count) }
 
-        time_left = deadline - monotonic_now
-        if time_left <= 0
-          # ClickHouse retries a failing mutation; a later run checks it again, until the request fails.
-          failing = running.find { |_, mutation| mutation["latest_fail_reason"].present? }
-          raise TemporaryError, "mutation #{failing.last["mutation_id"]} on #{failing.first} is failing" if failing
+          time_left = deadline - monotonic_now
+          if time_left <= 0
+            # ClickHouse retries a failing mutation; a later run checks it again, until the request fails.
+            failing = running.find { |_, mutation| mutation["latest_fail_reason"].present? }
+            raise TemporaryError, "mutation #{failing.last["mutation_id"]} on #{failing.first} is failing" if failing
 
-          return result
+            return result
+          end
+
+          sleep([POLL_INTERVAL.to_f, time_left].min)
         end
-
-        sleep([POLL_INTERVAL.to_f, time_left].min)
       end
     rescue ActiveRecord::ActiveRecordError, *CONNECTION_ERRORS => e
       raise clickhouse_error(e)
