@@ -20,7 +20,7 @@ module Invoices
             Fees::ApplyTaxesService.call!(fee:)
           end
 
-          fee.save! if invoice.persisted?
+          fee.save! if invoice.persisted? && fee.changed_for_autosave?
         end
       end
 
