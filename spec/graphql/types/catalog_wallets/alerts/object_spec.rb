@@ -8,6 +8,7 @@ RSpec.describe Types::CatalogWallets::Alerts::Object do
 
   it "has the expected fields with correct types" do
     expect(exposed_type).to eq(described_class)
+    expect(exposed_type.fields.keys).to match_array(%w[id walletId code name alertType direction thresholds createdAt updatedAt])
     expect(exposed_type).to have_field(:id).of_type("ID!")
     expect(exposed_type).to have_field(:wallet_id).of_type("ID!")
     expect(exposed_type).to have_field(:code).of_type("String!")

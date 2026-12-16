@@ -84,7 +84,9 @@ RSpec.describe Mutations::PlanWallets::Alerts::Create do
   context "when the code is taken on the wallet" do
     before { create(:plan_wallet_alert, organization:, plan_wallet:, alert_type: "ongoing_balance", code: "low_balance") }
 
-    it "returns value_already_exist on code" do
+    it "returns value_already_exist on code and creates nothing" do
+      expect { execution }.not_to change(UsageMonitoring::PlanWalletAlert, :count)
+
       expect_unprocessable_entity(execution, details: {code: ["value_already_exist"]})
     end
   end
@@ -112,6 +114,16 @@ RSpec.describe Mutations::PlanWallets::Alerts::Create do
     let(:plan_wallet_id) { SecureRandom.uuid }
 
     it "returns a not found error on the plan wallet" do
+      expect_not_found(execution, details: {planWallet: ["not_found"]})
+    end
+  end
+
+  context "when the wallet is deleted" do
+    let(:plan_wallet_id) { create(:plan_wallet, organization:, catalog_plan:, code: "removed", deleted_at: Time.current).id }
+
+    it "returns a not found error on the plan wallet and creates nothing" do
+      expect { execution }.not_to change(UsageMonitoring::PlanWalletAlert, :count)
+
       expect_not_found(execution, details: {planWallet: ["not_found"]})
     end
   end

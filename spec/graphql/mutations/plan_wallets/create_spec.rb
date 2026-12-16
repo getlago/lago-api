@@ -128,7 +128,9 @@ RSpec.describe Mutations::PlanWallets::Create do
   context "with a code the plan already uses" do
     before { create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits", currency: "USD") }
 
-    it "returns value_already_exist on code" do
+    it "returns value_already_exist on code and adds nothing" do
+      expect { execution }.not_to change(PlanWallet, :count)
+
       expect_unprocessable_entity(execution, details: {code: ["value_already_exist"]})
     end
   end
