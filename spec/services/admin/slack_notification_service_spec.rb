@@ -311,7 +311,7 @@ RSpec.describe Admin::SlackNotificationService do
         let(:audit_log) do
           create(:cs_admin_audit_log, organization:, action: :org_deactivated, feature_type: :organization,
             feature_key: "payment_overdue", before_value: true, after_value: false, actor_email: "admin@lago.com",
-            reason: "Deactivated for payment_overdue: Unpaid since October")
+            reason: "Deactivated (payment overdue): Unpaid since October")
         end
 
         it "names the organization and the reason" do
@@ -319,7 +319,7 @@ RSpec.describe Admin::SlackNotificationService do
 
           expect(a_request(:post, webhook_url).with { |req|
             JSON.parse(req.body)["blocks"].first["text"]["text"] ==
-              "[❌ Organization deactivated] *ACME Corp* by admin@lago.com — reason: \"Deactivated for payment_overdue: Unpaid since October\""
+              "[❌ Organization deactivated] *ACME Corp* by admin@lago.com — reason: \"Deactivated (payment overdue): Unpaid since October\""
           }).to have_been_made.once
         end
       end
@@ -328,7 +328,7 @@ RSpec.describe Admin::SlackNotificationService do
         let(:audit_log) do
           create(:cs_admin_audit_log, organization:, action: :org_deactivated, feature_type: :organization,
             feature_key: "fraud", before_value: true, after_value: false, actor_email: "admin@lago.com",
-            reason: "Deactivated for fraud")
+            reason: "Deactivated (fraud)")
         end
 
         it "says the sandbox is locked too" do
