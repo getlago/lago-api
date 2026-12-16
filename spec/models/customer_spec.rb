@@ -1668,8 +1668,8 @@ RSpec.describe Customer do
     end
   end
 
-  describe "#accounting_integration_customer" do
-    subject(:method_call) { customer.accounting_integration_customer }
+  describe "#legacy_accounting_customer" do
+    subject(:method_call) { customer.legacy_accounting_customer }
 
     let(:customer) { create(:customer, organization:) }
     let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
@@ -1684,14 +1684,6 @@ RSpec.describe Customer do
 
     it "returns the first accounting connection" do
       expect(method_call).to eq(xero_customer)
-    end
-
-    context "with multi_connection" do
-      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
-
-      it "returns the default accounting connection" do
-        expect(method_call).to eq(netsuite_customer)
-      end
     end
   end
 
