@@ -46,9 +46,11 @@ module CatalogWallets
 
     retry_on BaseLockService::FailedToAcquireLock, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
 
-    def perform(contract)
+    # Only a ledger move passes wallet_ids, as v1's balance increase does: a lock key apart from the contract's
+    # refresh, run even once the flag is cleared. The refresh still covers every wallet of the contract.
+    def perform(contract, wallet_ids: nil)
       # A retry runs whatever the flag: the failed refresh sets it back, unless that write timed out too.
-      return if executions == 1 && !contract.awaiting_wallet_refresh?
+      return if executions == 1 && wallet_ids.nil? && !contract.awaiting_wallet_refresh?
       return if contract.customer.error_details.tax_error.exists?
 
       address = contract.customer.slice(*Customer::ADDRESS_FIELDS)

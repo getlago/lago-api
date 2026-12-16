@@ -418,9 +418,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
                   service = Thread.new do
                     ApplicationRecord.connection_pool.with_connection { described_class.call(invoice: Invoice.find(invoice.id)) }
                   end
-                  service_result = Timeout.timeout(10) { service.value }
+                  # The payment commits while the alert holds the contract, and only the refresh flag after it waits.
+                  Timeout.timeout(10) { sleep(0.05) until wallet.reload.balance_cents.zero? }
+                  expect(invoice.reload).to be_finalized
                   alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
                 end
+                service_result = Timeout.timeout(10) { service.value }
               ensure
                 ApplicationRecord.connection_pool.checkin(alert_connection)
                 service&.join(10)
