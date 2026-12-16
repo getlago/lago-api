@@ -119,7 +119,7 @@ module Scenarios
       allowed = OPTIONS.fetch(option_group(action))
       unknown = options.keys - allowed
       invalid.call("#{label}: `#{action}` does not take #{unknown}", line) if unknown.any?
-      name = options.fetch("as") { (action == "expect" || action == "travel") ? nil : action }
+      name = options.fetch("as") { %w[expect travel organization].include?(action) ? nil : action }
       args = builder_args(action, args, name, label, line, invalid)
       {"action" => action, "args" => args, "options" => options.except("as"), "name" => name, "line" => line,
        "label" => label}
@@ -128,7 +128,9 @@ module Scenarios
     def option_group(action)
       return "http" if HTTP_VERBS.include?(action)
       return "builder" if API_BUILDERS.key?(action)
+      return "factory" if FACTORY_BUILDERS.include?(action)
       return "graphql" if action == "graphql"
+      return "none" if action == "organization"
 
       "default"
     end
@@ -163,6 +165,11 @@ module Scenarios
         at.call("`membership` takes `role`") if unknown.any?
         at.call("a `membership` is also a member of the sandbox: it takes no `organization`") if options.key?("organization")
         at.call("`role` must be one of #{ROLES.join(", ")}") if args.key?("role") && !ROLES.include?(args["role"])
+      when "organization"
+        unless args.is_a?(Hash) && args.any? && (args.keys - ORGANIZATION_STEP_KEYS).empty?
+          at.call("`organization` takes #{ORGANIZATION_STEP_KEYS.join(", ")}")
+        end
+        validate_organization(args, ->(message, _line = nil) { at.call(message) }) if args.is_a?(Hash)
       when "travel"
         at.call("`travel` takes a time (`@now+31d` or an iso8601 time)") unless args.is_a?(String)
       when "webhooks", "activity_logs" then validate_events(action, args, organization, at)

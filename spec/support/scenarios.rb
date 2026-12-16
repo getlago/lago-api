@@ -63,7 +63,8 @@ require "yaml"
 # reference must name a resource or a step bound before it: a file with an
 # unknown name fails to load. `@now`, `@now+10d` and `@now-1h` (units s, m, h,
 # d) are times in iso8601, resolved when the step runs, on the clock of the
-# example (see `travel`). Expected values are literals.
+# example (see `travel`). Expected values resolve references and times too:
+# `{ time: "@now+1d" }` matches a time one day after the step runs.
 #
 # Given
 #
@@ -88,10 +89,11 @@ require "yaml"
 #   membership:    a member of the organization (factory), with `role: admin | manager | finance`
 #                  (default admin), also a member of the sandbox with the same role
 #                  when there is one; used by GraphQL steps with `user:`
-# A `given` resource takes `organization: $sandbox` to be created in the sandbox
-# (`feature`, `plan`, `catalog_plan`... through the sandbox API key).
 #   value:         `value: ...` binds a value, its references and times resolved;
-#                  `text: "/api/v2/plans/$plan.code"` binds a string with its references replaced
+#                  `text: "/api/v2/plans/$plan.code"` binds a string with its references replaced;
+#                  `value` is also a step (`- value: { value: ... }` with `as:`)
+# A resource built through the API, or an `api_key`, takes `organization: $sandbox`
+# to be created in the sandbox (the API builders call the API with the sandbox API key).
 #
 # Steps
 #
@@ -151,6 +153,12 @@ require "yaml"
 #
 # A GraphQL answer with errors fails the step, unless the step has an `error`.
 #
+# Organization: `organization: { feature_flags: [product_catalog] }` changes
+# the organization in the middle of a scenario, for example to turn the
+# product catalog on after creating v1 data. It takes `feature_flags`,
+# `premium_integrations` and `self_serve`; each key given replaces the value of
+# the `organization` of the file. Binds nothing; the sandbox is not changed.
+#
 # Time: `travel: "@now+31d"` or `travel: "2027-01-01T00:00:00Z"` moves the
 # clock of the example to that time; it keeps running from there. Binds nothing.
 #
@@ -201,7 +209,7 @@ require "yaml"
 # - `{ format: uuid | timestamp | timestamp_usec | date }`: a string of that
 #   format (`timestamp` is `2026-01-01T00:00:00Z`, `timestamp_usec` is
 #   `2026-01-01T00:00:00.000000Z`, `date` is `2026-01-01`);
-# - `{ time: value }`: a time at the same instant (`...Z` and `....000000Z`);
+# - `{ time: value }`: a time in the same second (`...Z` and `....000000Z`);
 # - `{ decimal: value }`: a number or a numeric string of the same value
 #   (`"1550.0"` for `1550`);
 # - `{ json: expected }`: a string holding JSON whose parsed value matches;
@@ -258,14 +266,18 @@ module Scenarios
   FACTORY_BUILDERS = %w[api_key membership].freeze
   ROLES = %w[admin manager finance].freeze
   ACTIONS = (API_BUILDERS.keys + FACTORY_BUILDERS + %w[value] + HTTP_VERBS +
-             %w[graphql travel webhooks activity_logs expect]).freeze
+             %w[graphql travel webhooks activity_logs expect organization]).freeze
+  # The organization keys an `organization` step can change.
+  ORGANIZATION_STEP_KEYS = %w[feature_flags premium_integrations self_serve].freeze
 
   # The options each action takes next to its argument.
   OPTIONS = {
     "http" => %w[as error body params raw api_key organization],
     "graphql" => %w[as error variables user permissions raw organization],
     "builder" => %w[as error organization],
-    "default" => %w[as]
+    "factory" => %w[as organization],
+    "default" => %w[as],
+    "none" => []
   }.freeze
   ALL_OPTIONS = OPTIONS.values.flatten.uniq.freeze
   ERROR_KEYS = %w[status code details].freeze

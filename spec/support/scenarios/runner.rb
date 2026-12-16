@@ -22,6 +22,8 @@ module Scenarios
   end
 
   module Runner
+    # The ENV of the process, before a scenario stubs it.
+    ENV_BEFORE_SCENARIOS = ENV
     def expect_scenario(scenario)
       setup_scenario(scenario)
       scenario.steps.each_with_index do |step, index|
@@ -59,9 +61,10 @@ module Scenarios
 
     def setup_scenario(scenario)
       settings = scenario.organization
-      env = settings["self_serve"] ? Scenarios::SELF_SERVE_ENV.dup : {}
-      env["LAGO_KAFKA_ACTIVITY_LOGS_TOPIC"] = Scenarios::ACTIVITY_LOGS_TOPIC if scenario.activity_logs
-      stub_const("ENV", ENV.to_h.merge(env)) if env.any?
+      @scenario_env = {}
+      @scenario_env["LAGO_KAFKA_ACTIVITY_LOGS_TOPIC"] = Scenarios::ACTIVITY_LOGS_TOPIC if scenario.activity_logs
+      @scenario_env.merge!(Scenarios::SELF_SERVE_ENV) if settings["self_serve"]
+      stub_env
       @scenario_api_version = scenario.api_version
       @scenario_organization = create(
         :organization,
@@ -76,6 +79,24 @@ module Scenarios
       @scenario_cursors = {"webhooks" => 0, "activity_logs" => 0}
       record_webhooks unless settings["webhook_endpoint"] == false
       record_activity_logs if scenario.activity_logs
+    end
+
+    # ENV as the scenario sets it, over the ENV of the process.
+    def stub_env
+      stub_const("ENV", ENV_BEFORE_SCENARIOS.to_h.merge(@scenario_env)) if @scenario_env.any?
+    end
+
+    # Changes the organization in the middle of a scenario: each key given
+    # replaces the value of the `organization` of the file. Binds nothing.
+    def scenario_organization(settings, _step)
+      attributes = settings.slice("feature_flags", "premium_integrations")
+      @scenario_organization.update!(attributes) if attributes.any?
+      if settings.key?("self_serve")
+        @scenario_env.except!(*Scenarios::SELF_SERVE_ENV.keys)
+        @scenario_env.merge!(Scenarios::SELF_SERVE_ENV) if settings["self_serve"]
+        stub_const("ENV", ENV_BEFORE_SCENARIOS.to_h.merge(@scenario_env))
+      end
+      nil
     end
 
     # The sandbox of the organization, bound as `$sandbox`. Its webhooks and
@@ -433,8 +454,9 @@ module Scenarios
       nil
     end
 
+    # To the second: `@now` resolves on a running clock.
     def same_time?(actual, expected)
-      Time.iso8601(actual.to_s) == Time.iso8601(expected.to_s)
+      Time.iso8601(actual.to_s).to_i == Time.iso8601(expected.to_s).to_i
     rescue ArgumentError
       false
     end
