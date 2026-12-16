@@ -51,9 +51,7 @@ module Types
       def units_state
         @units_state ||= begin
           history = dataloader.with(Sources::ContractRateCardUnitsHistory).load(object)
-          contract = object.contract
-          timestamp = contract.editable? ? object.effective_date_in_billing_timezone : Time.current
-          history.at(timestamp)
+          history.at(object.units_display_time)
         end
       end
     end

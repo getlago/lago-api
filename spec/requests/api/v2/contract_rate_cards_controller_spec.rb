@@ -297,6 +297,24 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(json[:applied_rate_card].keys).to eq(flat_keys)
     end
 
+    context "when the contract is active before the card's local midnight" do
+      let(:customer) { create(:customer, organization:, timezone: "Europe/Paris") }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2027, 1, 9, 23)) }
+      let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:)) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, units: 8,
+          billing_timezone: "America/New_York", effective_date: Date.new(2027, 1, 10))
+      end
+
+      it "returns the initial units at activation" do
+        contract_rate_card
+        travel_to(contract.started_at) { subject }
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to include(units: "8.0", scheduled_units: nil, scheduled_units_effective_at: nil)
+      end
+    end
+
     context "when the stored clock is blank" do
       before { contract_rate_card.update!(next_billing_at: nil) }
 
