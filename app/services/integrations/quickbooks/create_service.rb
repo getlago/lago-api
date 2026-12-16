@@ -27,10 +27,9 @@ module Integrations
           sync_payments: cast_boolean(params[:sync_payments])
         )
 
-        # Refuse an invalid name, code or connection_id before calling Nango.
-        unless integration.valid?
-          return result.record_validation_failure!(record: integration)
-        end
+        # Validates the integration and links its connection before reading the realm id.
+        failure = claim_connection_failure(integration)
+        return failure if failure
 
         lookup = Integrations::Aggregator::ConnectionService.call(integration:)
         return result.fail_with_error!(lookup.error) unless lookup.success?

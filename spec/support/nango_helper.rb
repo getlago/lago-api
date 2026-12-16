@@ -63,6 +63,33 @@ module NangoHelper
     stub_nango_action(answer)
   end
 
+  # Stubs GET and PATCH on every Nango connection, all carrying `tags`: {} answers that each connection is
+  # unclaimed, so the create services tag it with their organization.
+  def stub_nango_connections(tags: {})
+    pattern = %r{\Ahttps://api\.nango\.dev/connections/}
+
+    stub_request(:get, pattern).to_return(
+      status: 200,
+      body: {tags:}.to_json,
+      headers: {"Content-Type" => "application/json"}
+    )
+    stub_request(:patch, pattern).to_return(status: 200, body: {success: true}.to_json)
+  end
+
+  # Stubs GET and PATCH /connections/:connection_id, read and written by Integrations::Aggregator::ClaimConnectionService.
+  # The connection carries `tags`: pass {"organization_id" => organization.id} for a connection of the organization,
+  # {} for an unclaimed one. Returns the PATCH stub.
+  def stub_nango_connection(connection_id:, provider_config_key:, tags: {})
+    url = "https://api.nango.dev/connections/#{ERB::Util.url_encode(connection_id)}?provider_config_key=#{provider_config_key}"
+
+    stub_request(:get, url).to_return(
+      status: 200,
+      body: {connection_id:, tags:, credentials: {access_token: "fake-access-token"}}.to_json,
+      headers: {"Content-Type" => "application/json"}
+    )
+    stub_request(:patch, url).to_return(status: 200, body: {success: true}.to_json)
+  end
+
   # A successful Anrok draft taxes answer that taxes each requested fee at `rate`.
   def anrok_draft_taxes_answer(rate: 0.1)
     lambda do |request|
