@@ -123,11 +123,23 @@ RSpec.describe Resolvers::PlanWallets::AlertsResolver do
     let(:page) { 2 }
     let(:limit) { 1 }
 
+    before { allow(UsageMonitoring::PlanWalletAlertsQuery).to receive(:call).and_call_original }
+
     it "returns the requested page" do
       response = execution["data"]["planWalletAlerts"]
 
       expect(response["collection"].pluck("id")).to eq([balance_alert.id])
       expect(response["metadata"]).to eq("currentPage" => 2, "totalCount" => 2)
+    end
+
+    it "lists the alerts through the plan wallet alerts query" do
+      execution
+
+      expect(UsageMonitoring::PlanWalletAlertsQuery).to have_received(:call).with(
+        organization:,
+        filters: {plan_wallet_id: plan_wallet.id},
+        pagination: {page: 2, limit: 1}
+      )
     end
   end
 
