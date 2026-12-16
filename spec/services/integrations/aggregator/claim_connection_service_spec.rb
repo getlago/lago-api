@@ -93,6 +93,16 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
     end
   end
 
+  context "when another organization has an integration with a different connection id" do
+    before { create(:xero_integration, secrets: {connection_id: "xero-connection-2"}.to_json) }
+
+    it "tags the connection with the organization" do
+      expect(result).to be_success
+      expect(result.claimed).to eq(true)
+      expect(patch_stub).to have_been_requested.once
+    end
+  end
+
   context "when an integration of the same organization uses the connection id" do
     let(:tags) { {"organization_id" => organization.id} }
 

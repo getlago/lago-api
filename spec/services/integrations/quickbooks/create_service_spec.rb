@@ -87,6 +87,14 @@ RSpec.describe Integrations::Quickbooks::CreateService do
         end
 
         context "without validation errors" do
+          it "tags the Nango connection with the organization" do
+            service_call
+
+            expect(
+              a_request(:patch, %r{api\.nango\.dev/connections/}).with(body: {tags: {organization_id: organization.id}}.to_json)
+            ).to have_been_made.once
+          end
+
           it "creates an integration with the realm id from Nango" do
             expect { service_call }.to change(Integrations::QuickbooksIntegration, :count).by(1)
 

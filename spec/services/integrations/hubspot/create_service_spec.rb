@@ -60,6 +60,14 @@ RSpec.describe Integrations::Hubspot::CreateService do
         end
 
         context "without validation errors" do
+          it "tags the Nango connection with the organization" do
+            service_call
+
+            expect(
+              a_request(:patch, %r{api\.nango\.dev/connections/}).with(body: {tags: {organization_id: organization.id}}.to_json)
+            ).to have_been_made.once
+          end
+
           it "creates an integration" do
             expect { service_call }.to change(Integrations::HubspotIntegration, :count).by(1)
 
@@ -101,6 +109,7 @@ RSpec.describe Integrations::Hubspot::CreateService do
             expect(result).not_to be_success
             expect(result.error).to be_a(BaseService::ValidationFailure)
             expect(result.error.messages[:name]).to eq(["value_is_mandatory"])
+            expect(a_request(:any, /api\.nango\.dev/)).not_to have_been_made
           end
         end
       end

@@ -82,7 +82,7 @@ module Integrations
       end
 
       def headers
-        {"Authorization" => "Bearer #{ENV["NANGO_SECRET_KEY"]}"}
+        {"Authorization" => "Bearer #{BaseService.nango_secret_key}"}
       end
 
       # It runs inside a GraphQL request: short timeouts, and no retry of a POST.

@@ -54,6 +54,10 @@ module Integrations
         end
       end
 
+      def self.nango_secret_key
+        ENV["NANGO_SECRET_KEY"]
+      end
+
       def self.retryable_errors
         [
           BadGatewayError, RequestLimitError, OutOfMemoryError,
@@ -268,7 +272,7 @@ module Integrations
       end
 
       def secret_key
-        ENV["NANGO_SECRET_KEY"]
+        Integrations::Aggregator::BaseService.nango_secret_key
       end
 
       def error_webhook_code

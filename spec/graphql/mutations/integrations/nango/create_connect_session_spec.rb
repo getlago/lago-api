@@ -74,7 +74,20 @@ RSpec.describe Mutations::Integrations::Nango::CreateConnectSession, :premium do
     let(:input) { {integrationType: "okta"} }
 
     it "returns a validation error" do
-      expect_unprocessable_entity(result)
+      expect_unprocessable_entity(result, details: {integrationType: ["value_is_invalid"]})
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
+  context "when Nango gives no session" do
+    before { stub_request(:post, sessions_url).to_return(status: 500, body: "") }
+
+    it "returns a third party error" do
+      expect_graphql_error(
+        result:,
+        message: "third_party_error",
+        details: {error: "Nango: connect_session_failed - Nango connect session creation failed"}
+      )
     end
   end
 end
