@@ -3,28 +3,20 @@
 module UsageMonitoring
   module CatalogWalletAlerts
     class BaseService < UsageMonitoring::BaseService
+      include CatalogWallets::ContractWalletLock
+
       TYPE_UNIQUE_INDEXES = %w[idx_plan_wallet_alerts_alert_type_unique idx_catalog_wallet_alerts_alert_type_unique].freeze
       CODE_UNIQUE_INDEXES = {"idx_plan_wallet_alerts_code_unique" => :code, "idx_catalog_wallet_alerts_code_unique" => :code}.freeze
 
       private
 
-      # Templates lock the plan wallet, so a copy sees one version of them. Contract wallets share the contract lock with
-      # its end and plan change, then lock the wallet in BaselineService's mode, which a create raises it to.
+      # Templates lock the plan wallet, so a copy sees one version of them
       def lock_wallet(wallet)
         if wallet.is_a?(PlanWallet)
           wallet.lock!
           result.not_found_failure!(resource: "plan_wallet") if wallet.discarded?
         else
-          wallet.contract.lock!("FOR SHARE")
-          wallet.lock!("FOR NO KEY UPDATE")
-
-          if wallet.discarded?
-            result.not_found_failure!(resource: "contract_wallet")
-          elsif Contract::LIVE_STATUSES.exclude?(wallet.contract.status)
-            result.forbidden_failure!(code: "contract_not_live")
-          elsif wallet.terminated_at?
-            result.forbidden_failure!(code: "wallet_alerts_read_only")
-          end
+          lock_contract_wallet(wallet, terminated_code: "wallet_alerts_read_only")
         end
       end
 
