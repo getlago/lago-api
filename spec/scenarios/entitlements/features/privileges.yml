@@ -26,20 +26,20 @@ steps:
     as: tier
   - expect:
       $tier:
-        exact:
-          lago_id: { format: uuid }
+        ~exact:
+          lago_id: { ~format: uuid }
           feature_code: seats
           code: tier
           name: Tier
           value_type: select
           select_options: [small]
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - webhooks
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -47,9 +47,9 @@ steps:
               code: seats
               name: Seats
               description: null
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: Maximum, value_type: integer, config: {} }
                   - { code: tier, name: Tier, value_type: select, config: { select_options: [small] } }
 
@@ -63,7 +63,7 @@ steps:
   - webhooks
   - expect:
       $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
+        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
 
   - get: features/seats/privileges
     as: privileges
@@ -82,7 +82,7 @@ steps:
   - get: features/seats/privileges/tier
     as: shown
   - expect:
-      $shown: { exact: $tier }
+      $shown: { ~exact: $tier }
 
   # v2 replaces the options: the update sends the kept ones with the new one.
   - patch: features/seats/privileges/tier
@@ -93,7 +93,7 @@ steps:
   - webhooks
   - expect:
       $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
+        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
 
   - put: features/seats/privileges/tier
     body: { privilege: { select_options: [large] } }
@@ -120,24 +120,24 @@ steps:
   - delete: features/seats/privileges/sso
     as: sso_deleted
   - expect:
-      $sso_deleted: { lago_id: $sso.lago_id, code: sso, deleted_at: { format: timestamp_usec } }
+      $sso_deleted: { lago_id: $sso.lago_id, code: sso, deleted_at: { ~format: timestamp_usec } }
   - get: features/seats/privileges/sso
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
   - webhooks
   - expect:
       $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { unordered: [{ code: max }, { code: tier }] } } }
+        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }] } } }
 
   # The v1 delete renders the v1 feature.
   - delete: /api/v1/features/seats/privileges/tier
     as: v1_feature
   - expect:
       $v1_feature:
-        exact:
+        ~exact:
           code: seats
           name: Seats
           description: null
-          created_at: { format: timestamp }
+          created_at: { ~format: timestamp }
           privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
   - get: features/seats/privileges
     as: privileges
@@ -145,7 +145,7 @@ steps:
   - expect:
       $privileges: [{ code: max }]
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -153,5 +153,5 @@ steps:
               code: seats
               name: Seats
               description: null
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]

@@ -33,7 +33,7 @@ steps:
   - expect:
       $webhooks: []
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: sso
             source: plan
@@ -60,28 +60,28 @@ steps:
   - expect:
       $webhooks: []
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: sso
             source: plan
             values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
       $plan_entitlements:
-        unordered:
-          - exact:
-              lago_id: { format: uuid }
+        ~unordered:
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 30 }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
-          - exact:
-              lago_id: { format: uuid }
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: sso
               values: [{ privilege_code: enabled, value: true }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
 
   # Granting it on the contract drops the removal: the feature applies again, from the plan row.
@@ -91,7 +91,7 @@ steps:
     as: seats
   - expect:
       $seats:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan

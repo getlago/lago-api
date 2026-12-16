@@ -33,7 +33,7 @@ steps:
     as: seats_removed
   - expect:
       $seats_removed:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -41,7 +41,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.deleted
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -53,9 +53,9 @@ steps:
           activity_source: api
           resource_type: Contract
           resource_id: $contract.lago_id
-          activity_object: { exact: $seats_removed }
+          activity_object: { ~exact: $seats_removed }
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
                 - null
@@ -83,7 +83,7 @@ steps:
     as: storage_removed
   - expect:
       $storage_removed:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: storage
           source: contract
@@ -91,7 +91,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.deleted
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -108,7 +108,7 @@ steps:
     as: seats_back
   - expect:
       $seats_back:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan

@@ -42,26 +42,26 @@ steps:
     as: updated
   - expect:
       $updated:
-        exact:
+        ~exact:
           lago_id: $seats_v2.lago_id
           code: seats
           name: Seats
           description: Seat limits
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - get: features/seats
     params: { expands: [privileges] }
     as: feature
   - expect:
       $feature.privileges:
-        unordered:
+        ~unordered:
           - { code: max, value_type: integer, select_options: null, deleted_at: null }
           - { code: tier, value_type: select, select_options: [small, large], deleted_at: null }
   - webhooks
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -69,9 +69,9 @@ steps:
               code: seats
               name: Seats
               description: Seat limits
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, config: {} }
                   - { code: tier, name: null, value_type: select, config: { select_options: [small, large] } }
 
@@ -108,10 +108,10 @@ steps:
     as: gql_updated
   - expect:
       $gql_updated:
-        exact:
+        ~exact:
           name: Seats
           description: Seats of the account
-          privileges: { unordered: [{ code: max }, { code: tier }] }
+          privileges: { ~unordered: [{ code: max }, { code: tier }] }
   - webhooks
   - expect:
       $webhooks:
@@ -122,23 +122,23 @@ steps:
     as: plan_entitlement
   - expect:
       $plan_entitlement:
-        exact:
-          lago_id: { format: uuid }
+        ~exact:
+          lago_id: { ~format: uuid }
           plan_code: pro
           feature_code: seats
-          values: { unordered: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }] }
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          values: { ~unordered: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }] }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - get: contracts/ctr/entitlements/seats
     as: contract_entitlement
   - expect:
       $contract_entitlement:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 50, plan_value: 10, source: contract }
               - { privilege_code: tier, value: small, plan_value: small, source: plan }

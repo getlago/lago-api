@@ -44,12 +44,12 @@ steps:
     as: rest_seats
   - expect:
       $rest_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: api
             source: contract
             values: [{ privilege_code: calls, value: 100, plan_value: null, source: contract }]
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
@@ -57,7 +57,7 @@ steps:
               - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
               - { privilege_code: max, value: 50, plan_value: 10, source: contract }
       $rest_seats:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -94,7 +94,7 @@ steps:
     as: graphql_seats
   - expect:
       $graphql_list:
-        exact:
+        ~exact:
           collection:
             - code: api
               name: API
@@ -111,7 +111,7 @@ steps:
                 - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "50", planValue: "10", source: contract }
           metadata: { totalCount: 2 }
       $graphql_seats:
-        exact:
+        ~exact:
           code: seats
           source: plan
           privileges:

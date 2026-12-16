@@ -38,13 +38,13 @@ steps:
     as: pinned
   - expect:
       $inherited:
-        exact:
+        ~exact:
           lago_contract_id: $inheriting.lago_id
           feature_code: seats
           source: plan
           values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
       $pinned:
-        exact:
+        ~exact:
           lago_contract_id: $pinning.lago_id
           feature_code: seats
           source: plan

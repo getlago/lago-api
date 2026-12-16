@@ -39,16 +39,16 @@ steps:
     as: page1
   - expect:
       $page1:
-        exact:
+        ~exact:
           plan_entitlements:
             - lago_id: $sso_grant.lago_id
               plan_code: pro
               feature_code: sso
               values: [{ privilege_code: enabled, value: true }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
-          meta: { next_cursor: { not: null }, prev_cursor: null }
+          meta: { next_cursor: { ~not: null }, prev_cursor: null }
 
   # Page 2: the oldest one, and no page after it.
   - get: plans/pro/entitlements
@@ -57,16 +57,16 @@ steps:
     as: page2
   - expect:
       $page2:
-        exact:
+        ~exact:
           plan_entitlements:
             - lago_id: $seats_grant.lago_id
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 10 }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
-          meta: { next_cursor: null, prev_cursor: { not: null } }
+          meta: { next_cursor: null, prev_cursor: { ~not: null } }
 
   # The whole list, without a limit: the same two, newest first.
   - get: plans/pro/entitlements

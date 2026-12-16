@@ -34,7 +34,7 @@ steps:
     as: seats_reset
   - expect:
       $seats_reset:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -42,7 +42,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -54,9 +54,9 @@ steps:
           activity_source: api
           resource_type: Contract
           resource_id: $contract.lago_id
-          activity_object: { exact: $seats_reset }
+          activity_object: { ~exact: $seats_reset }
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
@@ -73,7 +73,7 @@ steps:
     as: sso_reset
   - expect:
       $sso_reset:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: sso
           source: plan
@@ -81,7 +81,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id

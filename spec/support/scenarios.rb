@@ -25,7 +25,7 @@ require "yaml"
 #   organization: the organization of the example (below)
 #   api_version:  1 or 2: the prefix of relative REST paths (default 1)
 #   given:        named resources, built in order: { name: { type: action, attributes... } }
-#   steps:        ordered steps: { action: args, as: name, error: expected error, ...options }
+#   steps:        ordered steps: { action: args, as: name, error: expected error, expect: expected result, ...options }
 #   pins:         [BUG-PLANS-1]: the scenario expects the correct behaviour of a
 #                 known bug and runs as pending until it is fixed
 #   canary:       { guards:, fails_with: }: the scenario is built to fail, to
@@ -64,7 +64,7 @@ require "yaml"
 # unknown name fails to load. `@now`, `@now+10d` and `@now-1h` (units s, m, h,
 # d) are times in iso8601, resolved when the step runs, on the clock of the
 # example (see `travel`). Expected values resolve references and times too:
-# `{ time: "@now+1d" }` matches a time one day after the step runs.
+# `{ ~time: "@now+1d" }` matches a time one day after the step runs.
 #
 # Given
 #
@@ -127,7 +127,7 @@ require "yaml"
 #   status:  the HTTP status
 #   code:    `code` of the body (REST v1 and v2), or the `code` extension of a GraphQL error
 #   details: `error_details` (v1), `details` (v2) or the `details` extension
-#            (GraphQL), compared like `exact` (every key, in every nested hash);
+#            (GraphQL), compared like `~exact` (every key, in every nested hash);
 #            in native v2 it is a list:
 #            `details: [{ code: value_is_invalid, field: value, meta: {} }]`
 # Each key is optional; the ones given must match (a GraphQL `error` often
@@ -182,7 +182,7 @@ require "yaml"
 #   - webhooks: { types: [plan_entitlement.*, plan.updated] }
 #   - expect:
 #       $webhooks:
-#         - exact:
+#         - ~exact:
 #             webhook_type: plan_entitlement.updated
 #             object_type: plan_entitlement
 #             organization_id: $organization.id
@@ -203,28 +203,42 @@ require "yaml"
 # only in a file that has an `activity_logs` step, as in a deployment with
 # Kafka and ClickHouse; the other files run with them off.
 #
+# Matchers start with `~`, so an expected key named `format` or `json` is a
+# plain key. A hash with a `~` key must be one matcher alone: the loader
+# refuses `~` keys that are not matchers, and a matcher next to other keys.
 # Expectations: `expect: { $reference: expected }` compares each reference
 # with its expected value:
 # - a hash: the actual hash holds these keys with matching values (other keys
 #   are ignored);
 # - a list: the actual list has exactly these items, in this order;
-# - `{ unordered: [...] }`: the actual list has exactly these items, in any order;
-# - `{ exact: {...} }`: the actual hash has exactly these keys, with matching
-#   values, and so has every hash nested in it, in lists, `unordered` and
-#   `json` included; `{}` there is an empty hash. Matchers apply inside it at
-#   any depth (`lago_id: { format: uuid }`, `values: { unordered: [...] }`,
-#   `{ exact: $created }` in a list);
-# - `{ not: value }`: any value but this one;
-# - `{ format: uuid | timestamp | timestamp_usec | date }`: a string of that
+# - `{ ~unordered: [...] }`: the actual list has exactly these items, in any order;
+# - `{ ~exact: {...} }`: the actual hash has exactly these keys, with matching
+#   values, and so has every hash nested in it, in lists, `~unordered` and
+#   `~json` included; `{}` there is an empty hash. Matchers apply inside it at
+#   any depth (`lago_id: { ~format: uuid }`, `values: { ~unordered: [...] }`,
+#   `{ ~exact: $created }` in a list);
+# - `{ ~not: value }`: any value but this one;
+# - `{ ~format: uuid | timestamp | timestamp_usec | date }`: a string of that
 #   format (`timestamp` is `2026-01-01T00:00:00Z`, `timestamp_usec` is
 #   `2026-01-01T00:00:00.000000Z`, `date` is `2026-01-01`);
-# - `{ time: value }`: a time in the same second (`...Z` and `....000000Z`);
-# - `{ decimal: value }`: a number or a numeric string of the same value
+# - `{ ~time: value }`: a time in the same second (`...Z` and `....000000Z`);
+# - `{ ~decimal: value }`: a number or a numeric string of the same value
 #   (`"1550.0"` for `1550`);
-# - `{ json: expected }`: a string holding JSON whose parsed value matches;
+# - `{ ~json: expected }`: a string holding JSON whose parsed value matches;
 # - any other value: equality (`null` included).
 # A reference to a whole resource in an expected value stands for its value:
-# `$fetched: { exact: $created }` compares every key of both.
+# `$fetched: { ~exact: $created }` compares every key of both.
+#
+# Inline expectations: a REST, `graphql`, `webhooks` or `activity_logs` step
+# takes `expect: expected`, compared the same way with the result the step
+# binds, once the step and its jobs have run. The step still binds its result
+# under `as` (or its action) for later steps. A step with `error` takes no
+# `expect`, and the expected value cannot refer to the step itself.
+#
+#   - get: contracts/ctr
+#     expect: { status: active, plan_code: pro }
+#   - webhooks: { types: [contract_entitlement.*] }
+#     expect: []
 #
 # Pins: a scenario that finds a bug expects the correct behaviour and carries
 # `pins: [BUG-PLANS-1]`, ids numbered per area (`BUG-<AREA>-<n>`, uppercase
@@ -281,10 +295,11 @@ module Scenarios
 
   # The options each action takes next to its argument.
   OPTIONS = {
-    "http" => %w[as error body params raw api_key organization],
-    "graphql" => %w[as error variables user permissions raw organization],
+    "http" => %w[as error expect body params raw api_key organization],
+    "graphql" => %w[as error expect variables user permissions raw organization],
     "builder" => %w[as error organization],
     "factory" => %w[as organization],
+    "events" => %w[as expect],
     "default" => %w[as],
     "none" => []
   }.freeze
@@ -295,7 +310,7 @@ module Scenarios
   # Shown in a failure for an expected key the actual value does not have.
   MISSING = "<missing>"
   # The one-key hashes that are matchers, not expected hashes.
-  MATCHERS = [%w[unordered], %w[exact], %w[not], %w[format], %w[time], %w[decimal], %w[json]].freeze
+  MATCHERS = [["~unordered"], ["~exact"], ["~not"], ["~format"], ["~time"], ["~decimal"], ["~json"]].freeze
   REFERENCE = /\A\$(?<name>[a-z_][a-z0-9_]*)(?:\.(?<path>[\w.]+))?\z/
   # A reference inside a request path or a `text`, e.g. `contracts/$contract.external_id/entitlements`.
   PATH_REFERENCE = /\$[a-z_][a-z0-9_]*(?:\.\w+)*/

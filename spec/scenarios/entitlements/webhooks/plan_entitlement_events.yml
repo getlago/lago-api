@@ -22,7 +22,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.created
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -31,8 +31,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 10 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   - put: plans/pro/entitlements/seats/values/max
@@ -40,7 +40,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -49,15 +49,15 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 20 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   - delete: plans/pro/entitlements/seats/values/max
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -66,8 +66,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: []
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   - patch: plans/pro/entitlements/seats/values/max
@@ -75,7 +75,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -84,8 +84,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 30 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # The values are discarded with the entitlement: the body carries the ones it held before.
@@ -93,7 +93,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.deleted
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -102,6 +102,6 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 30 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }

@@ -27,7 +27,7 @@ steps:
   - delete: contracts/ctr
     as: terminated
   - expect:
-      $terminated: { status: terminated, terminated_at: { format: timestamp_usec } }
+      $terminated: { status: terminated, terminated_at: { ~format: timestamp_usec } }
   - webhooks
 
   - put: contracts/ctr/entitlements/seats/values/admins
@@ -64,14 +64,14 @@ steps:
   - expect:
       $webhooks: []
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
             values:
-              unordered:
-                - { exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
-                - { exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
+              ~unordered:
+                - { ~exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
+                - { ~exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
 
   # The read still follows the catalog plan after the end, and sends nothing for the contract.
   - put: plans/pro/entitlements/seats/values/admins
@@ -82,11 +82,11 @@ steps:
   - expect:
       $webhooks: []
       $seats:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
-              - { exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
-              - { exact: { privilege_code: admins, value: 4, plan_value: 4, source: plan } }
+            ~unordered:
+              - { ~exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
+              - { ~exact: { privilege_code: admins, value: 4, plan_value: 4, source: plan } }

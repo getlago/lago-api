@@ -39,9 +39,9 @@ steps:
     as: removed
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
-      $removed: { exact: { featureCode: seats } }
+      $removed: { ~exact: { featureCode: seats } }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.deleted
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -52,9 +52,9 @@ steps:
               values:
                 - { privilege_code: tier, value: gold }
                 - { privilege_code: max, value: 10 }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }
   - get: plans/pro/entitlements/seats
     error:
       status: 404
@@ -75,16 +75,16 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
       $rest_removed:
-        exact:
+        ~exact:
           lago_id: $sso_entitlement.lago_id
           plan_code: pro
           feature_code: sso
           values: []
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
-          deleted_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: { ~format: timestamp_usec }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.deleted
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -93,9 +93,9 @@ steps:
               plan_code: pro
               feature_code: sso
               values: []
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }
   - graphql: |
       query($catalogPlanId: ID!) {
         catalogPlanEntitlements(catalogPlanId: $catalogPlanId) { collection { code } metadata { totalCount } }
@@ -109,4 +109,4 @@ steps:
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
   - expect:
-      $graphql_list: { exact: { collection: [], metadata: { totalCount: 0 } } }
+      $graphql_list: { ~exact: { collection: [], metadata: { totalCount: 0 } } }

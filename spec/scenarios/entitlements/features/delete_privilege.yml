@@ -41,7 +41,7 @@ steps:
     as: contract_entitlement
   - expect:
       $contract_entitlement.values:
-        unordered:
+        ~unordered:
           - { privilege_code: max, value: 50, plan_value: 10, source: contract }
           - { privilege_code: admins, value: null, plan_value: 2, source: contract }
           - { privilege_code: viewers, value: 1, plan_value: 1, source: plan }
@@ -50,7 +50,7 @@ steps:
   - delete: features/seats/privileges/admins
     as: admins_deleted
   - expect:
-      $admins_deleted: { code: admins, feature_code: seats, deleted_at: { format: timestamp_usec } }
+      $admins_deleted: { code: admins, feature_code: seats, deleted_at: { ~format: timestamp_usec } }
   - get: plans/pro/entitlements/seats
     as: plan_entitlement
   - get: contracts/ctr/entitlements/seats
@@ -58,20 +58,20 @@ steps:
   - webhooks
   - expect:
       $plan_entitlement.values:
-        unordered:
+        ~unordered:
           - { privilege_code: max, value: 10 }
           - { privilege_code: viewers, value: 1 }
       $contract_entitlement:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 50, plan_value: 10, source: contract }
               - { privilege_code: viewers, value: 1, plan_value: 1, source: plan }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -79,9 +79,9 @@ steps:
               code: seats
               name: seats
               description: null
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, config: {} }
                   - { code: viewers, name: null, value_type: integer, config: {} }
 

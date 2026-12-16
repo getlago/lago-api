@@ -41,16 +41,16 @@ steps:
           resource_id: $catalog_plan.lago_id
           external_customer_id: null
           activity_object:
-            exact:
+            ~exact:
               lago_id: $seats_entitlement.lago_id
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 10 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
           activity_object_changes:
-            exact:
+            ~exact:
               values: [null, [{ privilege_code: max, value: 10 }]]
 
   - graphql: |
@@ -70,16 +70,16 @@ steps:
           resource_type: CatalogPlan
           resource_id: $catalog_plan.lago_id
           activity_object:
-            exact:
+            ~exact:
               lago_id: $seats_entitlement.lago_id
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 25 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 10 }]
                 - [{ privilege_code: max, value: 25 }]
@@ -113,14 +113,14 @@ steps:
           resource_type: CatalogPlan
           resource_id: $catalog_plan.lago_id
           activity_object:
-            exact:
+            ~exact:
               lago_id: $seats_entitlement.lago_id
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 25 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }
           activity_object_changes:
-            exact:
+            ~exact:
               values: [[{ privilege_code: max, value: 25 }], null]

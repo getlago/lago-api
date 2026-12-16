@@ -34,23 +34,23 @@ steps:
     as: rest_list
   - expect:
       $rest_list:
-        - exact:
-            lago_id: { format: uuid }
+        - ~exact:
+            lago_id: { ~format: uuid }
             plan_code: pro
             feature_code: sso
             values: []
-            created_at: { format: timestamp_usec }
-            updated_at: { format: timestamp_usec }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
             deleted_at: null
-        - exact:
-            lago_id: { format: uuid }
+        - ~exact:
+            lago_id: { ~format: uuid }
             plan_code: pro
             feature_code: seats
             values:
               - { privilege_code: tier, value: gold }
               - { privilege_code: max, value: 10 }
-            created_at: { format: timestamp_usec }
-            updated_at: { format: timestamp_usec }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
             deleted_at: null
 
   - graphql: |
@@ -70,7 +70,7 @@ steps:
     as: graphql_list
   - expect:
       $graphql_list:
-        exact:
+        ~exact:
           collection:
             - code: sso
               name: SSO

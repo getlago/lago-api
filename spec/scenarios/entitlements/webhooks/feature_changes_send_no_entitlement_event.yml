@@ -50,7 +50,7 @@ steps:
     as: pinned
   - expect:
       $pinned:
-        exact:
+        ~exact:
           lago_contract_id: $pinning.lago_id
           feature_code: seats
           source: plan

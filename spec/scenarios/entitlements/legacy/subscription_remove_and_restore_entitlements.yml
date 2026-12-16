@@ -30,7 +30,7 @@ steps:
     as: removed
   - expect:
       $removed:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null
@@ -45,17 +45,17 @@ steps:
     as: restored
   - expect:
       $restored:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
               overrides: { admins: 5 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
@@ -68,16 +68,16 @@ steps:
     as: plan_entitlements
   - expect:
       $plan_entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null

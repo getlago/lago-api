@@ -47,20 +47,20 @@ steps:
     as: deleted
   - expect:
       $deleted:
-        exact:
-          lago_id: { format: uuid }
+        ~exact:
+          lago_id: { ~format: uuid }
           code: seats
           name: seats
           description: null
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
-          deleted_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: { ~format: timestamp_usec }
 
   # The privileges are discarded with the feature, so the render lists none.
   - webhooks
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.deleted
             object_type: feature
             organization_id: $organization.id
@@ -68,20 +68,20 @@ steps:
               code: seats
               name: seats
               description: null
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges: []
 
   - get: plans/pro/entitlements
     as: plan_entitlements
   - expect:
       $plan_entitlements:
-        - exact:
-            lago_id: { format: uuid }
+        - ~exact:
+            lago_id: { ~format: uuid }
             plan_code: pro
             feature_code: sso
             values: [{ privilege_code: domains, value: acme.com }]
-            created_at: { format: timestamp_usec }
-            updated_at: { format: timestamp_usec }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
             deleted_at: null
   - get: plans/pro/entitlements/seats
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
@@ -89,7 +89,7 @@ steps:
     as: contract_entitlements
   - expect:
       $contract_entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: sso
             source: plan
@@ -130,7 +130,7 @@ steps:
     permissions: [features:delete]
     as: gql_deleted
   - expect:
-      $gql_deleted: { exact: { id: $sso_v2.lago_id } }
+      $gql_deleted: { ~exact: { id: $sso_v2.lago_id } }
   - get: plans/pro/entitlements
     as: plan_entitlements
   - get: contracts/ctr/entitlements
@@ -140,7 +140,7 @@ steps:
       $plan_entitlements: []
       $contract_entitlements: []
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.deleted
             object_type: feature
             organization_id: $organization.id
@@ -148,5 +148,5 @@ steps:
               code: sso
               name: sso
               description: null
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }
               privileges: []

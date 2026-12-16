@@ -57,34 +57,34 @@ steps:
   - expect:
       $other_list: []
       $plan_entitlements:
-        - exact:
+        - ~exact:
             lago_id: $sso_grant.lago_id
             plan_code: pro
             feature_code: sso
             values: [{ privilege_code: enabled, value: true }]
-            created_at: { format: timestamp_usec }
-            updated_at: { format: timestamp_usec }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
             deleted_at: null
       $pinned_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $pinned.lago_id
             feature_code: sso
             source: plan
             values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
       $removed_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $removed.lago_id
             feature_code: sso
             source: plan
             values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
       $granted_list:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $granted.lago_id
               feature_code: sso
               source: plan
               values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-          - exact:
+          - ~exact:
               lago_contract_id: $granted.lago_id
               feature_code: audit
               source: contract

@@ -47,14 +47,15 @@ module Scenarios
     end
 
     def scenario_expect(expectations, _step)
-      expectations.each do |reference, expected|
-        expected = plain(expected)
-        actual = plain(dereference(reference))
-        projected = project(actual, expected)
-        expect(projected).to eq(expected), lambda {
-          "#{reference} does not match.\nExpected: #{expected.inspect}\nActual:   #{projected.inspect}"
-        }
-      end
+      expectations.each { |reference, expected| expect_match(reference, dereference(reference), expected) }
+    end
+
+    def expect_match(label, actual, expected)
+      expected = plain(expected)
+      projected = project(plain(actual), expected)
+      expect(projected).to eq(expected), lambda {
+        "#{label} does not match.\nExpected: #{expected.inspect}\nActual:   #{projected.inspect}"
+      }
     end
 
     private
@@ -143,6 +144,10 @@ module Scenarios
     def run_step(scenario, step)
       action = step["action"]
       frame = "#{RSpec::Core::Metadata.relative_path(scenario.file)}:#{step["line"]}:in '#{step["label"]}'"
+      # `expect` next to the action compares its result once the step has run.
+      inline = step["options"].key?("expect")
+      expected = step["options"]["expect"]
+      step = step.merge("options" => step["options"].except("expect"))
       aggregate_failures(step["label"]) do
         result = if Scenarios::HTTP_VERBS.include?(action)
           scenario_request(action, step["args"], step)
@@ -152,6 +157,7 @@ module Scenarios
         end
         perform_all_enqueued_jobs
         @scenario_bindings[step["name"]] = result if step["name"] && !step["options"].key?("error")
+        expect_match("The result of #{step["label"]}", result, resolve_references(expected)) if inline
       end
     rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised with the YAML line on top
       raise with_frame(e, frame)
@@ -175,8 +181,10 @@ module Scenarios
 
     def scenario_api_key(args, step)
       organization = resolve_references(step["options"]).fetch("organization", @scenario_organization)
-      create(:api_key, organization:, name: step["name"],
+      api_key = create(:api_key, organization:, name: step["name"],
         permissions: args.fetch("permissions", ApiKey.default_permissions))
+      (@scenario_api_key_ids ||= []) << api_key.id
+      api_key
     end
 
     # A member of the organization, and of its sandbox when it has one, with the same role.
@@ -203,13 +211,18 @@ module Scenarios
 
     ### Requests
 
+    # The key created with the organization: the keys a scenario adds in `given` are used only when a step names them.
+    def default_api_key(organization)
+      organization.api_keys.where.not(id: @scenario_api_key_ids || []).order(:created_at, :id).first
+    end
+
     def scenario_request(verb, path, step, body: nil, root: nil)
       options = resolve_references(step["options"])
       path = path.gsub(Scenarios::PATH_REFERENCE) { |reference| CGI.escapeURIComponent(dereference(reference).to_s) }
       path = "/api/v#{@scenario_api_version}/#{path}" unless path.start_with?("/")
       # A query string written in the path is kept, and `params` are added to it.
       path = "#{path}#{path.include?("?") ? "&" : "?"}#{options["params"].to_query}" if options["params"].present?
-      key = options["api_key"] || options.fetch("organization", @scenario_organization).api_keys.first
+      key = options["api_key"] || default_api_key(options.fetch("organization", @scenario_organization))
       headers = {"Content-Type" => "application/json", "Accept" => "application/json",
                  "Authorization" => "Bearer #{key.value}"}
       body ||= options["body"]
@@ -276,7 +289,7 @@ module Scenarios
 
     def expect_error(expected, actual)
       expected = plain(expected)
-      expected = expected.merge("details" => {"exact" => expected["details"]}) if expected.key?("details")
+      expected = expected.merge("details" => {"~exact" => expected["details"]}) if expected.key?("details")
       projected = project(actual, expected)
       expect(projected).to eq(expected), lambda {
         "the error does not match.\nExpected: #{expected.inspect}\nActual:   #{projected.inspect}"
@@ -368,13 +381,13 @@ module Scenarios
       case expected
       when Hash
         case expected.keys
-        when ["unordered"] then project_unordered(actual, expected)
-        when ["exact"] then project_exact(actual, expected)
-        when ["not"] then (actual == expected["not"]) ? actual : expected
-        when ["format"] then Scenarios::FORMATS.fetch(expected["format"]).match?(actual.to_s) ? expected : actual
-        when ["time"] then same_time?(actual, expected["time"]) ? expected : actual
-        when ["decimal"] then same_decimal?(actual, expected["decimal"]) ? expected : actual
-        when ["json"] then project_json(actual, expected)
+        when ["~unordered"] then project_unordered(actual, expected)
+        when ["~exact"] then project_exact(actual, expected)
+        when ["~not"] then (actual == expected["~not"]) ? actual : expected
+        when ["~format"] then Scenarios::FORMATS.fetch(expected["~format"]).match?(actual.to_s) ? expected : actual
+        when ["~time"] then same_time?(actual, expected["~time"]) ? expected : actual
+        when ["~decimal"] then same_decimal?(actual, expected["~decimal"]) ? expected : actual
+        when ["~json"] then project_json(actual, expected)
         else project_hash(actual, expected)
         end
       when Array
@@ -393,7 +406,7 @@ module Scenarios
     end
 
     def project_exact(actual, expected)
-      keys = expected["exact"]
+      keys = expected["~exact"]
       unless keys.is_a?(Hash)
         exact = exact_hashes(keys)
         projected = project(actual, exact)
@@ -407,14 +420,14 @@ module Scenarios
       (projected == keys) ? expected : projected
     end
 
-    # Every hash under `exact` is exact too, inside `unordered` and `json` included.
+    # Every hash under `~exact` is exact too, inside `~unordered` and `~json` included.
     def exact_hashes(value)
       case value
       when Hash
         case value.keys
-        when ["unordered"], ["json"] then value.transform_values { |each_value| exact_hashes(each_value) }
+        when ["~unordered"], ["~json"] then value.transform_values { |each_value| exact_hashes(each_value) }
         when *Scenarios::MATCHERS then value
-        else {"exact" => value}
+        else {"~exact" => value}
         end
       when Array then value.map { |item| exact_hashes(item) }
       else value
@@ -422,7 +435,7 @@ module Scenarios
     end
 
     def project_unordered(actual, expected)
-      items = expected["unordered"]
+      items = expected["~unordered"]
       return actual unless actual.is_a?(Array)
 
       remaining = actual.dup
@@ -443,8 +456,8 @@ module Scenarios
       end
       return actual if parsed.nil?
 
-      projected = project(parsed, expected["json"])
-      (projected == expected["json"]) ? expected : projected
+      projected = project(parsed, expected["~json"])
+      (projected == expected["~json"]) ? expected : projected
     end
 
     def same_decimal?(actual, expected)

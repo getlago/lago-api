@@ -108,7 +108,7 @@ steps:
     as: plan_entitlements_after
   - webhooks
   - expect:
-      $feature_after: { exact: $feature_before }
+      $feature_after: { ~exact: $feature_before }
       $plan_entitlements_after:
-        - exact: $plan_entitlements_before.0
+        - ~exact: $plan_entitlements_before.0
       $webhooks: []

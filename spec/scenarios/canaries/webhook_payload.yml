@@ -5,7 +5,7 @@
 kind: flow
 description: fails on a webhook payload with another value
 canary:
-  guards: the `webhooks` step binds the payloads, compared with `exact`
+  guards: the `webhooks` step binds the payloads, compared with `~exact`
   fails_with: '"name" => "storage"'
 
 steps:
@@ -14,7 +14,7 @@ steps:
   - webhooks: { types: [feature.created] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.created
             object_type: feature
             organization_id: $organization.id
@@ -23,4 +23,4 @@ steps:
               name: Storage
               description: null
               privileges: []
-              created_at: { format: timestamp }
+              created_at: { ~format: timestamp }

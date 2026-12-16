@@ -31,16 +31,16 @@ steps:
     as: initial
   - expect:
       $initial:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 10, plan_value: 10, source: plan }
                   - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: sso
               source: plan
@@ -53,12 +53,12 @@ steps:
     as: overridden
   - expect:
       $overridden:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 50, plan_value: 10, source: contract }
               - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
@@ -68,12 +68,12 @@ steps:
     as: reset
   - expect:
       $reset:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 10, plan_value: 10, source: plan }
               - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
@@ -88,16 +88,16 @@ steps:
     as: after_invalid
   - expect:
       $after_invalid:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 10, plan_value: 10, source: plan }
                   - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: sso
               source: plan

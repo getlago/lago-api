@@ -34,19 +34,19 @@ steps:
     as: removed
   - expect:
       $removed:
-        exact:
+        ~exact:
           lago_id: $granted.lago_id
           plan_code: pro
           feature_code: seats
           values: [{ privilege_code: max, value: 10 }]
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - activity_logs: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -55,8 +55,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 10 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
       $activity_logs:
         - activity_type: plan_entitlement.updated
@@ -64,17 +64,17 @@ steps:
           resource_type: CatalogPlan
           resource_id: $catalog_plan.lago_id
           activity_object:
-            exact:
+            ~exact:
               lago_id: $granted.lago_id
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 10 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
           activity_object_changes:
             values:
-              - unordered:
+              - ~unordered:
                   - { privilege_code: max, value: 10 }
                   - { privilege_code: tier, value: gold }
               - [{ privilege_code: max, value: 10 }]
@@ -97,18 +97,18 @@ steps:
     as: shown
   - expect:
       $shown:
-        exact:
+        ~exact:
           lago_id: $granted.lago_id
           plan_code: pro
           feature_code: seats
           values: []
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -117,6 +117,6 @@ steps:
               plan_code: pro
               feature_code: seats
               values: []
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null

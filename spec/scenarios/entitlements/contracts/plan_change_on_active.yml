@@ -44,7 +44,7 @@ steps:
       $webhooks: []
       $after: { status: active, plan_code: pro }
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
@@ -59,7 +59,7 @@ steps:
   - expect:
       $renamed: { status: active, plan_code: pro, name: Renamed }
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan

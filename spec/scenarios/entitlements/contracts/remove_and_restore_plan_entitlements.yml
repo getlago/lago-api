@@ -37,12 +37,12 @@ steps:
     as: removed
   - expect:
       $removed:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
             values:
-              unordered:
+              ~unordered:
                 - { privilege_code: max, value: 10, plan_value: 10, source: plan }
                 - { privilege_code: admins, value: null, plan_value: 2, source: contract }
 
@@ -55,16 +55,16 @@ steps:
     as: restored
   - expect:
       $restored:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 10, plan_value: 10, source: plan }
                   - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: sso
               source: plan
@@ -75,23 +75,23 @@ steps:
     as: plan_entitlements
   - expect:
       $plan_entitlements:
-        unordered:
-          - exact:
-              lago_id: { format: uuid }
+        ~unordered:
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: seats
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 10 }
                   - { privilege_code: admins, value: 2 }
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
-          - exact:
-              lago_id: { format: uuid }
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: sso
               values: [{ privilege_code: domains, value: a.com }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null

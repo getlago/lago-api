@@ -30,7 +30,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -46,7 +46,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -61,7 +61,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -76,7 +76,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.created
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -91,7 +91,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.deleted
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -105,7 +105,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.deleted
             object_type: contract_entitlement
             organization_id: $organization.id

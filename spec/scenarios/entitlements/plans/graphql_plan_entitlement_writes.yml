@@ -34,7 +34,7 @@ steps:
     as: granted
   - expect:
       $granted:
-        exact:
+        ~exact:
           code: seats
           name: Seats
           privileges:
@@ -44,20 +44,20 @@ steps:
     as: fetched
   - expect:
       $fetched:
-        exact:
-          lago_id: { format: uuid }
+        ~exact:
+          lago_id: { ~format: uuid }
           plan_code: pro
           feature_code: seats
           values:
             - { privilege_code: tier, value: basic }
             - { privilege_code: max, value: 10 }
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.created
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -68,8 +68,8 @@ steps:
               values:
                 - { privilege_code: tier, value: basic }
                 - { privilege_code: max, value: 10 }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # Replace through GraphQL: tier is left out, so its value is dropped.
@@ -85,25 +85,25 @@ steps:
     as: replaced
   - expect:
       $replaced:
-        exact:
+        ~exact:
           code: seats
           privileges: [{ code: max, value: "20" }]
   - get: plans/pro/entitlements/seats
     as: fetched
   - expect:
       $fetched:
-        exact:
-          lago_id: { format: uuid }
+        ~exact:
+          lago_id: { ~format: uuid }
           plan_code: pro
           feature_code: seats
           values: [{ privilege_code: max, value: 20 }]
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -112,8 +112,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 20 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # The same call again changes nothing and sends nothing.
@@ -129,7 +129,7 @@ steps:
     as: replaced
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
-      $replaced: { exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
+      $replaced: { ~exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
       $webhooks: []
 
   # A REST value write, read through GraphQL, with the same webhook.
@@ -145,14 +145,14 @@ steps:
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
   - expect:
       $graphql_list:
-        exact:
+        ~exact:
           collection:
             - code: seats
               privileges:
                 - { code: tier, value: gold }
                 - { code: max, value: "20" }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -163,6 +163,6 @@ steps:
               values:
                 - { privilege_code: tier, value: gold }
                 - { privilege_code: max, value: 20 }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null

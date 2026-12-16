@@ -34,7 +34,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.created
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -43,8 +43,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: min, value: 1 }, { privilege_code: max, value: 10 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # Granting sso leaves seats as it was: one event, for sso.
@@ -54,7 +54,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.created
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -63,8 +63,8 @@ steps:
               plan_code: pro
               feature_code: sso
               values: [{ privilege_code: enabled, value: true }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # The same value again is no change.
@@ -89,7 +89,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -98,8 +98,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: tier, value: gold }, { privilege_code: max, value: 20 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   # The same call again changes nothing.
@@ -132,7 +132,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -155,7 +155,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id

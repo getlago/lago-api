@@ -133,6 +133,7 @@ module Scenarios
       return "builder" if API_BUILDERS.key?(action)
       return "factory" if FACTORY_BUILDERS.include?(action)
       return "graphql" if action == "graphql"
+      return "events" if %w[webhooks activity_logs].include?(action)
       return "none" if action == "organization"
 
       "default"
@@ -185,6 +186,10 @@ module Scenarios
         at.call("`params` takes a hash") if options.key?("params") && !options["params"].is_a?(Hash)
       end
       validate_error(options["error"], at) if options.key?("error")
+      if options.key?("expect")
+        at.call("a step with `error` binds nothing: it takes no `expect`") if options.key?("error")
+        validate_matchers(options["expect"], at)
+      end
       if options.key?("organization") && !ORGANIZATION_REFERENCES.include?(options["organization"])
         at.call("`organization` takes #{ORGANIZATION_REFERENCES.join(" or ")}")
       end
@@ -227,11 +232,15 @@ module Scenarios
     def validate_matchers(value, at)
       case value
       when Hash
-        if value.keys == ["format"] && !FORMATS.key?(value["format"])
-          at.call("unknown format `#{value["format"]}`, one of #{FORMATS.keys.join(", ")}")
+        tilde_keys = value.keys.grep(/\A~/)
+        if tilde_keys.any? && !MATCHERS.include?(value.keys)
+          at.call("`#{tilde_keys.first}` must be one of #{MATCHERS.flatten.join(", ")}, alone in its hash")
         end
-        if value.keys == ["unordered"] && !value["unordered"].is_a?(Array)
-          at.call("`unordered` takes a list")
+        if value.keys == ["~format"] && !FORMATS.key?(value["~format"])
+          at.call("unknown format `#{value["~format"]}`, one of #{FORMATS.keys.join(", ")}")
+        end
+        if value.keys == ["~unordered"] && !value["~unordered"].is_a?(Array)
+          at.call("`~unordered` takes a list")
         end
         value.each_value { |each_value| validate_matchers(each_value, at) }
       when Array then value.each { |item| validate_matchers(item, at) }

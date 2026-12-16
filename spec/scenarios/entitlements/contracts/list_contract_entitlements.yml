@@ -46,7 +46,7 @@ steps:
     as: list
   - expect:
       $list:
-        exact:
+        ~exact:
           contract_entitlements:
             - lago_contract_id: $contract.lago_id
               feature_code: storage
@@ -70,7 +70,7 @@ steps:
   - expect:
       $first_page:
         contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
-        meta: { next_cursor: { not: null }, prev_cursor: null }
+        meta: { next_cursor: { ~not: null }, prev_cursor: null }
   - get: contracts/ctr/entitlements
     params: { limit: 2, after: $first_page.meta.next_cursor }
     raw: true
@@ -78,7 +78,7 @@ steps:
   - expect:
       $second_page:
         contract_entitlements: [{ feature_code: seats }]
-        meta: { next_cursor: null, prev_cursor: { not: null } }
+        meta: { next_cursor: null, prev_cursor: { ~not: null } }
 
   # GraphQL lists the same features, in the same order, with string values.
   - graphql: |
@@ -92,7 +92,7 @@ steps:
     as: graphql_list
   - expect:
       $graphql_list:
-        exact:
+        ~exact:
           collection:
             - code: storage
               source: contract

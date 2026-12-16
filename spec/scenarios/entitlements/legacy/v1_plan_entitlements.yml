@@ -27,22 +27,22 @@ steps:
   - webhooks
   - expect:
       $created:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
               privileges: [{ code: domains, name: null, value_type: string, value: a.com, config: {} }]
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan.updated
             object_type: plan
             organization_id: $organization.id
@@ -67,12 +67,12 @@ steps:
               pending_deletion: false
               charges: []
               entitlements:
-                unordered:
+                ~unordered:
                   - code: seats
                     name: seats
                     description: null
                     privileges:
-                      unordered:
+                      ~unordered:
                         - { code: max, name: null, value_type: integer, value: 10, config: {} }
                         - { code: admins, name: null, value_type: integer, value: 2, config: {} }
                   - code: sso
@@ -89,13 +89,13 @@ steps:
   - webhooks
   - expect:
       $replaced:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges: [{ code: max, name: null, value_type: integer, value: 20, config: {} }]
-          - exact:
+          - ~exact:
               code: storage
               name: storage
               description: null
@@ -106,7 +106,7 @@ steps:
           plan:
             code: pro
             entitlements:
-              unordered:
+              ~unordered:
                 - { code: seats, privileges: [{ code: max, value: 20 }] }
                 - { code: storage, privileges: [{ code: tier, value: large }] }
 
@@ -117,16 +117,16 @@ steps:
   - webhooks
   - expect:
       $merged:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 20, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 3, config: {} }
-          - exact:
+          - ~exact:
               code: storage
               name: storage
               description: null
@@ -137,8 +137,8 @@ steps:
           plan:
             code: pro
             entitlements:
-              unordered:
-                - { code: seats, privileges: { unordered: [{ code: max, value: 20 }, { code: admins, value: 3 }] } }
+              ~unordered:
+                - { code: seats, privileges: { ~unordered: [{ code: max, value: 20 }, { code: admins, value: 3 }] } }
                 - { code: storage, privileges: [{ code: tier, value: large }] }
 
   - delete: plans/pro/entitlements/seats/privileges/max
@@ -146,7 +146,7 @@ steps:
   - webhooks
   - expect:
       $without_max:
-        exact:
+        ~exact:
           code: seats
           name: seats
           description: null
@@ -156,7 +156,7 @@ steps:
           plan:
             code: pro
             entitlements:
-              unordered:
+              ~unordered:
                 - { code: seats, privileges: [{ code: admins, value: 3 }] }
                 - { code: storage, privileges: [{ code: tier, value: large }] }
 
@@ -166,7 +166,7 @@ steps:
   - webhooks
   - expect:
       $removed:
-        exact:
+        ~exact:
           code: storage
           name: storage
           description: null
@@ -206,7 +206,7 @@ steps:
   - webhooks
   - expect:
       $entitlements:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null

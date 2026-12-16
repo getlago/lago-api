@@ -60,25 +60,25 @@ steps:
     as: first_entitlements
   - expect:
       $second_entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $second.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-          - exact:
+          - ~exact:
               lago_contract_id: $second.lago_id
               feature_code: sso
               source: plan
               values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
       $first_entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: audit
               source: contract
@@ -93,7 +93,7 @@ steps:
     as: first_seats
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -103,7 +103,7 @@ steps:
               source: plan
               values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
       $first_seats:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan

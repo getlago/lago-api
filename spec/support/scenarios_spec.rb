@@ -38,7 +38,7 @@ RSpec.describe Scenarios do
             - organization: { feature_flags: [] }
             - activity_logs
             - expect:
-                $created: { code: seats, created_at: { time: "@now" } }
+                $created: { code: seats, created_at: { ~time: "@now" } }
         YAML
       end
 
@@ -115,8 +115,32 @@ RSpec.describe Scenarios do
         /`permissions` takes a list of config\/permissions.yml permissions/
       ],
       "an unknown format" => [
-        "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { format: other }\n",
+        "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~format: other }\n",
         /unknown format `other`/
+      ],
+      "an inline expect next to an error" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    error: { status: 404 }\n    expect: []\n",
+        /a step with `error` binds nothing: it takes no `expect`/
+      ],
+      "an inline expect on a step that takes none" => [
+        "kind: flow\ndescription: x\nsteps:\n  - travel: \"@now+1d\"\n    expect: x\n",
+        /`travel` does not take \["expect"\]/
+      ],
+      "an inline expect that refers to its own step" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    as: list\n    expect: $list\n",
+        /`\$list`: no resource or step is bound as `list` before/
+      ],
+      "an unknown matcher in an inline expect" => [
+        "kind: flow\ndescription: x\nsteps:\n  - webhooks:\n    expect: [{ ~exat: x }]\n",
+        /`~exat` must be one of/
+      ],
+      "an unknown matcher" => [
+        "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~exat: x }\n",
+        /`~exat` must be one of ~unordered, ~exact, ~not, ~format, ~time, ~decimal, ~json, alone in its hash/
+      ],
+      "a matcher next to other keys" => [
+        "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~not: x, code: y }\n",
+        /`~not` must be one of .*, alone in its hash/
       ],
       "a pin that is not a bug id" => ["kind: flow\ndescription: x\npins: [the bug]\n", /`pins` must be a list of bug ids/],
       "a canary that pins a bug" => [
@@ -184,22 +208,23 @@ RSpec.describe Scenarios do
     {
       "a partial hash" => [{"a" => 1, "b" => 2}, {"a" => 1}, {"a" => 2, "b" => 3}, {"a" => 2}],
       "a list in order" => [[1, 2], [1, 2], [2, 1], [2, 1]],
-      "unordered" => [[1, 2], {"unordered" => [2, 1]}, [1, 3], [1, 3]],
-      "exact" => [{"a" => 1}, {"exact" => {"a" => 1}}, {"a" => 1, "b" => 2}, {"a" => 1, "b" => 2}],
+      "~unordered" => [[1, 2], {"~unordered" => [2, 1]}, [1, 3], [1, 3]],
+      "~exact" => [{"a" => 1}, {"~exact" => {"a" => 1}}, {"a" => 1, "b" => 2}, {"a" => 1, "b" => 2}],
       "exact in a nested hash" => [
-        {"a" => {"b" => 1}}, {"exact" => {"a" => {"b" => 1}}},
+        {"a" => {"b" => 1}}, {"~exact" => {"a" => {"b" => 1}}},
         {"a" => {"b" => 1, "c" => 2}}, {"a" => {"b" => 1, "c" => 2}}
       ],
       "unordered inside exact" => [
-        {"v" => [{"a" => 1}]}, {"exact" => {"v" => {"unordered" => [{"a" => 1}]}}},
+        {"v" => [{"a" => 1}]}, {"~exact" => {"v" => {"~unordered" => [{"a" => 1}]}}},
         {"v" => [{"a" => 1, "b" => 2}]}, {"v" => [{"a" => 1, "b" => 2}]}
       ],
-      "an empty hash inside exact" => [{"m" => {}}, {"exact" => {"m" => {}}}, {"m" => {"x" => 1}}, {"m" => {"x" => 1}}],
-      "not" => ["active", {"not" => "pending"}, "pending", "pending"],
-      "format" => ["2026-01-01", {"format" => "date"}, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"],
-      "time" => ["2026-01-01T00:00:00Z", {"time" => "2026-01-01T00:00:00.000000Z"}, "2026-01-01T00:00:01Z", "2026-01-01T00:00:01Z"],
-      "decimal" => ["1550.0", {"decimal" => 1550}, "1550.5", "1550.5"],
-      "json" => ['{"a": 1, "b": 2}', {"json" => {"a" => 1}}, '{"a": 2}', {"a" => 2}]
+      "an empty hash inside exact" => [{"m" => {}}, {"~exact" => {"m" => {}}}, {"m" => {"x" => 1}}, {"m" => {"x" => 1}}],
+      "~not" => ["active", {"~not" => "pending"}, "pending", "pending"],
+      "~format" => ["2026-01-01", {"~format" => "date"}, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"],
+      "~time" => ["2026-01-01T00:00:00Z", {"~time" => "2026-01-01T00:00:00.000000Z"}, "2026-01-01T00:00:01Z", "2026-01-01T00:00:01Z"],
+      "~decimal" => ["1550.0", {"~decimal" => 1550}, "1550.5", "1550.5"],
+      "~json" => ['{"a": 1, "b": 2}', {"~json" => {"a" => 1}}, '{"a": 2}', {"a" => 2}],
+      "a plain key named like a matcher" => [{"format" => "pdf"}, {"format" => "pdf"}, {"format" => "csv"}, {"format" => "csv"}]
     }.each do |matcher, (matching, expected, other, projected)|
       it "matches #{matcher}" do
         expect(project(matching, expected)).to eq(expected)
@@ -209,11 +234,11 @@ RSpec.describe Scenarios do
 
     it "marks a missing key" do
       expect(project({"a" => 1}, {"b" => nil})).to eq({"b" => "<missing>"})
-      expect(project({"a" => 1}, {"exact" => {"a" => 1, "b" => nil}})).to eq({"a" => 1, "b" => "<missing>"})
+      expect(project({"a" => 1}, {"~exact" => {"a" => 1, "b" => nil}})).to eq({"a" => 1, "b" => "<missing>"})
     end
 
     it "compares a time to the second" do
-      expect(project("2026-01-01T00:00:00.900000Z", {"time" => "2026-01-01T00:00:00Z"})).to eq({"time" => "2026-01-01T00:00:00Z"})
+      expect(project("2026-01-01T00:00:00.900000Z", {"~time" => "2026-01-01T00:00:00Z"})).to eq({"~time" => "2026-01-01T00:00:00Z"})
     end
   end
 end

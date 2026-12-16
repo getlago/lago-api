@@ -40,12 +40,12 @@ steps:
     as: seats_with_new_privilege
   - expect:
       $seats_with_new_privilege:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 10, plan_value: 10, source: plan }
               - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
 
@@ -55,12 +55,12 @@ steps:
     as: seats_with_viewers
   - expect:
       $seats_with_viewers:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 10, plan_value: 10, source: plan }
               - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
               - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
@@ -72,7 +72,7 @@ steps:
     as: storage
   - expect:
       $storage:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: storage
           source: contract
@@ -87,12 +87,12 @@ steps:
     as: seats_after_plan_change
   - expect:
       $seats_after_plan_change:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 20, plan_value: 20, source: plan }
               - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
               - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
@@ -103,17 +103,17 @@ steps:
     as: final
   - expect:
       $final:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 20, plan_value: 20, source: plan }
                   - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
                   - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: sso
               source: plan
@@ -124,25 +124,25 @@ steps:
     as: plan_entitlements
   - expect:
       $plan_entitlements:
-        unordered:
-          - exact:
-              lago_id: { format: uuid }
+        ~unordered:
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: seats
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 20 }
                   - { privilege_code: admins, value: 4 }
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
-          - exact:
-              lago_id: { format: uuid }
+          - ~exact:
+              lago_id: { ~format: uuid }
               plan_code: pro
               feature_code: sso
               values: [{ privilege_code: domains, value: a.com }]
-              created_at: { format: timestamp_usec }
-              updated_at: { format: timestamp_usec }
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
               deleted_at: null
   - get: contracts/ctr/entitlements/storage
     error:

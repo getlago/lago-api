@@ -40,7 +40,7 @@ steps:
     as: pinned
   - expect:
       $pinned:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -48,7 +48,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -60,9 +60,9 @@ steps:
           activity_source: api
           resource_type: Contract
           resource_id: $contract.lago_id
-          activity_object: { exact: $pinned }
+          activity_object: { ~exact: $pinned }
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
@@ -83,7 +83,7 @@ steps:
     as: after_plan_change
   - expect:
       $after_plan_change:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -109,7 +109,7 @@ steps:
     as: admins_added
   - expect:
       $admins_added:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -132,7 +132,7 @@ steps:
     as: max_removed
   - expect:
       $max_removed:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -142,7 +142,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id

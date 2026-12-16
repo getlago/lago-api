@@ -10,4 +10,4 @@ given:
 
 steps:
   - expect:
-      $id: { format: uuid }
+      $id: { ~format: uuid }

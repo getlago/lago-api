@@ -36,21 +36,21 @@ steps:
   - webhooks
   - expect:
       $entitlements:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null
             privileges:
-              unordered:
+              ~unordered:
                 - { code: max, name: null, value_type: integer, value: 10, config: {} }
                 - { code: admins, name: null, value_type: integer, value: 2, config: {} }
       $seats_entitlement:
-        exact:
+        ~exact:
           code: seats
           name: seats
           description: null
           privileges:
-            unordered:
+            ~unordered:
               - { code: max, name: null, value_type: integer, value: 10, config: {} }
               - { code: admins, name: null, value_type: integer, value: 2, config: {} }
       $webhooks: []

@@ -69,21 +69,21 @@ steps:
     as: entitlements
   - expect:
       $entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
-                  - { exact: { privilege_code: max, value: 50, plan_value: 100, source: contract } }
-                  - { exact: { privilege_code: admins, value: null, plan_value: 5, source: contract } }
-          - exact:
+                ~unordered:
+                  - { ~exact: { privilege_code: max, value: 50, plan_value: 100, source: contract } }
+                  - { ~exact: { privilege_code: admins, value: null, plan_value: 5, source: contract } }
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: storage
               source: plan
               values: [{ privilege_code: gb, value: 50, plan_value: 50, source: plan }]
-          - exact:
+          - ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: audit
               source: contract
@@ -111,21 +111,21 @@ steps:
     as: entitlements
   - expect:
       $entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               lago_contract_id: $draft.lago_id
               feature_code: seats
               source: plan
               values:
-                unordered:
-                  - { exact: { privilege_code: max, value: 10, plan_value: 100, source: contract } }
-                  - { exact: { privilege_code: admins, value: 5, plan_value: 5, source: plan } }
-          - exact:
+                ~unordered:
+                  - { ~exact: { privilege_code: max, value: 10, plan_value: 100, source: contract } }
+                  - { ~exact: { privilege_code: admins, value: 5, plan_value: 5, source: plan } }
+          - ~exact:
               lago_contract_id: $draft.lago_id
               feature_code: api
               source: plan
               values: [{ privilege_code: calls, value: 5000, plan_value: 5000, source: plan }]
-          - exact:
+          - ~exact:
               lago_contract_id: $draft.lago_id
               feature_code: storage
               source: plan
@@ -138,6 +138,6 @@ steps:
       $pro_seats:
         feature_code: seats
         values:
-          unordered:
-            - { exact: { privilege_code: max, value: 10 } }
-            - { exact: { privilege_code: admins, value: 2 } }
+          ~unordered:
+            - { ~exact: { privilege_code: max, value: 10 } }
+            - { ~exact: { privilege_code: admins, value: 2 } }

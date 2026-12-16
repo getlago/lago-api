@@ -38,22 +38,22 @@ steps:
   - webhooks
   - expect:
       $webhooks:
-        unordered:
+        ~unordered:
           - webhook_type: plan.updated
             object_type: plan
             plan:
               code: legacy
               entitlements:
-                unordered:
-                  - exact:
+                ~unordered:
+                  - ~exact:
                       code: seats
                       name: Seats
                       description: Seat limits
                       privileges:
-                        unordered:
+                        ~unordered:
                           - { code: max, name: null, value_type: integer, value: 10, config: {} }
                           - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-                  - exact:
+                  - ~exact:
                       code: sso
                       name: SSO
                       description: null
@@ -67,7 +67,7 @@ steps:
   - webhooks
   - expect:
       $webhooks:
-        unordered:
+        ~unordered:
           - { webhook_type: plan.updated, plan: { code: legacy } }
           - { webhook_type: feature.updated, feature: { code: seats } }
 
@@ -77,17 +77,17 @@ steps:
   - webhooks
   - expect:
       $entitlements:
-        unordered:
+        ~unordered:
           - { code: seats, privileges: [{ code: max, value: 10 }] }
           - { code: sso }
       $webhooks:
-        unordered:
+        ~unordered:
           - webhook_type: plan.updated
             object_type: plan
             plan:
               code: legacy
               entitlements:
-                unordered:
+                ~unordered:
                   - { code: seats, privileges: [{ code: max, name: null, value_type: integer, value: 10, config: {} }] }
                   - { code: sso }
           - webhook_type: feature.updated
@@ -100,13 +100,13 @@ steps:
   - expect:
       $entitlements: [{ code: seats }]
       $webhooks:
-        unordered:
+        ~unordered:
           - webhook_type: plan.updated
             object_type: plan
             plan:
               code: legacy
               entitlements: [{ code: seats }]
-          - exact:
+          - ~exact:
               webhook_type: feature.deleted
               object_type: feature
               organization_id: $organization.id
@@ -114,5 +114,5 @@ steps:
                 code: sso
                 name: SSO
                 description: null
-                created_at: { format: timestamp }
+                created_at: { ~format: timestamp }
                 privileges: []

@@ -39,22 +39,22 @@ steps:
     as: removed
   - expect:
       $removed:
-        exact:
+        ~exact:
           lago_id: $granted.lago_id
           plan_code: pro
           feature_code: seats
           values:
-            unordered:
+            ~unordered:
               - { privilege_code: max, value: 30 }
               - { privilege_code: tier, value: gold }
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
-          deleted_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: { ~format: timestamp_usec }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - activity_logs: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.deleted
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -63,32 +63,32 @@ steps:
               plan_code: pro
               feature_code: seats
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 30 }
                   - { privilege_code: tier, value: gold }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }
       $activity_logs:
         - activity_type: plan_entitlement.deleted
           activity_source: api
           resource_type: CatalogPlan
           resource_id: $catalog_plan.lago_id
           activity_object:
-            exact:
+            ~exact:
               lago_id: $granted.lago_id
               plan_code: pro
               feature_code: seats
               values:
-                unordered:
+                ~unordered:
                   - { privilege_code: max, value: 30 }
                   - { privilege_code: tier, value: gold }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
-              deleted_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
+              deleted_at: { ~format: timestamp }
           activity_object_changes:
             values:
-              - unordered:
+              - ~unordered:
                   - { privilege_code: max, value: 30 }
                   - { privilege_code: tier, value: gold }
               - null
@@ -105,7 +105,7 @@ steps:
     as: other_shown
   - expect:
       $pro_list: []
-      $other_shown: { exact: $other_granted }
+      $other_shown: { ~exact: $other_granted }
 
   # A second delete: nothing left to remove, nothing sent.
   - delete: plans/pro/entitlements/seats
@@ -125,13 +125,13 @@ steps:
     as: regranted
   - expect:
       $regranted:
-        lago_id: { not: $granted.lago_id }
+        lago_id: { ~not: $granted.lago_id }
         values: [{ privilege_code: max, value: 5 }]
         deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.created
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -140,6 +140,6 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 5 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null

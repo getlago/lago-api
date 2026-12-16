@@ -27,14 +27,14 @@ steps:
   - webhooks
   - expect:
       $created:
-        exact:
+        ~exact:
           code: seats
           name: Seats
           description: Seat limits
           privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
-          created_at: { format: timestamp }
+          created_at: { ~format: timestamp }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.created
             object_type: feature
             organization_id: $organization.id
@@ -51,17 +51,17 @@ steps:
   - webhooks
   - expect:
       $updated:
-        exact:
+        ~exact:
           code: seats
           name: Seats v2
           description: Seat limits
           privileges:
-            unordered:
+            ~unordered:
               - { code: max, name: Maximum, value_type: integer, config: {} }
               - { code: admins, name: null, value_type: integer, config: {} }
           created_at: $created.created_at
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -74,7 +74,7 @@ steps:
     as: fetched
   - expect:
       $without_max:
-        exact:
+        ~exact:
           code: seats
           name: Seats v2
           description: Seat limits
@@ -82,7 +82,7 @@ steps:
           created_at: $created.created_at
       $fetched: $without_max
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -94,14 +94,14 @@ steps:
   - webhooks
   - expect:
       $deleted:
-        exact:
+        ~exact:
           code: seats
           name: Seats v2
           description: Seat limits
           privileges: []
           created_at: $created.created_at
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.deleted
             object_type: feature
             organization_id: $organization.id

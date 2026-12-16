@@ -27,7 +27,7 @@ steps:
   - webhooks: { types: [feature.*, plan_entitlement.*, contract_entitlement.*, plan.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: feature.updated
             object_type: feature
             organization_id: $organization.id
@@ -36,10 +36,10 @@ steps:
               name: seats
               description: null
               privileges:
-                unordered:
-                  - { exact: { code: max, name: null, value_type: integer, config: {} } }
-                  - { exact: { code: admins, name: null, value_type: integer, config: {} } }
-              created_at: { format: timestamp }
+                ~unordered:
+                  - { ~exact: { code: max, name: null, value_type: integer, config: {} } }
+                  - { ~exact: { code: admins, name: null, value_type: integer, config: {} } }
+              created_at: { ~format: timestamp }
 
   # No value yet: the plan and the contract read as before.
   - get: plans/pro/entitlements/seats
@@ -48,16 +48,16 @@ steps:
     as: contract_seats
   - expect:
       $plan_seats:
-        exact:
+        ~exact:
           lago_id: $granted.lago_id
           plan_code: pro
           feature_code: seats
           values: [{ privilege_code: max, value: 10 }]
-          created_at: { format: timestamp_usec }
-          updated_at: { format: timestamp_usec }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
           deleted_at: null
       $contract_seats:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -68,7 +68,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -77,11 +77,11 @@ steps:
               plan_code: pro
               feature_code: seats
               values:
-                unordered:
-                  - { exact: { privilege_code: max, value: 10 } }
-                  - { exact: { privilege_code: admins, value: 3 } }
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+                ~unordered:
+                  - { ~exact: { privilege_code: max, value: 10 } }
+                  - { ~exact: { privilege_code: admins, value: 3 } }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   - get: plans/pro/entitlements
@@ -90,23 +90,23 @@ steps:
     as: contract_entitlements
   - expect:
       $plan_entitlements:
-        - exact:
+        - ~exact:
             lago_id: $granted.lago_id
             plan_code: pro
             feature_code: seats
             values:
-              unordered:
-                - { exact: { privilege_code: max, value: 10 } }
-                - { exact: { privilege_code: admins, value: 3 } }
-            created_at: { format: timestamp_usec }
-            updated_at: { format: timestamp_usec }
+              ~unordered:
+                - { ~exact: { privilege_code: max, value: 10 } }
+                - { ~exact: { privilege_code: admins, value: 3 } }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
             deleted_at: null
       $contract_entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
             values:
-              unordered:
-                - { exact: { privilege_code: max, value: 10, plan_value: 10, source: plan } }
-                - { exact: { privilege_code: admins, value: 3, plan_value: 3, source: plan } }
+              ~unordered:
+                - { ~exact: { privilege_code: max, value: 10, plan_value: 10, source: plan } }
+                - { ~exact: { privilege_code: admins, value: 3, plan_value: 3, source: plan } }

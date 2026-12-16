@@ -42,17 +42,17 @@ steps:
     as: with_new_privilege
   - expect:
       $with_new_privilege:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
               overrides: { admins: 5 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
@@ -66,18 +66,18 @@ steps:
     as: with_viewers
   - expect:
       $with_viewers:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
                   - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
               overrides: { admins: 5, viewers: 3 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
@@ -92,25 +92,25 @@ steps:
     as: with_storage
   - expect:
       $with_storage:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
                   - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
               overrides: { admins: 5, viewers: 3 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
               privileges:
                 - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
               overrides: {}
-          - exact:
+          - ~exact:
               code: storage
               name: storage
               description: null
@@ -125,25 +125,25 @@ steps:
     as: after_plan_change
   - expect:
       $after_plan_change:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
                   - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
               overrides: { admins: 5, viewers: 3 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
               privileges:
                 - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
               overrides: {}
-          - exact:
+          - ~exact:
               code: storage
               name: storage
               description: null
@@ -157,18 +157,18 @@ steps:
     as: final
   - expect:
       $final:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
                   - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
               overrides: { admins: 5, viewers: 3 }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null
@@ -181,16 +181,16 @@ steps:
     as: plan_entitlements
   - expect:
       $plan_entitlements:
-        unordered:
-          - exact:
+        ~unordered:
+          - ~exact:
               code: seats
               name: seats
               description: null
               privileges:
-                unordered:
+                ~unordered:
                   - { code: max, name: null, value_type: integer, value: 20, config: {} }
                   - { code: admins, name: null, value_type: integer, value: 4, config: {} }
-          - exact:
+          - ~exact:
               code: sso
               name: sso
               description: null

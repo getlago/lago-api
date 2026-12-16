@@ -1,7 +1,7 @@
 # The render of a contract entitlement is the same on every surface: the write
 # response, the show and list reads, the webhook body and the activity log
 # object. It holds `lago_contract_id`, `feature_code`, `source` and `values`,
-# each value with `plan_value` and `source`, and no timestamps (the `exact`
+# each value with `plan_value` and `source`, and no timestamps (the `~exact`
 # matchers fail on any other key). A removed plan value renders `value: null`
 # with source `contract`; values keep their JSON type (integer, boolean,
 # select). V2::ContractEntitlementSerializer#serialize renders it.
@@ -42,7 +42,7 @@ steps:
     as: written
   - expect:
       $written:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -58,14 +58,14 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - activity_logs: { types: [contract_entitlement.*] }
   - expect:
-      $shown: { exact: $written }
-      $listed: [{ exact: $written }]
+      $shown: { ~exact: $written }
+      $listed: [{ ~exact: $written }]
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
-            contract_entitlement: { exact: $written }
+            contract_entitlement: { ~exact: $written }
       $activity_logs:
         - activity_type: contract_entitlement.updated
-          activity_object: { exact: $written }
+          activity_object: { ~exact: $written }

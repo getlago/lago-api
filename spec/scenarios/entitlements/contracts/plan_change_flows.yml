@@ -35,7 +35,7 @@ steps:
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: plan_entitlement.updated
             object_type: plan_entitlement
             organization_id: $organization.id
@@ -44,8 +44,8 @@ steps:
               plan_code: pro
               feature_code: seats
               values: [{ privilege_code: max, value: 20 }]
-              created_at: { format: timestamp }
-              updated_at: { format: timestamp }
+              created_at: { ~format: timestamp }
+              updated_at: { ~format: timestamp }
               deleted_at: null
 
   - get: contracts/inherits/entitlements
@@ -56,19 +56,19 @@ steps:
     as: removed_list
   - expect:
       $inherits_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $inherits.lago_id
             feature_code: seats
             source: plan
             values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
       $pinned_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $pinned.lago_id
             feature_code: seats
             source: plan
             values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
       $removed_list:
-        - exact:
+        - ~exact:
             lago_contract_id: $removed.lago_id
             feature_code: seats
             source: plan
@@ -80,7 +80,7 @@ steps:
     as: pinned_seats
   - expect:
       $pinned_seats:
-        exact:
+        ~exact:
           lago_contract_id: $pinned.lago_id
           feature_code: seats
           source: plan

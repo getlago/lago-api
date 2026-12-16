@@ -42,8 +42,8 @@ steps:
       $activity_logs:
         - activity_type: contract_entitlement.updated
           activity_source: api
-          activity_id: { format: uuid }
-          api_key_id: { format: uuid }
+          activity_id: { ~format: uuid }
+          api_key_id: { ~format: uuid }
           user_id: null
           organization_id: $organization.id
           resource_type: Contract
@@ -51,13 +51,13 @@ steps:
           external_customer_id: customer
           external_subscription_id: null
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
                 - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
@@ -81,13 +81,13 @@ steps:
           resource_id: $contract.lago_id
           external_customer_id: customer
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
                 - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
@@ -102,13 +102,13 @@ steps:
           resource_type: Contract
           resource_id: $contract.lago_id
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
@@ -126,13 +126,13 @@ steps:
           resource_id: $contract.lago_id
           external_customer_id: customer
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: beta_reports
               source: contract
               values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - null
                 - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
@@ -148,13 +148,13 @@ steps:
           resource_id: $contract.lago_id
           external_customer_id: customer
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: beta_reports
               source: contract
               values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
                 - null
@@ -170,13 +170,13 @@ steps:
           resource_id: $contract.lago_id
           external_customer_id: customer
           activity_object:
-            exact:
+            ~exact:
               lago_contract_id: $contract.lago_id
               feature_code: seats
               source: plan
               values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
                 - null

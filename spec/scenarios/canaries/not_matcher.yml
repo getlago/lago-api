@@ -1,8 +1,8 @@
-# `not` rejects the value it names.
+# `~not` rejects the value it names.
 kind: flow
 description: fails on the value a not expectation excludes
 canary:
-  guards: '`not` rejects the excluded value'
+  guards: '`~not` rejects the excluded value'
   fails_with: 'Actual:   "pending"'
 
 given:
@@ -10,4 +10,4 @@ given:
 
 steps:
   - expect:
-      $status: { not: pending }
+      $status: { ~not: pending }

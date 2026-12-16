@@ -41,13 +41,13 @@ steps:
     as: pending_granted
   - expect:
       $draft_pinned:
-        exact:
+        ~exact:
           lago_contract_id: $drafted.lago_id
           feature_code: seats
           source: plan
           values: [{ privilege_code: max, value: 60, plan_value: 10, source: contract }]
       $pending_granted:
-        exact:
+        ~exact:
           lago_contract_id: $pending.lago_id
           feature_code: storage
           source: contract
@@ -131,7 +131,7 @@ steps:
     as: canceled_list
   - expect:
       $terminated_seats:
-        exact:
+        ~exact:
           lago_contract_id: $active.lago_id
           feature_code: seats
           source: plan

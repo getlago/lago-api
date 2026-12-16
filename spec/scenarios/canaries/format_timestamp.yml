@@ -11,4 +11,4 @@ given:
 
 steps:
   - expect:
-      $at: { format: timestamp }
+      $at: { ~format: timestamp }

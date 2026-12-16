@@ -1,0 +1,13 @@
+# `expect` next to a `webhooks` step compares the webhooks it binds: creating a
+# feature sends one feature.created webhook, so an empty list does not match.
+kind: flow
+description: fails on webhooks that do not match the inline expectation
+canary:
+  guards: '`expect` next to a `webhooks` step compares the webhooks it binds'
+  fails_with: 'The result of step 2 (webhooks) does not match'
+
+steps:
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+  - webhooks: { types: [feature.created] }
+    expect: []

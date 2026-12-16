@@ -28,7 +28,7 @@ steps:
     as: entitlement
   - expect:
       $entitlement:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -36,7 +36,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.updated
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -46,7 +46,7 @@ steps:
       $activity_logs:
         - activity_type: contract_entitlement.updated
           activity_source: api
-          activity_object: { exact: $entitlement }
+          activity_object: { ~exact: $entitlement }
           activity_object_changes:
             values:
               - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]

@@ -36,7 +36,7 @@ steps:
     as: storage_granted
   - expect:
       $storage_granted:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: storage
           source: contract
@@ -44,7 +44,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.created
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -56,9 +56,9 @@ steps:
           activity_source: api
           resource_type: Contract
           resource_id: $contract.lago_id
-          activity_object: { exact: $storage_granted }
+          activity_object: { ~exact: $storage_granted }
           activity_object_changes:
-            exact:
+            ~exact:
               values:
                 - null
                 - [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
@@ -88,7 +88,7 @@ steps:
     as: seats_granted
   - expect:
       $seats_granted:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
@@ -96,7 +96,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.created
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -110,7 +110,7 @@ steps:
     as: sso_granted
   - expect:
       $sso_granted:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: sso
           source: plan
@@ -118,7 +118,7 @@ steps:
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: contract_entitlement.created
             object_type: contract_entitlement
             organization_id: $organization.id
@@ -134,7 +134,7 @@ steps:
     as: entitlements
   - expect:
       $entitlements:
-        unordered:
+        ~unordered:
           - lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan

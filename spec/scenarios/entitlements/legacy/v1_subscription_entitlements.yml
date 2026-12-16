@@ -34,14 +34,14 @@ steps:
       $webhooks:
         - { webhook_type: plan.updated }
       $plan_only:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null
             privileges:
               - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
             overrides: {}
-        - exact:
+        - ~exact:
             code: sso
             name: sso
             description: null
@@ -55,21 +55,21 @@ steps:
   - webhooks
   - expect:
       $overridden:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null
             privileges:
               - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
             overrides: { max: 50 }
-        - exact:
+        - ~exact:
             code: sso
             name: sso
             description: null
             privileges:
               - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
             overrides: {}
-        - exact:
+        - ~exact:
             code: storage
             name: storage
             description: null
@@ -83,7 +83,7 @@ steps:
                 config: { select_options: [small, large] }
             overrides: { tier: large }
       $webhooks:
-        - exact:
+        - ~exact:
             webhook_type: subscription.updated
             object_type: subscription
             organization_id: $organization.id
@@ -182,14 +182,14 @@ steps:
   - webhooks
   - expect:
       $without_sso:
-        - exact:
+        - ~exact:
             code: seats
             name: seats
             description: null
             privileges:
               - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
             overrides: { max: 50 }
-        - exact:
+        - ~exact:
             code: storage
             name: storage
             description: null

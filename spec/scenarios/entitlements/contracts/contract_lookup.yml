@@ -79,13 +79,13 @@ steps:
     as: second_seats
   - expect:
       $first_seats:
-        exact:
+        ~exact:
           lago_contract_id: $first.lago_id
           feature_code: seats
           source: plan
           values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
       $second_seats:
-        exact:
+        ~exact:
           lago_contract_id: $second.lago_id
           feature_code: seats
           source: plan

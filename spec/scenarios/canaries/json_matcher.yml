@@ -1,8 +1,8 @@
-# `json` parses the string, then compares its value: the name is `a`, not `b`.
+# `~json` parses the string, then compares its value: the name is `a`, not `b`.
 kind: flow
 description: fails on a JSON string whose parsed value differs
 canary:
-  guards: '`json` parses the string and compares its value'
+  guards: '`~json` parses the string and compares its value'
   fails_with: 'Actual:   {"body" => {"name" => "a"}}'
 
 given:
@@ -10,4 +10,4 @@ given:
 
 steps:
   - expect:
-      $log: { body: { json: { name: b } } }
+      $log: { body: { ~json: { name: b } } }

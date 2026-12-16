@@ -49,7 +49,7 @@ steps:
     as: entitlements
   - expect:
       $entitlements:
-        - exact:
+        - ~exact:
             lago_contract_id: $contract.lago_id
             feature_code: seats
             source: plan
@@ -80,7 +80,7 @@ steps:
     as: unchanged
   - webhooks: { types: [contract_entitlement.*] }
   - expect:
-      $unchanged: { exact: $entitlements.0 }
+      $unchanged: { ~exact: $entitlements.0 }
       $webhooks: []
 
   # The plan key changes the plan value, which the contract inherits
@@ -92,7 +92,7 @@ steps:
     as: inherited
   - expect:
       $inherited:
-        exact:
+        ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
