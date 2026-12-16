@@ -1727,6 +1727,7 @@ RSpec.describe BillingOperations::ProcessService do
   end
 
   context "with paid advance fees to regroup" do
+    let(:succeeded_at) { Time.utc(2026, 1, 10) }
     let(:metric) { create(:billable_metric, organization:) }
     let(:product) { create(:product, :metered, organization:, billable_metric: metric) }
     let(:rate_card) do
@@ -1737,7 +1738,7 @@ RSpec.describe BillingOperations::ProcessService do
       metered_item = Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:)
       create(:fee, :succeeded, invoice: nil, subscription: nil, organization:, billing_entity: customer.billing_entity,
         contract:, contract_rate_card:, rate_card_rate: rate, invoiceable: product, fee_type: :product,
-        amount_currency: "USD", amount_cents: 500, pay_in_advance: true, succeeded_at: Time.utc(2026, 1, 10),
+        amount_currency: "USD", amount_cents: 500, pay_in_advance: true, succeeded_at:,
         properties: metered_item.filtered_for_charge_boundaries)
     end
 
@@ -1745,9 +1746,77 @@ RSpec.describe BillingOperations::ProcessService do
 
     it "attaches the paid fee without charging again" do
       expect(result.invoices.sole.fees).to eq([paid_fee])
+      expect(result.invoices.sole.issuing_date).to eq(Date.new(2026, 2, 1))
       expect(contract_rate_card.billing_operations.sole.invoice_id).to eq(paid_fee.reload.invoice_id)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    context "when a payment succeeds on the next customer day before periodic processing" do
+      let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo", payment_term: {term_type: "net", days: 3}) }
+      let(:payment_at) { Time.utc(2026, 2, 1, 15) } # Midnight on February 2 in Tokyo.
+      let(:timestamp) { Time.utc(2026, 2, 4) }
+      let(:paid_fee) do
+        create(:product_fee, organization:, billing_entity: customer.billing_entity, contract:, contract_rate_card:,
+          rate_card_rate: rate, invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, payment_status: :pending,
+          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)})
+      end
+
+      before do
+        travel_to(payment_at) { Fees::UpdateService.call!(fee: paid_fee, params: {payment_status: "succeeded"}) }
+      end
+
+      it "leaves the payment for recovery and dates its invoice from the payment" do
+        travel_to(timestamp) do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(billing_at: cursor, invoice_id: nil, processed_at: timestamp)
+          recovery = described_class.call!(customer:, timestamp:).invoices.sole
+          expect(recovery).to have_attributes(
+            issuing_date: Date.new(2026, 2, 2),
+            expected_finalization_date: Date.new(2026, 2, 2),
+            payment_due_date: Date.new(2026, 2, 5)
+          )
+          expect(recovery.fees).to eq([paid_fee])
+        end
+      end
+    end
+
+    context "when payment commits after the worker takes its timestamp but before it acquires the lock" do
+      let(:succeeded_at) { timestamp + 1.minute }
+
+      it "does not extend the periodic cutoff to the worker's processing time" do
+        travel_to(succeeded_at) do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
+          expect(paid_fee.reload.invoice_id).to be_nil
+        end
+      end
+    end
+
+    context "when consolidated regroups have different cutoffs on the same day" do
+      let(:consolidate_invoice) { true }
+      let(:timestamp) { cursor + 2.hours }
+      let(:other_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
+      let(:other_card) do
+        create(:contract_rate_card, organization:, contract: other_contract, rate_card:, next_billing_at: timestamp,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+      let(:other_fee) do
+        create(:product_fee, organization:, billing_entity: customer.billing_entity, contract: other_contract,
+          contract_rate_card: other_card, rate_card_rate: rate, invoiceable: product, subscription: nil, invoice: nil,
+          pay_in_advance: true, payment_status: :succeeded, succeeded_at: cursor + 1.hour, properties: paid_fee.properties)
+      end
+
+      before do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: other_card,
+          action_type: "regroup_paid_fees", billing_at: timestamp, target_cycle_started_at:)
+        other_fee
+      end
+
+      it "uses each operation's cutoff for its own fees" do
+        expect(result.invoices.sole.fees).to match_array([paid_fee, other_fee])
+      end
     end
 
     context "when the card captured another timezone than the customer's current one" do

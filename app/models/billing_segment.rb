@@ -15,7 +15,7 @@ class BillingSegment
 
   attr_accessor :organization, :customer, :contract, :contract_rate_card, :rate_card_rate,
     :rate_override, :pricing_unit, :rate_properties, :currency, :started_at, :ended_at,
-    :cycle_started_at, :billing_at, :billable_metric_code
+    :cycle_started_at, :billing_at, :billable_metric_code, :operation_reason
 
   attr_reader :proration_ratio
 

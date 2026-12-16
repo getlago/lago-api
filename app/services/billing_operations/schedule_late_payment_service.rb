@@ -14,25 +14,18 @@ module BillingOperations
       window = fee_window
       return result unless window
 
-      timestamp = Time.current
-      contract_rate_card = eligible_contract_rate_card(timestamp, window.begin)
+      contract_rate_card = eligible_contract_rate_card
       return result unless contract_rate_card&.regroups_paid_fees?
 
       schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
       obligation = schedule.obligation_at(window.begin)
       return result unless obligation
 
-      customer_id = contract_rate_card.contract.customer_id
-      operations = regroup_operations.where(customer_id:)
-      return result unless closed_obligation?(operations, obligation)
+      cutoff = periodic_billing_at(contract_rate_card, window.begin) || obligation.billing_at
+      return result if fee.succeeded_at <= cutoff
 
-      unless operations.pending.late_payment.exists?(coverage_started_at: window.begin, coverage_ended_at: window.end)
-        # Recover the fee's original dates even if a rate change or termination shortened the live segment.
-        # For example, a fee priced for Jan 1–14 still covers those dates if a new rate starts Jan 10.
-        segment = obligation.segment_at(window.begin)
-        create_operation(contract_rate_card, obligation, segment.with(started_at: window.begin, ended_at: window.end), timestamp)
-      end
-      ProcessJob.perform_after_commit(customer_id)
+      create_operation(contract_rate_card, obligation, window)
+      ProcessJob.perform_after_commit(contract_rate_card.contract.customer_id)
       result
     rescue BaseService::FailedResult => error
       result.fail_with_error!(error)
@@ -42,26 +35,28 @@ module BillingOperations
 
     attr_reader :fee
 
-    def regroup_operations
-      BillingOperation.where(organization_id: fee.organization_id, contract_rate_card_id: fee.contract_rate_card_id,
-        action_type: "regroup_paid_fees")
+    # A rate change can split coverage after the regroup was scheduled.
+    def periodic_billing_at(contract_rate_card, started_at)
+      contract_rate_card.billing_operations.periodic
+        .where(organization_id: fee.organization_id, customer_id: contract_rate_card.contract.customer_id,
+          action_type: "regroup_paid_fees", cancelled_at: nil, coverage_started_at: ..started_at)
+        .where("coverage_ended_at > ?", started_at)
+        .maximum(:billing_at)
     end
 
-    def eligible_contract_rate_card(timestamp, started_at)
+    def eligible_contract_rate_card
       return unless fee.invoiceable_type == Product.polymorphic_name
 
-      # Skip schedule construction unless a completed regroup covers the start of the fee.
-      closed = regroup_operations.periodic.completed.where(cancelled_at: nil, coverage_started_at: ..started_at)
-        .where("coverage_ended_at > ?", started_at)
       organization_id = fee.organization_id
-      ContractRateCard.priced.includes(:rate_card, contract: :customer)
-        .merge(Contract.eligible_for_billing(timestamp))
+      ContractRateCard.priced.includes(rate_card: {product: :billable_metric}, contract: :customer)
+        .preload(rate_phases: :rate_override)
+        .merge(Contract.eligible_for_billing(Time.current))
         .where(
           contracts: {organization_id:},
           customers: {organization_id:, deleted_at: nil},
           rate_cards: {organization_id:, product_id: fee.invoiceable_id}
         )
-        .find_by(organization_id:, contract_id: fee.contract_id, id: closed.select(:contract_rate_card_id))
+        .find_by(organization_id:, contract_id: fee.contract_id, id: fee.contract_rate_card_id)
     end
 
     def fee_window
@@ -75,18 +70,13 @@ module BillingOperations
       nil
     end
 
-    def closed_obligation?(operations, obligation)
-      matching = operations.periodic.where(
-        cancelled_at: nil, target_cycle_started_at: obligation.cycle.started_at,
-        coverage_started_at: obligation.coverage_started_at, coverage_ended_at: obligation.coverage_ended_at
-      )
-      !matching.pending.exists? && matching.completed.exists?
-    end
-
-    def create_operation(contract_rate_card, obligation, segment, timestamp)
-      recovery = obligation.with(segments: [segment])
+    def create_operation(contract_rate_card, obligation, window)
+      segment = obligation.segment_at(window.begin)
+      # A recovery must not reach into the next segment or extend the original fee window.
+      recovery_segment = segment.with(started_at: window.begin, ended_at: [window.end, segment.ended_at].min)
+      recovery = obligation.with(segments: [recovery_segment])
       CreateService.call!(contract_rate_card:, action_type: "regroup_paid_fees", reason: :late_payment,
-        planned_operation: Schedule::PlannedOperation.new(obligation: recovery, billing_at: timestamp))
+        planned_operation: Schedule::PlannedOperation.new(obligation: recovery, billing_at: fee.succeeded_at))
     end
   end
 end

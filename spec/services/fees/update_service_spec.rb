@@ -110,6 +110,81 @@ RSpec.describe Fees::UpdateService do
 
       include_examples "a standalone advance fee write"
 
+      context "with a saved periodic regroup", transaction: false do
+        let(:start_at) { Time.utc(2026, 1, 1) }
+        let(:end_at) { Time.utc(2026, 2, 1) }
+        let(:billing_at) { end_at }
+        let(:processed_at) { billing_at }
+        let(:contract) { create(:contract, organization:, customer:, started_at: start_at) }
+        let(:card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "UTC",
+            effective_date: start_at.to_date, billing_anchor_date: start_at.to_date)
+        end
+        let(:fees) do
+          create_list(:product_fee, 2, organization:, billing_entity: customer.billing_entity, contract:, contract_rate_card: card,
+            rate_card_rate: rate_card.rates.sole, subscription: nil, invoice: nil, pay_in_advance: true, payment_status: :pending,
+            properties: {"charges_from_datetime" => start_at.iso8601(6),
+                         "charges_to_datetime" => BillingSegment.inclusive_end(end_at).iso8601(6)})
+        end
+        let(:ready) { Concurrent::CountDownLatch.new(2) }
+
+        before do
+          create(:billing_operation, :with_plan, organization:, contract_rate_card: card, action_type: "regroup_paid_fees",
+            target_cycle_started_at: start_at, billing_at:, processed_at:)
+        end
+
+        context "when the pending regroup bills later than the live schedule" do
+          let(:billing_at) { end_at + 1.day }
+          let(:processed_at) { nil }
+
+          it "leaves a payment exactly at the saved cutoff for the periodic regroup" do
+            travel_to(billing_at) { described_class.call!(fee: fees.first, params: {payment_status: "succeeded"}) }
+
+            expect(fees.first.reload).to be_payment_succeeded
+            expect(card.billing_operations.late_payment).to be_empty
+          end
+        end
+
+        context "when a saved regroup bills earlier than the live schedule" do
+          let(:billing_at) { end_at - 1.day }
+
+          before do
+            create(:billing_operation, organization:, contract_rate_card: card, action_type: "regroup_paid_fees",
+              target_cycle_started_at: start_at, billing_at: end_at, cancelled_at: billing_at, cancellation_reason: :rate_change)
+          end
+
+          it "recovers a payment after the saved cutoff, ignoring cancelled coverage" do
+            travel_to(billing_at + 1.minute) { described_class.call!(fee: fees.first, params: {payment_status: "succeeded"}) }
+
+            expect(card.billing_operations.late_payment.pending.sole.billing_at).to eq(billing_at + 1.minute)
+          end
+        end
+
+        it "schedules a recovery per concurrent payment and invoices both fees once at the same instant" do
+          freeze_time
+          writers = fees.map do |payment|
+            Thread.new do
+              ApplicationRecord.connection_pool.with_connection do
+                ready.count_down
+                raise "payment writer timed out" unless ready.wait(5)
+
+                described_class.call!(fee: payment, params: {payment_status: "succeeded"})
+              end
+            end
+          end
+          Timeout.timeout(10) { writers.each(&:value) }
+
+          recoveries = card.billing_operations.late_payment
+          expect(recoveries.pending.pluck(:billing_at)).to match_array(fees.map(&:succeeded_at))
+          perform_enqueued_jobs(only: BillingOperations::ProcessJob)
+          invoice = customer.invoices.sole
+          expect(recoveries.completed.pluck(:invoice_id)).to match_array([invoice.id, nil])
+          expect(invoice.fees).to match_array(fees)
+        ensure
+          Timeout.timeout(10) { writers&.each(&:join) }
+        end
+      end
+
       context "when recovery scheduling fails" do
         let(:initial_status) { :pending }
         let(:payment_status) { "succeeded" }

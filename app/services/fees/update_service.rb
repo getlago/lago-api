@@ -43,14 +43,16 @@ module Fees
         )
       end
 
-      succeeded_at = fee.succeeded_at if contract_advance? && fee.payment_succeeded?
+      previous_succeeded_at = fee.succeeded_at if contract_advance? && fee.payment_succeeded?
       fee.payment_status = payment_status
-      fee.succeeded_at = fee.payment_succeeded? ? (succeeded_at || Time.current) : nil
+      fee.succeeded_at = fee.payment_succeeded? ? (previous_succeeded_at || Time.current) : nil
       fee.failed_at = fee.payment_failed? ? Time.current : nil
       fee.refunded_at = fee.payment_refunded? ? Time.current : nil
       fee.save!
 
-      BillingOperations::ScheduleLatePaymentService.call!(fee:) if contract_advance? && fee.payment_succeeded?
+      if contract_advance? && fee.payment_succeeded? && !previous_succeeded_at
+        BillingOperations::ScheduleLatePaymentService.call!(fee:)
+      end
     end
   end
 end

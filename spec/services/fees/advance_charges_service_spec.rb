@@ -148,7 +148,7 @@ RSpec.describe Fees::AdvanceChargesService do
           rate_card_rate:,
           rate_override:,
           currency: "USD",
-          billing_at:,
+          billing_at: segment_ended_at,
           cycle_started_at: billing_at,
           started_at: billing_at,
           ended_at: segment_ended_at
@@ -162,7 +162,6 @@ RSpec.describe Fees::AdvanceChargesService do
       let(:fee_without_charges_to_datetime) do
         create_product_fee(properties: eligible_properties.except("charges_to_datetime"))
       end
-      let(:fee_paid_after_segment) { create_product_fee(succeeded_at: segment_ended_at + 1.second) }
       let(:other_contract) { create(:contract, organization:, customer:) }
       let(:other_contract_rate_card) do
         create(:contract_rate_card, organization:, contract: other_contract, rate_card:)
@@ -201,8 +200,10 @@ RSpec.describe Fees::AdvanceChargesService do
           invoice: create_product_fee(invoice: create(:invoice, organization:, customer:)),
           payment_status: create_product_fee(payment_status: :failed, succeeded_at: nil),
           pay_in_advance: create_product_fee(pay_in_advance: false),
-          charges_to_datetime: create_product_fee(properties: eligible_properties.merge(
-            "charges_to_datetime" => (segment_ended_at + 1.second).iso8601(6)
+          succeeded_at: create_product_fee(succeeded_at: segment_ended_at + 1.second),
+          charges_from_datetime: create_product_fee(properties: eligible_properties.merge(
+            "charges_from_datetime" => BillingSegment.exclusive_end(segment_ended_at).iso8601(6),
+            "charges_to_datetime" => (segment_ended_at + 1.month).iso8601(6)
           ))
         }
       end
@@ -210,7 +211,6 @@ RSpec.describe Fees::AdvanceChargesService do
       before do
         eligible_fee
         fee_without_charges_to_datetime
-        fee_paid_after_segment
         fees_with_ignored_pricing_attributes
         excluded_fees
       end
@@ -224,7 +224,6 @@ RSpec.describe Fees::AdvanceChargesService do
         expect(invoice.fees.reload).to match_array([
           eligible_fee,
           fee_without_charges_to_datetime,
-          fee_paid_after_segment,
           *fees_with_ignored_pricing_attributes
         ])
         expect(result.invoiced_metered_items).to eq([metered_item])
@@ -235,7 +234,8 @@ RSpec.describe Fees::AdvanceChargesService do
           invoice: false,
           payment_status: false,
           pay_in_advance: false,
-          charges_to_datetime: false
+          succeeded_at: false,
+          charges_from_datetime: false
         )
       end
 
@@ -280,7 +280,7 @@ RSpec.describe Fees::AdvanceChargesService do
             contract_rate_card: second_contract_rate_card,
             rate_card_rate: second_rate,
             currency: "USD",
-            billing_at:,
+            billing_at: segment_ended_at,
             cycle_started_at: billing_at,
             started_at: billing_at,
             ended_at: second_segment_ended_at
@@ -325,9 +325,9 @@ RSpec.describe Fees::AdvanceChargesService do
           let(:second_segment_ended_at) { billing_at + 2.weeks }
           let(:second_fee_succeeded_at) { second_segment_ended_at + 1.second }
 
-          it "attaches fees succeeded after that segment closes" do
+          it "attaches fees paid after their segment closes but before invoicing" do
             expect(result).to be_success
-            expect(invoice.fees.reload).to match_array([eligible_fee, fee_without_charges_to_datetime, fee_paid_after_segment, second_fee,
+            expect(invoice.fees.reload).to match_array([eligible_fee, fee_without_charges_to_datetime, second_fee,
               *fees_with_ignored_pricing_attributes])
             expect(result.invoiced_metered_items).to eq([metered_item, second_metered_item])
           end
@@ -340,10 +340,9 @@ RSpec.describe Fees::AdvanceChargesService do
               )
             end
 
-            it "does not attach the fee even though it succeeded in the segment" do
-              expect(result).to be_success
-              expect(second_fee.reload.invoice_id).to be_nil
-              expect(result.invoiced_metered_items).to eq([metered_item])
+            it "attaches the fee to the segment containing its original start" do
+              expect(result.invoiced_metered_items).to eq([metered_item, second_metered_item])
+              expect(second_fee.reload.invoice_id).to eq(invoice.id)
             end
           end
         end

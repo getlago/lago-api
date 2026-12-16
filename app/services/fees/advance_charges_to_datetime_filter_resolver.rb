@@ -54,13 +54,16 @@ module Fees
     end
 
     def product_fee_relation(metered_item)
-      started_at = metered_item.billing_segment.started_at.iso8601(6)
-      ended_at = metered_item.billing_segment.ended_at.iso8601(6)
+      segment = metered_item.billing_segment
+      started_at = segment.started_at.iso8601(6)
+      ended_at = segment.ended_at.iso8601(6)
+      # Recovery can run before the periodic regroup has collected earlier payments.
+      succeeded_at = (segment.operation_reason == "late_payment") ? segment.billing_at : (..segment.billing_at)
 
+      # The fee keeps its original end even when a rate change or termination shortens the segment.
       Fee.where(product_fee_match_attributes(metered_item))
+        .where(succeeded_at:)
         .where("(fees.properties ->> 'charges_from_datetime')::timestamptz BETWEEN ? AND ?", started_at, ended_at)
-        .where("(fees.properties ->> 'charges_to_datetime') IS NULL OR " \
-          "(fees.properties ->> 'charges_to_datetime')::timestamptz <= ?", ended_at)
     end
 
     def product_fee_match_attributes(metered_item)
