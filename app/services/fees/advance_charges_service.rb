@@ -2,20 +2,19 @@
 
 module Fees
   class AdvanceChargesService < BaseService
-    Result = BaseResult[:invoiced_metered_items]
+    Result = BaseResult
 
-    def initialize(invoice:, billing_contexts:, billing_at:, metered_items: [])
+    def initialize(invoice:, billing_contexts:, billing_at:, metered_items: [], recovery_fees: nil)
       @invoice = invoice
       @billing_contexts = billing_contexts
       @billing_at = billing_at
       @metered_items = metered_items
+      @recovery_fees = recovery_fees
 
       super
     end
 
     def call
-      result.invoiced_metered_items = []
-
       if metered_items.empty?
         attach_charge_fees
       else
@@ -27,7 +26,7 @@ module Fees
 
     private
 
-    attr_reader :invoice, :billing_contexts, :billing_at, :metered_items
+    attr_reader :invoice, :billing_contexts, :billing_at, :metered_items, :recovery_fees
 
     def attach_charge_fees
       if RegroupingChargeService.call!(billing_contexts: invoice_billing_contexts).regrouping_charge
@@ -50,9 +49,11 @@ module Fees
       regrouped_metered_items = metered_items.select(&:regroup_paid_fees_invoice?)
       return if regrouped_metered_items.empty?
 
-      resolver = AdvanceChargesToDatetimeFilterResolver.new(billing_contexts:, billing_at:, metered_items: regrouped_metered_items)
-      fees = resolver.call
-      result.invoiced_metered_items = resolver.metered_items_with_fees(fees)
+      fees = if recovery_fees
+        recovery_fees.where(billing_entity_id: invoice.billing_entity_id)
+      else
+        AdvanceChargesToDatetimeFilterResolver.new(billing_contexts:, billing_at:, metered_items: regrouped_metered_items).call
+      end
 
       fees.update_all(invoice_id: invoice.id, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     end

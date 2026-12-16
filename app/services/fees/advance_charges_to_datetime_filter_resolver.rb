@@ -34,10 +34,11 @@ module Fees
       end
     end
 
-    def metered_items_with_fees(fees)
-      metered_items.select do |metered_item|
-        fees.where(id: product_fee_relation(metered_item).select(:id)).exists?
-      end
+    # Recovery may run before periodic billing or overlap another fee's window after a rate change.
+    def late_payment_fees
+      item = metered_items.sole
+      eligible_product_fees(item).where(succeeded_at: billing_at)
+        .where("(fees.properties ->> 'charges_from_datetime')::timestamptz = ?", item.billing_segment.started_at.iso8601(6))
     end
 
     private
@@ -50,32 +51,30 @@ module Fees
       metered_items
         .map { |metered_item| product_fee_relation(metered_item) }
         .reduce { |relation, item_relation| relation.or(item_relation) }
-        .where(invoice_id: nil, fee_type: :product, payment_status: :succeeded, pay_in_advance: true)
     end
 
     def product_fee_relation(metered_item)
       segment = metered_item.billing_segment
       started_at = segment.started_at.iso8601(6)
       ended_at = segment.ended_at.iso8601(6)
-      # Recovery can run before the periodic regroup has collected earlier payments.
-      succeeded_at = (segment.operation_reason == "late_payment") ? segment.billing_at : (..segment.billing_at)
 
       # The fee keeps its original end even when a rate change or termination shortens the segment.
-      Fee.where(product_fee_match_attributes(metered_item))
-        .where(succeeded_at:)
+      eligible_product_fees(metered_item)
+        .where(succeeded_at: ..segment.billing_at)
         .where("(fees.properties ->> 'charges_from_datetime')::timestamptz BETWEEN ? AND ?", started_at, ended_at)
     end
 
-    def product_fee_match_attributes(metered_item)
+    def eligible_product_fees(metered_item)
       billing_segment = metered_item.billing_segment
 
-      {
+      Fee.where(
         organization_id: billing_segment.organization_id,
         contract_id: billing_segment.contract_id,
         contract_rate_card_id: billing_segment.contract_rate_card_id,
         invoiceable_type: metered_item.invoiceable.class.polymorphic_name,
-        invoiceable_id: metered_item.invoiceable.id
-      }
+        invoiceable_id: metered_item.invoiceable.id,
+        invoice_id: nil, fee_type: :product, payment_status: :succeeded, pay_in_advance: true
+      )
     end
 
     def regular_periodic_billing?

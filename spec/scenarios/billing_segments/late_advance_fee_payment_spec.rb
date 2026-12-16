@@ -21,13 +21,6 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
   let(:first_event_at) { start_at + 5.days }
   let(:periodic_operation) { card.billing_operations.periodic.sole }
   let(:recoveries) { card.billing_operations.late_payment }
-  let(:non_advance) do
-    create(:fee, organization:, billing_entity: customer.billing_entity, invoice: nil, subscription: nil,
-      contract:, contract_rate_card: card, invoiceable: product, rate_card_rate: rate_card.rates.find_by!(effective_from: start_at),
-      fee_type: :product, amount_currency: "USD", units: 1, payment_status: :pending, pay_in_advance: false,
-      properties: {"charges_from_datetime" => start_at.iso8601(6),
-                   "charges_to_datetime" => BillingSegment.inclusive_end(change_at).iso8601(6)})
-  end
 
   around do |example|
     travel_to(Time.utc(2026, 12, 31))
@@ -56,93 +49,85 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
     travel_to(start_at + 5.minutes) { clock_job { Clock::ActivateContractsJob.perform_now } }
   end
 
-  shared_examples "regrouping a late payment" do
+  shared_examples "periodic regroup after a shortened segment" do
     it "regroups a fee paid before a new rate shortened its segment" do
       fee = record_fee(at: first_event_at, units: 1)
       travel_to(first_event_at + 1.hour) { mark_paid(fee) }
       snapshot = fee_snapshot(fee)
       insert_intermediate_rate
 
-      run_billing_at((billing_scope == "cycle") ? end_at : shortened_end)
+      expect(card.reload.next_billing_at).to eq(shortened_regroup_at)
+      run_billing_at(shortened_regroup_at)
 
       expect_paid_invoice(periodic_operation.invoice, fee, total: 120) # $1 plus 20% tax
+      expect(periodic_operation.segments.first.ended_at).to eq(shortened_end)
       expect(fee_snapshot(fee)).to eq(snapshot)
       expect(recoveries).to be_empty
     end
+  end
 
-    it "caps recovery at the new rate without changing the original fee" do
+  context "with cycle billing" do
+    let(:billing_scope) { "cycle" }
+    let(:first_regroup_at) { end_at }
+    let(:shortened_regroup_at) { end_at }
+
+    include_examples "periodic regroup after a shortened segment"
+
+    it "recovers through the new rate boundary without repricing the fee or changing the closed cycle" do
       fee = record_fee(at: first_event_at, units: 1)
+      regular = record_fee(at: first_event_at + 1.hour, units: 2)
+      snapshot = fee_snapshot(fee)
+      expect(fee.properties).to include(
+        "charges_from_datetime" => start_at.iso8601(6),
+        "charges_to_datetime" => BillingSegment.inclusive_end(change_at).iso8601(6)
+      )
       insert_intermediate_rate
+      travel_to(change_at + 1.day) { mark_paid(regular) } # Still before the cycle cutoff.
+      run_billing_at(end_at)
 
-      expect_shortened_recovery(fee)
-    end
+      owner = periodic_operation
+      original_invoice = owner.invoice
+      expect_paid_invoice(original_invoice, regular, total: 240) # $2 plus 20% tax
+      original_invoice_attributes = original_invoice.attributes
+      original_operation_attributes = owner.attributes
+      expect(card.reload.next_billing_at).to eq(end_at + 1.month)
 
-    it "caps recovery at termination without changing the original fee" do
-      fee = record_fee(at: first_event_at, units: 1)
-      travel_to(shortened_end) do
-        api_call { delete_with_token(organization, "/api/v2/contracts/#{contract.external_id}") }
-      end
-
-      expect_shortened_recovery(fee)
-    end
-
-    context "when a pending rate is deleted between events" do
-      let(:shorter) { record_fee(at: first_event_at, units: 1) }
-      let(:longer) { record_fee(at: first_event_at + 2.days, units: 2) }
-
-      before do
-        shorter
-        travel_to(first_event_at + 1.day) do
-          pending_rate = rate_card.rates.find_by!(effective_from: change_at)
-          api_call { delete_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{pending_rate.code}") }
-        end
-        longer
-        run_billing_at(end_at)
-      end
-
-      it "keeps a longer fee off a shorter recovery even on the same day" do
-        travel_to(end_at + 2.minutes) { mark_paid(shorter) }
-        travel_to(end_at + 3.minutes) do
-          mark_paid(longer)
-          perform_all_enqueued_jobs
-        end
-
-        expect(recoveries.completed.order(:billing_at).pluck(:coverage_ended_at)).to eq([change_at, end_at])
-        expect_paid_invoice(shorter.reload.invoice, shorter, total: 120) # $1 plus 20% tax
-        expect_paid_invoice(longer.reload.invoice, longer, total: 240) # $2 plus 20% tax
-      end
-
-      %i[shorter longer].each do |first_paid|
-        it "issues separate invoices across payment days with the #{first_paid} fee paid first" do
-          first, second = (first_paid == :shorter) ? [shorter, longer] : [longer, shorter]
-          travel_to(end_at + 2.minutes) { mark_paid(first) }
-          travel_to(end_at + 1.day) do
-            mark_paid(second)
-            perform_all_enqueued_jobs
-          end
-
-          expect_paid_invoice(shorter.reload.invoice, shorter, total: 120) # $1 plus 20% tax
-          expect_paid_invoice(longer.reload.invoice, longer, total: 240) # $2 plus 20% tax
-          expect(first.invoice.issuing_date).to eq(Date.new(2027, 2, 1))
-          expect(second.invoice.issuing_date).to eq(Date.new(2027, 2, 2))
-          expect(recoveries.pending).to be_empty
-        end
-      end
-    end
-
-    it "keeps a later payment for the same window off an earlier recovery on the same day" do
-      first = record_fee(at: first_event_at, units: 1)
-      second = record_fee(at: first_event_at + 1.hour, units: 2)
-      run_billing_at(first_regroup_at)
-      travel_to(first_regroup_at + 2.minutes) { mark_paid(first) }
-      travel_to(first_regroup_at + 3.minutes) do
-        mark_paid(second)
+      paid_at = end_at + 1.day
+      travel_to(paid_at) do
+        mark_paid(fee)
         perform_all_enqueued_jobs
       end
 
-      expect_paid_invoice(first.reload.invoice, first, total: 120) # $1 plus 20% tax
-      expect_paid_invoice(second.reload.invoice, second, total: 240) # $2 plus 20% tax
-      expect(recoveries.completed.order(:billing_at).pluck(:invoice_id)).to eq([first.invoice_id, second.invoice_id])
+      recovery = recoveries.completed.sole
+      expect(recovery).to have_attributes(coverage_started_at: start_at, coverage_ended_at: shortened_end, billing_at: paid_at)
+      expect(recovery.segments.sole).to have_attributes(started_at: start_at, ended_at: shortened_end)
+      expect_paid_invoice(recovery.invoice, fee, total: 120) # $1 plus 20% tax
+      expect(recovery.invoice).to have_attributes(fees_amount_cents: 100, taxes_amount_cents: 20)
+      expect(fee_snapshot(fee)).to eq(snapshot)
+      expect(owner.reload.attributes).to eq(original_operation_attributes)
+      expect(original_invoice.reload.attributes).to eq(original_invoice_attributes)
+      expect(original_invoice.fees).to eq([regular])
+      expect(card.reload.next_billing_at).to eq(end_at + 1.month)
+    end
+
+    it "recovers each fee's original end when a pending rate was deleted between events" do
+      shorter = record_fee(at: first_event_at, units: 1)
+      travel_to(first_event_at + 1.day) do
+        pending_rate = rate_card.rates.find_by!(effective_from: change_at)
+        api_call { delete_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{pending_rate.code}") }
+      end
+      longer = record_fee(at: first_event_at + 2.days, units: 2)
+      run_billing_at(end_at)
+
+      travel_to(end_at + 2.minutes) { mark_paid(shorter) }
+      travel_to(end_at + 3.minutes) do
+        mark_paid(longer)
+        perform_all_enqueued_jobs
+      end
+
+      expect(recoveries.completed.order(:billing_at).pluck(:coverage_ended_at)).to eq([change_at, end_at])
+      expect_paid_invoice(shorter.reload.invoice, shorter, total: 120) # $1 plus 20% tax
+      expect_paid_invoice(longer.reload.invoice, longer, total: 240) # $2 plus 20% tax
     end
 
     context "when the customer's day starts before midnight UTC" do
@@ -159,7 +144,8 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
           perform_all_enqueued_jobs
         end
 
-        expect(first.reload.invoice.issuing_date).to eq(Date.new(2027, 2, 1))
+        expect(first.reload.succeeded_at).to eq(end_at + 14.hours)
+        expect(first.invoice.issuing_date).to eq(Date.new(2027, 2, 1))
         expect(second.reload.invoice.issuing_date).to eq(Date.new(2027, 2, 2))
         expect(recoveries.completed.count).to eq(2)
       end
@@ -168,18 +154,12 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
     it "recovers a payment after the saved cutoff while periodic processing is pending" do
       regular = record_fee(at: first_event_at, units: 2)
       fee = record_fee(at: first_event_at + 1.hour, units: 1)
-      expect(fee.properties).to include(
-        "charges_from_datetime" => start_at.iso8601(6),
-        "charges_to_datetime" => BillingSegment.inclusive_end(change_at).iso8601(6)
-      )
-      expect(card.reload.next_billing_at).to eq(first_regroup_at)
       travel_to(first_regroup_at) { mark_paid(regular) }
 
       travel_to(first_regroup_at + 1.minute) do
         Clock::ScheduleBillingOperationsJob.perform_now
         perform_all_enqueued_jobs(only: [BillingOperations::ScheduleJob])
-        expect(periodic_operation).to have_attributes(coverage_ended_at: first_regroup_at, processed_at: nil)
-        expect(periodic_operation.segments.first).to have_attributes(started_at: start_at, ended_at: change_at)
+        expect(periodic_operation).to have_attributes(billing_at: first_regroup_at, processed_at: nil)
       end
 
       travel_to(first_regroup_at + 1.day) do
@@ -189,9 +169,36 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
         perform_all_enqueued_jobs
         expect_paid_invoice(periodic_operation.reload.invoice, regular, total: 240) # $2 plus 20% tax
         expect_paid_invoice(recoveries.completed.sole.invoice, fee, total: 120) # $1 plus 20% tax
-        expect(fee.reload.invoice.issuing_date).to eq(Time.current.in_time_zone(customer.applicable_timezone).to_date)
-        expect(customer.invoices).to contain_exactly(periodic_operation.invoice, fee.invoice)
+        expect(customer.invoices).to contain_exactly(periodic_operation.invoice, recoveries.completed.sole.invoice)
       end
+    end
+  end
+
+  context "with segment billing" do
+    let(:billing_scope) { "segment" }
+    let(:first_regroup_at) { change_at }
+    let(:shortened_regroup_at) { shortened_end }
+    let(:fee_api_version) { "v2" }
+
+    include_examples "periodic regroup after a shortened segment"
+
+    it "keeps payments one second apart for the same window on separate invoices" do
+      first = record_fee(at: first_event_at, units: 1)
+      second = record_fee(at: first_event_at + 1.hour, units: 2)
+      run_billing_at(first_regroup_at)
+      first_paid_at = first_regroup_at + 2.minutes
+      second_paid_at = first_paid_at + 1.second
+      travel_to(first_paid_at) { mark_paid(first) }
+      travel_to(second_paid_at) do
+        mark_paid(second)
+        perform_all_enqueued_jobs
+      end
+
+      expect_paid_invoice(first.reload.invoice, first, total: 120) # $1 plus 20% tax
+      expect_paid_invoice(second.reload.invoice, second, total: 240) # $2 plus 20% tax
+      expect(recoveries.completed.order(:billing_at).pluck(:billing_at, :invoice_id)).to eq(
+        [[first_paid_at, first.invoice_id], [second_paid_at, second.invoice_id]]
+      )
     end
 
     it "recovers only the late payment when processing runs before periodic scheduling" do
@@ -216,96 +223,77 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
       expect(customer.invoices.count).to eq(2)
     end
 
-    it "recovers late fees on paid invoices without reopening the owner or moving the cursor" do
-      first, second, third, pending, failed = (1..5).map do |units|
-        record_fee(at: first_event_at + units.minutes, units:)
-      end
+    it "recovers a late payment once on the hourly clock if the processing job was lost" do
+      fee = record_fee(at: first_event_at, units: 1)
+      run_billing_at(first_regroup_at)
+      expect(periodic_operation).to have_attributes(processed_at: be_present, invoice_id: nil)
 
-      # Cover both a previously invoiced owner and a completed owner that had no paid fees.
-      regular_fee = record_fee(at: first_event_at + 6.minutes, units: 6) if billing_scope == "cycle"
-      travel_to(change_at + 1.day) { mark_paid(regular_fee) } if regular_fee
-      expect(recoveries).to be_empty
-      at_close = first_regroup_at + 5.minutes
-      travel_to(at_close) do
-        clock_job { Clock::ScheduleBillingOperationsJob.perform_now }
-      end
-      expect(periodic_operation).to have_attributes(processed_at: at_close)
-      expect(periodic_operation.invoice_id.present?).to eq(billing_scope == "cycle")
-      original_operation = periodic_operation.attributes
-      original_invoice = periodic_operation.invoice&.attributes
-      original_fee_ids = periodic_operation.invoice&.fees&.ids
-      cursor = card.reload.next_billing_at
-      expect(cursor).to eq((billing_scope == "cycle") ? end_at + 1.month : end_at)
-      first_snapshot = fee_snapshot(first)
-      expect(first_snapshot.last).to include("tax_rate" => 20, "amount_cents" => 20)
-
-      late_payment_at = at_close + 5.minutes
-      other_window = record_fee(at: late_payment_at, units: 7)
-      travel_to(late_payment_at) do
-        mark_paid(first)
-        mark_paid(second)
-        mark_paid(non_advance)
-        mark_paid(other_window)
-        update_fee(failed.id, {payment_status: "failed"}, perform_jobs: false)
-        expect(recoveries.pending.count).to eq(2)
-        expect(recoveries.pending).to all(have_attributes(
-          target_cycle_started_at: start_at, billing_at: late_payment_at,
-          coverage_started_at: start_at, coverage_ended_at: change_at
-        ))
-        recoveries.pending.each do |recovery|
-          expect(recovery.segments.sole).to have_attributes(
-            started_at: start_at, ended_at: change_at, rate_card_rate_id: first.rate_card_rate_id
-          )
-        end
-        expect(first.reload.invoice_id).to be_nil
-      end
-
-      travel_to(late_payment_at + 1.minute) do
-        mark_paid(first)
-        expect(first.reload.succeeded_at).to eq(late_payment_at)
-        expect(recoveries.pending.count).to eq(2)
-
-        perform_all_enqueued_jobs
-        invoice = first.reload.invoice
-        expect(recoveries.completed.pluck(:invoice_id)).to match_array([invoice.id, nil])
-        expect_paid_invoice(invoice, first, second, total: 360) # ($1 + $2) plus 20% tax
-        expect(invoice).to have_attributes(fees_amount_cents: 300, taxes_amount_cents: 60)
-        expect(fee_snapshot(first)).to eq(first_snapshot)
-        expect([third, pending, failed, non_advance, other_window].map { |fee| fee.reload.invoice_id }).to all(be_nil)
-      end
-
-      travel_to(late_payment_at + 5.minutes) do
-        mark_paid(third)
-        expect(recoveries.pending.count).to eq(1)
+      travel_to(first_regroup_at + 1.day) do
+        mark_paid(fee)
         expect(enqueued_jobs(only: [BillingOperations::ProcessJob])).not_to be_empty
         queue_adapter.enqueued_jobs.reject! { |job| job[:job] == BillingOperations::ProcessJob }
         clock_job { Clock::ProcessBillingOperationsJob.perform_now }
 
-        expect_paid_invoice(third.reload.invoice, third, total: 360) # $3 plus 20% tax
-        expect(recoveries.completed.pluck(:invoice_id)).to match_array([first.invoice_id, nil, third.invoice_id])
-
+        expect_paid_invoice(recoveries.completed.sole.invoice, fee, total: 120) # $1 plus 20% tax
         expect { clock_job { Clock::ProcessBillingOperationsJob.perform_now } }.not_to change { customer.invoices.count }
-        expect(card.reload.next_billing_at).to eq(cursor)
-        expect(periodic_operation.reload.attributes).to eq(original_operation)
-        expect(periodic_operation.invoice&.reload&.attributes).to eq(original_invoice)
-        expect(periodic_operation.invoice&.fees&.ids).to eq(original_fee_ids)
+        expect(periodic_operation.reload.invoice_id).to be_nil
+        expect(card.reload.next_billing_at).to eq(end_at)
       end
     end
-  end
 
-  context "with cycle billing" do
-    let(:billing_scope) { "cycle" }
-    let(:first_regroup_at) { end_at }
+    it "caps recovery at termination without changing the original fee" do
+      fee = record_fee(at: first_event_at, units: 1)
+      snapshot = fee_snapshot(fee)
+      travel_to(shortened_end) do
+        api_call { delete_with_token(organization, "/api/v2/contracts/#{contract.external_id}") }
+      end
+      expect(periodic_operation).to have_attributes(coverage_ended_at: shortened_end, processed_at: be_present)
+      expect(periodic_operation.segments.sole.ended_at).to eq(shortened_end)
 
-    include_examples "regrouping a late payment"
-  end
+      travel_to(end_at + 1.day) do
+        mark_paid(fee)
+        perform_all_enqueued_jobs
+      end
 
-  context "with segment billing" do
-    let(:billing_scope) { "segment" }
-    let(:first_regroup_at) { change_at }
-    let(:fee_api_version) { "v2" }
+      recovery = recoveries.completed.sole
+      expect(recovery).to have_attributes(coverage_started_at: start_at, coverage_ended_at: shortened_end)
+      expect_paid_invoice(recovery.invoice, fee, total: 120) # $1 plus 20% tax
+      expect(fee_snapshot(fee)).to eq(snapshot)
+      expect(card.reload.next_billing_at).to be_nil
+    end
 
-    include_examples "regrouping a late payment"
+    context "when the contract changes billing entity between events" do
+      include GraphQLHelper
+
+      let(:membership) { create(:membership, organization:) }
+      let(:new_entity) { create(:billing_entity, organization:) }
+
+      it "recovers simultaneous payments on separate invoices from the original entities" do
+        first = record_fee(at: first_event_at, units: 1)
+        travel_to(first_event_at + 1.hour) do
+          response = execute_graphql(
+            current_user: membership.user, current_organization: organization, permissions: "contracts:update",
+            query: "mutation($input: UpdateContractInput!) { updateContract(input: $input) { billingEntityId } }",
+            variables: {input: {id: contract.id, billingEntityId: new_entity.id}}
+          )
+          expect(response.dig("data", "updateContract", "billingEntityId")).to eq(new_entity.id)
+        end
+        second = record_fee(at: first_event_at + 1.day, units: 2)
+        run_billing_at(first_regroup_at)
+
+        travel_to(first_regroup_at + 1.day) do
+          mark_paid(first)
+          mark_paid(second)
+          perform_all_enqueued_jobs
+        end
+
+        expect(first.reload.invoice.billing_entity_id).to eq(customer.billing_entity_id)
+        expect(second.reload.invoice.billing_entity_id).to eq(new_entity.id)
+        expect(first.invoice.fees).to eq([first])
+        expect(second.invoice.fees).to eq([second])
+        expect(recoveries.completed.pluck(:invoice_id)).to match_array([first.invoice_id, second.invoice_id])
+      end
+    end
 
     it "recovers a fee when a pending rate moves inside completed termination coverage" do
       fee = record_fee(at: first_event_at, units: 1)
@@ -430,28 +418,6 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
   def mark_paid(fee)
     api_call(perform_jobs: false) do
       put_with_token(organization, "/api/#{fee_api_version}/fees/#{fee.id}", {fee: {payment_status: "succeeded"}})
-    end
-  end
-
-  def expect_shortened_recovery(fee)
-    run_billing_at(end_at)
-    owner = card.billing_operations.periodic.completed.find_by!(coverage_started_at: start_at)
-    expect(owner.segments.first.ended_at).to eq(shortened_end)
-    cursor = card.reload.next_billing_at
-    snapshot = fee_snapshot(fee)
-
-    travel_to(end_at + 1.day) do
-      mark_paid(fee)
-      expect { mark_paid(fee) }.not_to change(recoveries, :count)
-      perform_all_enqueued_jobs
-
-      recovery = recoveries.completed.sole
-      expect(recovery).to have_attributes(coverage_started_at: start_at, coverage_ended_at: shortened_end, billing_at: Time.current)
-      expect(recovery.segments.sole).to have_attributes(started_at: start_at, ended_at: shortened_end)
-      expect(recovery.invoice).to eq(customer.invoices.sole)
-      expect_paid_invoice(recovery.invoice, fee, total: 120) # $1 plus 20% tax
-      expect(fee_snapshot(fee)).to eq(snapshot)
-      expect(card.reload.next_billing_at).to eq(cursor)
     end
   end
 

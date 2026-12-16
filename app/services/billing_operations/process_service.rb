@@ -121,13 +121,12 @@ module BillingOperations
 
         preload_billing_inputs(operations)
         segments_by_operation = operations.index_with { |operation| resolve_segments(operation) }
-        billing_segments = segments_by_operation.values.flatten(1)
-        invoice = if billing_segments.any?
-          if invoice_kind(operations.first) == :advance_charges
-            regroup_paid_fees(operations, billing_segments, segments_by_operation)
-          else
-            create_contract_invoice(billing_segments, segments_by_operation)
-          end
+        invoice = if invoice_kind(operations.first) == :advance_charges
+          regroup = RegroupPaidFeesService.call!(customer:, segments_by_operation:)
+          regroup.billed_operations.each { |operation| operation.invoice = regroup.invoice }
+          regroup.invoice
+        else
+          create_contract_invoice(segments_by_operation)
         end
         complete_operations(operations)
       end
@@ -167,7 +166,10 @@ module BillingOperations
       ended_at && ended_at <= operation.target_cycle_started_at
     end
 
-    def create_contract_invoice(segments, segments_by_operation)
+    def create_contract_invoice(segments_by_operation)
+      segments = segments_by_operation.values.flatten(1)
+      return if segments.empty?
+
       contract = segments.first.contract
       invoice = nil
       outputs = {}
@@ -201,39 +203,6 @@ module BillingOperations
         outputs.filter_map { |segment, fees| segment if fees.any? }
       end
       operations_with_billed_segments(billed_segments, segments_by_operation).each { |operation| operation.invoice = invoice }
-      invoice
-    rescue EmptyInvoice
-      nil
-    end
-
-    def regroup_paid_fees(operations, segments, segments_by_operation)
-      contract = segments.first.contract
-      invoice = nil
-      ActiveRecord::Base.transaction(requires_new: true) do
-        invoice = Invoices::CreateGeneratingService.call!(
-          customer:, invoice_type: :advance_charges, currency: segments.first.currency,
-          datetime: segments.first.billing_at, skip_charges: true,
-          billing_entity: contract.applicable_billing_entity,
-          purchase_order_number: contract.purchase_order_number
-        ).invoice
-        items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
-        contexts = segments.map { Billing::Context.for_contract_rate_card(it.contract_rate_card) }
-        fee_result = ::Fees::AdvanceChargesService.call!(
-          invoice:, billing_contexts: contexts, metered_items: items,
-          billing_at: operations.first.billing_at
-        )
-        invoiced_segments = fee_result.invoiced_metered_items.map(&:billing_segment)
-        raise EmptyInvoice if invoice.fees.reload.empty?
-
-        Invoices::AggregateAmountsAndTaxesFromFees.call!(invoice:)
-        Invoices::ApplyInvoiceCustomSectionsService.call!(
-          invoice:, resources: segments.map(&:contract).uniq.map do |resource|
-            Invoices::ApplyInvoiceCustomSectionsService::Resource.from(resource:)
-          end
-        )
-        invoice.update!(payment_status: :succeeded)
-        operations_with_billed_segments(invoiced_segments, segments_by_operation).each { |operation| operation.invoice = invoice }
-      end
       invoice
     rescue EmptyInvoice
       nil

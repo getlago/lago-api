@@ -14,18 +14,11 @@ module BillingOperations
       window = fee_window
       return result unless window
 
-      contract_rate_card = eligible_contract_rate_card
-      return result unless contract_rate_card&.regroups_paid_fees?
-
-      schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
-      obligation = schedule.obligation_at(window.begin)
+      obligation = late_payment_obligation(window.begin)
       return result unless obligation
 
-      cutoff = periodic_billing_at(contract_rate_card, window.begin) || obligation.billing_at
-      return result if fee.succeeded_at <= cutoff
-
-      create_operation(contract_rate_card, obligation, window)
-      ProcessJob.perform_after_commit(contract_rate_card.contract.customer_id)
+      create_operation(eligible_contract_rate_card, obligation, window)
+      ProcessJob.perform_after_commit(fee.contract.customer_id)
       result
     rescue BaseService::FailedResult => error
       result.fail_with_error!(error)
@@ -35,10 +28,22 @@ module BillingOperations
 
     attr_reader :fee
 
+    def late_payment_obligation(started_at)
+      saved_cutoff = saved_regroup_cutoff(started_at)
+      return if saved_cutoff && fee.succeeded_at <= saved_cutoff
+
+      contract_rate_card = eligible_contract_rate_card
+      return unless contract_rate_card&.regroups_paid_fees?
+
+      schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
+      obligation = schedule.obligation_at(started_at)
+      obligation if obligation && fee.succeeded_at > (saved_cutoff || obligation.billing_at)
+    end
+
     # A rate change can split coverage after the regroup was scheduled.
-    def periodic_billing_at(contract_rate_card, started_at)
-      contract_rate_card.billing_operations.periodic
-        .where(organization_id: fee.organization_id, customer_id: contract_rate_card.contract.customer_id,
+    def saved_regroup_cutoff(started_at)
+      fee.contract_rate_card.billing_operations.periodic
+        .where(organization_id: fee.organization_id, customer_id: fee.contract.customer_id,
           action_type: "regroup_paid_fees", cancelled_at: nil, coverage_started_at: ..started_at)
         .where("coverage_ended_at > ?", started_at)
         .maximum(:billing_at)
@@ -48,13 +53,13 @@ module BillingOperations
       return unless fee.invoiceable_type == Product.polymorphic_name
 
       organization_id = fee.organization_id
-      ContractRateCard.priced.includes(rate_card: {product: :billable_metric}, contract: :customer)
+      @eligible_contract_rate_card ||= ContractRateCard.priced.includes(rate_card: {product: :billable_metric}, contract: :customer)
         .preload(rate_phases: :rate_override)
         .merge(Contract.eligible_for_billing(Time.current))
         .where(
           contracts: {organization_id:},
           customers: {organization_id:, deleted_at: nil},
-          rate_cards: {organization_id:, product_id: fee.invoiceable_id}
+          rate_cards: {organization_id:, product_id: fee.invoiceable_id, regroup_paid_fees: :invoice}
         )
         .find_by(organization_id:, contract_id: fee.contract_id, id: fee.contract_rate_card_id)
     end

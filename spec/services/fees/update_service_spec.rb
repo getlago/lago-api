@@ -24,6 +24,18 @@ RSpec.describe Fees::UpdateService do
       expect(result.fee.refunded_at).to be_nil
     end
 
+    context "when a subscription charge fee is already paid" do
+      let(:fee) do
+        create(:charge_fee, charge:, pay_in_advance: true, invoice: nil, payment_status: :succeeded, succeeded_at: old_date)
+      end
+
+      it "still refreshes the payment timestamp" do
+        freeze_time do
+          expect(update_service.call.fee.succeeded_at).to eq(Time.current)
+        end
+      end
+    end
+
     context "when fee is nil" do
       let(:fee) { nil }
 
@@ -138,8 +150,12 @@ RSpec.describe Fees::UpdateService do
           let(:processed_at) { nil }
 
           it "leaves a payment exactly at the saved cutoff for the periodic regroup" do
-            travel_to(billing_at) { described_class.call!(fee: fees.first, params: {payment_status: "succeeded"}) }
+            payment = fees.first
+            queries = capture_sql do
+              travel_to(billing_at) { described_class.call!(fee: payment, params: {payment_status: "succeeded"}) }
+            end
 
+            expect(queries.grep(/FROM "rate_phases"/)).to be_empty
             expect(fees.first.reload).to be_payment_succeeded
             expect(card.billing_operations.late_payment).to be_empty
           end

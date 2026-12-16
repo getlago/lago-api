@@ -1788,6 +1788,7 @@ RSpec.describe BillingOperations::ProcessService do
       it "does not extend the periodic cutoff to the worker's processing time" do
         travel_to(succeeded_at) do
           expect(result.invoices).to be_empty
+          expect(customer.invoices).to be_empty
           expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
           expect(paid_fee.reload.invoice_id).to be_nil
         end
@@ -1807,15 +1808,34 @@ RSpec.describe BillingOperations::ProcessService do
           contract_rate_card: other_card, rate_card_rate: rate, invoiceable: product, subscription: nil, invoice: nil,
           pay_in_advance: true, payment_status: :succeeded, succeeded_at: cursor + 1.hour, properties: paid_fee.properties)
       end
-
-      before do
+      let(:other_operation) do
         create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: other_card,
           action_type: "regroup_paid_fees", billing_at: timestamp, target_cycle_started_at:)
-        other_fee
+      end
+      let(:empty_card) do
+        empty_contract = create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:)
+        create(:contract_rate_card, organization:, contract: empty_contract, rate_card:, next_billing_at: timestamp,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+      let(:empty_operation) do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: empty_card,
+          action_type: "regroup_paid_fees", billing_at: timestamp, target_cycle_started_at:)
       end
 
-      it "uses each operation's cutoff for its own fees" do
-        expect(result.invoices.sole.fees).to match_array([paid_fee, other_fee])
+      before do
+        other_operation
+        other_fee
+        empty_operation
+      end
+
+      it "uses each cutoff and links only operations with attached fees" do
+        eligibility_commands = capture_sql { result }.grep(/charges_from_datetime/).map { it.split.first }
+
+        invoice = result.invoices.sole
+        expect(eligibility_commands).to eq(["UPDATE"])
+        expect(invoice.fees).to match_array([paid_fee, other_fee])
+        expect(invoice.billing_operations).to match_array([operation, other_operation])
+        expect(empty_operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
       end
     end
 
