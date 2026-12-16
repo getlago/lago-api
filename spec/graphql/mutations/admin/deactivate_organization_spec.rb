@@ -38,7 +38,7 @@ RSpec.describe Mutations::Admin::DeactivateOrganization do
       )
     end
     expect(CsAdminAuditLog.sole).to have_attributes(
-      action: "org_deactivated", reason: "Deactivated for payment_overdue: Unpaid since October"
+      action: "org_deactivated", reason: "Deactivated (payment overdue): Unpaid since October"
     )
     expect(Admin::SlackNotificationJob).to have_been_enqueued.with(CsAdminAuditLog.sole.id)
   end

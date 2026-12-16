@@ -209,7 +209,7 @@ RSpec.describe Admin::RollbackService do
 
       let(:original_log) do
         create(:cs_admin_audit_log, actor_user: actor, action: :org_deactivated, organization:, feature_type: :organization,
-          feature_key: "fraud", before_value: true, after_value: false, reason: "Deactivated for fraud")
+          feature_key: "fraud", before_value: true, after_value: false, reason: "Deactivated (fraud)")
       end
 
       it "refuses it with its own code" do
