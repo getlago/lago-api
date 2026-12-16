@@ -91,6 +91,32 @@ RSpec.describe Mutations::RateCardRates::Create do
 
     around { |example| travel_to(Time.utc(2026, 12, 7, 12)) { example.run } }
 
+    context "when an arrears rate starts at midnight in an offset on a different UTC date" do
+      let(:input) { super().merge(effectiveFrom: "2027-01-01T00:00:00+09:00") }
+      let(:rate_query) do
+        <<~GQL
+          query($id: ID!) {
+            rateCardRate(id: $id) { effectiveFrom }
+          }
+        GQL
+      end
+
+      it "returns the saved UTC midnight from both the mutation and the query" do
+        rate = execution["data"]["createRateCardRate"]
+        expect(rate["effectiveFrom"]).to eq("2026-12-31T00:00:00Z")
+
+        readback = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: "rate_cards:view",
+          query: rate_query,
+          variables: {id: rate["id"]}
+        )
+
+        expect(readback["data"]["rateCardRate"]["effectiveFrom"]).to eq("2026-12-31T00:00:00Z")
+      end
+    end
+
     context "when effectiveFrom is omitted on an empty card" do
       let(:input) { super().except(:effectiveFrom) }
 
