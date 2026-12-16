@@ -33,7 +33,7 @@ module V2
 
     def units_state
       @units_state ||= begin
-        timestamp = model.contract.editable? ? model.effective_date.in_time_zone(model.contract.customer.applicable_timezone) : Time.current
+        timestamp = model.contract.editable? ? model.effective_date_in_billing_timezone : Time.current
         history = options[:units_histories]&.fetch(model.id) || ContractRateCards::UnitsHistory.for(model)
         history.at(timestamp)
       end

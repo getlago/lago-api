@@ -67,6 +67,22 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
     end
   end
 
+  context "when the customer has moved away from the card's timezone" do
+    let(:timestamp) { Time.utc(2026, 9, 15, 2) }
+    let(:params) { {units: "5", apply_units: "next_billing_cycle"} }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, units: 8, billing_timezone: "America/New_York",
+        effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1))
+    end
+
+    it "uses the card's local request date and next midnight" do
+      expect(result).to be_success
+      term = contract_rate_card.terms.find_by!(application_timing: :next_billing_cycle)
+      expect(term.effective_date).to eq(Date.new(2026, 9, 14))
+      expect(ContractRateCards::UnitsHistory.for(contract_rate_card).scheduled_term_at(timestamp).starts_at).to eq(Time.utc(2026, 10, 1, 4))
+    end
+  end
+
   context "when the first price is not effective yet" do
     let(:rate_effective_from) { Time.utc(2026, 9, 20) }
 

@@ -52,7 +52,7 @@ module Types
         @units_state ||= begin
           history = dataloader.with(Sources::ContractRateCardUnitsHistory).load(object)
           contract = object.contract
-          timestamp = contract.editable? ? object.effective_date.in_time_zone(contract.customer.applicable_timezone) : Time.current
+          timestamp = contract.editable? ? object.effective_date_in_billing_timezone : Time.current
           history.at(timestamp)
         end
       end
