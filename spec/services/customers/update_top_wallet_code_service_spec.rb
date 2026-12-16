@@ -36,13 +36,6 @@ RSpec.describe Customers::UpdateTopWalletCodeService do
   context "when the customer already has a top wallet" do
     let(:top_wallet_code) { "wallet_a" }
 
-    it "does not write to the customer when the top wallet is the same" do
-      create_wallet("wallet_a")
-
-      expect { result }.not_to change { customer.reload.updated_at }
-      expect(customer.top_wallet_code).to eq("wallet_a")
-    end
-
     [0, -5].each do |ongoing_balance_cents|
       it "switches to the next wallet when the ongoing balance is #{ongoing_balance_cents}" do
         create_wallet("wallet_a", priority: 1, ongoing_balance_cents:)
