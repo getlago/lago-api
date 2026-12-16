@@ -435,6 +435,45 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when a contract wallet paid before tax", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: 10_000, prepaid_credit_before_tax_amount_cents: 5_000,
+            sub_total_excluding_taxes_amount_cents: 5_000, taxes_amount_cents: 1_000, taxes_rate: 20,
+            sub_total_including_taxes_amount_cents: 5_000 + 1_000, total_amount_cents: 5_000 + 1_000)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: amount} }
+        let(:tax) { create(:tax, organization:, rate: 20) }
+        let(:fee) do
+          create(:product_fee, invoice:, subscription: nil, amount_cents: 10_000, precise_amount_cents: 10_000,
+            precise_wallet_coverage_before_tax_amount_cents: 5_000, taxes_amount_cents: 1_000, taxes_rate: 20)
+        end
+
+        before do
+          create(:fee_applied_tax, fee:, tax:, amount_cents: 1_000)
+          create(:invoice_applied_tax, invoice:, tax:, amount_cents: 1_000)
+        end
+
+        # 1503 splits into 1252.5 of subtotal and 250.5 of tax. 1502 gives a fractional gross item.
+        [1_503, 1_502].each do |requested|
+          context "with a requested credit of #{requested} cents" do
+            let(:amount) { requested }
+
+            it "credits exactly the request and voids the remaining balance" do
+              expect(void_service.call).to be_success
+              credit, remainder = invoice.credit_notes.order(:sequential_id)
+              expect(credit).to have_attributes(credit_amount_cents: amount, balance_amount_cents: amount)
+              expect(remainder).to be_voided
+              expect(remainder.total_amount_cents).to eq(6_000 - amount)
+              expect(credit.taxes_amount_cents + remainder.taxes_amount_cents).to eq(1_000)
+              expect(credit.items.sole.precise_amount_cents + remainder.items.sole.precise_amount_cents).to eq(10_000)
+            end
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }

@@ -109,7 +109,11 @@ module CreditNotes
     end
 
     def credit_note_for_all_remaining_amount?
-      credit_note.items.sum(&:precise_amount_cents) == credit_note.invoice.fees.sum(&:creditable_amount_cents)
+      if credit_note.before_tax_wallet?
+        credit_note.credits_remaining_taxable_fees?
+      else
+        credit_note.items.sum(&:precise_amount_cents) == credit_note.invoice.fees.sum(&:creditable_amount_cents)
+      end
     end
 
     def compute_creditable_amount

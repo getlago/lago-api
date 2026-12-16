@@ -290,12 +290,18 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(
+        credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?, invoice_void: context == :invoice_void
+      )
       result.fail_with_error!(taxes_result.error) unless taxes_result.success?
     end
 
     def credit_note_for_all_remaining_amount?
-      credit_note.invoice.creditable_amount_cents == 0
+      if credit_note.before_tax_wallet?
+        credit_note.credits_remaining_taxable_fees?
+      else
+        credit_note.invoice.creditable_amount_cents == 0
+      end
     end
 
     def prepaid_credit_wallet

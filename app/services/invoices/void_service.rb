@@ -169,6 +169,7 @@ module Invoices
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: credit_amount,
         refund_amount_cents: refund_amount,
+        context: :invoice_void,
         items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
       )
     end
@@ -182,49 +183,47 @@ module Invoices
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
+        items: remaining_items
       )
 
       CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
     end
 
     def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
+      if invoice.prepaid_credit_before_tax_amount_cents.positive?
+        credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
+          .group(:fee_id).sum(:precise_amount_cents)
+      end
 
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
+      invoice.fees.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        if credited
+          # The requested note prorates the gross fee. Keep the fractional remainder
+          # unless rounding it would exceed the fee's whole-cent credit limit.
+          remaining = fee.amount_cents - credited.fetch(fee.id, 0)
+          amount = remaining if remaining.round <= amount
+        end
+        next unless amount.positive?
+
+        {fee_id: fee.id, amount_cents: amount}
       end
     end
 
     def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
       base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
+      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents
       return [] if base_total.zero?
-
-      ratio = requested_amount_cents.to_f / base_total
 
       base_items.map do |item|
         {
           fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
+          amount_cents: item[:amount_cents].to_d * requested_amount_cents / base_total
         }
       end
     end
 
     def estimate_credit_note(invoice:, items:)
       CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
-
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
-      end
     end
   end
 end

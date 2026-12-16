@@ -149,6 +149,14 @@ class CreditNote < ApplicationRecord
     end
   end
 
+  # Estimates, previews and saved notes must count the current items exactly once.
+  # A fully covered fee can remain uncredited without leaving a taxable balance.
+  def credits_remaining_taxable_fees?
+    amounts = previously_credited_amounts.dup
+    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item.precise_amount_cents }
+    invoice.fees.all? { |fee| !fee.taxable? || amounts.fetch(fee.id, 0).round >= fee.amount_cents }
+  end
+
   def sub_total_including_taxes_amount_cents
     if before_tax_wallet?
       sub_total_excluding_taxes_amount_cents + taxes_amount_cents
@@ -202,12 +210,16 @@ class CreditNote < ApplicationRecord
 
   private
 
+  def previously_credited_amounts
+    return {} if sequential_id == 1
+
+    @previously_credited_amounts ||= CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
+      .group(:fee_id).sum(:precise_amount_cents)
+  end
+
   # Group gross credits by fee before prorating so a split payment only rounds once.
   def previously_credited_subtotal
-    return 0.to_d if sequential_id == 1
-
-    amounts = CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
-      .group(:fee_id).sum(:precise_amount_cents)
+    amounts = previously_credited_amounts
     if amounts.empty?
       0.to_d
     else

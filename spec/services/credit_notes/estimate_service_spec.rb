@@ -31,7 +31,7 @@ RSpec.describe CreditNotes::EstimateService, :premium do
 
   context "with before-tax coverage and no coupon" do
     let(:invoice) do
-      create(:invoice, organization:, customer:, fees_amount_cents: 100, prepaid_credit_before_tax_amount_cents: 40,
+      create(:invoice, organization:, customer:, invoice_type: :contract, fees_amount_cents: 100, prepaid_credit_before_tax_amount_cents: 40,
         sub_total_including_taxes_amount_cents: 60, total_amount_cents: 60, payment_status: :succeeded, version_number: 3)
     end
     let(:fee) { create(:fee, invoice:, amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 40) }
