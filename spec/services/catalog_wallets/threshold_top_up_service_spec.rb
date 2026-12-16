@@ -78,6 +78,12 @@ describe CatalogWallets::ThresholdTopUpService do
     it_behaves_like "no top-up job"
   end
 
+  context "with a customer tax error" do
+    before { create(:error_detail, owner: customer, organization:, error_code: :tax_error) }
+
+    it_behaves_like "no top-up job"
+  end
+
   context "with a wallet never refreshed" do
     let(:last_ongoing_balance_sync_at) { nil }
 
