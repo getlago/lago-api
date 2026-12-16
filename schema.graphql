@@ -2240,6 +2240,7 @@ type ContractAlert {
   scope: [ContractAlertScope!]!
   thresholds: [AlertThreshold!]!
   updatedAt: ISO8601DateTime!
+  window: ContractAlertWindow!
 }
 
 """
@@ -2278,6 +2279,19 @@ enum ContractAlertScopeTypeEnum {
 enum ContractAlertTypeEnum {
   usage_amount
   usage_units
+}
+
+type ContractAlertWindow {
+  type: ContractAlertWindowTypeEnum!
+}
+
+input ContractAlertWindowInput {
+  type: ContractAlertWindowTypeEnum!
+}
+
+enum ContractAlertWindowTypeEnum {
+  contract_interval
+  lifetime
 }
 
 """
@@ -4023,6 +4037,7 @@ input CreateContractAlertInput {
   name: String
   scope: [ContractAlertScopeInput!]!
   thresholds: [ThresholdInput!]!
+  window: ContractAlertWindowInput
 }
 
 """
