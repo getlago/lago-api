@@ -73,7 +73,7 @@ module Organizations
         feature_key: reason,
         before_value: true,
         after_value: false,
-        reason: ["Deactivated for #{reason}", note].compact.join(": ")
+        reason: ["Deactivated (#{reason.humanize(capitalize: false)})", note].compact.join(": ")
       )
       result.organization = organization
 
