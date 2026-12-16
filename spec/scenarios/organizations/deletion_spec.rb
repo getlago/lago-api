@@ -73,7 +73,8 @@ describe "Organization deletion", clickhouse: true, transaction: false do
       expect(deletion_request).to be_purged
       expect(deletion_request).to have_attributes(attempts: 1, purged_at: Time.current, last_error: nil)
       expect(deletion_request.deleted_counts).to include(
-        "customers" => 2, "invoices" => 1, "clickhouse.events_raw" => 2, "clickhouse.api_logs" => 2
+        "customers" => 2, "invoices" => 1, "clickhouse.events_raw" => 2,
+        "clickhouse.api_logs" => 3 # one row per organization, then the late row, deleted by the sweep
       )
     end
 

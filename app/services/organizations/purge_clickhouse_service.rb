@@ -4,7 +4,8 @@ module Organizations
   # Deletes the rows of organizations from ClickHouse: one `ALTER TABLE ... DELETE` mutation per table of
   # Purge::CLICKHOUSE_TABLES that holds some, then waits for ClickHouse to apply them, for at most `time_budget`.
   # `finished` once no table holds a row of theirs. A later call issues again only the deletes that are no longer
-  # running, so a run can stop at any time. `deleted_counts` holds the rows each delete of this call was issued for.
+  # running, so a run can stop at any time. `deleted_counts` holds the rows each delete of this call was issued for,
+  # and so does the raised error's when the call fails after issuing some.
   class PurgeClickhouseService < BaseService
     Result = BaseResult[:finished, :deleted_counts]
 
@@ -23,7 +24,9 @@ module Organizations
 
     # The message names an error class, a ClickHouse error code or a mutation, never what ClickHouse answered: it can
     # quote the statement or the values of a row.
-    class Error < StandardError; end
+    class Error < StandardError
+      attr_accessor :deleted_counts
+    end
 
     class TemporaryError < Error; end
 
@@ -42,11 +45,20 @@ module Organizations
 
       # Uncached: the executor turns the query cache on for a job, and each poll would read the first count again.
       ::Clickhouse::BaseRecord.uncached do
+        # Polls only the tables that still held rows, then counts every table once more before finishing: counting a
+        # queue of failed events parses each of them.
+        polled = tables
         loop do
           # Mutations first: one that ends between the two reads leaves a stale count, which must not issue it again.
           running = running_mutations
-          rows = remaining_rows
-          return finish if rows.empty?
+          rows = remaining_rows(polled)
+          if rows.empty?
+            return finish if polled == tables
+
+            polled = tables
+            next
+          end
+          polled = rows.keys
 
           rows.except(*running.keys).each { |table, count| delete_rows(table, count) }
 
@@ -62,8 +74,10 @@ module Organizations
           sleep([POLL_INTERVAL.to_f, time_left].min)
         end
       end
+    rescue Error => e
+      raise with_counts(e)
     rescue ActiveRecord::ActiveRecordError, *CONNECTION_ERRORS => e
-      raise clickhouse_error(e)
+      raise with_counts(clickhouse_error(e))
     end
 
     private
@@ -90,7 +104,7 @@ module Organizations
 
     # The tables still holding rows of the organizations, with their count. Rows stay visible until ClickHouse has
     # applied the delete to every part.
-    def remaining_rows
+    def remaining_rows(tables)
       tables.index_with { |table| connection.select_value(sanitize("SELECT count() FROM #{table} WHERE #{scope(table)}", organization_ids)).to_i }
         .select { |_, count| count.positive? }
     end
@@ -116,6 +130,11 @@ module Organizations
 
     def sanitize(sql, *values)
       ::Clickhouse::BaseRecord.sanitize_sql_array([sql, *values])
+    end
+
+    def with_counts(error)
+      error.deleted_counts = result.deleted_counts
+      error
     end
 
     def clickhouse_error(error)

@@ -7,7 +7,7 @@ module OrganizationDeletionRequests
   # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
   # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
   # disconnects what Lago keeps outside its database before any row is deleted, then deletes both organizations from
-  # ClickHouse and waits for it, then purges the sandbox, then the production, for at most `time_budget` per call;
+  # ClickHouse and waits for it, checking again later, then purges the sandbox, then the production, for at most `time_budget` per call;
   # `resume` tells the job to run again. The transaction that deletes the production row also marks the request purged.
   # A run that finds another one purging the organization leaves the request to it. After each of CLICKHOUSE_SWEEP_DELAYS
   # from the deletion of an organization row, ClickHouse is purged again: a job that ran during the purge can still land
@@ -17,7 +17,7 @@ module OrganizationDeletionRequests
   # `last_error`, for the hourly clock to try again; the MAX_TEMPORARY_FAILURES-th fails it. Any other error fails the
   # request at once. A failed request raises again and waits for CS to set it back to pending.
   class PurgeService < BaseService
-    Result = BaseResult[:deletion_request, :resume]
+    Result = BaseResult[:deletion_request, :resume, :resume_after]
 
     TIME_BUDGET = 5.minutes
     HOLD_LIMIT = 7.days
@@ -27,6 +27,11 @@ module OrganizationDeletionRequests
     # The PostgreSQL slice runs at least this long, whatever the disconnects and ClickHouse spent: a run that deletes no
     # row would disconnect again on the next one.
     MIN_POSTGRES_SLICE = 1.minute
+    # A run waits this long for ClickHouse to apply its deletes, then the job checks again after CLICKHOUSE_RECHECK_DELAY:
+    # a mutation on a large table can take hours, and a job polling all that time would hold a `long_running` thread.
+    # The delay stays well below the hour after which the clock restarts a purging request left untouched.
+    CLICKHOUSE_WAIT = 30.seconds
+    CLICKHOUSE_RECHECK_DELAY = 1.minute
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
     TEMPORARY_ERRORS = [
@@ -113,10 +118,20 @@ module OrganizationDeletionRequests
     # Before the production row goes, and with it the request's `purged` mark, every ClickHouse delete must be applied.
     # Checked again on each run, which issues again only a delete ClickHouse no longer runs.
     def purge_clickhouse(organizations)
-      purge = Organizations::PurgeClickhouseService.call!(organization_ids: organizations.map(&:id), time_budget: time_left)
+      purge = Organizations::PurgeClickhouseService.call!(
+        organization_ids: organizations.map(&:id), time_budget: [time_left, CLICKHOUSE_WAIT.to_f].min
+      )
       save_progress(purge.deleted_counts) if purge.deleted_counts.any? || !purge.finished
-      result.resume = !purge.finished
+      unless purge.finished
+        result.resume = true
+        result.resume_after = CLICKHOUSE_RECHECK_DELAY
+      end
       purge.finished
+    rescue Organizations::PurgeClickhouseService::Error => e
+      # The deletes issued before the error are running: a later run skips them, so their rows are counted now. Not
+      # through save_progress, which would clear the count of temporary failures.
+      deletion_request.update!(deleted_counts: merged_counts(e.deleted_counts)) if e.deleted_counts.present?
+      raise
     end
 
     def purge_sandbox(sandbox)
@@ -159,7 +174,9 @@ module OrganizationDeletionRequests
     # rows of the organization in ClickHouse after its deletes, through Kafka.
     def sweep_clickhouse_later(organization_id)
       after_commit do
-        CLICKHOUSE_SWEEP_DELAYS.each { Organizations::PurgeClickhouseJob.set(wait: it).perform_later([organization_id]) }
+        CLICKHOUSE_SWEEP_DELAYS.each do
+          Organizations::PurgeClickhouseJob.set(wait: it).perform_later([organization_id], deletion_request.id)
+        end
       end
     end
 

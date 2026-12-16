@@ -157,10 +157,62 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
   end
 
   context "when ClickHouse cannot be reached" do
-    before { allow(connection).to receive(:select_values).and_raise(Net::ReadTimeout) }
+    # Below the adapter, which wraps the timeout of a query in an ActiveRecord::ActiveRecordError.
+    before { allow(connection).to receive(:execute).and_raise(Net::ReadTimeout) }
 
-    it "raises a temporary error naming the error class" do
+    it "raises a temporary error naming the wrapped error class" do
       expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse unreachable: Net::ReadTimeout")
+    end
+  end
+
+  context "when ClickHouse fails after the deletes are issued" do
+    before do
+      issued = false
+      allow(connection).to receive(:execute).and_wrap_original do |original, sql, *args, **kwargs|
+        issued = true if sql.start_with?("ALTER TABLE")
+        original.call(sql, *args, **kwargs)
+      end
+      allow(connection).to receive(:select_all).and_wrap_original do |original, sql, *args, **kwargs|
+        raise ActiveRecord::ActiveRecordError, "Response code: 503:\nService Unavailable" if issued
+
+        original.call(sql, *args, **kwargs)
+      end
+    end
+
+    it "raises with the rows of the deletes it issued" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse answered 503") do |error|
+        expect(error.deleted_counts).to eq(tables.to_h { ["clickhouse.#{it}", 2] }) # one row per organization
+      end
+    end
+  end
+
+  context "when one table is still being applied" do
+    let(:time_budget) { 0.3.seconds }
+    let(:counted) { [] }
+
+    before do
+      stub_const("Organizations::Purge::CLICKHOUSE_TABLES", Organizations::Purge::CLICKHOUSE_TABLES.slice("activity_logs", "events_raw"))
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "ALTER TABLE activity_logs DELETE WHERE organization_id IN (?) SETTINGS mutations_sync = 2", organization_ids
+      ]))
+      connection.execute("SYSTEM STOP MERGES events_raw")
+      allow(connection).to receive(:select_value).and_wrap_original do |original, sql, *args, **kwargs|
+        counted << sql[/\ASELECT count\(\) FROM (\w+)/, 1]
+        original.call(sql, *args, **kwargs)
+      end
+    end
+
+    after { connection.execute("SYSTEM START MERGES events_raw") }
+
+    it "polls only that table, and counts every table again before finishing" do
+      expect(result.finished).to be(false)
+      expect(counted.count("activity_logs")).to eq(1)
+      expect(counted.count("events_raw")).to be > 1
+
+      connection.execute("SYSTEM START MERGES events_raw")
+      counted.clear
+      expect(described_class.call(organization_ids:, time_budget: 1.minute).finished).to be(true)
+      expect(counted.last(2)).to eq(%w[activity_logs events_raw])
     end
   end
 

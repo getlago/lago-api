@@ -90,6 +90,23 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
     end
   end
 
+  context "with a ClickHouse sweep that gave up" do
+    subject(:result) { described_class.call(deletion_request:, event:, organization_id:) }
+
+    let(:event) { "clickhouse_sweep_failed" }
+    let(:organization_id) { SecureRandom.uuid }
+    let(:last_error) { {"class" => "Organizations::PurgeClickhouseService::Error", "message" => "ClickHouse error 497"} }
+
+    it "names the ids and the error only" do
+      result
+      expect(posted_text).to eq(
+        "[❌ ClickHouse sweep failed] organization `#{organization_id}` (request `#{deletion_request.id}`): " \
+        "Organizations::PurgeClickhouseService::Error, ClickHouse error 497. Rows of the organization may remain in " \
+        "ClickHouse: enqueue `Organizations::PurgeClickhouseJob` again once this is fixed."
+      )
+    end
+  end
+
   context "with an unknown event" do
     let(:event) { "canceled" }
 
