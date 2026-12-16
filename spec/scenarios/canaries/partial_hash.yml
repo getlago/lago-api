@@ -1,0 +1,17 @@
+# The feature is created through POST /api/v1/features with the default name,
+# its code `seats` (FeatureCreateService). The partial hash expects another
+# name.
+kind: flow
+description: fails on a REST response whose value differs from the partial hash
+canary:
+  guards: a partial hash compares the values of the keys it lists
+  fails_with: 'Actual:   {"code" => "seats", "name" => "seats"}'
+
+given:
+  seats: feature
+
+steps:
+  - get: features/seats
+    as: fetched
+  - expect:
+      $fetched: { code: seats, name: Seats }

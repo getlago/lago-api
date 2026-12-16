@@ -1,0 +1,26 @@
+# Creating a feature sends one feature.created webhook, whose `feature` is the
+# V1::Entitlement::FeatureSerializer render of the created feature
+# (Entitlement::FeatureCreateService#call, Webhooks::Features::CreatedService).
+# The expected payload has another name.
+kind: flow
+description: fails on a webhook payload with another value
+canary:
+  guards: the `webhooks` step binds the payloads, compared with `exact`
+  fails_with: '"name" => "storage"'
+
+steps:
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+  - webhooks: { types: [feature.created] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.created
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: storage
+              name: Storage
+              description: null
+              privileges: []
+              created_at: { format: timestamp }

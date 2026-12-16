@@ -1,0 +1,13 @@
+# `format: date` takes a date alone: a timestamp is not a date.
+kind: flow
+description: fails on a timestamp where a date is expected
+canary:
+  guards: '`format: date` checks the format'
+  fails_with: 'Actual:   "2026-01-01T00:00:00Z"'
+
+given:
+  on: { type: value, value: "2026-01-01T00:00:00Z" }
+
+steps:
+  - expect:
+      $on: { format: date }

@@ -1,0 +1,14 @@
+# GET /api/v1/features/seats answers 200: the feature exists. The step expects
+# a 404.
+kind: flow
+description: fails when an expected API error is not raised
+canary:
+  guards: '`error:` fails when the request succeeds'
+  fails_with: 'Actual:   {"status" => 200}'
+
+given:
+  seats: feature
+
+steps:
+  - get: features/seats
+    error: { status: 404 }
