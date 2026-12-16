@@ -79,6 +79,12 @@ describe "A rate card added to an active contract" do
     end
   end
 
+  def update_contract(external_id, at:, **params)
+    travel_to(at) do
+      api_call { put_with_token(organization, "/api/v2/contracts/#{external_id}", {contract: params}) }
+    end
+  end
+
   def tick(at)
     travel_to(at) { clock_job { Clock::ScheduleBillingOperationsJob.perform_now } }
   end
@@ -132,12 +138,6 @@ describe "A rate card added to an active contract" do
 
   context "when the card starts after the contract's planned end" do
     let(:card_effective_date) { Date.new(2026, 12, 15) }
-
-    def update_contract(external_id, at:, **params)
-      travel_to(at) do
-        api_call { put_with_token(organization, "/api/v2/contracts/#{external_id}", {contract: params}) }
-      end
-    end
 
     it "stays dormant, then bills from its start once the end moves past it" do
       update_contract("join-contract", at: Time.utc(2026, 11, 5), ended_at: "2026-12-01T00:00:00Z")
@@ -334,6 +334,24 @@ describe "A rate card added to an active contract" do
 
       expect(added_card_operations).to eq([])
       expect(added_card_fees).to eq([[Time.utc(2026, 10, 1), 5, 5_000], [Time.utc(2026, 11, 1), 3, 3_000]]) # 5 * $10 and 3 * $10.
+    end
+
+    context "when the card starts after the contract's planned end" do
+      let(:card_effective_date) { Date.new(2026, 12, 15) }
+
+      before do
+        update_contract("join-contract", at: Time.utc(2026, 11, 5), ended_at: "2026-12-14T23:59:00Z")
+        add_card
+      end
+
+      it "leaves it out of current usage and ignores its events received before the termination" do
+        travel_to(Time.utc(2026, 11, 20)) do
+          api_call { get_with_token(organization, "/api/v2/contracts/join-contract/current_usage", {apply_taxes: false}) }
+        end
+        send_event(Time.utc(2026, 12, 15, 0, 1), 3)
+
+        expect(added_card_fees).to eq([])
+      end
     end
   end
 end
