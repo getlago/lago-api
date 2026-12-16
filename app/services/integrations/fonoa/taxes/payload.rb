@@ -6,6 +6,7 @@ module Integrations
       # Builds the body of POST /tax/v2/calculations. Refusals raise before any request is made.
       class Payload < Integrations::Aggregator::Taxes::BasePayload
         MAX_LINES = 100
+        MAX_CURRENCY_EXPONENT = 2
         DESCRIPTION_LIMIT = 128
         STATE_COUNTRIES = %w[us ca].freeze
 
@@ -55,6 +56,11 @@ module Integrations
         end
 
         def validate!
+          # Fonoa rounds unit prices to 2 decimals, so the net check would refuse most invoices in KWD, BHD, OMR or TND.
+          if Money::Currency.new(currency).exponent > MAX_CURRENCY_EXPONENT
+            raise Error.new(code: "currency_not_supported", message: "Fonoa supports currencies with at most 2 decimals")
+          end
+
           if fees.size > MAX_LINES
             raise Error.new(code: "too_many_lines", message: "Fonoa accepts at most #{MAX_LINES} lines per calculation")
           end

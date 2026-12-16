@@ -40,13 +40,15 @@ module Integrations
         )
         # Checked before the download, so invalid input gets its own errors without a request to the file host.
         return result.record_validation_failure!(record: integration) unless integration.valid?
+        # Checked again under the lock below: this early answer only saves the download.
+        return sandbox_failure if organization.sandbox? && integration.environment == "production"
 
         # Downloaded before any write, so a failure leaves nothing behind.
         codes = parse(download(url))
 
         ActiveRecord::Base.transaction do
           if production_in_sandbox?(integration)
-            result.single_validation_failure!(field: :environment, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+            sandbox_failure
           else
             integration.save!
             # Bulk insert: parse already checked every row.
@@ -79,13 +81,19 @@ module Integrations
         integration.organization.sandbox? && integration.environment == "production"
       end
 
+      def sandbox_failure
+        result.single_validation_failure!(field: :environment, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+      end
+
       def download(url)
-        # The client sends only the URL path, and raises ArgumentError on an empty one.
+        # The client builds the request from the URL path, raises ArgumentError on an empty one, and drops the query,
+        # which is passed again as params (a published spreadsheet link ends in ?output=csv).
         uri = URI(url)
         raise URI::InvalidURIError unless uri.is_a?(URI::HTTP) && uri.path.present?
 
+        params = uri.query.present? ? URI.decode_www_form(uri.query) : nil
         LagoHttpClient::Client.new(url, open_timeout: DOWNLOAD_TIMEOUT, read_timeout: DOWNLOAD_TIMEOUT)
-          .get(json: false)
+          .get(params:, json: false)
           .body
       end
 
