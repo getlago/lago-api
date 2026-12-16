@@ -66,28 +66,18 @@ RSpec.describe BillingOperations::Fees::ComputeService do
         expect(result.true_up_fee).to be_nil
       end
 
-      context "with an adjustment above a prepaid minimum" do
+      context "with an advance increase from 8 to 12 units" do
+        let(:rate_card) { create(:rate_card, :advance, organization:, product: fixed_product, currency: "USD", proration: false) }
         let(:rate_properties) { {"amount" => "10"} }
-        let(:min_amount_cents) { 10_000 }
-        let(:prepaid_units) { 10 }
 
         before do
           billing_segment.units = 12
-          billing_segment.prepaid_units = prepaid_units
+          billing_segment.prepaid_units = 8
         end
 
-        it "charges only the two extra units" do
-          expect(result.fee).to have_attributes(units: 2, amount_cents: 2_000)
+        it "charges only the four additional units" do
+          expect(result.fee).to have_attributes(units: 4, amount_cents: 4 * 1_000)
           expect(result.true_up_fee).to be_nil
-        end
-
-        context "when the renewal needed a minimum top-up" do
-          let(:prepaid_units) { 8 }
-
-          it "deducts the full minimum already billed" do
-            expect(result.fee).to have_attributes(units: 4, amount_cents: 2_000) # $120 less the $100 minimum.
-            expect(result.true_up_fee).to be_nil
-          end
         end
       end
 

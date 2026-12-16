@@ -119,12 +119,9 @@ module BillingOperations
 
       def apply_prepaid_coverage(priced)
         prepaid = price(billing_segment.prepaid_units.to_d)
-        subunit = billing_segment.pricing_unit&.subunit_to_unit || currency.subunit_to_unit
-        minimum = billing_segment.prorated_min_amount_cents / subunit
-        covered_amount = [prepaid.amount, minimum].max
-        priced.amount = [priced.amount - covered_amount, 0.to_d].max
+        priced.amount = [priced.amount - prepaid.amount, 0.to_d].max
         priced.unit_amount = units.zero? ? 0.to_d : priced.amount / units
-        priced.amount_details = if priced.amount_details.key?(:graduated_ranges) && prepaid.amount >= minimum
+        priced.amount_details = if priced.amount_details.key?(:graduated_ranges)
           {graduated_ranges: additional_tiers(priced.amount_details.fetch(:graduated_ranges), prepaid.amount_details.fetch(:graduated_ranges))}
         else
           {}
