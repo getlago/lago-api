@@ -21,6 +21,8 @@ RSpec.describe Api::V1::CreditNotesController do
     )
   end
 
+  it_behaves_like "a contract credit note with a wallet adjustment", "/api/v1/credit_notes"
+
   describe "GET /api/v1/credit_notes/:id" do
     subject { get_with_token(organization, "/api/v1/credit_notes/#{credit_note_id}") }
 

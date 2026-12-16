@@ -5432,6 +5432,7 @@ type CreditNote {
   totalAmountCents: BigInt!
   updatedAt: ISO8601DateTime!
   voidedAt: ISO8601DateTime
+  walletAdjustmentAmountCents: BigInt!
   xmlUrl: String
   xmlUrlExpiresAt: ISO8601DateTime
 }
@@ -5488,6 +5489,7 @@ type CreditNoteEstimate {
   subTotalExcludingTaxesAmountCents: BigInt!
   taxesAmountCents: BigInt!
   taxesRate: Float!
+  walletAdjustmentAmountCents: BigInt!
 }
 
 enum CreditNoteExportTypeEnum {
