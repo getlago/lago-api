@@ -3,8 +3,10 @@
 require "rails_helper"
 
 # No API route builds a purchase yet: the builder stands in for its top-up caller.
-describe "Credit purchase settled at finalization", :premium do
-  let(:organization) { create(:organization, :with_static_values, webhook_url: nil, feature_flags: %w[product_catalog catalog_wallets]) }
+describe "Credit purchase finalized before its payment", :premium do
+  include_context "with webhook tracking"
+
+  let(:organization) { create(:organization, :with_static_values, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { organization.customers.find_by!(external_id: "acme") }
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
   let(:wallet) { contract.wallets.find_by!(code: "credits") }
@@ -22,6 +24,15 @@ describe "Credit purchase settled at finalization", :premium do
   end
   let(:payment_intents_url) { "https://api.stripe.com/v1/payment_intents" }
   let(:charged_amount_cents) { 9_600 }
+  let(:purchased_at) { Time.zone.parse("2026-12-02 10:00:00") }
+  let(:paid_at) { Time.zone.parse("2026-12-05 10:00:00") }
+
+  around do |example|
+    travel_to(purchased_at)
+    example.run
+  ensure
+    travel_back
+  end
 
   # Declared before the Stripe context, whose setup reads the customer.
   before do
@@ -45,8 +56,13 @@ describe "Credit purchase settled at finalization", :premium do
 
   def purchase
     invoice = Invoices::CreateCreditPurchaseService.call!(wallet_transaction:).invoice
-    perform_all_enqueued_jobs
+    perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
     invoice
+  end
+
+  def charge_purchase
+    travel_to(paid_at)
+    perform_all_enqueued_jobs
   end
 
   def fetch_invoice(invoice)
@@ -61,13 +77,39 @@ describe "Credit purchase settled at finalization", :premium do
     api_call(perform_jobs: false) { get_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions") }[:wallet_transactions]
   end
 
-  it "finalizes the taxed invoice, settles the credits, then charges the total" do
+  def finalization_webhooks
+    webhooks_sent.select { it[:webhook_type] == "invoice.paid_credit_added" }
+  end
+
+  shared_examples "a purchase finalized before its payment" do |total_amount_cents|
+    it "finalizes the invoice and keeps the credits pending" do
+      invoice = purchase
+
+      expect(fetch_invoice(invoice)).to include(
+        status: "finalized",
+        number: "ACM-8924-001-001", # the first number of the customer, never ACM-8924-DRAFT
+        issuing_date: "2026-12-02",
+        total_amount_cents:,
+        payment_status: "pending"
+      )
+      expect(fetch_wallet).to include(balance_cents: 0) # no credit until the payment succeeds
+      expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "pending")
+      expect(finalization_webhooks.count).to eq(1)
+      expect(a_request(:post, payment_intents_url)).not_to have_been_made
+    end
+  end
+
+  it_behaves_like "a purchase finalized before its payment", 9_600 # 8_000 + 20%
+
+  it "charges the taxed total of the finalized invoice, then settles the credits" do
     invoice = purchase
+    charge_purchase
 
     expect(fetch_invoice(invoice)).to include(
       invoice_type: "credit_purchase",
       status: "finalized",
-      number: "ACM-8924-001-001", # the first number of the customer, never ACM-8924-DRAFT
+      number: "ACM-8924-001-001", # the number given before the payment
+      issuing_date: "2026-12-02", # the purchase date, three days before the payment
       fees_amount_cents: 8_000,
       taxes_amount_cents: 1_600, # 8_000 * 20%
       total_amount_cents: 9_600, # 8_000 + 1_600
@@ -83,6 +125,39 @@ describe "Credit purchase settled at finalization", :premium do
       amount_cents: 9_600,
       payable_payment_status: "succeeded"
     )
+    expect(finalization_webhooks.count).to eq(1)
+  end
+
+  context "when the charge is refused" do
+    before do
+      stub_request(:post, payment_intents_url).and_return(
+        status: 402,
+        body: {
+          error: {
+            type: "card_error",
+            code: "card_declined",
+            message: "Your card was declined.",
+            payment_intent: {id: "pi_declined", object: "payment_intent", status: "requires_payment_method"}
+          }
+        }.to_json
+      )
+    end
+
+    it "fails the credits, then settles them once the finalized invoice is paid" do
+      invoice = purchase
+      charge_purchase
+
+      expect(fetch_invoice(invoice)).to include(status: "finalized", number: "ACM-8924-001-001", payment_status: "failed")
+      expect(fetch_wallet).to include(balance_cents: 0)
+      expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "failed")
+
+      create_payment(customer, invoice, 9_600)
+
+      expect(fetch_invoice(invoice)).to include(status: "finalized", number: "ACM-8924-001-001", payment_status: "succeeded")
+      expect(fetch_wallet).to include(balance_cents: 10_000) # the 10_000 credits
+      expect(fetch_transactions.sole).to include(lago_id: wallet_transaction.id, status: "settled")
+      expect(finalization_webhooks.count).to eq(1)
+    end
   end
 
   context "when the customer is linked to a tax provider" do
@@ -103,13 +178,17 @@ describe "Credit purchase settled at finalization", :premium do
       stub_nango_action(anrok_draft_taxes_answer(rate: 0.1))
     end
 
-    it "finalizes the invoice once the provider taxes land, settles the credits, then charges the total" do
+    it_behaves_like "a purchase finalized before its payment", 8_800 # 8_000 + the provider's 10%
+
+    it "charges the total taxed by the provider, then settles the credits" do
       invoice = purchase
+      charge_purchase
 
       expect(fetch_invoice(invoice)).to include(
         invoice_type: "credit_purchase",
         status: "finalized",
-        number: "ACM-8924-001-001", # the first number of the customer, never ACM-8924-DRAFT
+        number: "ACM-8924-001-001", # the number given before the payment
+        issuing_date: "2026-12-02", # the purchase date, three days before the payment
         fees_amount_cents: 8_000,
         taxes_amount_cents: 800, # the provider's 10% of 8_000, not the wallet's 20%
         total_amount_cents: 8_800, # 8_000 + 800
@@ -124,6 +203,7 @@ describe "Credit purchase settled at finalization", :premium do
         a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8800", "currency" => "eur", "description" => / - Invoice ACM-8924-001-001\z/))
       ).to have_been_made.once
       expect(invoice.payments.sole).to have_attributes(amount_cents: 8_800, payable_payment_status: "succeeded")
+      expect(finalization_webhooks.count).to eq(1)
     end
   end
 
@@ -135,13 +215,17 @@ describe "Credit purchase settled at finalization", :premium do
       create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:)
     end
 
-    it "finalizes the untaxed invoice without the provider, settles the credits, then charges the price" do
+    it_behaves_like "a purchase finalized before its payment", 8_000
+
+    it "charges the price without the provider, then settles the credits" do
       invoice = purchase
+      charge_purchase
 
       expect(fetch_invoice(invoice)).to include(
         invoice_type: "credit_purchase",
         status: "finalized",
-        number: "ACM-8924-001-001", # the first number of the customer, never ACM-8924-DRAFT
+        number: "ACM-8924-001-001", # the number given before the payment
+        issuing_date: "2026-12-02", # the purchase date, three days before the payment
         fees_amount_cents: 8_000,
         taxes_amount_cents: 0,
         total_amount_cents: 8_000, # the price: a tax_on_consumption purchase is never taxed
@@ -154,6 +238,7 @@ describe "Credit purchase settled at finalization", :premium do
         a_request(:post, payment_intents_url).with(body: hash_including("amount" => "8000", "currency" => "eur", "description" => / - Invoice ACM-8924-001-001\z/))
       ).to have_been_made.once
       expect(invoice.payments.sole).to have_attributes(amount_cents: 8_000, payable_payment_status: "succeeded")
+      expect(finalization_webhooks.count).to eq(1)
     end
   end
 end

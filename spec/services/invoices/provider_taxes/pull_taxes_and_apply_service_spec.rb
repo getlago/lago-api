@@ -1545,6 +1545,14 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
         end
 
+        it "leaves the entry pending once the job finalizes the invoice" do
+          perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { pull_taxes_service.call }
+
+          expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "pending", total_amount_cents: 8_800)
+          expect(wallet_transaction.reload).to be_pending
+          expect(catalog_wallet.reload.balance_cents).to eq(5_000)
+        end
+
         it "requests no payment and sends no invoice.created" do
           expect { pull_taxes_service.call }
             .to not_have_enqueued_job(Invoices::Payments::CreateJob)
