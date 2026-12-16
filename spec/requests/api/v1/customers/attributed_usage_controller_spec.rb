@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: {clean_before: true} do
+RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: true do
   include_context "with clickhouse availability"
 
   around { |example| travel_to(Time.zone.parse("2026-09-15 12:00:00")) { example.run } }
@@ -28,8 +28,8 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: {clean
     ]
   end
 
-  def create_event(code:, value:, labels:, properties: {})
-    Clickhouse::EventsEnriched.create!(
+  def event_attributes(code:, value:, labels:, properties: {})
+    {
       organization_id: organization.id,
       external_subscription_id: subscription.external_id,
       code:,
@@ -39,7 +39,7 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: {clean
       attribution_labels: labels,
       value: value.to_s,
       decimal_value: value
-    )
+    }
   end
 
   before do
@@ -47,7 +47,8 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: {clean
     create(:flat_usage_attribution_type, organization:, code: "model")
     tokens_charge
     requests_charge
-    events.each { create_event(**it) }
+    rows = events.map { event_attributes(**it) }
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   describe "GET /api/v1/customers/:customer_external_id/attributed_usage" do
