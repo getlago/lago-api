@@ -56,6 +56,31 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
   end
 
   shared_examples "regrouping a late payment" do
+    let(:shortened_end) { Time.utc(2027, 1, 10) }
+
+    it "recovers the original fee window when a new rate shortens the segment" do
+      fee = record_fee(at: first_event_at, units: 1)
+      travel_to(first_event_at + 1.day) do
+        api_call do
+          post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {rate: {
+            code: "intermediate", effective_from: shortened_end.iso8601, rate_model: "standard",
+            billing_interval_unit: "month", rate_properties: {amount: "3"}
+          }})
+        end
+      end
+
+      expect_original_window_recovery(fee)
+    end
+
+    it "recovers the original fee window when termination shortens the segment" do
+      fee = record_fee(at: first_event_at, units: 1)
+      travel_to(shortened_end) do
+        api_call { delete_with_token(organization, "/api/v2/contracts/#{contract.external_id}") }
+      end
+
+      expect_original_window_recovery(fee)
+    end
+
     it "regroups both fee windows once when a pending rate is deleted between events" do
       shorter = record_fee(at: first_event_at, units: 1)
       travel_to(first_event_at + 1.day) do
@@ -216,6 +241,27 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
   def mark_paid(fee)
     api_call(perform_jobs: false) do
       put_with_token(organization, "/api/#{fee_api_version}/fees/#{fee.id}", {fee: {payment_status: "succeeded"}})
+    end
+  end
+
+  def expect_original_window_recovery(fee)
+    travel_to(end_at + 1.minute) { clock_job { Clock::ScheduleBillingOperationsJob.perform_now } }
+    owner = card.billing_operations.periodic.completed.find_by!(coverage_started_at: start_at)
+    expect(owner.segments.first.ended_at).to eq(shortened_end)
+    cursor = card.reload.next_billing_at
+    snapshot = fee_snapshot(fee)
+
+    travel_to(end_at + 1.day) do
+      mark_paid(fee)
+      perform_all_enqueued_jobs
+
+      recovery = recoveries.completed.sole
+      expect(recovery).to have_attributes(coverage_started_at: start_at, coverage_ended_at: change_at, billing_at: Time.current)
+      expect(recovery.segments.sole).to have_attributes(started_at: start_at, ended_at: change_at)
+      expect(recovery.invoice).to eq(customer.invoices.sole)
+      expect(recovery.invoice.fees).to contain_exactly(fee)
+      expect(fee_snapshot(fee)).to eq(snapshot)
+      expect(card.reload.next_billing_at).to eq(cursor)
     end
   end
 

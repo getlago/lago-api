@@ -22,14 +22,14 @@ module BillingOperations
       obligation = schedule.obligation_at(window.begin)
       return result unless obligation
 
-      segment = obligation.segment_at(window.begin)
-      return result if segment.ended_at < window.end
-
       customer_id = contract_rate_card.contract.customer_id
       operations = regroup_operations.where(customer_id:)
       return result unless closed_obligation?(operations, obligation)
 
       unless operations.pending.late_payment.exists?(coverage_started_at: window.begin, coverage_ended_at: window.end)
+        # Recover the fee's original dates even if a rate change or termination shortened the live segment.
+        # For example, a fee priced for Jan 1–14 still covers those dates if a new rate starts Jan 10.
+        segment = obligation.segment_at(window.begin)
         create_operation(contract_rate_card, obligation, segment.with(started_at: window.begin, ended_at: window.end), timestamp)
       end
       ProcessJob.perform_after_commit(customer_id)
