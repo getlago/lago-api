@@ -1,0 +1,63 @@
+# Named actions for scenario steps (spec/support/scenarios.rb, "Actions").
+#
+# A REST action takes `name`, `method`, `path`, and optionally `root` and
+# `api_version`. Its step arguments become the body, under `root` when it is
+# given, or the query string of a `get` or `delete`. `:name` in the path takes
+# the argument `name`. A path under /api/ is kept as it is; any other path is
+# relative to `api_version`, or to the api_version of the scenario.
+#
+# A name can have one REST action per `api_version`: a step runs the one of
+# its scenario, or the one its `api_version:` option names. A name with a
+# single action runs it in any scenario.
+#
+# A GraphQL action takes `name` and `graphql`, the query. Each step argument
+# is a variable of the query, or all of them together are the one variable
+# named by `variable`. A name can
+# have one GraphQL action next to its REST actions: a step runs the REST
+# action, and the GraphQL one with `via: graphql`.
+
+- name: create_contract
+  method: post
+  path: /contracts
+  root: contract
+  api_version: 2
+
+- name: update_contract
+  method: put
+  path: /contracts/:external_id
+  root: contract
+  api_version: 2
+
+- name: get_contract
+  method: get
+  path: /contracts/:external_id
+  api_version: 2
+
+- name: get_contract_entitlements
+  method: get
+  path: /contracts/:external_id/entitlements
+  api_version: 2
+
+- name: get_contract_entitlements
+  graphql: |
+    query($contractId: ID!) {
+      contractEntitlements(contractId: $contractId) { collection { code privileges { code value } } }
+    }
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  api_version: 1
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  api_version: 2
+
+- name: update_contract_entitlement
+  graphql: |
+    mutation($contractId: ID!, $entitlement: EntitlementInput!) {
+      updateContractEntitlement(input: {contractId: $contractId, entitlement: $entitlement}) {
+        code privileges { code value }
+      }
+    }

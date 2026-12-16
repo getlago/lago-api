@@ -65,6 +65,92 @@ RSpec.describe Scenarios do
       end
     end
 
+    context "with steps that use actions of actions.yml" do
+      let(:yaml) do
+        <<~YAML
+          kind: flow
+          description: uses actions
+          given:
+            customer:
+          steps:
+            - create_contract: { external_id: ctr, external_customer_id: $customer.external_id }
+              expect: { status: active }
+            - update_contract: { external_id: $create_contract.external_id, name: Renamed }
+              as: renamed
+            - get_contract_entitlements: { external_id: ctr, per_page: 1 }
+            - update_contract_entitlement:
+                contractId: $create_contract.lago_id
+                entitlement: { featureCode: seats }
+              permissions: [contracts:update]
+        YAML
+      end
+
+      it "expands them into REST and graphql steps bound under their name" do
+        expect(scenario.steps.drop(1).map { it.except("line") }).to eq([
+          {"action" => "post", "args" => "/api/v2/contracts", "name" => "create_contract",
+           "label" => "step 1 (create_contract)",
+           "options" => {"expect" => {"status" => "active"},
+                         "body" => {"contract" => {"external_id" => "ctr", "external_customer_id" => "$customer.external_id"}}}},
+          {"action" => "put", "args" => "/api/v2/contracts/$create_contract.external_id", "name" => "renamed",
+           "label" => "step 2 (update_contract)", "options" => {"body" => {"contract" => {"name" => "Renamed"}}}},
+          {"action" => "get", "args" => "/api/v2/contracts/ctr/entitlements", "name" => "get_contract_entitlements",
+           "label" => "step 3 (get_contract_entitlements)", "options" => {"params" => {"per_page" => 1}}},
+          {"action" => "graphql", "args" => Scenarios::Aliases.all["update_contract_entitlement"].first["graphql"],
+           "name" => "update_contract_entitlement", "label" => "step 4 (update_contract_entitlement)",
+           "options" => {"permissions" => ["contracts:update"],
+                         "variables" => {"contractId" => "$create_contract.lago_id", "entitlement" => {"featureCode" => "seats"}}}}
+        ])
+      end
+    end
+
+    context "with an action defined for each api_version" do
+      let(:yaml) do
+        <<~YAML
+          kind: flow
+          description: picks the api_version
+          steps:
+            - get_plan_entitlements: { code: pro }
+            - get_plan_entitlements: { code: pro }
+              api_version: 2
+            - get_contract: { external_id: ctr }
+        YAML
+      end
+
+      it "runs the one of the scenario, the one the step asks for, or the only REST one" do
+        expect(scenario.steps.map { it.values_at("action", "args") }).to eq([
+          ["get", "/api/v1/plans/pro/entitlements"],
+          ["get", "/api/v2/plans/pro/entitlements"],
+          ["get", "/api/v2/contracts/ctr"]
+        ])
+      end
+    end
+
+    context "with a REST and a GraphQL action under one name" do
+      let(:yaml) do
+        <<~YAML
+          kind: flow
+          description: picks REST or GraphQL
+          api_version: 2
+          steps:
+            - get_contract_entitlements: { external_id: ctr }
+            - get_contract_entitlements: { contractId: abc }
+              via: graphql
+              permissions: [contracts:view]
+            - get_contract_entitlements: { external_id: ctr }
+              via: rest
+        YAML
+      end
+
+      it "runs the REST action, and the GraphQL one with via: graphql" do
+        query = Scenarios::Aliases.all["get_contract_entitlements"].find { it.key?("graphql") }["graphql"]
+        expect(scenario.steps.map { it.values_at("action", "args", "options") }).to eq([
+          ["get", "/api/v2/contracts/ctr/entitlements", {}],
+          ["graphql", query, {"variables" => {"contractId" => "abc"}, "permissions" => ["contracts:view"]}],
+          ["get", "/api/v2/contracts/ctr/entitlements", {}]
+        ])
+      end
+    end
+
     context "without a comment on the first line" do
       let(:path) { scenario_file("kind: flow\ndescription: x\n", comment: "") }
 
@@ -134,6 +220,30 @@ RSpec.describe Scenarios do
         "kind: flow\ndescription: x\nsteps:\n  - webhooks:\n    expect: [{ ~exat: x }]\n",
         /`~exat` must be one of/
       ],
+      "via: graphql on an action without a GraphQL one" => [
+        "kind: flow\ndescription: x\nsteps:\n  - create_contract: { code: x }\n    via: graphql\n",
+        /`create_contract` has no GraphQL action/
+      ],
+      "an unknown via" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get_contract: { external_id: x }\n    via: soap\n",
+        /`via` must be one of rest, graphql/
+      ],
+      "a REST option on the GraphQL action" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get_contract_entitlements: { contractId: x }\n    via: graphql\n    api_key: k\n",
+        /`get_contract_entitlements` does not take \["api_key"\]/
+      ],
+      "an action without a definition for the api_version asked" => [
+        "kind: flow\ndescription: x\nsteps:\n  - create_contract: { code: x }\n    api_version: 1\n",
+        /`create_contract` has no action for api_version 1/
+      ],
+      "an action without the argument of its path" => [
+        "kind: flow\ndescription: x\nsteps:\n  - update_contract: { name: x }\n",
+        /step 1 \(update_contract\): `update_contract` needs `external_id` for its path/
+      ],
+      "an action with an option it does not take" => [
+        "kind: flow\ndescription: x\nsteps:\n  - create_contract: { code: x }\n    body: { contract: {} }\n",
+        /`create_contract` does not take \["body"\]/
+      ],
       "an unknown matcher" => [
         "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~exat: x }\n",
         /`~exat` must be one of ~unordered, ~exact, ~not, ~format, ~time, ~decimal, ~json, alone in its hash/
@@ -161,6 +271,66 @@ RSpec.describe Scenarios do
 
       it "keeps the pins" do
         expect(scenario.pins).to eq(%w[BUG-1 BUG-PLANS-2 BUG-CATALOG-PLANS-3])
+      end
+    end
+  end
+
+  describe "Aliases.load" do
+    subject(:aliases) { Scenarios::Aliases.load(scenario_file(yaml, comment: "")) }
+
+    context "with the actions file" do
+      let(:yaml) { File.read(Scenarios::Aliases::FILE) }
+
+      it "loads every action" do
+        expect(aliases.keys).to eq(Scenarios::Aliases.all.keys)
+      end
+    end
+
+    context "with a GraphQL action that takes its arguments as one variable" do
+      let(:yaml) { "- { name: x, graphql: \"mutation($input: X!) { x(input: $input) }\", variable: input }\n" }
+
+      it "passes the arguments under that variable" do
+        expect(Scenarios::Aliases.graphql_variables(aliases["x"].first, {"code" => "seats"})).to eq("input" => {"code" => "seats"})
+      end
+    end
+
+    context "with a REST and a GraphQL action under one name" do
+      let(:yaml) { "- { name: x, method: get, path: x }\n- { name: x, graphql: \"query { b }\" }\n" }
+
+      it "keeps both" do
+        expect(aliases["x"].map(&:keys)).to eq([%w[name method path], %w[name graphql]])
+      end
+    end
+
+    {
+      "a hash of actions" => ["x: { method: get, path: x }\n", /the file must hold a list of actions/],
+      "an action without a name" => ["- { method: get, path: x }\n", /action 1 must be a hash with a `name`/],
+      "a name that is already an action" => ["- { name: post, method: post, path: x }\n", /`post`: is already an action or an option/],
+      "an unknown method" => ["- { name: x, method: fetch, path: x }\n", /`x`: `method` must be one of get, post/],
+      "a REST action without a path" => ["- { name: x, method: get }\n", /`x`: `path` takes a path/],
+      "an unknown key" => ["- { name: x, method: get, path: x, body: {} }\n", /`x`: a REST action takes .*, not \["body"\]/],
+      "a GraphQL action with a REST key" => [
+        "- { name: x, graphql: \"query { x }\", path: x }\n", /`x`: a GraphQL action takes name, graphql, variable, not \["path"\]/
+      ],
+      "a name defined twice for one api_version" => [
+        "- { name: x, method: get, path: x, api_version: 1 }\n- { name: x, method: get, path: y, api_version: 1 }\n",
+        /`x` has more than one REST action: each needs its own `api_version`/
+      ],
+      "two GraphQL actions under one name" => [
+        "- { name: x, graphql: \"query { a }\" }\n- { name: x, graphql: \"query { b }\" }\n",
+        /`x` has more than one GraphQL action/
+      ],
+      "a name defined twice, once without api_version" => [
+        "- { name: x, method: get, path: x }\n- { name: x, method: get, path: y, api_version: 2 }\n",
+        /`x` has more than one REST action/
+      ]
+    }.each do |invalid, (yaml, message)|
+      context "with #{invalid}" do
+        let(:yaml) { yaml }
+
+        it "raises" do
+          expect { aliases }.to raise_error(Scenarios::InvalidScenario, message)
+        end
       end
     end
   end

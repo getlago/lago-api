@@ -23,44 +23,34 @@ steps:
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 100 }] } }
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
-  - get: contracts/ctr
-    as: active
-  - expect:
-      $active: { status: active, plan_code: pro }
+  - get_contract: { external_id: ctr }
+    expect: { status: active, plan_code: pro }
   - webhooks
 
-  - put: contracts/ctr
-    body: { contract: { plan_code: enterprise } }
+  - update_contract: { external_id: ctr, plan_code: enterprise }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_locked, field: contract, meta: {} }]
   - webhooks: { types: [contract.*, contract_entitlement.*] }
-  - get: contracts/ctr
-    as: after
-  - get: contracts/ctr/entitlements
-    as: entitlements
-  - expect:
-      $webhooks: []
-      $after: { status: active, plan_code: pro }
-      $entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect: []
+  - get_contract: { external_id: ctr }
+    expect: { status: active, plan_code: pro }
+  - get_contract_entitlements: { external_id: ctr }
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
   # The current plan code with an administrative field is accepted, and the entitlements stay.
-  - put: contracts/ctr
-    body: { contract: { plan_code: pro, name: Renamed } }
-    as: renamed
-  - get: contracts/ctr/entitlements
-    as: entitlements
-  - expect:
-      $renamed: { status: active, plan_code: pro, name: Renamed }
-      $entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+  - update_contract: { external_id: ctr, plan_code: pro, name: Renamed }
+    expect: { status: active, plan_code: pro, name: Renamed }
+  - get_contract_entitlements: { external_id: ctr }
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]

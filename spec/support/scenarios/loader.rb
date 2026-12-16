@@ -17,9 +17,9 @@ module Scenarios
       validate_top_level(data, invalid)
 
       lines = Lines.parse(file)
-      steps = given_steps(data, lines, invalid) + flow_steps(data, lines, invalid)
-      organization = data.fetch("organization", nil) || {}
       api_version = data.fetch("api_version", 1)
+      steps = given_steps(data, lines, invalid, api_version) + flow_steps(data, lines, invalid, api_version)
+      organization = data.fetch("organization", nil) || {}
       steps.each { |step| validate_step(step, organization, invalid) }
       validate_references(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
 
@@ -82,7 +82,7 @@ module Scenarios
     end
 
     # The `given` resources, as steps bound under their name.
-    def given_steps(data, lines, invalid)
+    def given_steps(data, lines, invalid, api_version)
       (data.fetch("given", nil) || {}).map do |name, resource|
         line = lines.at("given", name)
         # YAML reads some bare words (`on`, `yes`) as booleans.
@@ -98,26 +98,28 @@ module Scenarios
         else [name, resource, {}]
         end
         invalid.call("`#{name}`: a `given` resource is bound under its name, without `as`", line) if options.key?("as")
-        build_step(action, args, options.merge("as" => name), line, "given #{name} (#{action})", invalid)
+        build_step(action, args, options.merge("as" => name), line, "given #{name} (#{action})", invalid, api_version)
       end
     end
 
-    def flow_steps(data, lines, invalid)
+    def flow_steps(data, lines, invalid, api_version)
       (data.fetch("steps", nil) || []).each_with_index.map do |step, index|
         line = lines.at("steps", index)
         label = "step #{index + 1}"
         step = {step => nil} if step.is_a?(String)
         invalid.call("#{label} must be a hash or an action name", line) unless step.is_a?(Hash)
         # `api_key` is a builder and an option of the REST steps: next to a verb, it is the option.
-        actions = step.keys & ACTIONS
+        actions = step.keys & (ACTIONS + Aliases.all.keys)
         actions -= ALL_OPTIONS if actions.size > 1
         invalid.call("#{label} must have exactly one action: #{step.keys}", line) unless actions.size == 1
         action = actions.first
-        build_step(action, step[action], step.except(action), line, "#{label} (#{action})", invalid)
+        build_step(action, step[action], step.except(action), line, "#{label} (#{action})", invalid, api_version)
       end
     end
 
-    def build_step(action, args, options, line, label, invalid)
+    def build_step(action, args, options, line, label, invalid, api_version)
+      return alias_step(action, args, options, line, label, invalid, api_version) if Aliases.all.key?(action)
+
       invalid.call("#{label}: unknown action `#{action}`", line) unless ACTIONS.include?(action)
       allowed = OPTIONS.fetch(option_group(action))
       unknown = options.keys - allowed
@@ -126,6 +128,20 @@ module Scenarios
       args = builder_args(action, args, name, label, line, invalid)
       {"action" => action, "args" => args, "options" => options.except("as"), "name" => name, "line" => line,
        "label" => label}
+    end
+
+    # An action of actions.yml, as the REST or `graphql` step it stands for, bound under its own name.
+    def alias_step(action, args, options, line, label, invalid, api_version)
+      if options.key?("via") && !Aliases::VIAS.include?(options["via"])
+        invalid.call("#{label}: `via` must be one of #{Aliases::VIAS.join(", ")}", line)
+      end
+      unknown = options.keys - OPTIONS.fetch(Aliases.graphql?(action, options) ? "graphql_alias" : "http_alias")
+      invalid.call("#{label}: `#{action}` does not take #{unknown}", line) if unknown.any?
+      plain_action, plain_args, plain_options = Aliases.expand(action, args, options, api_version:)
+      {"action" => plain_action, "args" => plain_args, "options" => plain_options.except("as"),
+       "name" => options.fetch("as", action), "line" => line, "label" => label}
+    rescue ArgumentError => e
+      invalid.call("#{label}: #{e.message}", line)
     end
 
     def option_group(action)

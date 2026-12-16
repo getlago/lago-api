@@ -159,6 +159,29 @@ require "yaml"
 #
 # A GraphQL answer with errors fails the step, unless the step has an `error`.
 #
+# Actions: spec/support/scenarios/actions.yml names REST calls and GraphQL
+# queries. A step with one of its names runs the call it stands for, with the
+# arguments of the step as the body (under the `root` of the action), the query
+# string (`get`, `delete`) or the GraphQL variables, one per argument;
+# `:external_id` in the path
+# takes the argument `external_id`. It binds the result under its name, or `as`.
+# It takes the options of a REST or `graphql` step, without `body`, `params`
+# and `variables`. A name can have one REST action per API version: the step
+# runs the one of the scenario's `api_version`, or of its own `api_version:`
+# option, and a name with a single action runs it in any scenario. A name can
+# also have one GraphQL action: `via: graphql` on the step runs it instead of
+# the REST action (`via: rest`, the default), and a name without a REST action
+# runs it by default.
+#
+#   - name: create_contract   # actions.yml
+#     method: post
+#     path: /contracts
+#     root: contract
+#     api_version: 2
+#
+#   - create_contract: { external_customer_id: $customer.external_id, plan_code: pro }
+#     expect: { status: active }
+#
 # Organization: `organization: { feature_flags: [product_catalog] }` changes
 # the organization in the middle of a scenario, for example to turn the
 # product catalog on after creating v1 data. It takes `feature_flags`,
@@ -297,6 +320,9 @@ module Scenarios
   OPTIONS = {
     "http" => %w[as error expect body params raw api_key organization],
     "graphql" => %w[as error expect variables user permissions raw organization],
+    # The actions of spec/support/scenarios/actions.yml: their arguments are the body, the query or the variables.
+    "http_alias" => %w[as error expect raw api_key organization api_version via],
+    "graphql_alias" => %w[as error expect user permissions raw organization via],
     "builder" => %w[as error organization],
     "factory" => %w[as organization],
     "events" => %w[as expect],
@@ -337,6 +363,7 @@ end
 
 require_relative "scenarios/lines"
 require_relative "scenarios/rules"
+require_relative "scenarios/aliases"
 require_relative "scenarios/loader"
 require_relative "scenarios/runner"
 require_relative "scenarios/rspec_loader"
