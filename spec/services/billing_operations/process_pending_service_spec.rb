@@ -47,6 +47,31 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
   end
 
+  context "when the renewal and units change are due at the same instant" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: false) }
+    let(:change_time) { renewal_at }
+
+    it "bills the renewal first even if the change was recorded earlier" do
+      change.update!(created_at: periodic.created_at - 1.second)
+
+      expect(result).to be_success
+      expect(result.invoices.map(&:id)).to eq([periodic.reload.invoice_id, change.reload.invoice_id])
+      expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2])
+    end
+  end
+
+  it "leaves rate changes pending without blocking a later units change" do
+    rate_change = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
+      action_type: "reconcile_advance_coverage", reason: :rate_change, units: nil,
+      billing_at: change_time - 1.day, target_cycle_started_at: cycle_start)
+
+    expect(result).to be_success
+    expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2])
+    expect(change.reload.processed_at).to eq(timestamp)
+    expect(rate_change.reload).to have_attributes(processed_at: nil, invoice_id: nil)
+    expect(result.has_more_operations).to be(false)
+  end
+
   it "saves both increases against queued coverage before any invoice exists" do
     later = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
       action_type: "reconcile_advance_coverage", reason: :contract_units_change, units: 12,
@@ -171,6 +196,18 @@ RSpec.describe BillingOperations::ProcessPendingService do
     let(:cursor) { Time.utc(2026, 2, 1) }
     let(:timestamp) { cursor }
     let(:change_time) { Time.utc(2026, 1, 15) }
+
+    context "when the cycle is still open" do
+      let(:timestamp) { change_time + 1.day }
+
+      it "records the change without invoicing or moving the next billing date" do
+        expect(result).to be_success
+        expect(result.invoices).to be_empty
+        expect(change.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+        expect(periodic.reload.processed_at).to be_nil
+        expect(card.reload.next_billing_at).to eq(cursor)
+      end
+    end
 
     it "completes reconciliation without an invoice and bills the quantity history periodically" do
       expect(result.invoices.sole.total_amount_cents).to eq(24_800 + 3400) # 8 units all month plus 2 units for 17 days.
