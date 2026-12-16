@@ -289,7 +289,7 @@ RSpec.describe BillingOperations::ProcessPendingService do
       other_periodic
       later_change
       allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **arguments|
-        if arguments.fetch(:billing_segments).any? { it.contract_rate_card.id == card.id }
+        if arguments.fetch(:segments_by_operation).keys.any? { it.contract_rate_card_id == card.id }
           failed_attempts << card.id
           billing_failure.raise_if_error!
         end
@@ -345,7 +345,7 @@ RSpec.describe BillingOperations::ProcessPendingService do
 
     before do
       allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **arguments|
-        billing_failure.raise_if_error! if arguments.fetch(:billing_segments).any? { !it.prepaid_units.nil? }
+        billing_failure.raise_if_error! if arguments.fetch(:segments_by_operation).keys.any?(&:units_change?)
         original.call(**arguments)
       end
     end
