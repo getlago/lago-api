@@ -21,16 +21,15 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: seats
-        values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }]
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: seats
+      values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }]
     as: granted
   - webhooks
   - activity_logs
 
-  - delete: plans/pro/entitlements/seats/values/tier
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: tier }
     expect:
       ~exact:
         lago_id: $granted.lago_id
@@ -77,7 +76,7 @@ steps:
             - [{ privilege_code: max, value: 10 }]
 
   # The same delete again: the value is gone.
-  - delete: plans/pro/entitlements/seats/values/tier
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: tier }
     error:
       status: 404
       code: resource_not_found
@@ -88,8 +87,8 @@ steps:
     expect: []
 
   # The last value: the feature stays granted, with no values.
-  - delete: plans/pro/entitlements/seats/values/max
-  - get: plans/pro/entitlements/seats
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: $granted.lago_id

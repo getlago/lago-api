@@ -70,6 +70,7 @@ RSpec.describe Scenarios do
         <<~YAML
           kind: flow
           description: uses actions
+          api_version: 2
           given:
             customer:
           steps:

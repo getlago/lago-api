@@ -23,19 +23,17 @@ given:
   other: { type: catalog_plan, code: other }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: seats
-        values: [{ privilege_code: max, value: 30 }, { privilege_code: tier, value: gold }]
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: seats
+      values: [{ privilege_code: max, value: 30 }, { privilege_code: tier, value: gold }]
     as: granted
-  - post: plans/other/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 40 }] } }
+  - grant_plan_entitlement: { code: other, feature_code: seats, values: [{ privilege_code: max, value: 40 }] }
     as: other_granted
   - webhooks
   - activity_logs
 
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: $granted.lago_id
@@ -91,18 +89,18 @@ steps:
             - null
 
   # Gone from the plan, kept on the other plan.
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect: []
-  - get: plans/other/entitlements/seats
+  - get_plan_entitlement: { code: other, feature_code: seats }
     expect: { ~exact: $other_granted }
 
   # A second delete: nothing left to remove, nothing sent.
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
@@ -113,8 +111,7 @@ steps:
     expect: []
 
   # Granted again: a new entitlement, with only its new values.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 5 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 5 }] }
     as: regranted
     expect:
       lago_id: { ~not: $granted.lago_id }

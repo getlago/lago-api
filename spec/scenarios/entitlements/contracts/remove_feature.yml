@@ -19,17 +19,14 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: limit, value: 100 }] }
   - webhooks
   - activity_logs
 
   # A plan feature with a pinned value.
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
     as: seats_removed
     expect:
       ~exact:
@@ -57,24 +54,24 @@ steps:
               - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
               - null
 
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
   # The plan keeps the feature.
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       feature_code: seats
       values: [{ privilege_code: max, value: 10 }]
 
   # A feature only the contract grants.
-  - delete: contracts/ctr/entitlements/storage
+  - delete_contract_entitlement: { external_id: ctr, feature_code: storage }
     as: storage_removed
     expect:
       ~exact:
@@ -90,13 +87,11 @@ steps:
           organization_id: $organization.id
           contract_entitlement: $storage_removed
 
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect: []
 
   # The removed plan feature comes back with a grant, without the dropped pin.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -104,7 +99,7 @@ steps:
         source: plan
         values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
-  - delete: contracts/ctr/entitlements/unknown
+  - delete_contract_entitlement: { external_id: ctr, feature_code: unknown }
     error:
       status: 404
       code: resource_not_found

@@ -21,8 +21,7 @@ given:
 
 steps:
   - travel: "@now+1h"
-  - post: features/seats/privileges
-    body: { privilege: { code: tier, name: Tier, value_type: select, select_options: [small] } }
+  - create_feature_privilege: { feature_code: seats, code: tier, name: Tier, value_type: select, select_options: [small] }
     as: tier
     expect:
       ~exact:
@@ -53,29 +52,25 @@ steps:
 
   # Without value_type, a privilege is a string.
   - travel: "@now+1h"
-  - post: features/seats/privileges
-    body: { privilege: { code: sso } }
+  - create_feature_privilege: { feature_code: seats, code: sso }
     as: sso
     expect: { code: sso, name: null, value_type: string, select_options: null }
   - webhooks:
     expect:
       - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
 
-  - get: features/seats/privileges
-    as: privileges
+  - get_feature_privileges: { feature_code: seats }
     expect:
       - { code: sso }
       - { code: tier }
       - { code: max, name: Maximum, value_type: integer, select_options: null }
-  - get: features/seats/privileges
-    params: { limit: 1 }
+  - get_feature_privileges: { feature_code: seats, limit: 1 }
     error:
       status: 400
       code: invalid_pagination_parameter
       details: [{ code: not_paginated, field: limit, meta: {} }]
 
-  - get: features/seats/privileges/tier
-    as: shown
+  - get_feature_privilege: { feature_code: seats, code: tier }
     expect: { ~exact: $tier }
 
   # v2 replaces the options: the update sends the kept ones with the new one.
@@ -86,20 +81,17 @@ steps:
     expect:
       - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
 
-  - put: features/seats/privileges/tier
-    body: { privilege: { select_options: [large] } }
+  - update_feature_privilege: { feature_code: seats, code: tier, select_options: [large] }
     error:
       status: 422
       code: validation_errors
       details: [{ code: select_option_removal_not_allowed, field: select_options, meta: {} }]
-  - get: features/seats/privileges/tier
-    as: shown
+  - get_feature_privilege: { feature_code: seats, code: tier }
     expect: { name: Plan tier, select_options: [small, large] }
   - webhooks:
     expect: []
 
-  - get: features/seats
-    params: { expands: [privileges] }
+  - get_feature: { code: seats, expands: [privileges] }
     as: feature
   - expect:
       $feature.privileges:
@@ -107,16 +99,17 @@ steps:
         - { code: tier, name: Plan tier, select_options: [small, large] }
         - { code: max }
 
-  - delete: features/seats/privileges/sso
+  - delete_feature_privilege: { feature_code: seats, code: sso }
     expect: { lago_id: $sso.lago_id, code: sso, deleted_at: { ~format: timestamp_usec } }
-  - get: features/seats/privileges/sso
+  - get_feature_privilege: { feature_code: seats, code: sso }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
   - webhooks:
     expect:
       - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }] } } }
 
   # The v1 delete renders the v1 feature.
-  - delete: /api/v1/features/seats/privileges/tier
+  - delete_feature_privilege: { feature_code: seats, code: tier }
+    api_version: 1
     expect:
       ~exact:
         code: seats
@@ -124,8 +117,7 @@ steps:
         description: null
         created_at: { ~format: timestamp }
         privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
-  - get: features/seats/privileges
-    as: privileges
+  - get_feature_privileges: { feature_code: seats }
     expect: [{ code: max }]
   - webhooks:
     expect:

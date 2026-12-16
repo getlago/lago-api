@@ -25,10 +25,8 @@ given:
   sub: { type: subscription }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { admins: 5 } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10, admins: 2 }, sso: { domains: a.com } }
+  - update_subscription_entitlements: { external_id: sub, seats: { admins: 5 } }
 
   # A privilege added to the feature later has no value until the subscription sets one.
   - patch: features/seats
@@ -38,7 +36,7 @@ steps:
           - { code: max, value_type: integer }
           - { code: admins, value_type: integer }
           - { code: viewers, value_type: integer }
-  - get: subscriptions/sub/entitlements
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -58,9 +56,8 @@ steps:
               - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
             overrides: {}
 
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { viewers: 3 } } }
-  - get: subscriptions/sub/entitlements
+  - update_subscription_entitlements: { external_id: sub, seats: { viewers: 3 } }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -82,9 +79,8 @@ steps:
             overrides: {}
 
   # A feature the plan does not grant is added to the subscription only.
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { storage: { tier: large } } }
-  - get: subscriptions/sub/entitlements
+  - update_subscription_entitlements: { external_id: sub, storage: { tier: large } }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -113,9 +109,8 @@ steps:
             overrides: { tier: large }
 
   # A later plan change reaches the values the subscription does not override.
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 20, admins: 4 } } }
-  - get: subscriptions/sub/entitlements
+  - update_plan_entitlements: { code: pro, seats: { max: 20, admins: 4 } }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -144,8 +139,8 @@ steps:
             overrides: { tier: large }
 
   # Removing a subscription-only feature deletes it.
-  - delete: subscriptions/sub/entitlements/storage
-  - get: subscriptions/sub/entitlements
+  - delete_subscription_entitlement: { external_id: sub, feature_code: storage }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -167,7 +162,7 @@ steps:
             overrides: {}
 
   # The plan holds only its own values: the subscription writes never reached it.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       ~unordered:
         - ~exact:

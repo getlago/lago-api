@@ -19,11 +19,9 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - delete: plans/pro/entitlements/seats/values/max
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
   # Set again, so that the contract writes below have a plan value to pin over and reset to.
   - patch: plans/pro/entitlements/seats/values/max
     body: { value: 30 }
@@ -52,13 +50,11 @@ steps:
       - { webhook_type: plan_entitlement.created }
       - { webhook_type: plan_entitlement.deleted }
 
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - delete: contracts/ctr/entitlements/seats/values/max
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
-  - delete: contracts/ctr/entitlements/sso
-  - delete: contracts/ctr/entitlements/seats
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
   - webhooks: { types: [contract_entitlement.*, contract.*, plan.*] }
     expect:
       - { webhook_type: contract_entitlement.updated }

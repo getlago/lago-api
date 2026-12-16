@@ -18,19 +18,16 @@ given:
   subscription: { external_id: sub }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10 }, sso: { domains: a.com } } }
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 50 } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10 }, sso: { domains: a.com } }
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 50 } }
   - webhooks
   - organization: { feature_flags: [product_catalog] }
 
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 80 } } }
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 80 } }
     error: { status: 403, code: legacy_billing_disabled }
-  - delete: subscriptions/sub/entitlements/sso
+  - delete_subscription_entitlement: { external_id: sub, feature_code: sso }
     error: { status: 403, code: legacy_billing_disabled }
-  - delete: subscriptions/sub/entitlements/seats/privileges/max
+  - delete_subscription_entitlement_privilege: { external_id: sub, feature_code: seats, privilege_code: max }
     error: { status: 403, code: legacy_billing_disabled }
   - graphql: |
       mutation($input: CreateOrUpdateSubscriptionEntitlementInput!) {
@@ -49,8 +46,7 @@ steps:
       input: { subscriptionId: $subscription.lago_id, featureCode: sso }
     error: { code: legacy_billing_disabled }
 
-  - get: subscriptions/sub/entitlements
-    as: entitlements
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       - ~exact:
           code: seats

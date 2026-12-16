@@ -26,15 +26,13 @@ given:
   legacy: plan
 
 steps:
-  - post: plans/legacy/entitlements
-    body:
-      entitlements:
-        seats: { max: 10, admins: 2 }
-        sso: { domains: acme.com }
+  - grant_plan_entitlement:
+      code: legacy
+      seats: { max: 10, admins: 2 }
+      sso: { domains: acme.com }
   - webhooks
 
-  - put: features/seats
-    body: { feature: { description: Seat limits } }
+  - update_feature: { code: seats, description: Seat limits }
   - webhooks:
     expect:
       ~unordered:
@@ -61,17 +59,15 @@ steps:
           feature: { code: seats, description: Seat limits }
 
   # The same update again changes nothing and still sends both.
-  - put: features/seats
-    body: { feature: { description: Seat limits } }
+  - update_feature: { code: seats, description: Seat limits }
   - webhooks:
     expect:
       ~unordered:
         - { webhook_type: plan.updated, plan: { code: legacy } }
         - { webhook_type: feature.updated, feature: { code: seats } }
 
-  - delete: features/seats/privileges/admins
-  - get: plans/legacy/entitlements
-    as: entitlements
+  - delete_feature_privilege: { feature_code: seats, code: admins }
+  - get_plan_entitlements: { code: legacy }
     expect:
       ~unordered:
         - { code: seats, privileges: [{ code: max, value: 10 }] }
@@ -90,9 +86,8 @@ steps:
         - webhook_type: feature.updated
           feature: { code: seats, privileges: [{ code: max, name: null, value_type: integer, config: {} }] }
 
-  - delete: features/sso
-  - get: plans/legacy/entitlements
-    as: entitlements
+  - delete_feature: { code: sso }
+  - get_plan_entitlements: { code: legacy }
     expect: [{ code: seats }]
   - webhooks:
     expect:

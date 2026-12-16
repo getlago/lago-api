@@ -24,35 +24,23 @@ given:
   draft: { type: contract, external_id: draft_ctr, status: draft, started_at: "@now+10d" }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 1000 }] } }
-  - post: plans/enterprise/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 100 }, { privilege_code: admins, value: 5 }] } }
-  - post: plans/enterprise/entitlements
-    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 5000 }] } }
-  - post: plans/enterprise/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: gb, value: 50 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
+  - grant_plan_entitlement: { code: pro, feature_code: api, values: [{ privilege_code: calls, value: 1000 }] }
+  - grant_plan_entitlement: { code: enterprise, feature_code: seats, values: [{ privilege_code: max, value: 100 }, { privilege_code: admins, value: 5 }] }
+  - grant_plan_entitlement: { code: enterprise, feature_code: api, values: [{ privilege_code: calls, value: 5000 }] }
+  - grant_plan_entitlement: { code: enterprise, feature_code: storage, values: [{ privilege_code: gb, value: 50 }] }
 
   # The pending contract pins one value, removes another, removes a feature and grants one the plan lacks.
-  - get: contracts/ctr
-    as: pending
+  - get_contract: { external_id: ctr }
     expect: { status: pending, plan_code: pro }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: null }
-  - delete: contracts/ctr/entitlements/api
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: null }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: api }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: audit, values: [{ privilege_code: days, value: 30 }] }
   - webhooks
 
-  - put: contracts/ctr
-    body: { contract: { plan_code: enterprise } }
-    as: updated
+  - update_contract: { external_id: ctr, plan_code: enterprise }
     expect: { status: pending, plan_code: enterprise }
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
     expect:
@@ -62,8 +50,7 @@ steps:
 
   # seats keeps its pin and its removal, over the enterprise plan values; api stays removed although enterprise
   # grants it; sso leaves with pro; storage comes from enterprise; audit stays a contract feature.
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - ~exact:
@@ -84,26 +71,22 @@ steps:
             feature_code: audit
             source: contract
             values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
-  - get: contracts/ctr/entitlements/sso
+  - get_contract_entitlement: { external_id: ctr, feature_code: sso }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - get: contracts/ctr/entitlements/api
+  - get_contract_entitlement: { external_id: ctr, feature_code: api }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
   # A draft follows the same rule.
-  - put: contracts/draft_ctr/entitlements/seats/values/max
-    body: { value: 10 }
-  - put: contracts/draft_ctr
-    body: { contract: { plan_code: enterprise } }
-    as: updated
+  - update_contract_entitlement_value: { external_id: draft_ctr, feature_code: seats, privilege_code: max, value: 10 }
+  - update_contract: { external_id: draft_ctr, plan_code: enterprise }
     expect: { status: draft, plan_code: enterprise }
-  - get: contracts/draft_ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: draft_ctr }
     expect:
       ~unordered:
         - ~exact:
@@ -126,7 +109,7 @@ steps:
             values: [{ privilege_code: gb, value: 50, plan_value: 50, source: plan }]
 
   # The old plan is untouched.
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       feature_code: seats
       values:

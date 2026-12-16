@@ -21,8 +21,7 @@ given:
 
 steps:
   # Grant: plan_entitlement.created, no values before.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: seats_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:
@@ -50,8 +49,7 @@ steps:
             values: [null, [{ privilege_code: max, value: 10 }]]
 
   # Value update: plan_entitlement.updated with the value before and after.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:
       - activity_type: plan_entitlement.updated
@@ -74,13 +72,12 @@ steps:
               - [{ privilege_code: max, value: 20 }]
 
   # The same value again changes nothing: no log.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect: []
 
   # Value removal: plan_entitlement.updated, the entitlement left without values.
-  - delete: plans/pro/entitlements/seats/values/max
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:
       - activity_type: plan_entitlement.updated
@@ -101,8 +98,7 @@ steps:
             values: [[{ privilege_code: max, value: 20 }], []]
 
   # Feature removal: plan_entitlement.deleted, logged with the values it had.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: provider, value: okta }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: provider, value: okta }] }
     as: sso_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:
@@ -111,7 +107,7 @@ steps:
         activity_object_changes:
           ~exact:
             values: [null, [{ privilege_code: provider, value: okta }]]
-  - delete: plans/pro/entitlements/sso
+  - delete_plan_entitlement: { code: pro, feature_code: sso }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:
       - activity_type: plan_entitlement.deleted

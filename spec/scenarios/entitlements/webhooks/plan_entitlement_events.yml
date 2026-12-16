@@ -16,8 +16,7 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: granted
   - webhooks: { types: [plan_entitlement.*, plan.*] }
     expect:
@@ -34,8 +33,7 @@ steps:
             updated_at: { ~format: timestamp }
             deleted_at: null
 
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
     expect:
       - ~exact:
@@ -51,7 +49,7 @@ steps:
             updated_at: { ~format: timestamp }
             deleted_at: null
 
-  - delete: plans/pro/entitlements/seats/values/max
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
     expect:
       - ~exact:
@@ -85,7 +83,7 @@ steps:
             deleted_at: null
 
   # The values are discarded with the entitlement: the body carries the ones it held before.
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
     expect:
       - ~exact:

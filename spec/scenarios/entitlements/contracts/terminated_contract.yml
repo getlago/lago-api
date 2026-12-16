@@ -18,49 +18,42 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
 
   - travel: "@now+10d"
-  - delete: contracts/ctr
-    as: terminated
+  - delete_contract: { external_id: ctr }
     expect: { status: terminated, terminated_at: { ~format: timestamp_usec } }
   - webhooks
 
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: 5 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: 5 }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: null }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect: []
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
@@ -72,12 +65,10 @@ steps:
               - { ~exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
 
   # The read still follows the catalog plan after the end, and sends nothing for the contract.
-  - put: plans/pro/entitlements/seats/values/admins
-    body: { value: 4 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: admins, value: 4 }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect: []
-  - get: contracts/ctr/entitlements/seats
-    as: seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id

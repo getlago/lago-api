@@ -24,15 +24,13 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: granted
   - webhooks
   - activity_logs
 
   # Change an existing value.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
     as: changed
     expect:
       ~exact:
@@ -78,9 +76,7 @@ steps:
             - [{ privilege_code: max, value: 20 }]
 
   # The same value again, as a string: unchanged, nothing sent.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: "20" }
-    as: unchanged
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: "20" }
     expect: { ~exact: $changed }
   - webhooks:
     expect: []
@@ -125,20 +121,17 @@ steps:
                 - { privilege_code: tier, value: gold }
 
   # Refused values: nothing changes.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: null }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: null }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_is_mandatory, field: value, meta: {} }]
-  - put: plans/pro/entitlements/seats/values/max
-    body: {}
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
     error:
       status: 400
       code: missing_parameter
       details: [{ code: missing, field: value, meta: {} }]
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: many }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: many }
     error:
       status: 422
       code: validation_errors
@@ -149,21 +142,19 @@ steps:
       status: 422
       code: validation_errors
       details: [{ code: value_not_in_select_options, field: value, meta: { allowed_values: [basic, gold] } }]
-  - put: plans/pro/entitlements/seats/values/unknown
-    body: { value: 1 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: unknown, value: 1 }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }]
   # A value never grants a feature.
-  - put: plans/pro/entitlements/sso/values/enabled
-    body: { value: true }
+  - update_plan_entitlement_value: { code: pro, feature_code: sso, privilege_code: enabled, value: true }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect: [{ ~exact: $added }]
   - webhooks:
     expect: []

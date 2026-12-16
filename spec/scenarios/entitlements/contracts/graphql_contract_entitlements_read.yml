@@ -28,17 +28,13 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 100 }] } }
-  - delete: contracts/ctr/entitlements/sso
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: api, values: [{ privilege_code: calls, value: 100 }] }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
 
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
@@ -52,7 +48,7 @@ steps:
           values:
             - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
             - { privilege_code: max, value: 50, plan_value: 10, source: contract }
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -113,7 +109,7 @@ steps:
           - { code: max, value: "50", planValue: "10", source: contract }
 
   # A plan feature removed from the contract is not found on either side.
-  - get: contracts/ctr/entitlements/sso
+  - get_contract_entitlement: { external_id: ctr, feature_code: sso }
     error:
       status: 404
       code: resource_not_found

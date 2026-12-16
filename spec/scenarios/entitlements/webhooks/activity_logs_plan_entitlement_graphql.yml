@@ -28,7 +28,7 @@ steps:
         catalogPlanId: $catalog_plan.lago_id
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "10" }] }
     permissions: [plans:update]
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     as: seats_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
     expect:

@@ -15,11 +15,13 @@ given:
   plan: { code: pro }
 
 steps:
-  - post: /api/v1/plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10 } } }
-  - get: /api/v1/features/seats
+  - grant_plan_entitlement: { code: pro, seats: { max: 10 } }
+    api_version: 1
+  - get_feature: { code: seats }
+    api_version: 1
     as: feature_before
-  - get: /api/v1/plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
+    api_version: 1
     as: plan_entitlements_before
     expect:
       - code: seats
@@ -27,83 +29,76 @@ steps:
   - webhooks
 
   # Features
-  - get: features
+  - get_features:
     error: { status: 403, code: feature_unavailable, details: [] }
-  - post: features
-    body: { feature: { code: storage, name: Storage, privileges: [] } }
+  - create_feature: { code: storage, name: Storage, privileges: [] }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - get: features/seats
+  - get_feature: { code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
   - patch: features/seats
     body: { feature: { name: Renamed } }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - put: features/seats
-    body: { feature: { name: Renamed } }
+  - update_feature: { code: seats, name: Renamed }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: features/seats
+  - delete_feature: { code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
 
   # Privileges
-  - get: features/seats/privileges
+  - get_feature_privileges: { feature_code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - post: features/seats/privileges
-    body: { privilege: { code: min, value_type: integer } }
+  - create_feature_privilege: { feature_code: seats, code: min, value_type: integer }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - get: features/seats/privileges/max
+  - get_feature_privilege: { feature_code: seats, code: max }
     error: { status: 403, code: feature_unavailable, details: [] }
   - patch: features/seats/privileges/max
     body: { privilege: { name: Maximum } }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - put: features/seats/privileges/max
-    body: { privilege: { name: Maximum } }
+  - update_feature_privilege: { feature_code: seats, code: max, name: Maximum }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: features/seats/privileges/max
+  - delete_feature_privilege: { feature_code: seats, code: max }
     error: { status: 403, code: feature_unavailable, details: [] }
 
   # Catalog plan entitlements, on the code of the legacy plan
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 20 }] }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
     error: { status: 403, code: feature_unavailable, details: [] }
   - patch: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: plans/pro/entitlements/seats/values/max
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
 
   # Contract entitlements: no contract exists, the 403 comes before the lookup,
   # and before the offset parameter that the cursor list refuses with a 400.
-  - get: contracts/ctr/entitlements
-    params: { page: 2 }
+  - get_contract_entitlements: { external_id: ctr, page: 2 }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats, values: [{ privilege_code: max, value: 20 }] }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 20 }
     error: { status: 403, code: feature_unavailable, details: [] }
   - patch: contracts/ctr/entitlements/seats/values/max
     body: { value: 20 }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     error: { status: 403, code: feature_unavailable, details: [] }
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
     error: { status: 403, code: feature_unavailable, details: [] }
 
   # Nothing was written
-  - get: /api/v1/features/seats
+  - get_feature: { code: seats }
+    api_version: 1
     expect: { ~exact: $feature_before }
-  - get: /api/v1/plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
+    api_version: 1
     expect:
       - ~exact: $plan_entitlements_before.0
   - webhooks:

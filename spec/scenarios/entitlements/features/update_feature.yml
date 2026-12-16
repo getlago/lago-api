@@ -25,21 +25,18 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: seats
-        values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }]
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: seats
+      values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }]
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - webhooks
 
   # The given feature is the v1 render, which has no id: the v2 read gives it.
-  - get: features/seats
+  - get_feature: { code: seats }
     as: seats_v2
   - patch: features/seats
     body: { feature: { description: Seat limits } }
-    as: updated
     expect:
       ~exact:
         lago_id: $seats_v2.lago_id
@@ -49,8 +46,7 @@ steps:
         created_at: { ~format: timestamp_usec }
         updated_at: { ~format: timestamp_usec }
         deleted_at: null
-  - get: features/seats
-    params: { expands: [privileges] }
+  - get_feature: { code: seats, expands: [privileges] }
     as: feature
   - expect:
       $feature.privileges:
@@ -74,14 +70,13 @@ steps:
                 - { code: tier, name: null, value_type: select, config: { select_options: [small, large] } }
 
   # The same body again changes nothing and still sends feature.updated.
-  - put: features/seats
-    body: { feature: { description: Seat limits } }
+  - update_feature: { code: seats, description: Seat limits }
   - webhooks:
     expect:
       - { webhook_type: feature.updated, feature: { name: Seats, description: Seat limits } }
 
-  - put: /api/v1/features/seats
-    body: { feature: { name: Seat count } }
+  - update_feature: { code: seats, name: Seat count }
+    api_version: 1
     expect: { name: Seat count, description: Seat limits }
   - webhooks:
     expect:
@@ -109,8 +104,7 @@ steps:
       - { webhook_type: feature.updated, feature: { name: Seats, description: Seats of the account } }
 
   # Neither the plan nor the contract changed.
-  - get: plans/pro/entitlements/seats
-    as: plan_entitlement
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: { ~format: uuid }
@@ -120,8 +114,7 @@ steps:
         created_at: { ~format: timestamp_usec }
         updated_at: { ~format: timestamp_usec }
         deleted_at: null
-  - get: contracts/ctr/entitlements/seats
-    as: contract_entitlement
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id

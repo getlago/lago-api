@@ -27,24 +27,19 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: seats
-        values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }]
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: sso
-        values: [{ privilege_code: domains, value: acme.com }]
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: null }
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: seats
+      values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }]
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: sso
+      values: [{ privilege_code: domains, value: acme.com }]
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: null }
   - webhooks
 
-  - delete: features/seats
-    as: deleted
+  - delete_feature: { code: seats }
     expect:
       ~exact:
         lago_id: { ~format: uuid }
@@ -69,8 +64,7 @@ steps:
             created_at: { ~format: timestamp }
             privileges: []
 
-  - get: plans/pro/entitlements
-    as: plan_entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           lago_id: { ~format: uuid }
@@ -80,37 +74,33 @@ steps:
           created_at: { ~format: timestamp_usec }
           updated_at: { ~format: timestamp_usec }
           deleted_at: null
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
-  - get: contracts/ctr/entitlements
-    as: contract_entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: sso
           source: plan
           values: [{ privilege_code: domains, value: acme.com, plan_value: acme.com, source: plan }]
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
-  - get: features/seats
+  - get_feature: { code: seats }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
 
   # The same code again is a new feature: the plan and the contract do not grant it.
-  - post: features
-    body: { feature: { code: seats, privileges: [{ code: max, value_type: integer }] } }
+  - create_feature: { code: seats, privileges: [{ code: max, value_type: integer }] }
     expect: { code: seats, deleted_at: null }
-  - get: plans/pro/entitlements
-    as: plan_entitlements
+  - get_plan_entitlements: { code: pro }
     expect: [{ feature_code: sso }]
-  - get: contracts/ctr/entitlements
-    as: contract_entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect: [{ feature_code: sso }]
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
   - webhooks:
     expect: [{ webhook_type: feature.created, feature: { code: seats } }]
 
-  - get: features/sso
+  - get_feature: { code: sso }
     as: sso_v2
   - graphql: |
       mutation($input: DestroyFeatureInput!) {
@@ -120,11 +110,9 @@ steps:
       input: { id: $sso_v2.lago_id }
     permissions: [features:delete]
     expect: { ~exact: { id: $sso_v2.lago_id } }
-  - get: plans/pro/entitlements
-    as: plan_entitlements
+  - get_plan_entitlements: { code: pro }
     expect: []
-  - get: contracts/ctr/entitlements
-    as: contract_entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect: []
   - webhooks:
     expect:

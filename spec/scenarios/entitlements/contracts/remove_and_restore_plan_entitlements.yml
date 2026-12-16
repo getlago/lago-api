@@ -23,18 +23,14 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: a.com }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domains, value: a.com }] }
 
   # Remove one privilege of a plan feature, then the whole other feature.
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: null }
-  - delete: contracts/ctr/entitlements/sso
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: null }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
   # The removed plan value stays listed with a null value; the removed feature leaves the list.
-  - get: contracts/ctr/entitlements
-    as: removed
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
@@ -46,11 +42,9 @@ steps:
               - { privilege_code: admins, value: null, plan_value: 2, source: contract }
 
   # Setting a removed privilege, or granting a removed feature, brings it back.
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: 5 }
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: b.com }] } }
-  - get: contracts/ctr/entitlements
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: 5 }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: sso, values: [{ privilege_code: domains, value: b.com }] }
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - ~exact:
@@ -68,7 +62,7 @@ steps:
             values: [{ privilege_code: domains, value: b.com, plan_value: a.com, source: contract }]
 
   # The catalog plan never changed through the contract.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       ~unordered:
         - ~exact:

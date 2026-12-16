@@ -24,13 +24,11 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: basic }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: basic }] }
   - webhooks
 
   # A value of the wrong type.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: many }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: many }
     error:
       status: 422
       code: validation_errors
@@ -47,8 +45,7 @@ steps:
     error: { code: unprocessable_entity, details: { maxPrivilegeValue: [value_is_invalid] } }
 
   # A select value outside its options: REST adds the allowed values in meta.
-  - put: plans/pro/entitlements/seats/values/tier
-    body: { value: platinum }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: tier, value: platinum }
     error:
       status: 422
       code: validation_errors
@@ -65,8 +62,7 @@ steps:
     error: { code: unprocessable_entity, details: { tierPrivilegeValue: [value_not_in_select_options] } }
 
   # A repeated privilege on a new grant.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 1 }, { privilege_code: calls, value: 2 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: api, values: [{ privilege_code: calls, value: 1 }, { privilege_code: calls, value: 2 }] }
     error:
       status: 422
       code: validation_errors
@@ -83,7 +79,7 @@ steps:
     error: { code: unprocessable_entity, details: { "privileges[1].privilegeCode": [value_already_exist] } }
 
   # Nothing was written or sent.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           lago_id: { ~format: uuid }

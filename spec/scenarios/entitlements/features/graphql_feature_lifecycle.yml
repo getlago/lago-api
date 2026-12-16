@@ -43,8 +43,7 @@ steps:
         ~unordered:
           - { code: max, name: Max, valueType: integer, config: { selectOptions: null } }
           - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
-  - get: features/seats
-    params: { expands: [privileges] }
+  - get_feature: { code: seats, expands: [privileges] }
     expect:
       ~exact:
         lago_id: $created.id
@@ -89,13 +88,11 @@ steps:
                 - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
             created_at: { ~format: timestamp }
 
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] }
   - webhooks
 
   # A REST rename keeps the privileges.
-  - put: features/seats
-    body: { feature: { name: Team seats } }
+  - update_feature: { code: seats, name: Team seats }
   - graphql: |
       query($code: String!) {
         feature(code: $code) { code name description privilegesCount privileges { code } }
@@ -137,9 +134,8 @@ steps:
         description: Seat limits
         privileges: [{ code: max, name: Max, valueType: integer }]
     permissions: [features:update]
-    as: updated
     expect: { ~exact: { code: seats, name: Team seats, privilegesCount: 1, privileges: [{ code: max }] } }
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: { ~format: uuid }
@@ -170,8 +166,7 @@ steps:
     variables: { searchTerm: seat }
     permissions: [features:view]
     expect: { ~exact: { collection: [{ id: $created.id, code: seats }], metadata: { totalCount: 1 } } }
-  - get: features
-    params: { search_term: seat }
+  - get_features: { search_term: seat }
     expect:
       - ~exact:
           lago_id: $created.id
@@ -198,9 +193,9 @@ steps:
         object_type: feature
         organization_id: $organization.id
         feature: { code: seats, name: Team seats, description: Seat limits }
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect: []
-  - get: features/seats
+  - get_feature: { code: seats }
     error:
       status: 404
       code: resource_not_found

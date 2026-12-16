@@ -41,17 +41,16 @@ given:
     ]
 
 steps:
-  - post: features
-    body: { feature: { code: big, privileges: $fifty_one } }
+  - create_feature: { code: big, privileges: $fifty_one }
     error:
       status: 422
       code: validation_errors
       details: [{ code: too_many_privileges, field: privileges, meta: { max_items: 50 } }]
-  - get: features/big
+  - get_feature: { code: big }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
 
-  - post: /api/v1/features
-    body: { feature: { code: big, privileges: $fifty_one } }
+  - create_feature: { code: big, privileges: $fifty_one }
+    api_version: 1
     error: { status: 422, code: validation_errors, details: { base: [too_many_privileges] } }
 
   - graphql: |
@@ -67,37 +66,31 @@ steps:
     expect: []
 
   # 50 is the limit, not over it.
-  - post: features
-    body: { feature: { code: big, privileges: $fifty } }
-    as: big
+  - create_feature: { code: big, privileges: $fifty }
     expect: { code: big }
 
-  - post: features/big/privileges
-    body: { privilege: { code: p51 } }
+  - create_feature_privilege: { feature_code: big, code: p51 }
     error:
       status: 422
       code: validation_errors
       details: [{ code: too_many_privileges, field: base, meta: { max_items: 50 } }]
 
-  - put: /api/v1/features/big
-    body: { feature: { privileges: [{ code: p51, value_type: string }] } }
+  - update_feature: { code: big, privileges: [{ code: p51, value_type: string }] }
+    api_version: 1
     error: { status: 422, code: validation_errors, details: { base: [too_many_privileges] } }
 
   # An update that adds no privilege passes on a feature at the limit.
-  - put: /api/v1/features/big
-    body: { feature: { privileges: [{ code: p01, name: First }] } }
+  - update_feature: { code: big, privileges: [{ code: p01, name: First }] }
+    api_version: 1
 
-  - get: features/big/privileges/p01
-    as: p01
+  - get_feature_privilege: { feature_code: big, code: p01 }
     expect: { code: p01, name: First }
-  - get: features/big/privileges/p51
+  - get_feature_privilege: { feature_code: big, code: p51 }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
 
   # A delete frees one place.
-  - delete: features/big/privileges/p50
-  - post: features/big/privileges
-    body: { privilege: { code: p51 } }
-    as: p51
+  - delete_feature_privilege: { feature_code: big, code: p50 }
+  - create_feature_privilege: { feature_code: big, code: p51 }
     expect: { code: p51, feature_code: big, value_type: string }
 
   # Only the writes that passed sent a webhook. Their bodies list 50 privileges each and are

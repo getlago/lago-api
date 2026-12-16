@@ -19,18 +19,15 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - delete: contracts/ctr/entitlements/seats
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
   - webhooks
 
   # The plan grants a new feature: the contract reads it from the plan.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
     expect: []
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
@@ -39,29 +36,26 @@ steps:
           values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
 
   # A plan value change does not bring the removed feature back.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - get: contracts/ctr/entitlements/seats
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
   # Nor does a new grant of the same feature on the plan.
-  - delete: plans/pro/entitlements/seats
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 30 }] }
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
     expect: []
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: sso
           source: plan
           values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       ~unordered:
         - ~exact:
@@ -82,10 +76,8 @@ steps:
             deleted_at: null
 
   # Granting it on the contract drops the removal: the feature applies again, from the plan row.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
-  - get: contracts/ctr/entitlements/seats
-    as: seats
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats, values: [{ privilege_code: max, value: 30 }] }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id

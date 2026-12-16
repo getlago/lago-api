@@ -94,7 +94,8 @@ steps:
                 - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
 
   # The v1 read keeps the select options in the config, as the webhook.
-  - get: /api/v1/features/seats
+  - get_feature: { code: seats }
+    api_version: 1
     expect:
       ~exact:
         code: seats
@@ -143,9 +144,7 @@ steps:
           - { code: quota, valueType: integer }
     permissions: [features:create]
     as: gql_created
-  - get: features/storage
-    params: { expands: [privileges] }
-    as: storage
+  - get_feature: { code: storage, expands: [privileges] }
     expect:
       ~exact:
         lago_id: $gql_created.id

@@ -26,16 +26,14 @@ given:
 
 steps:
   # A plan grant logs on the plan only.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
   - activity_logs: { types: [plan_entitlement.*, contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: plan_entitlement.created
         resource_type: CatalogPlan
 
   # Pinned value: contract_entitlement.updated.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.updated
@@ -61,14 +59,12 @@ steps:
               - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
   # The same value again changes nothing: no log.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect: []
 
   # A null value removes the plan value for the contract: contract_entitlement.updated.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: null }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.updated
@@ -89,7 +85,7 @@ steps:
               - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
 
   # A reset brings the plan value back: contract_entitlement.updated.
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.updated
@@ -109,8 +105,7 @@ steps:
               - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # A feature only the contract grants: contract_entitlement.created, nothing before.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: beta_reports, values: [{ privilege_code: limit, value: 5 }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: beta_reports, values: [{ privilege_code: limit, value: 5 }] }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.created
@@ -132,7 +127,7 @@ steps:
               - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
 
   # Removal of that feature: contract_entitlement.deleted, logged as it applied before.
-  - delete: contracts/ctr/entitlements/beta_reports
+  - delete_contract_entitlement: { external_id: ctr, feature_code: beta_reports }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.deleted
@@ -153,7 +148,7 @@ steps:
               - null
 
   # Removal of a plan feature for this contract: contract_entitlement.deleted with the plan render.
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
   - activity_logs: { types: [plan_entitlement.*, contract_entitlement.*, contract.updated] }
     expect:
       - activity_type: contract_entitlement.deleted

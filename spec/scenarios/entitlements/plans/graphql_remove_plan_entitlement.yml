@@ -20,11 +20,9 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] }
     as: seats_entitlement
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso }
     as: sso_entitlement
   - webhooks
 
@@ -36,7 +34,6 @@ steps:
     variables:
       input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
     permissions: [plans:update]
-    as: removed
     expect: { ~exact: { featureCode: seats } }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
     expect:
@@ -54,7 +51,7 @@ steps:
             created_at: { ~format: timestamp }
             updated_at: { ~format: timestamp }
             deleted_at: { ~format: timestamp }
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
@@ -69,7 +66,7 @@ steps:
     error: { code: not_found, details: { feature: [not_found] } }
 
   # REST removal of the other feature, read through GraphQL.
-  - delete: plans/pro/entitlements/sso
+  - delete_plan_entitlement: { code: pro, feature_code: sso }
     expect:
       ~exact:
         lago_id: $sso_entitlement.lago_id
@@ -100,7 +97,7 @@ steps:
     variables: { catalogPlanId: $catalog_plan.lago_id }
     permissions: [plans:view]
     expect: { ~exact: { collection: [], metadata: { totalCount: 0 } } }
-  - delete: plans/pro/entitlements/sso
+  - delete_plan_entitlement: { code: pro, feature_code: sso }
     error:
       status: 404
       code: resource_not_found

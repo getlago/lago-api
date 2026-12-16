@@ -18,19 +18,15 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domain, value: a.com }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - put: contracts/ctr/entitlements/sso/values/domain
-    body: { value: null }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domain, value: a.com }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: sso, privilege_code: domain, value: null }
   - webhooks
   - activity_logs
 
   # A pinned value: the plan value applies again.
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     as: seats_reset
     expect:
       ~exact:
@@ -59,14 +55,14 @@ steps:
               - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # A second reset finds nothing to drop.
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: entitlement_value } }]
 
   # A removed plan value comes back.
-  - delete: contracts/ctr/entitlements/sso/values/domain
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: sso, privilege_code: domain }
     as: sso_reset
     expect:
       ~exact:
@@ -83,19 +79,18 @@ steps:
           contract_entitlement: $sso_reset
 
   # After the reset the contract follows the plan again.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - get: contracts/ctr/entitlements/seats
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
 
   # Unknown codes.
-  - delete: contracts/ctr/entitlements/seats/values/unknown
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: unknown }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }]
-  - delete: contracts/ctr/entitlements/unknown/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: unknown, privilege_code: max }
     error:
       status: 404
       code: resource_not_found

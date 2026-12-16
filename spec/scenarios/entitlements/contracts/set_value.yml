@@ -24,19 +24,15 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: small }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: storage, values: [{ privilege_code: tier, value: small }] }
   # The newer privilege lists first in the values.
   - travel: "@now+1m"
-  - post: features/seats/privileges
-    body: { privilege: { code: admins, value_type: integer } }
+  - create_feature_privilege: { feature_code: seats, code: admins, value_type: integer }
   - webhooks
 
   # Pinning the plan value: one event, and the value no longer follows the plan.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 10 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 10 }
     as: pinned
     expect:
       ~exact:
@@ -65,17 +61,15 @@ steps:
               - [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
 
   # The same value again changes nothing.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 10 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 10 }
   - webhooks: { types: [contract_entitlement.*] }
     expect: []
   - activity_logs: { types: [contract_entitlement.*] }
     expect: []
 
   # The plan value moves, the pinned value stays.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - get: contracts/ctr/entitlements/seats
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -95,8 +89,7 @@ steps:
     expect: [{ webhook_type: contract_entitlement.updated, contract_entitlement: $patched }]
 
   # A privilege without plan value gets a contract value.
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: 3 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: 3 }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -108,16 +101,14 @@ steps:
   - webhooks
 
   # A null value cannot remove a value that the plan does not give.
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: null }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_is_mandatory, field: value, meta: {} }]
 
   # A null value removes the plan value from the contract.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: null }
     as: max_removed
     expect:
       ~exact:
@@ -136,35 +127,30 @@ steps:
           contract_entitlement: $max_removed
 
   # A second removal finds nothing to remove.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: null }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }]
 
   # Invalid values are refused on `value`.
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: many }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: many }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_is_invalid, field: value, meta: {} }]
-  - put: contracts/ctr/entitlements/storage/values/tier
-    body: { value: medium }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: storage, privilege_code: tier, value: medium }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_not_in_select_options, field: value, meta: { allowed_values: [small, large] } }]
-  - put: contracts/ctr/entitlements/storage/values/tier
-    body: {}
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: storage, privilege_code: tier }
     error:
       status: 400
       code: missing_parameter
       details: [{ code: missing, field: value, meta: {} }]
   # A feature that does not apply to the contract.
-  - put: contracts/ctr/entitlements/unknown/values/max
-    body: { value: 1 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: unknown, privilege_code: max, value: 1 }
     error:
       status: 404
       code: resource_not_found

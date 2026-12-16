@@ -21,13 +21,11 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: a.com }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domains, value: a.com }] }
 
   # The contract starts with the catalog plan entitlements.
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - ~exact:
@@ -45,9 +43,8 @@ steps:
             values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
 
   # Override one privilege: the other keeps the plan value.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - get: contracts/ctr/entitlements/seats
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -59,9 +56,8 @@ steps:
             - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
   # Reset the override: the plan value applies again.
-  - delete: contracts/ctr/entitlements/seats/values/max
-  - get: contracts/ctr/entitlements/seats
-    as: reset
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -73,13 +69,12 @@ steps:
             - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
   # An invalid privilege value is refused and changes nothing.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: many }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: many }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_is_invalid, field: value, meta: {} }]
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - ~exact:

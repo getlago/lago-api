@@ -17,12 +17,9 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/enterprise/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 100 }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: enterprise, feature_code: seats, values: [{ privilege_code: max, value: 100 }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - get_contract: { external_id: ctr }
     expect: { status: active, plan_code: pro }
   - webhooks

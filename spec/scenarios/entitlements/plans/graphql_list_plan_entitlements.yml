@@ -21,16 +21,13 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: old_api } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso }
+  - grant_plan_entitlement: { code: pro, feature_code: old_api }
   # A deleted feature leaves both lists.
-  - delete: features/old_api
+  - delete_feature: { code: old_api }
 
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           lago_id: { ~format: uuid }

@@ -26,17 +26,13 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: a.com }] } }
-  - put: contracts/ctr/entitlements/seats/values/admins
-    body: { value: 5 }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domains, value: a.com }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: admins, value: 5 }
 
   # A privilege added to the feature later has no value until the contract sets one.
-  - post: features/seats/privileges
-    body: { privilege: { code: viewers, value_type: integer } }
-  - get: contracts/ctr/entitlements/seats
+  - create_feature_privilege: { feature_code: seats, code: viewers, value_type: integer }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -47,9 +43,8 @@ steps:
             - { privilege_code: max, value: 10, plan_value: 10, source: plan }
             - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
 
-  - put: contracts/ctr/entitlements/seats/values/viewers
-    body: { value: 3 }
-  - get: contracts/ctr/entitlements/seats
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: viewers, value: 3 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -62,10 +57,8 @@ steps:
             - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
 
   # A feature the plan does not grant is added to the contract only.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
-  - get: contracts/ctr/entitlements/storage
-    as: storage
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: tier, value: large }] }
+  - get_contract_entitlement: { external_id: ctr, feature_code: storage }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -74,11 +67,9 @@ steps:
         values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
 
   # A later plan change reaches the values the contract does not override.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - put: plans/pro/entitlements/seats/values/admins
-    body: { value: 4 }
-  - get: contracts/ctr/entitlements/seats
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: admins, value: 4 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -91,8 +82,8 @@ steps:
             - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
 
   # Removing a contract-only feature deletes it.
-  - delete: contracts/ctr/entitlements/storage
-  - get: contracts/ctr/entitlements
+  - delete_contract_entitlement: { external_id: ctr, feature_code: storage }
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - ~exact:
@@ -111,7 +102,7 @@ steps:
             values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
 
   # The catalog plan holds only its own values: the contract writes never reached it.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       ~unordered:
         - ~exact:
@@ -133,7 +124,7 @@ steps:
             created_at: { ~format: timestamp_usec }
             updated_at: { ~format: timestamp_usec }
             deleted_at: null
-  - get: contracts/ctr/entitlements/storage
+  - get_contract_entitlement: { external_id: ctr, feature_code: storage }
     error:
       status: 404
       code: resource_not_found

@@ -19,27 +19,23 @@ given:
   pinning: { type: contract, external_id: ctr_pin, external_customer_id: $other.external_id }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - put: contracts/ctr_pin/entitlements/seats/values/max
-    body: { value: 50 }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - update_contract_entitlement_value: { external_id: ctr_pin, feature_code: seats, privilege_code: max, value: 50 }
   - webhooks
 
   # A plan value change reaches the inheriting contract without a contract event.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
     expect:
       - { webhook_type: plan_entitlement.updated }
-  - get: contracts/ctr_inherit/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr_inherit, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $inheriting.lago_id
         feature_code: seats
         source: plan
         values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
-  - get: contracts/ctr_pin/entitlements/seats
-    as: pinned
+  - get_contract_entitlement: { external_id: ctr_pin, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $pinning.lago_id
@@ -47,12 +43,12 @@ steps:
         source: plan
         values: [{ privilege_code: max, value: 50, plan_value: 20, source: contract }]
 
-  - delete: plans/pro/entitlements/seats/values/max
+  - delete_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
     expect:
       - { webhook_type: plan_entitlement.updated }
 
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
     expect:
       - { webhook_type: plan_entitlement.deleted }

@@ -19,13 +19,10 @@ given:
   contract: { external_id: ctr, code: ctr, plan_code: locked }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/other/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: other, feature_code: seats, values: [{ privilege_code: max, value: 20 }] }
     as: other_granted
-  - post: plans/locked/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
+  - grant_plan_entitlement: { code: locked, feature_code: seats, values: [{ privilege_code: max, value: 30 }] }
     as: locked_granted
   - webhooks
   - activity_logs
@@ -60,12 +57,12 @@ steps:
     expect: []
 
   # The plan and its entitlements are gone; the other plan keeps its own.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: plan } }]
-  - get: plans/other/entitlements
+  - get_plan_entitlements: { code: other }
     expect: [{ ~exact: $other_granted }]
 
   # A plan attached to a contract cannot be deleted.
@@ -79,7 +76,7 @@ steps:
     error:
       code: unprocessable_entity
       details: { plan: [plan_locked] }
-  - get: plans/locked/entitlements
+  - get_plan_entitlements: { code: locked }
     expect: [{ ~exact: $locked_granted }]
   - webhooks:
     expect: []

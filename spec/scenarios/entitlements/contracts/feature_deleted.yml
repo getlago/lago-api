@@ -24,26 +24,21 @@ given:
   other: { type: contract, external_id: other, plan_code: basic }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
     as: sso_grant
-  - put: contracts/pinned/entitlements/seats/values/max
-    body: { value: 50 }
-  - delete: contracts/removed/entitlements/seats
-  - post: contracts/granted/entitlements
-    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+  - update_contract_entitlement_value: { external_id: pinned, feature_code: seats, privilege_code: max, value: 50 }
+  - delete_contract_entitlement: { external_id: removed, feature_code: seats }
+  - grant_contract_entitlement: { external_id: granted, feature_code: audit, values: [{ privilege_code: days, value: 30 }] }
   # A contract on a plan without the feature grants it itself.
-  - post: contracts/other/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 5 }] } }
+  - grant_contract_entitlement: { external_id: other, feature_code: seats, values: [{ privilege_code: max, value: 5 }] }
   - webhooks
 
-  - delete: /api/v2/features/seats
+  - delete_feature: { code: seats }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
     expect: []
 
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           lago_id: $sso_grant.lago_id
@@ -53,21 +48,21 @@ steps:
           created_at: { ~format: timestamp_usec }
           updated_at: { ~format: timestamp_usec }
           deleted_at: null
-  - get: contracts/pinned/entitlements
+  - get_contract_entitlements: { external_id: pinned }
     expect:
       - ~exact:
           lago_contract_id: $pinned.lago_id
           feature_code: sso
           source: plan
           values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-  - get: contracts/removed/entitlements
+  - get_contract_entitlements: { external_id: removed }
     expect:
       - ~exact:
           lago_contract_id: $removed.lago_id
           feature_code: sso
           source: plan
           values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-  - get: contracts/granted/entitlements
+  - get_contract_entitlements: { external_id: granted }
     expect:
       ~unordered:
         - ~exact:
@@ -80,15 +75,15 @@ steps:
             feature_code: audit
             source: contract
             values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
-  - get: contracts/other/entitlements
+  - get_contract_entitlements: { external_id: other }
     expect: []
 
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - get: contracts/pinned/entitlements/seats
+  - get_contract_entitlement: { external_id: pinned, feature_code: seats }
     error:
       status: 404
       code: resource_not_found

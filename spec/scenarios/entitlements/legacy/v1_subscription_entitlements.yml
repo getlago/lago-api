@@ -25,12 +25,11 @@ given:
   subscription: { external_id: sub }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10 }, sso: { domains: a.com } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10 }, sso: { domains: a.com } }
   - webhooks:
     expect:
       - { webhook_type: plan.updated }
-  - get: subscriptions/sub/entitlements
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       - ~exact:
           code: seats
@@ -47,8 +46,7 @@ steps:
             - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
           overrides: {}
 
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 50 }, storage: { tier: large } } }
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 50 }, storage: { tier: large } }
     as: overridden
     expect:
       - ~exact:
@@ -164,16 +162,14 @@ steps:
               crm: { behavior: inherit, code: null }
 
   # The same values again change nothing and still send subscription.updated.
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 50 }, storage: { tier: large } } }
-    as: again
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 50 }, storage: { tier: large } }
     expect: $overridden
   - webhooks:
     expect:
       - webhook_type: subscription.updated
         subscription: { external_id: sub, entitlements: $overridden }
 
-  - delete: subscriptions/sub/entitlements/sso
+  - delete_subscription_entitlement: { external_id: sub, feature_code: sso }
     as: without_sso
     expect:
       - ~exact:
@@ -201,7 +197,7 @@ steps:
       - webhook_type: subscription.updated
         subscription: { external_id: sub, entitlements: $without_sso }
 
-  - delete: subscriptions/sub/entitlements/unknown
+  - delete_subscription_entitlement: { external_id: sub, feature_code: unknown }
     error: { status: 404, code: feature_not_found }
   - webhooks:
     expect: []

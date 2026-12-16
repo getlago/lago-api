@@ -20,25 +20,19 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
   # The newer privileges list first in the values.
   - travel: "@now+1m"
-  - post: features/seats/privileges
-    body: { privilege: { code: sso, value_type: boolean } }
-  - put: plans/pro/entitlements/seats/values/sso
-    body: { value: true }
+  - create_feature_privilege: { feature_code: seats, code: sso, value_type: boolean }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: sso, value: true }
   - travel: "@now+1m"
-  - post: features/seats/privileges
-    body: { privilege: { code: tier, value_type: select, select_options: [small, large] } }
-  - put: contracts/ctr/entitlements/seats/values/tier
-    body: { value: large }
+  - create_feature_privilege: { feature_code: seats, code: tier, value_type: select, select_options: [small, large] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: tier, value: large }
   - webhooks
   - activity_logs
 
   # Removes the plan value of max.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: null }
     as: written
     expect:
       ~exact:
@@ -50,9 +44,9 @@ steps:
           - { privilege_code: sso, value: true, plan_value: true, source: plan }
           - { privilege_code: max, value: null, plan_value: 10, source: contract }
 
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect: { ~exact: $written }
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect: [{ ~exact: $written }]
   - webhooks: { types: [contract_entitlement.*] }
     expect:

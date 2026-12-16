@@ -21,8 +21,7 @@ given:
   plan: { code: pro, name: Pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10, admins: 2 }, sso: { domains: a.com } }
     expect:
       ~unordered:
         - ~exact:
@@ -81,8 +80,7 @@ steps:
             taxes: []
 
   # POST replaces: sso and the admins value are dropped.
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 20 }, storage: { tier: large } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 20 }, storage: { tier: large } }
     expect:
       ~unordered:
         - ~exact:
@@ -107,8 +105,7 @@ steps:
               - { code: storage, privileges: [{ code: tier, value: large }] }
 
   # PATCH merges: max and storage are kept.
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { admins: 3 } } }
+  - update_plan_entitlements: { code: pro, seats: { admins: 3 } }
     expect:
       ~unordered:
         - ~exact:
@@ -135,7 +132,7 @@ steps:
               - { code: seats, privileges: { ~unordered: [{ code: max, value: 20 }, { code: admins, value: 3 }] } }
               - { code: storage, privileges: [{ code: tier, value: large }] }
 
-  - delete: plans/pro/entitlements/seats/privileges/max
+  - delete_plan_entitlement_privilege: { code: pro, feature_code: seats, privilege_code: max }
     expect:
       ~exact:
         code: seats
@@ -153,7 +150,7 @@ steps:
               - { code: storage, privileges: [{ code: tier, value: large }] }
 
   # The deleted entitlement is answered with the values it had.
-  - delete: plans/pro/entitlements/storage
+  - delete_plan_entitlement: { code: pro, feature_code: storage }
     expect:
       ~exact:
         code: storage
@@ -169,8 +166,7 @@ steps:
           entitlements: [{ code: seats, privileges: [{ code: admins, value: 3 }] }]
 
   # The same value again changes nothing and still sends plan.updated.
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { admins: 3 } } }
+  - update_plan_entitlements: { code: pro, seats: { admins: 3 } }
   - webhooks:
     expect:
       - webhook_type: plan.updated
@@ -178,20 +174,15 @@ steps:
           code: pro
           entitlements: [{ code: seats, privileges: [{ code: admins, value: 3 }] }]
 
-  - patch: plans/pro/entitlements
-    body: { entitlements: { unknown: { max: 1 } } }
+  - update_plan_entitlements: { code: pro, unknown: { max: 1 } }
     error: { status: 404, code: feature_not_found }
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { unknown: 1 } } }
+  - update_plan_entitlements: { code: pro, seats: { unknown: 1 } }
     error: { status: 404, code: privilege_not_found }
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { max: many } } }
+  - update_plan_entitlements: { code: pro, seats: { max: many } }
     error: { status: 422, code: validation_errors, details: { max_privilege_value: [value_is_invalid] } }
-  - post: plans/pro/entitlements
-    body: { entitlements: { storage: { tier: huge } } }
+  - grant_plan_entitlement: { code: pro, storage: { tier: huge } }
     error: { status: 422, code: validation_errors, details: { tier_privilege_value: [value_not_in_select_options] } }
-  - get: plans/pro/entitlements
-    as: entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           code: seats

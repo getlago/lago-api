@@ -13,24 +13,20 @@ given:
   plan: { code: pro, name: Pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10, admins: 2 } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10, admins: 2 } }
   - webhooks
   - organization: { feature_flags: [product_catalog] }
 
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 20 } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 20 } }
     error: { status: 403, code: legacy_billing_disabled }
-  - patch: plans/pro/entitlements
-    body: { entitlements: { seats: { admins: 5 } } }
+  - update_plan_entitlements: { code: pro, seats: { admins: 5 } }
     error: { status: 403, code: legacy_billing_disabled }
-  - delete: plans/pro/entitlements/seats/privileges/max
+  - delete_plan_entitlement_privilege: { code: pro, feature_code: seats, privilege_code: max }
     error: { status: 403, code: legacy_billing_disabled }
-  - delete: plans/pro/entitlements/seats
+  - delete_plan_entitlement: { code: pro, feature_code: seats }
     error: { status: 403, code: legacy_billing_disabled }
 
-  - get: plans/pro/entitlements
-    as: entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           code: seats
@@ -40,7 +36,7 @@ steps:
             ~unordered:
               - { code: max, name: null, value_type: integer, value: 10, config: {} }
               - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         code: seats

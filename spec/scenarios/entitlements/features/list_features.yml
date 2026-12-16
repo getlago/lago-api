@@ -12,25 +12,19 @@ organization:
 
 steps:
   - travel: "2026-03-01T10:00:00Z"
-  - post: features
-    body: { feature: { code: seats, name: Seats, description: Number of seats } }
+  - create_feature: { code: seats, name: Seats, description: Number of seats }
     as: seats
   - travel: "2026-03-02T10:00:00Z"
-  - post: features
-    body: { feature: { code: storage, name: Storage } }
-    as: storage
+  - create_feature: { code: storage, name: Storage }
   - travel: "2026-03-03T10:00:00Z"
-  - post: features
-    body: { feature: { code: sso, name: SSO, description: Login through the identity provider } }
+  - create_feature: { code: sso, name: SSO, description: Login through the identity provider }
     as: sso
   - travel: "2026-03-04T10:00:00Z"
-  - post: features
-    body: { feature: { code: api_calls, name: API calls, description: Calls per seat } }
+  - create_feature: { code: api_calls, name: API calls, description: Calls per seat }
     as: api_calls
-  - delete: features/storage
+  - delete_feature: { code: storage }
 
-  - get: features
-    params: { limit: 2 }
+  - get_features: { limit: 2 }
     raw: true
     as: page1
     expect:
@@ -53,8 +47,7 @@ steps:
               updated_at: { ~format: timestamp_usec }
               deleted_at: null
         meta: { ~exact: { next_cursor: { ~not: null }, prev_cursor: null } }
-  - get: features
-    params: { limit: 2, after: $page1.meta.next_cursor }
+  - get_features: { limit: 2, after: $page1.meta.next_cursor }
     raw: true
     expect:
       ~exact:
@@ -69,27 +62,24 @@ steps:
               deleted_at: null
         meta: { ~exact: { next_cursor: null, prev_cursor: { ~not: null } } }
 
-  - get: features
-    params: { limit: 1, include_total_count: true }
+  - get_features: { limit: 1, include_total_count: true }
     raw: true
     as: counted
   - expect:
       $counted.meta.total_count: 3
 
   # "seat" is in the code and name of seats, and in the description of api_calls.
-  - get: features
-    params: { search_term: seat }
+  - get_features: { search_term: seat }
     expect:
       - { code: api_calls }
       - { code: seats }
 
   # The deleted storage feature was created on the only other day of the range.
-  - get: features
-    params: { created_at_from: "2026-03-02T00:00:00Z", created_at_to: "2026-03-03" }
+  - get_features: { created_at_from: "2026-03-02T00:00:00Z", created_at_to: "2026-03-03" }
     expect:
       - { code: sso }
 
-  - get: features/storage
+  - get_feature: { code: storage }
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
 
   - graphql: |

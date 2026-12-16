@@ -18,23 +18,18 @@ given:
   other: { type: catalog_plan, code: other }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: seats_grant
   - travel: "@now+1h"
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
     as: sso_grant
   - travel: "@now+1h"
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: gb, value: 100 }] } }
-  - post: plans/other/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 99 }] } }
-  - delete: plans/pro/entitlements/storage
+  - grant_plan_entitlement: { code: pro, feature_code: storage, values: [{ privilege_code: gb, value: 100 }] }
+  - grant_plan_entitlement: { code: other, feature_code: seats, values: [{ privilege_code: max, value: 99 }] }
+  - delete_plan_entitlement: { code: pro, feature_code: storage }
 
   # Page 1: the newest kept entitlement only.
-  - get: plans/pro/entitlements
-    params: { limit: 1 }
+  - get_plan_entitlements: { code: pro, limit: 1 }
     raw: true
     as: page1
     expect:
@@ -50,8 +45,7 @@ steps:
         meta: { next_cursor: { ~not: null }, prev_cursor: null }
 
   # Page 2: the oldest one, and no page after it.
-  - get: plans/pro/entitlements
-    params: { limit: 1, after: $page1.meta.next_cursor }
+  - get_plan_entitlements: { code: pro, limit: 1, after: $page1.meta.next_cursor }
     raw: true
     expect:
       ~exact:
@@ -66,12 +60,12 @@ steps:
         meta: { next_cursor: null, prev_cursor: { ~not: null } }
 
   # The whole list, without a limit: the same two, newest first.
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - { feature_code: sso, plan_code: pro }
       - { feature_code: seats, plan_code: pro }
 
   # The other plan keeps its own entitlement of the same feature.
-  - get: plans/other/entitlements
+  - get_plan_entitlements: { code: other }
     expect:
       - { feature_code: seats, plan_code: other, values: [{ privilege_code: max, value: 99 }] }

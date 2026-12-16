@@ -38,7 +38,7 @@ steps:
         privileges:
           - { code: tier, valueType: select, value: basic }
           - { code: max, valueType: integer, value: "10" }
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     as: fetched
     expect:
       ~exact:
@@ -78,12 +78,11 @@ steps:
         catalogPlanId: $catalog_plan.lago_id
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
     permissions: [plans:update]
-    as: replaced
     expect:
       ~exact:
         code: seats
         privileges: [{ code: max, value: "20" }]
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     as: fetched
     expect:
       ~exact:
@@ -119,14 +118,12 @@ steps:
         catalogPlanId: $catalog_plan.lago_id
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
     permissions: [plans:update]
-    as: replaced
     expect: { ~exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
     expect: []
 
   # A REST value write, read through GraphQL, with the same webhook.
-  - put: plans/pro/entitlements/seats/values/tier
-    body: { value: gold }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: tier, value: gold }
   - graphql: |
       query($catalogPlanId: ID!) {
         catalogPlanEntitlements(catalogPlanId: $catalogPlanId) { collection { code privileges { code value } } }

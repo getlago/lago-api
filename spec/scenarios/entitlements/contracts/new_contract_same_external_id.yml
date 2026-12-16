@@ -19,40 +19,33 @@ given:
   contract: { external_id: ctr, code: first }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - delete: contracts/ctr/entitlements/sso
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: audit, values: [{ privilege_code: days, value: 30 }] }
 
   - travel: "@now+30d"
-  - delete: contracts/ctr
+  - delete_contract: { external_id: ctr }
   - travel: "@now+1d"
-  - post: contracts
-    body:
-      contract:
-        external_id: ctr
-        code: second
-        external_customer_id: $customer.external_id
-        plan_code: pro
-        started_at: "@now"
+  - create_contract:
+      external_id: ctr
+      code: second
+      external_customer_id: $customer.external_id
+      plan_code: pro
+      started_at: "@now"
     as: second
     expect: { external_id: ctr, code: second, status: active, plan_code: pro }
   - webhooks
 
   # Two contracts share the external id: the route needs the contract code.
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_is_mandatory, field: contract_code, meta: {} }]
 
-  - get: contracts/ctr/entitlements
-    params: { contract_code: second }
+  - get_contract_entitlements: { external_id: ctr, contract_code: second }
     expect:
       ~unordered:
         - ~exact:
@@ -65,8 +58,7 @@ steps:
             feature_code: sso
             source: plan
             values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-  - get: contracts/ctr/entitlements
-    params: { contract_code: first }
+  - get_contract_entitlements: { external_id: ctr, contract_code: first }
     expect:
       ~unordered:
         - ~exact:
@@ -81,8 +73,7 @@ steps:
             values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
 
   # A write on the new contract stays on it.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 70, contract_code: second }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 70, contract_code: second }
   - webhooks: { types: [contract_entitlement.*] }
     expect:
       - ~exact:
@@ -94,8 +85,7 @@ steps:
             feature_code: seats
             source: plan
             values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
-  - get: contracts/ctr/entitlements/seats
-    params: { contract_code: first }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats, contract_code: first }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id

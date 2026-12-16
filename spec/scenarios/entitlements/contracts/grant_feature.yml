@@ -24,15 +24,12 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domain, value: a.com }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domain, value: a.com }] }
   - webhooks
 
   # A feature the plan lacks.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: tier, value: large }] }
     as: storage_granted
     expect:
       ~exact:
@@ -61,14 +58,12 @@ steps:
               - [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
 
   # A feature that applies already, from the plan or from the contract, is refused.
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats, values: [{ privilege_code: max, value: 20 }] }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_already_exist, field: feature_code, meta: {} }]
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: small }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: tier, value: small }] }
     error:
       status: 422
       code: validation_errors
@@ -77,10 +72,9 @@ steps:
     expect: []
 
   # A removed plan feature granted back with the plan value: the value is pinned.
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
   - webhooks
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: seats_granted
     expect:
       ~exact:
@@ -97,10 +91,9 @@ steps:
           contract_entitlement: $seats_granted
 
   # A removed plan feature granted back without values gets the plan values.
-  - delete: contracts/ctr/entitlements/sso
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
   - webhooks
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: sso } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: sso }
     as: sso_granted
     expect:
       ~exact:
@@ -118,12 +111,9 @@ steps:
 
   # The plan values change: the pinned seats value stays, the sso value follows
   # the plan, and the contract gets no event.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
-  - put: plans/pro/entitlements/sso/values/domain
-    body: { value: b.com }
-  - get: contracts/ctr/entitlements
-    as: entitlements
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: sso, privilege_code: domain, value: b.com }
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       ~unordered:
         - lago_contract_id: $contract.lago_id

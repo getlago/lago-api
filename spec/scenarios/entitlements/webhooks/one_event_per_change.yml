@@ -25,11 +25,10 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: seats
-        values: [{ privilege_code: max, value: 10 }, { privilege_code: min, value: 1 }]
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: seats
+      values: [{ privilege_code: max, value: 10 }, { privilege_code: min, value: 1 }]
     as: seats_granted
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect:
@@ -47,8 +46,7 @@ steps:
             deleted_at: null
 
   # Granting sso leaves seats as it was: one event, for sso.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
     as: sso_granted
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect:
@@ -66,8 +64,7 @@ steps:
             deleted_at: null
 
   # The same value again is no change.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 10 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 10 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect: []
 
@@ -114,15 +111,13 @@ steps:
     expect: []
 
   # A refused write sends nothing.
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: many }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: many }
     error: { status: 422, code: validation_errors }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect: []
 
   # On the contract: a pinned value sends one event for seats, the same pin again none.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect:
       - ~exact:
@@ -137,13 +132,12 @@ steps:
               - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
               - { privilege_code: max, value: 50, plan_value: 20, source: contract }
 
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect: []
 
   # A reset sends one event; a second reset is refused and sends nothing.
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
     expect:
       - ~exact:
@@ -158,7 +152,7 @@ steps:
               - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
               - { privilege_code: max, value: 20, plan_value: 20, source: plan }
 
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     error:
       status: 404
       code: resource_not_found

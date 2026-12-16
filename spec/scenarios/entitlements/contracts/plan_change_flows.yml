@@ -20,18 +20,14 @@ given:
   removed: { type: contract, external_id: removed }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: granted
   # A pin equal to the plan value is kept as a contract value.
-  - put: contracts/pinned/entitlements/seats/values/max
-    body: { value: 10 }
-  - put: contracts/removed/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: pinned, feature_code: seats, privilege_code: max, value: 10 }
+  - update_contract_entitlement_value: { external_id: removed, feature_code: seats, privilege_code: max, value: null }
   - webhooks
 
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
     expect:
       - ~exact:
@@ -47,21 +43,21 @@ steps:
             updated_at: { ~format: timestamp }
             deleted_at: null
 
-  - get: contracts/inherits/entitlements
+  - get_contract_entitlements: { external_id: inherits }
     expect:
       - ~exact:
           lago_contract_id: $inherits.lago_id
           feature_code: seats
           source: plan
           values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
-  - get: contracts/pinned/entitlements
+  - get_contract_entitlements: { external_id: pinned }
     expect:
       - ~exact:
           lago_contract_id: $pinned.lago_id
           feature_code: seats
           source: plan
           values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
-  - get: contracts/removed/entitlements
+  - get_contract_entitlements: { external_id: removed }
     expect:
       - ~exact:
           lago_contract_id: $removed.lago_id
@@ -70,8 +66,8 @@ steps:
           values: [{ privilege_code: max, value: null, plan_value: 20, source: contract }]
 
   # Resetting the pin lets the plan value apply again.
-  - delete: contracts/pinned/entitlements/seats/values/max
-  - get: contracts/pinned/entitlements/seats
+  - delete_contract_entitlement_value: { external_id: pinned, feature_code: seats, privilege_code: max }
+  - get_contract_entitlement: { external_id: pinned, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $pinned.lago_id

@@ -12,9 +12,198 @@
 #
 # A GraphQL action takes `name` and `graphql`, the query. Each step argument
 # is a variable of the query, or all of them together are the one variable
-# named by `variable`. A name can
-# have one GraphQL action next to its REST actions: a step runs the REST
-# action, and the GraphQL one with `via: graphql`.
+# named by `variable`. A name can have one GraphQL action next to its REST
+# actions: a step runs the REST action, and the GraphQL one with
+# `via: graphql`.
+
+# Features
+
+- name: create_feature
+  method: post
+  path: /features
+  root: feature
+  api_version: 1
+
+- name: create_feature
+  method: post
+  path: /features
+  root: feature
+  api_version: 2
+
+- name: get_features
+  method: get
+  path: /features
+  api_version: 1
+
+- name: get_features
+  method: get
+  path: /features
+  api_version: 2
+
+- name: get_feature
+  method: get
+  path: /features/:code
+  api_version: 1
+
+- name: get_feature
+  method: get
+  path: /features/:code
+  api_version: 2
+
+- name: update_feature
+  method: put
+  path: /features/:code
+  root: feature
+  api_version: 1
+
+- name: update_feature
+  method: put
+  path: /features/:code
+  root: feature
+  api_version: 2
+
+- name: delete_feature
+  method: delete
+  path: /features/:code
+  api_version: 1
+
+- name: delete_feature
+  method: delete
+  path: /features/:code
+  api_version: 2
+
+- name: create_feature_privilege
+  method: post
+  path: /features/:feature_code/privileges
+  root: privilege
+  api_version: 1
+
+- name: create_feature_privilege
+  method: post
+  path: /features/:feature_code/privileges
+  root: privilege
+  api_version: 2
+
+- name: get_feature_privileges
+  method: get
+  path: /features/:feature_code/privileges
+  api_version: 1
+
+- name: get_feature_privileges
+  method: get
+  path: /features/:feature_code/privileges
+  api_version: 2
+
+- name: get_feature_privilege
+  method: get
+  path: /features/:feature_code/privileges/:code
+  api_version: 1
+
+- name: get_feature_privilege
+  method: get
+  path: /features/:feature_code/privileges/:code
+  api_version: 2
+
+- name: update_feature_privilege
+  method: put
+  path: /features/:feature_code/privileges/:code
+  root: privilege
+  api_version: 1
+
+- name: update_feature_privilege
+  method: put
+  path: /features/:feature_code/privileges/:code
+  root: privilege
+  api_version: 2
+
+- name: delete_feature_privilege
+  method: delete
+  path: /features/:feature_code/privileges/:code
+  api_version: 1
+
+- name: delete_feature_privilege
+  method: delete
+  path: /features/:feature_code/privileges/:code
+  api_version: 2
+
+
+# Plan entitlements: v1 grants several features under `entitlements`.
+
+- name: grant_plan_entitlement
+  method: post
+  path: /plans/:code/entitlements
+  root: entitlements
+  api_version: 1
+
+- name: grant_plan_entitlement
+  method: post
+  path: /plans/:code/entitlements
+  root: entitlement
+  api_version: 2
+
+- name: update_plan_entitlements
+  method: patch
+  path: /plans/:code/entitlements
+  root: entitlements
+  api_version: 1
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  api_version: 1
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  api_version: 2
+
+- name: get_plan_entitlement
+  method: get
+  path: /plans/:code/entitlements/:feature_code
+  api_version: 1
+
+- name: get_plan_entitlement
+  method: get
+  path: /plans/:code/entitlements/:feature_code
+  api_version: 2
+
+- name: update_plan_entitlement_value
+  method: put
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  api_version: 1
+
+- name: update_plan_entitlement_value
+  method: put
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  api_version: 2
+
+- name: delete_plan_entitlement
+  method: delete
+  path: /plans/:code/entitlements/:feature_code
+  api_version: 1
+
+- name: delete_plan_entitlement
+  method: delete
+  path: /plans/:code/entitlements/:feature_code
+  api_version: 2
+
+- name: delete_plan_entitlement_value
+  method: delete
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  api_version: 1
+
+- name: delete_plan_entitlement_value
+  method: delete
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  api_version: 2
+
+- name: delete_plan_entitlement_privilege
+  method: delete
+  path: /plans/:code/entitlements/:feature_code/privileges/:privilege_code
+  api_version: 1
+
+
+# Contracts and their entitlements
 
 - name: create_contract
   method: post
@@ -33,6 +222,28 @@
   path: /contracts/:external_id
   api_version: 2
 
+- name: delete_contract
+  method: delete
+  path: /contracts/:external_id
+  api_version: 2
+
+- name: grant_contract_entitlement
+  method: post
+  path: /contracts/:external_id/entitlements
+  root: entitlement
+  api_version: 1
+
+- name: grant_contract_entitlement
+  method: post
+  path: /contracts/:external_id/entitlements
+  root: entitlement
+  api_version: 2
+
+- name: get_contract_entitlements
+  method: get
+  path: /contracts/:external_id/entitlements
+  api_version: 1
+
 - name: get_contract_entitlements
   method: get
   path: /contracts/:external_id/entitlements
@@ -44,14 +255,44 @@
       contractEntitlements(contractId: $contractId) { collection { code privileges { code value } } }
     }
 
-- name: get_plan_entitlements
+- name: get_contract_entitlement
   method: get
-  path: /plans/:code/entitlements
+  path: /contracts/:external_id/entitlements/:feature_code
   api_version: 1
 
-- name: get_plan_entitlements
+- name: get_contract_entitlement
   method: get
-  path: /plans/:code/entitlements
+  path: /contracts/:external_id/entitlements/:feature_code
+  api_version: 2
+
+- name: update_contract_entitlement_value
+  method: put
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  api_version: 1
+
+- name: update_contract_entitlement_value
+  method: put
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  api_version: 2
+
+- name: delete_contract_entitlement
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code
+  api_version: 1
+
+- name: delete_contract_entitlement
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code
+  api_version: 2
+
+- name: delete_contract_entitlement_value
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  api_version: 1
+
+- name: delete_contract_entitlement_value
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
   api_version: 2
 
 - name: update_contract_entitlement
@@ -61,3 +302,27 @@
         code privileges { code value }
       }
     }
+
+
+# Subscription entitlements (v1)
+
+- name: get_subscription_entitlements
+  method: get
+  path: /subscriptions/:external_id/entitlements
+  api_version: 1
+
+- name: update_subscription_entitlements
+  method: patch
+  path: /subscriptions/:external_id/entitlements
+  root: entitlements
+  api_version: 1
+
+- name: delete_subscription_entitlement
+  method: delete
+  path: /subscriptions/:external_id/entitlements/:feature_code
+  api_version: 1
+
+- name: delete_subscription_entitlement_privilege
+  method: delete
+  path: /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
+  api_version: 1

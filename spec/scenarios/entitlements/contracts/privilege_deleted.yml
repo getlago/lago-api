@@ -19,16 +19,13 @@ given:
   removed: { type: contract, external_id: removed }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: admins, value: 2 }] }
     as: granted
-  - put: contracts/pinned/entitlements/seats/values/admins
-    body: { value: 5 }
-  - put: contracts/removed/entitlements/seats/values/admins
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: pinned, feature_code: seats, privilege_code: admins, value: 5 }
+  - update_contract_entitlement_value: { external_id: removed, feature_code: seats, privilege_code: admins, value: null }
   - webhooks
 
-  - delete: /api/v2/features/seats/privileges/admins
+  - delete_feature_privilege: { feature_code: seats, code: admins }
   - webhooks: { types: [feature.*, plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
     expect:
       - ~exact:
@@ -42,7 +39,7 @@ steps:
             privileges: [{ ~exact: { code: max, name: null, value_type: integer, config: {} } }]
             created_at: { ~format: timestamp }
 
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: $granted.lago_id
@@ -52,14 +49,14 @@ steps:
         created_at: { ~format: timestamp_usec }
         updated_at: { ~format: timestamp_usec }
         deleted_at: null
-  - get: contracts/pinned/entitlements/seats
+  - get_contract_entitlement: { external_id: pinned, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $pinned.lago_id
         feature_code: seats
         source: plan
         values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-  - get: contracts/removed/entitlements/seats
+  - get_contract_entitlement: { external_id: removed, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $removed.lago_id
@@ -68,8 +65,7 @@ steps:
         values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # The deleted code is unknown to the value routes.
-  - put: contracts/pinned/entitlements/seats/values/admins
-    body: { value: 7 }
+  - update_contract_entitlement_value: { external_id: pinned, feature_code: seats, privilege_code: admins, value: 7 }
     error:
       status: 404
       code: resource_not_found

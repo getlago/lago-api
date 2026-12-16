@@ -24,26 +24,20 @@ given:
 
 steps:
   # The travel steps give each granting row its own creation time.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
   - travel: "@now+1m"
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
   - travel: "@now+1m"
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: reports, values: [{ privilege_code: limit, value: 5 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: reports, values: [{ privilege_code: limit, value: 5 }] }
   - travel: "@now+1m"
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: tier, value: large }] }
   # A pinned value keeps the plan row as the granting row of seats.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   # A removed plan feature leaves the list.
-  - delete: contracts/ctr/entitlements/reports
+  - delete_contract_entitlement: { external_id: ctr, feature_code: reports }
 
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     raw: true
-    as: list
     expect:
       ~exact:
         contract_entitlements:
@@ -62,15 +56,13 @@ steps:
         meta: { next_cursor: null, prev_cursor: null }
 
   # Two per page: the second page holds the oldest granting row.
-  - get: contracts/ctr/entitlements
-    params: { limit: 2 }
+  - get_contract_entitlements: { external_id: ctr, limit: 2 }
     raw: true
     as: first_page
     expect:
       contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
       meta: { next_cursor: { ~not: null }, prev_cursor: null }
-  - get: contracts/ctr/entitlements
-    params: { limit: 2, after: $first_page.meta.next_cursor }
+  - get_contract_entitlements: { external_id: ctr, limit: 2, after: $first_page.meta.next_cursor }
     raw: true
     expect:
       contract_entitlements: [{ feature_code: seats }]

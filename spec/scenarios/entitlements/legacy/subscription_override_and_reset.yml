@@ -21,11 +21,10 @@ given:
   sub: { type: subscription }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
+  - grant_plan_entitlement: { code: pro, seats: { max: 10, admins: 2 }, sso: { domains: a.com } }
 
   # The subscription starts with the plan entitlements.
-  - get: subscriptions/sub/entitlements
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -46,9 +45,8 @@ steps:
             overrides: {}
 
   # Override one privilege: the other keeps the plan value.
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 50 } } }
-  - get: subscriptions/sub/entitlements
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 50 } }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -69,9 +67,8 @@ steps:
             overrides: {}
 
   # Set the override back to the plan value: the override is dropped.
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: 10 } } }
-  - get: subscriptions/sub/entitlements
+  - update_subscription_entitlements: { external_id: sub, seats: { max: 10 } }
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:
@@ -92,13 +89,12 @@ steps:
             overrides: {}
 
   # A null privilege value is refused and changes nothing.
-  - patch: subscriptions/sub/entitlements
-    body: { entitlements: { seats: { max: null } } }
+  - update_subscription_entitlements: { external_id: sub, seats: { max: null } }
     error:
       status: 422
       code: validation_errors
       details: { privilege.value: [value_is_mandatory] }
-  - get: subscriptions/sub/entitlements
+  - get_subscription_entitlements: { external_id: sub }
     expect:
       ~unordered:
         - ~exact:

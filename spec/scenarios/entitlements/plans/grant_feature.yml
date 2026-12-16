@@ -23,15 +23,14 @@ given:
   catalog_plan: { code: pro }
 
 steps:
-  - post: plans/pro/entitlements
-    body:
-      entitlement:
-        feature_code: sso
-        values:
-          - { privilege_code: provider, value: okta }
-          - { privilege_code: users, value: "25" }
-          - { privilege_code: enabled, value: false }
-          - { privilege_code: tier, value: gold }
+  - grant_plan_entitlement:
+      code: pro
+      feature_code: sso
+      values:
+        - { privilege_code: provider, value: okta }
+        - { privilege_code: users, value: "25" }
+        - { privilege_code: enabled, value: false }
+        - { privilege_code: tier, value: gold }
     as: granted
     expect:
       ~exact:
@@ -48,9 +47,9 @@ steps:
         updated_at: { ~format: timestamp_usec }
         deleted_at: null
 
-  - get: plans/pro/entitlements/sso
+  - get_plan_entitlement: { code: pro, feature_code: sso }
     expect: { ~exact: $granted }
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect: [{ ~exact: $granted }]
 
   - webhooks: { types: [plan_entitlement.*, plan.*] }
@@ -102,13 +101,12 @@ steps:
                 - { privilege_code: tier, value: gold }
 
   # The same grant again: refused, nothing written, nothing sent.
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: provider, value: azure }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: provider, value: azure }] }
     error:
       status: 422
       code: validation_errors
       details: [{ code: value_already_exist, field: feature_code, meta: {} }]
-  - get: plans/pro/entitlements/sso
+  - get_plan_entitlement: { code: pro, feature_code: sso }
     expect: { ~exact: $granted }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
     expect: []

@@ -20,23 +20,19 @@ given:
   contract: { external_id: ctr, code: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domain, value: a.com }] } }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - grant_plan_entitlement: { code: pro, feature_code: sso, values: [{ privilege_code: domain, value: a.com }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: storage, values: [{ privilege_code: limit, value: 100 }] }
 
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
         feature_code: seats
         source: plan
         values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-  - get: contracts/ctr/entitlements/storage
+  - get_contract_entitlement: { external_id: ctr, feature_code: storage }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -59,12 +55,12 @@ steps:
         privileges: [{ code: max, value: "50", planValue: "10", source: contract }]
 
   # A feature of the organization that neither the plan nor the contract grants.
-  - get: contracts/ctr/entitlements/beta
+  - get_contract_entitlement: { external_id: ctr, feature_code: beta }
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - get: contracts/ctr/entitlements/unknown
+  - get_contract_entitlement: { external_id: ctr, feature_code: unknown }
     error:
       status: 404
       code: resource_not_found
@@ -72,8 +68,8 @@ steps:
 
   # A plan feature that the contract removed no longer applies to it, while the
   # plan keeps it.
-  - delete: contracts/ctr/entitlements/sso
-  - get: contracts/ctr/entitlements/sso
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
+  - get_contract_entitlement: { external_id: ctr, feature_code: sso }
     error:
       status: 404
       code: resource_not_found
@@ -85,7 +81,7 @@ steps:
     variables: { contractId: $contract.lago_id, featureCode: sso }
     permissions: [contracts:view]
     error: { code: not_found, details: { feature: [not_found] } }
-  - get: plans/pro/entitlements/sso
+  - get_plan_entitlement: { code: pro, feature_code: sso }
     expect:
       feature_code: sso
       values: [{ privilege_code: domain, value: a.com }]

@@ -23,26 +23,22 @@ given:
   pending: { type: contract, external_id: pnd, code: pnd, started_at: "@now+10d" }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
   - expect:
       $active: { status: active }
       $drafted: { status: draft }
       $pending: { status: pending }
 
   # Live contracts accept writes.
-  - put: contracts/act/entitlements/seats/values/max
-    body: { value: 50 }
-  - put: contracts/drf/entitlements/seats/values/max
-    body: { value: 60 }
+  - update_contract_entitlement_value: { external_id: act, feature_code: seats, privilege_code: max, value: 50 }
+  - update_contract_entitlement_value: { external_id: drf, feature_code: seats, privilege_code: max, value: 60 }
     expect:
       ~exact:
         lago_contract_id: $drafted.lago_id
         feature_code: seats
         source: plan
         values: [{ privilege_code: max, value: 60, plan_value: 10, source: contract }]
-  - post: contracts/pnd/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+  - grant_contract_entitlement: { external_id: pnd, feature_code: storage, values: [{ privilege_code: limit, value: 100 }] }
     expect:
       ~exact:
         lago_contract_id: $pending.lago_id
@@ -51,64 +47,59 @@ steps:
         values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
 
   # The active contract is terminated, the draft and the pending ones are canceled.
-  - delete: contracts/act
-    as: terminated
+  - delete_contract: { external_id: act }
     expect: { status: terminated }
-  - delete: contracts/drf
+  - delete_contract: { external_id: drf }
     expect: { status: canceled }
-  - delete: contracts/pnd
+  - delete_contract: { external_id: pnd }
     expect: { status: canceled }
   - webhooks
 
   # Every write is refused on the terminated contract.
-  - post: contracts/act/entitlements
-    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 5 }] } }
+  - grant_contract_entitlement: { external_id: act, feature_code: storage, values: [{ privilege_code: limit, value: 5 }] }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - put: contracts/act/entitlements/seats/values/max
-    body: { value: 70 }
+  - update_contract_entitlement_value: { external_id: act, feature_code: seats, privilege_code: max, value: 70 }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - put: contracts/act/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: act, feature_code: seats, privilege_code: max, value: null }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/act/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: act, feature_code: seats, privilege_code: max }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/act/entitlements/seats
+  - delete_contract_entitlement: { external_id: act, feature_code: seats }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
   # The contract is refused before the codes are looked up.
-  - delete: contracts/act/entitlements/unknown
+  - delete_contract_entitlement: { external_id: act, feature_code: unknown }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/act/entitlements/seats/values/unknown
+  - delete_contract_entitlement_value: { external_id: act, feature_code: seats, privilege_code: unknown }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
 
   # And on the canceled ones.
-  - put: contracts/drf/entitlements/seats/values/max
-    body: { value: 70 }
+  - update_contract_entitlement_value: { external_id: drf, feature_code: seats, privilege_code: max, value: 70 }
     error:
       status: 422
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
-  - delete: contracts/pnd/entitlements/storage
+  - delete_contract_entitlement: { external_id: pnd, feature_code: storage }
     error:
       status: 422
       code: validation_errors
@@ -118,14 +109,14 @@ steps:
     expect: []
 
   # Reads still work and show the values the contract ended with.
-  - get: contracts/act/entitlements/seats
+  - get_contract_entitlement: { external_id: act, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $active.lago_id
         feature_code: seats
         source: plan
         values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-  - get: contracts/pnd/entitlements
+  - get_contract_entitlements: { external_id: pnd }
     expect:
       - lago_contract_id: $pending.lago_id
         feature_code: storage

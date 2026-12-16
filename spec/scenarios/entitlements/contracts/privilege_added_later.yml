@@ -17,13 +17,11 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
     as: granted
   - webhooks
 
-  - post: features/seats/privileges
-    body: { privilege: { code: admins, value_type: integer } }
+  - create_feature_privilege: { feature_code: seats, code: admins, value_type: integer }
   - webhooks: { types: [feature.*, plan_entitlement.*, contract_entitlement.*, plan.updated] }
     expect:
       - ~exact:
@@ -41,7 +39,7 @@ steps:
             created_at: { ~format: timestamp }
 
   # No value yet: the plan and the contract read as before.
-  - get: plans/pro/entitlements/seats
+  - get_plan_entitlement: { code: pro, feature_code: seats }
     expect:
       ~exact:
         lago_id: $granted.lago_id
@@ -51,7 +49,7 @@ steps:
         created_at: { ~format: timestamp_usec }
         updated_at: { ~format: timestamp_usec }
         deleted_at: null
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     expect:
       ~exact:
         lago_contract_id: $contract.lago_id
@@ -59,8 +57,7 @@ steps:
         source: plan
         values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
-  - put: plans/pro/entitlements/seats/values/admins
-    body: { value: 3 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: admins, value: 3 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated] }
     expect:
       - ~exact:
@@ -79,7 +76,7 @@ steps:
             updated_at: { ~format: timestamp }
             deleted_at: null
 
-  - get: plans/pro/entitlements
+  - get_plan_entitlements: { code: pro }
     expect:
       - ~exact:
           lago_id: $granted.lago_id
@@ -92,7 +89,7 @@ steps:
           created_at: { ~format: timestamp_usec }
           updated_at: { ~format: timestamp_usec }
           deleted_at: null
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     expect:
       - ~exact:
           lago_contract_id: $contract.lago_id

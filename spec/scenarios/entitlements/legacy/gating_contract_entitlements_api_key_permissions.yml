@@ -32,19 +32,18 @@ steps:
   - webhooks
 
   # Plan and feature permissions do not open the contract routes
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     api_key: $catalog_writer
     error: { status: 403, code: read_action_not_allowed_for_contract, details: [] }
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     api_key: $catalog_writer
     error: { status: 403, code: read_action_not_allowed_for_contract, details: [] }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
     api_key: $catalog_writer
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
 
   # A read-only contract key reads
-  - get: contracts/ctr/entitlements
+  - get_contract_entitlements: { external_id: ctr }
     api_key: $contract_reader
     as: entitlements
     expect:
@@ -55,36 +54,33 @@ steps:
           values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # and is refused on every write
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 50 }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: seats, values: [{ privilege_code: max, value: 50 }] }
     api_key: $contract_reader
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
     api_key: $contract_reader
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
   - patch: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
     api_key: $contract_reader
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
     api_key: $contract_reader
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
     api_key: $contract_reader
     error: { status: 403, code: write_action_not_allowed_for_contract, details: [] }
 
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     api_key: $contract_reader
     expect: { ~exact: $entitlements.0 }
   - webhooks: { types: [contract_entitlement.*] }
     expect: []
 
   # The plan key changes the plan value, which the contract inherits
-  - put: plans/pro/entitlements/seats/values/max
-    body: { value: 20 }
+  - update_plan_entitlement_value: { code: pro, feature_code: seats, privilege_code: max, value: 20 }
     api_key: $catalog_writer
-  - get: contracts/ctr/entitlements/seats
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     api_key: $contract_reader
     expect:
       ~exact:

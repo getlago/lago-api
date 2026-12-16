@@ -21,12 +21,10 @@ given:
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
   - webhooks
 
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
@@ -40,8 +38,7 @@ steps:
             values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
   # A null value removes the plan value for this contract only.
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: null }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: null }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
@@ -55,7 +52,7 @@ steps:
             values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
 
   # The reset drops the removal: the plan value applies again.
-  - delete: contracts/ctr/entitlements/seats/values/max
+  - delete_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
@@ -68,8 +65,7 @@ steps:
             source: plan
             values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
-  - post: contracts/ctr/entitlements
-    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - grant_contract_entitlement: { external_id: ctr, feature_code: sso, values: [{ privilege_code: enabled, value: true }] }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
@@ -83,7 +79,7 @@ steps:
             values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
 
   # A removal is sent as the entitlement applied before it.
-  - delete: contracts/ctr/entitlements/sso
+  - delete_contract_entitlement: { external_id: ctr, feature_code: sso }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
@@ -96,7 +92,7 @@ steps:
             source: contract
             values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
 
-  - delete: contracts/ctr/entitlements/seats
+  - delete_contract_entitlement: { external_id: ctr, feature_code: seats }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
     expect:
       - ~exact:
