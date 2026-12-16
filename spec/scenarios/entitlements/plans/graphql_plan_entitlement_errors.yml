@@ -1,0 +1,101 @@
+# The same bad catalog plan value is refused by REST and by createOrUpdateCatalogPlanEntitlement, each on its own
+# field: REST names the request path (`value`, `values[n].privilege_code`), GraphQL names `<privilege>PrivilegeValue`
+# and `privileges[n].privilegeCode`. Nothing is written and no webhook is sent.
+# Entitlement::Concerns::CreateOrUpdateConcern#validate_value decides the value codes,
+# Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement#resolve and Entitlement::PlanEntitlementGrantService#request_errors
+# the repeated privilege.
+kind: flow
+description: refuses the same bad catalog plan values through REST and GraphQL
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    name: Seats
+    privileges:
+      - { code: max, name: Max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  api:
+    type: feature
+    name: API
+    privileges: [{ code: calls, value_type: integer }]
+  catalog_plan: { code: pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: basic }] } }
+  - webhooks
+
+  # A value of the wrong type.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: many }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_invalid, field: value, meta: {} }]
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: many }, { privilegeCode: tier, value: basic }] }
+    permissions: [plans:update]
+    error: { code: unprocessable_entity, details: { maxPrivilegeValue: [value_is_invalid] } }
+
+  # A select value outside its options: REST adds the allowed values in meta.
+  - put: plans/pro/entitlements/seats/values/tier
+    body: { value: platinum }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_not_in_select_options, field: value, meta: { allowed_values: [basic, gold] } }]
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "10" }, { privilegeCode: tier, value: platinum }] }
+    permissions: [plans:update]
+    error: { code: unprocessable_entity, details: { tierPrivilegeValue: [value_not_in_select_options] } }
+
+  # A repeated privilege on a new grant.
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: api, values: [{ privilege_code: calls, value: 1 }, { privilege_code: calls, value: 2 }] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_already_exist, field: "values[1].privilege_code", meta: {} }]
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: api, privileges: [{ privilegeCode: calls, value: "1" }, { privilegeCode: calls, value: "2" }] }
+    permissions: [plans:update]
+    error: { code: unprocessable_entity, details: { "privileges[1].privilegeCode": [value_already_exist] } }
+
+  # Nothing was written or sent.
+  - get: plans/pro/entitlements
+    as: rest_list
+  - webhooks
+  - expect:
+      $rest_list:
+        - exact:
+            lago_id: { format: uuid }
+            plan_code: pro
+            feature_code: seats
+            values:
+              - { privilege_code: tier, value: basic }
+              - { privilege_code: max, value: 10 }
+            created_at: { format: timestamp_usec }
+            updated_at: { format: timestamp_usec }
+            deleted_at: null
+      $webhooks: []
