@@ -377,10 +377,12 @@ RSpec.describe Api::V2::PlanRateCardsController do
     end
 
     context "when a plan credit allocation names the rate card's product" do
-      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
 
-      before { create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product) }
+      before do
+        organization.enable_feature_flag!(:catalog_wallets)
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+      end
 
       it "refuses the removal and keeps the applied rate card" do
         subject
