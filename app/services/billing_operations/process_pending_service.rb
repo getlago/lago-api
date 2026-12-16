@@ -9,11 +9,7 @@ module BillingOperations
         if due_units_changes?
           # Materialize any renewal that an adjustment depends on before selecting the batch.
           schedule_due_operations
-          if @scheduling_failed || processable_operations.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).exists?
-            super()
-          else
-            ReconcileAdvanceCoverageService.call(customer:, timestamp:)
-          end
+          super()
         else
           ProcessService.call(customer:, timestamp:)
         end
