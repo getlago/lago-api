@@ -28,89 +28,83 @@ steps:
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
   # A null value removes the plan value for this contract only.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: null }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
 
   # The reset drops the removal: the plan value applies again.
   - delete: contracts/ctr/entitlements/seats/values/max
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   - post: contracts/ctr/entitlements
     body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.created
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: contract
-              values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.created
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: contract
+            values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
 
   # A removal is sent as the entitlement applied before it.
   - delete: contracts/ctr/entitlements/sso
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.deleted
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: contract
-              values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.deleted
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: contract
+            values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
 
   - delete: contracts/ctr/entitlements/seats
   - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.deleted
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.deleted
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]

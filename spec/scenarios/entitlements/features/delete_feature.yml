@@ -45,55 +45,51 @@ steps:
 
   - delete: features/seats
     as: deleted
-  - expect:
-      $deleted:
-        ~exact:
-          lago_id: { ~format: uuid }
-          code: seats
-          name: seats
-          description: null
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: { ~format: timestamp_usec }
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        code: seats
+        name: seats
+        description: null
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: { ~format: timestamp_usec }
 
   # The privileges are discarded with the feature, so the render lists none.
-  - webhooks
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.deleted
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: seats
-              description: null
-              created_at: { ~format: timestamp }
-              privileges: []
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.deleted
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: seats
+            description: null
+            created_at: { ~format: timestamp }
+            privileges: []
 
   - get: plans/pro/entitlements
     as: plan_entitlements
-  - expect:
-      $plan_entitlements:
-        - ~exact:
-            lago_id: { ~format: uuid }
-            plan_code: pro
-            feature_code: sso
-            values: [{ privilege_code: domains, value: acme.com }]
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
+    expect:
+      - ~exact:
+          lago_id: { ~format: uuid }
+          plan_code: pro
+          feature_code: sso
+          values: [{ privilege_code: domains, value: acme.com }]
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
   - get: plans/pro/entitlements/seats
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
   - get: contracts/ctr/entitlements
     as: contract_entitlements
-  - expect:
-      $contract_entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: sso
-            source: plan
-            values: [{ privilege_code: domains, value: acme.com, plan_value: acme.com, source: plan }]
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: domains, value: acme.com, plan_value: acme.com, source: plan }]
   - get: contracts/ctr/entitlements/seats
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
   - get: features/seats
@@ -102,22 +98,17 @@ steps:
   # The same code again is a new feature: the plan and the contract do not grant it.
   - post: features
     body: { feature: { code: seats, privileges: [{ code: max, value_type: integer }] } }
-    as: recreated
-  - expect:
-      $recreated: { code: seats, deleted_at: null }
+    expect: { code: seats, deleted_at: null }
   - get: plans/pro/entitlements
     as: plan_entitlements
-  - expect:
-      $plan_entitlements: [{ feature_code: sso }]
+    expect: [{ feature_code: sso }]
   - get: contracts/ctr/entitlements
     as: contract_entitlements
-  - expect:
-      $contract_entitlements: [{ feature_code: sso }]
+    expect: [{ feature_code: sso }]
   - get: contracts/ctr/entitlements/seats
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
-  - webhooks
-  - expect:
-      $webhooks: [{ webhook_type: feature.created, feature: { code: seats } }]
+  - webhooks:
+    expect: [{ webhook_type: feature.created, feature: { code: seats } }]
 
   - get: features/sso
     as: sso_v2
@@ -128,25 +119,22 @@ steps:
     variables:
       input: { id: $sso_v2.lago_id }
     permissions: [features:delete]
-    as: gql_deleted
-  - expect:
-      $gql_deleted: { ~exact: { id: $sso_v2.lago_id } }
+    expect: { ~exact: { id: $sso_v2.lago_id } }
   - get: plans/pro/entitlements
     as: plan_entitlements
+    expect: []
   - get: contracts/ctr/entitlements
     as: contract_entitlements
-  - webhooks
-  - expect:
-      $plan_entitlements: []
-      $contract_entitlements: []
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.deleted
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: sso
-              name: sso
-              description: null
-              created_at: { ~format: timestamp }
-              privileges: []
+    expect: []
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.deleted
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: sso
+            name: sso
+            description: null
+            created_at: { ~format: timestamp }
+            privileges: []

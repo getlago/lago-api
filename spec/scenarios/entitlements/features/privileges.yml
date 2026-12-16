@@ -24,54 +24,49 @@ steps:
   - post: features/seats/privileges
     body: { privilege: { code: tier, name: Tier, value_type: select, select_options: [small] } }
     as: tier
-  - expect:
-      $tier:
-        ~exact:
-          lago_id: { ~format: uuid }
-          feature_code: seats
-          code: tier
-          name: Tier
-          value_type: select
-          select_options: [small]
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
-  - webhooks
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Seats
-              description: null
-              created_at: { ~format: timestamp }
-              privileges:
-                ~unordered:
-                  - { code: max, name: Maximum, value_type: integer, config: {} }
-                  - { code: tier, name: Tier, value_type: select, config: { select_options: [small] } }
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        feature_code: seats
+        code: tier
+        name: Tier
+        value_type: select
+        select_options: [small]
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Seats
+            description: null
+            created_at: { ~format: timestamp }
+            privileges:
+              ~unordered:
+                - { code: max, name: Maximum, value_type: integer, config: {} }
+                - { code: tier, name: Tier, value_type: select, config: { select_options: [small] } }
 
   # Without value_type, a privilege is a string.
   - travel: "@now+1h"
   - post: features/seats/privileges
     body: { privilege: { code: sso } }
     as: sso
-  - expect:
-      $sso: { code: sso, name: null, value_type: string, select_options: null }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
+    expect: { code: sso, name: null, value_type: string, select_options: null }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }, { code: sso, value_type: string, config: {} }] } } }
 
   - get: features/seats/privileges
     as: privileges
-  - expect:
-      $privileges:
-        - { code: sso }
-        - { code: tier }
-        - { code: max, name: Maximum, value_type: integer, select_options: null }
+    expect:
+      - { code: sso }
+      - { code: tier }
+      - { code: max, name: Maximum, value_type: integer, select_options: null }
   - get: features/seats/privileges
     params: { limit: 1 }
     error:
@@ -81,19 +76,15 @@ steps:
 
   - get: features/seats/privileges/tier
     as: shown
-  - expect:
-      $shown: { ~exact: $tier }
+    expect: { ~exact: $tier }
 
   # v2 replaces the options: the update sends the kept ones with the new one.
   - patch: features/seats/privileges/tier
     body: { privilege: { name: Plan tier, select_options: [small, large] } }
-    as: tier_updated
-  - expect:
-      $tier_updated: { lago_id: $tier.lago_id, code: tier, name: Plan tier, value_type: select, select_options: [small, large] }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
+    expect: { lago_id: $tier.lago_id, code: tier, name: Plan tier, value_type: select, select_options: [small, large] }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier, name: Plan tier, config: { select_options: [small, large] } }, { code: sso }] } } }
 
   - put: features/seats/privileges/tier
     body: { privilege: { select_options: [large] } }
@@ -103,10 +94,9 @@ steps:
       details: [{ code: select_option_removal_not_allowed, field: select_options, meta: {} }]
   - get: features/seats/privileges/tier
     as: shown
-  - webhooks
-  - expect:
-      $shown: { name: Plan tier, select_options: [small, large] }
-      $webhooks: []
+    expect: { name: Plan tier, select_options: [small, large] }
+  - webhooks:
+    expect: []
 
   - get: features/seats
     params: { expands: [privileges] }
@@ -118,40 +108,34 @@ steps:
         - { code: max }
 
   - delete: features/seats/privileges/sso
-    as: sso_deleted
-  - expect:
-      $sso_deleted: { lago_id: $sso.lago_id, code: sso, deleted_at: { ~format: timestamp_usec } }
+    expect: { lago_id: $sso.lago_id, code: sso, deleted_at: { ~format: timestamp_usec } }
   - get: features/seats/privileges/sso
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }] } } }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { privileges: { ~unordered: [{ code: max }, { code: tier }] } } }
 
   # The v1 delete renders the v1 feature.
   - delete: /api/v1/features/seats/privileges/tier
-    as: v1_feature
-  - expect:
-      $v1_feature:
-        ~exact:
-          code: seats
-          name: Seats
-          description: null
-          created_at: { ~format: timestamp }
-          privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
+    expect:
+      ~exact:
+        code: seats
+        name: Seats
+        description: null
+        created_at: { ~format: timestamp }
+        privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
   - get: features/seats/privileges
     as: privileges
-  - webhooks
-  - expect:
-      $privileges: [{ code: max }]
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Seats
-              description: null
-              created_at: { ~format: timestamp }
-              privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
+    expect: [{ code: max }]
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Seats
+            description: null
+            created_at: { ~format: timestamp }
+            privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]

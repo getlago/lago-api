@@ -28,16 +28,15 @@ steps:
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
+    expect: []
   - get: contracts/ctr/entitlements
     as: entitlements
-  - expect:
-      $webhooks: []
-      $entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: sso
-            source: plan
-            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
 
   # A plan value change does not bring the removed feature back.
   - put: plans/pro/entitlements/seats/values/max
@@ -53,46 +52,43 @@ steps:
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
+    expect: []
   - get: contracts/ctr/entitlements
     as: entitlements
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
   - get: plans/pro/entitlements
-    as: plan_entitlements
-  - expect:
-      $webhooks: []
-      $entitlements:
+    expect:
+      ~unordered:
         - ~exact:
-            lago_contract_id: $contract.lago_id
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 30 }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
             feature_code: sso
-            source: plan
-            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-      $plan_entitlements:
-        ~unordered:
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 30 }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: enabled, value: true }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
+            values: [{ privilege_code: enabled, value: true }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
 
   # Granting it on the contract drops the removal: the feature applies again, from the plan row.
   - post: contracts/ctr/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
   - get: contracts/ctr/entitlements/seats
     as: seats
-  - expect:
-      $seats:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 30, plan_value: 30, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 30, plan_value: 30, source: contract }]

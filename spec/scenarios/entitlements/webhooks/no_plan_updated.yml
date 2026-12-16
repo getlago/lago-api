@@ -44,14 +44,13 @@ steps:
       input: { catalogPlanId: $catalog_plan.lago_id, featureCode: sso }
     permissions: [plans:update]
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan_entitlement.created }
-        - { webhook_type: plan_entitlement.updated }
-        - { webhook_type: plan_entitlement.updated }
-        - { webhook_type: plan_entitlement.updated }
-        - { webhook_type: plan_entitlement.created }
-        - { webhook_type: plan_entitlement.deleted }
+    expect:
+      - { webhook_type: plan_entitlement.created }
+      - { webhook_type: plan_entitlement.updated }
+      - { webhook_type: plan_entitlement.updated }
+      - { webhook_type: plan_entitlement.updated }
+      - { webhook_type: plan_entitlement.created }
+      - { webhook_type: plan_entitlement.deleted }
 
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
@@ -61,10 +60,9 @@ steps:
   - delete: contracts/ctr/entitlements/sso
   - delete: contracts/ctr/entitlements/seats
   - webhooks: { types: [contract_entitlement.*, contract.*, plan.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: contract_entitlement.updated }
-        - { webhook_type: contract_entitlement.updated }
-        - { webhook_type: contract_entitlement.created }
-        - { webhook_type: contract_entitlement.deleted }
-        - { webhook_type: contract_entitlement.deleted }
+    expect:
+      - { webhook_type: contract_entitlement.updated }
+      - { webhook_type: contract_entitlement.updated }
+      - { webhook_type: contract_entitlement.created }
+      - { webhook_type: contract_entitlement.deleted }
+      - { webhook_type: contract_entitlement.deleted }

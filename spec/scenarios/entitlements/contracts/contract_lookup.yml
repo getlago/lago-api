@@ -25,8 +25,7 @@ steps:
   # The first contract ends, and a new one takes its external_id.
   - delete: contracts/ctr
     as: terminated
-  - expect:
-      $terminated: { lago_id: $first.lago_id, status: terminated }
+    expect: { lago_id: $first.lago_id, status: terminated }
   - post: contracts
     body:
       contract:
@@ -36,8 +35,7 @@ steps:
         plan_code: pro
         started_at: "@now"
     as: second
-  - expect:
-      $second: { code: c2, status: active }
+    expect: { code: c2, status: active }
 
   # Without contract_code, the external_id is ambiguous on every route.
   - get: contracts/ctr/entitlements
@@ -73,39 +71,32 @@ steps:
   # Each contract keeps its own values.
   - get: contracts/ctr/entitlements/seats
     params: { contract_code: c1 }
-    as: first_seats
+    expect:
+      ~exact:
+        lago_contract_id: $first.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
   - get: contracts/ctr/entitlements/seats
     params: { contract_code: c2 }
-    as: second_seats
-  - expect:
-      $first_seats:
-        ~exact:
-          lago_contract_id: $first.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-      $second_seats:
-        ~exact:
-          lago_contract_id: $second.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $second.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # A write with contract_code reaches the new contract only.
   # PUT takes no query string in the format: contract_code goes in the body,
   # which Rails merges into the params the lookup reads.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 70, contract_code: c2 }
-    as: second_pinned
-  - expect:
-      $second_pinned:
-        lago_contract_id: $second.lago_id
-        values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
+    expect:
+      lago_contract_id: $second.lago_id
+      values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
   - get: contracts/ctr/entitlements
     params: { contract_code: c1 }
-    as: first_list
-  - expect:
-      $first_list:
-        - lago_contract_id: $first.lago_id
-          feature_code: seats
-          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect:
+      - lago_contract_id: $first.lago_id
+        feature_code: seats
+        values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]

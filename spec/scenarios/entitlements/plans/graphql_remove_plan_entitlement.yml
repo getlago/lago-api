@@ -37,24 +37,23 @@ steps:
       input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
     permissions: [plans:update]
     as: removed
+    expect: { ~exact: { featureCode: seats } }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $removed: { ~exact: { featureCode: seats } }
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.deleted
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                - { privilege_code: tier, value: gold }
-                - { privilege_code: max, value: 10 }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.deleted
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values:
+              - { privilege_code: tier, value: gold }
+              - { privilege_code: max, value: 10 }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
   - get: plans/pro/entitlements/seats
     error:
       status: 404
@@ -71,42 +70,38 @@ steps:
 
   # REST removal of the other feature, read through GraphQL.
   - delete: plans/pro/entitlements/sso
-    as: rest_removed
+    expect:
+      ~exact:
+        lago_id: $sso_entitlement.lago_id
+        plan_code: pro
+        feature_code: sso
+        values: []
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: { ~format: timestamp_usec }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $rest_removed:
-        ~exact:
-          lago_id: $sso_entitlement.lago_id
-          plan_code: pro
-          feature_code: sso
-          values: []
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: { ~format: timestamp_usec }
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.deleted
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $sso_entitlement.lago_id
-              plan_code: pro
-              feature_code: sso
-              values: []
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.deleted
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $sso_entitlement.lago_id
+            plan_code: pro
+            feature_code: sso
+            values: []
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
   - graphql: |
       query($catalogPlanId: ID!) {
         catalogPlanEntitlements(catalogPlanId: $catalogPlanId) { collection { code } metadata { totalCount } }
       }
     variables: { catalogPlanId: $catalog_plan.lago_id }
     permissions: [plans:view]
-    as: graphql_list
+    expect: { ~exact: { collection: [], metadata: { totalCount: 0 } } }
   - delete: plans/pro/entitlements/sso
     error:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - expect:
-      $graphql_list: { ~exact: { collection: [], metadata: { totalCount: 0 } } }

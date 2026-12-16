@@ -29,154 +29,146 @@ steps:
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
   - activity_logs: { types: [plan_entitlement.*, contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.created
-          resource_type: CatalogPlan
+    expect:
+      - activity_type: plan_entitlement.created
+        resource_type: CatalogPlan
 
   # Pinned value: contract_entitlement.updated.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          activity_id: { ~format: uuid }
-          api_key_id: { ~format: uuid }
-          user_id: null
-          organization_id: $organization.id
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          external_customer_id: customer
-          external_subscription_id: null
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-                - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        activity_id: { ~format: uuid }
+        api_key_id: { ~format: uuid }
+        user_id: null
+        organization_id: $organization.id
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        external_customer_id: customer
+        external_subscription_id: null
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+              - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
   # The same value again changes nothing: no log.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs: []
+    expect: []
 
   # A null value removes the plan value for the contract: contract_entitlement.updated.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: null }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          external_customer_id: customer
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-                - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        external_customer_id: customer
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+              - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
 
   # A reset brings the plan value back: contract_entitlement.updated.
   - delete: contracts/ctr/entitlements/seats/values/max
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # A feature only the contract grants: contract_entitlement.created, nothing before.
   - post: contracts/ctr/entitlements
     body: { entitlement: { feature_code: beta_reports, values: [{ privilege_code: limit, value: 5 }] } }
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.created
-          activity_source: api
-          organization_id: $organization.id
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          external_customer_id: customer
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: beta_reports
-              source: contract
-              values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - null
-                - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
+    expect:
+      - activity_type: contract_entitlement.created
+        activity_source: api
+        organization_id: $organization.id
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        external_customer_id: customer
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: beta_reports
+            source: contract
+            values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - null
+              - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
 
   # Removal of that feature: contract_entitlement.deleted, logged as it applied before.
   - delete: contracts/ctr/entitlements/beta_reports
   - activity_logs: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.deleted
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          external_customer_id: customer
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: beta_reports
-              source: contract
-              values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
-                - null
+    expect:
+      - activity_type: contract_entitlement.deleted
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        external_customer_id: customer
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: beta_reports
+            source: contract
+            values: [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: limit, value: 5, plan_value: null, source: contract }]
+              - null
 
   # Removal of a plan feature for this contract: contract_entitlement.deleted with the plan render.
   - delete: contracts/ctr/entitlements/seats
   - activity_logs: { types: [plan_entitlement.*, contract_entitlement.*, contract.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.deleted
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          external_customer_id: customer
-          activity_object:
-            ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-                - null
+    expect:
+      - activity_type: contract_entitlement.deleted
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        external_customer_id: customer
+        activity_object:
+          ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+              - null

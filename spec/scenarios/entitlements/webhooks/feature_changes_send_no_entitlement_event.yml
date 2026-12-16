@@ -36,35 +36,29 @@ steps:
   - put: features/seats
     body: { feature: { name: Seats renamed } }
   - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, object_type: feature }
+    expect:
+      - { webhook_type: feature.updated, object_type: feature }
 
   # min held a plan value and a contract pin: both are discarded without an entitlement event.
   - delete: features/seats/privileges/min
   - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, object_type: feature }
+    expect:
+      - { webhook_type: feature.updated, object_type: feature }
   - get: contracts/ctr_pin/entitlements/seats
     as: pinned
-  - expect:
-      $pinned:
-        ~exact:
-          lago_contract_id: $pinning.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $pinning.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   - delete: features/seats
   - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.deleted, object_type: feature }
+    expect:
+      - { webhook_type: feature.deleted, object_type: feature }
   - get: contracts/ctr_inherit/entitlements
     as: inherited
+    expect: []
   - get: plans/pro/entitlements
-    as: plan_entitlements
-  - expect:
-      $inherited: []
-      $plan_entitlements: []
+    expect: []

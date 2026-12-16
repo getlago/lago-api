@@ -47,13 +47,12 @@ steps:
   - get: contracts/ctr/entitlements
     api_key: $contract_reader
     as: entitlements
-  - expect:
-      $entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # and is refused on every write
   - post: contracts/ctr/entitlements
@@ -77,11 +76,9 @@ steps:
 
   - get: contracts/ctr/entitlements/seats
     api_key: $contract_reader
-    as: unchanged
+    expect: { ~exact: $entitlements.0 }
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $unchanged: { ~exact: $entitlements.0 }
-      $webhooks: []
+    expect: []
 
   # The plan key changes the plan value, which the contract inherits
   - put: plans/pro/entitlements/seats/values/max
@@ -89,11 +86,9 @@ steps:
     api_key: $catalog_writer
   - get: contracts/ctr/entitlements/seats
     api_key: $contract_reader
-    as: inherited
-  - expect:
-      $inherited:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]

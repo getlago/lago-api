@@ -32,47 +32,44 @@ steps:
         values: [{ privilege_code: max, value: 10 }, { privilege_code: min, value: 1 }]
     as: seats_granted
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $seats_granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: min, value: 1 }, { privilege_code: max, value: 10 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $seats_granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: min, value: 1 }, { privilege_code: max, value: 10 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # Granting sso leaves seats as it was: one event, for sso.
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
     as: sso_granted
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $sso_granted.lago_id
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: enabled, value: true }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $sso_granted.lago_id
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: enabled, value: true }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # The same value again is no change.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 10 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # Replaces the values of seats: tier added, max changed, min dropped. One event for seats, none for sso.
   - graphql: |
@@ -87,20 +84,19 @@ steps:
           privileges: [{ privilegeCode: max, value: "20" }, { privilegeCode: tier, value: gold }]
     permissions: [plans:update]
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $seats_granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: tier, value: gold }, { privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $seats_granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: tier, value: gold }, { privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # The same call again changes nothing.
   - graphql: |
@@ -115,57 +111,52 @@ steps:
           privileges: [{ privilegeCode: max, value: "20" }, { privilegeCode: tier, value: gold }]
     permissions: [plans:update]
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # A refused write sends nothing.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: many }
     error: { status: 422, code: validation_errors }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # On the contract: a pinned value sends one event for seats, the same pin again none.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
-                - { privilege_code: max, value: 50, plan_value: 20, source: contract }
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
+              - { privilege_code: max, value: 50, plan_value: 20, source: contract }
 
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # A reset sends one event; a second reset is refused and sends nothing.
   - delete: contracts/ctr/entitlements/seats/values/max
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
-                - { privilege_code: max, value: 20, plan_value: 20, source: plan }
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
+              - { privilege_code: max, value: 20, plan_value: 20, source: plan }
 
   - delete: contracts/ctr/entitlements/seats/values/max
     error:
@@ -173,5 +164,4 @@ steps:
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: entitlement_value } }]
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []

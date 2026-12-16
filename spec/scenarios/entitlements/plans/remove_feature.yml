@@ -36,62 +36,59 @@ steps:
   - activity_logs
 
   - delete: plans/pro/entitlements/seats
-    as: removed
-  - expect:
-      $removed:
-        ~exact:
-          lago_id: $granted.lago_id
-          plan_code: pro
-          feature_code: seats
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 30 }
-              - { privilege_code: tier, value: gold }
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: { ~format: timestamp_usec }
+    expect:
+      ~exact:
+        lago_id: $granted.lago_id
+        plan_code: pro
+        feature_code: seats
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 30 }
+            - { privilege_code: tier, value: gold }
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: { ~format: timestamp_usec }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - activity_logs: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.deleted
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 30 }
-                  - { privilege_code: tier, value: gold }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
-      $activity_logs:
-        - activity_type: plan_entitlement.deleted
-          activity_source: api
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 30 }
-                  - { privilege_code: tier, value: gold }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
-          activity_object_changes:
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.deleted
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
             values:
-              - ~unordered:
-                  - { privilege_code: max, value: 30 }
-                  - { privilege_code: tier, value: gold }
-              - null
+              ~unordered:
+                - { privilege_code: max, value: 30 }
+                - { privilege_code: tier, value: gold }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+    expect:
+      - activity_type: plan_entitlement.deleted
+        activity_source: api
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 30 }
+                - { privilege_code: tier, value: gold }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
+        activity_object_changes:
+          values:
+            - ~unordered:
+                - { privilege_code: max, value: 30 }
+                - { privilege_code: tier, value: gold }
+            - null
 
   # Gone from the plan, kept on the other plan.
   - get: plans/pro/entitlements/seats
@@ -100,12 +97,9 @@ steps:
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
   - get: plans/pro/entitlements
-    as: pro_list
+    expect: []
   - get: plans/other/entitlements/seats
-    as: other_shown
-  - expect:
-      $pro_list: []
-      $other_shown: { ~exact: $other_granted }
+    expect: { ~exact: $other_granted }
 
   # A second delete: nothing left to remove, nothing sent.
   - delete: plans/pro/entitlements/seats
@@ -113,33 +107,30 @@ steps:
       status: 404
       code: resource_not_found
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
-  - webhooks
-  - activity_logs
-  - expect:
-      $webhooks: []
-      $activity_logs: []
+  - webhooks:
+    expect: []
+  - activity_logs:
+    expect: []
 
   # Granted again: a new entitlement, with only its new values.
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 5 }] } }
     as: regranted
-  - expect:
-      $regranted:
-        lago_id: { ~not: $granted.lago_id }
-        values: [{ privilege_code: max, value: 5 }]
-        deleted_at: null
+    expect:
+      lago_id: { ~not: $granted.lago_id }
+      values: [{ privilege_code: max, value: 5 }]
+      deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $regranted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 5 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $regranted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 5 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null

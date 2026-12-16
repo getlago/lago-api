@@ -31,27 +31,26 @@ steps:
   - get: plans/pro/entitlements/seats
     as: seats_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.created
-          activity_source: front
-          api_key_id: null
-          organization_id: $organization.id
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          external_customer_id: null
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 10 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            ~exact:
-              values: [null, [{ privilege_code: max, value: 10 }]]
+    expect:
+      - activity_type: plan_entitlement.created
+        activity_source: front
+        api_key_id: null
+        organization_id: $organization.id
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        external_customer_id: null
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 10 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          ~exact:
+            values: [null, [{ privilege_code: max, value: 10 }]]
 
   - graphql: |
       mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
@@ -63,26 +62,25 @@ steps:
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "25" }] }
     permissions: [plans:update]
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.updated
-          activity_source: front
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 25 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 10 }]
-                - [{ privilege_code: max, value: 25 }]
+    expect:
+      - activity_type: plan_entitlement.updated
+        activity_source: front
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 25 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 10 }]
+              - [{ privilege_code: max, value: 25 }]
 
   # The same values again change nothing: no log.
   - graphql: |
@@ -95,8 +93,7 @@ steps:
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "25" }] }
     permissions: [plans:update]
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs: []
+    expect: []
 
   - graphql: |
       mutation($input: RemoveCatalogPlanEntitlementInput!) {
@@ -106,21 +103,20 @@ steps:
       input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
     permissions: [plans:update]
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.deleted
-          activity_source: front
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 25 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
-          activity_object_changes:
-            ~exact:
-              values: [[{ privilege_code: max, value: 25 }], null]
+    expect:
+      - activity_type: plan_entitlement.deleted
+        activity_source: front
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 25 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
+        activity_object_changes:
+          ~exact:
+            values: [[{ privilege_code: max, value: 25 }], null]

@@ -31,27 +31,25 @@ steps:
   - delete: features/old_api
 
   - get: plans/pro/entitlements
-    as: rest_list
-  - expect:
-      $rest_list:
-        - ~exact:
-            lago_id: { ~format: uuid }
-            plan_code: pro
-            feature_code: sso
-            values: []
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
-        - ~exact:
-            lago_id: { ~format: uuid }
-            plan_code: pro
-            feature_code: seats
-            values:
-              - { privilege_code: tier, value: gold }
-              - { privilege_code: max, value: 10 }
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
+    expect:
+      - ~exact:
+          lago_id: { ~format: uuid }
+          plan_code: pro
+          feature_code: sso
+          values: []
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
+      - ~exact:
+          lago_id: { ~format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values:
+            - { privilege_code: tier, value: gold }
+            - { privilege_code: max, value: 10 }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
 
   - graphql: |
       query($catalogPlanId: ID!) {
@@ -67,19 +65,17 @@ steps:
       }
     variables: { catalogPlanId: $catalog_plan.lago_id }
     permissions: [plans:view]
-    as: graphql_list
-  - expect:
-      $graphql_list:
-        ~exact:
-          collection:
-            - code: sso
-              name: SSO
-              description: null
-              privileges: []
-            - code: seats
-              name: Seats
-              description: null
-              privileges:
-                - { code: tier, name: null, valueType: select, config: { selectOptions: [basic, gold] }, value: gold }
-                - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "10" }
-          metadata: { totalCount: 2 }
+    expect:
+      ~exact:
+        collection:
+          - code: sso
+            name: SSO
+            description: null
+            privileges: []
+          - code: seats
+            name: Seats
+            description: null
+            privileges:
+              - { code: tier, name: null, valueType: select, config: { selectOptions: [basic, gold] }, value: gold }
+              - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "10" }
+        metadata: { totalCount: 2 }

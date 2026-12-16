@@ -33,44 +33,41 @@ steps:
     params: { limit: 2 }
     raw: true
     as: page1
-  - expect:
-      $page1:
-        ~exact:
-          features:
-            - ~exact:
-                lago_id: $api_calls.lago_id
-                code: api_calls
-                name: API calls
-                description: Calls per seat
-                created_at: { ~format: timestamp_usec }
-                updated_at: { ~format: timestamp_usec }
-                deleted_at: null
-            - ~exact:
-                lago_id: $sso.lago_id
-                code: sso
-                name: SSO
-                description: Login through the identity provider
-                created_at: { ~format: timestamp_usec }
-                updated_at: { ~format: timestamp_usec }
-                deleted_at: null
-          meta: { ~exact: { next_cursor: { ~not: null }, prev_cursor: null } }
+    expect:
+      ~exact:
+        features:
+          - ~exact:
+              lago_id: $api_calls.lago_id
+              code: api_calls
+              name: API calls
+              description: Calls per seat
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
+              deleted_at: null
+          - ~exact:
+              lago_id: $sso.lago_id
+              code: sso
+              name: SSO
+              description: Login through the identity provider
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
+              deleted_at: null
+        meta: { ~exact: { next_cursor: { ~not: null }, prev_cursor: null } }
   - get: features
     params: { limit: 2, after: $page1.meta.next_cursor }
     raw: true
-    as: page2
-  - expect:
-      $page2:
-        ~exact:
-          features:
-            - ~exact:
-                lago_id: $seats.lago_id
-                code: seats
-                name: Seats
-                description: Number of seats
-                created_at: { ~format: timestamp_usec }
-                updated_at: { ~format: timestamp_usec }
-                deleted_at: null
-          meta: { ~exact: { next_cursor: null, prev_cursor: { ~not: null } } }
+    expect:
+      ~exact:
+        features:
+          - ~exact:
+              lago_id: $seats.lago_id
+              code: seats
+              name: Seats
+              description: Number of seats
+              created_at: { ~format: timestamp_usec }
+              updated_at: { ~format: timestamp_usec }
+              deleted_at: null
+        meta: { ~exact: { next_cursor: null, prev_cursor: { ~not: null } } }
 
   - get: features
     params: { limit: 1, include_total_count: true }
@@ -82,36 +79,28 @@ steps:
   # "seat" is in the code and name of seats, and in the description of api_calls.
   - get: features
     params: { search_term: seat }
-    as: searched
-  - expect:
-      $searched:
-        - { code: api_calls }
-        - { code: seats }
+    expect:
+      - { code: api_calls }
+      - { code: seats }
 
   # The deleted storage feature was created on the only other day of the range.
   - get: features
     params: { created_at_from: "2026-03-02T00:00:00Z", created_at_to: "2026-03-03" }
-    as: in_range
-  - expect:
-      $in_range:
-        - { code: sso }
+    expect:
+      - { code: sso }
 
   - get: features/storage
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: feature } }] }
 
   - graphql: |
       query { features(searchTerm: "seat") { collection { code } metadata { totalCount } } }
-    as: gql_searched
-  - expect:
-      $gql_searched:
-        ~exact:
-          collection: [{ code: api_calls }, { code: seats }]
-          metadata: { totalCount: 2 }
+    expect:
+      ~exact:
+        collection: [{ code: api_calls }, { code: seats }]
+        metadata: { totalCount: 2 }
   - graphql: |
       query { features(limit: 2, page: 2) { collection { code } metadata { currentPage totalCount } } }
-    as: gql_page2
-  - expect:
-      $gql_page2:
-        ~exact:
-          collection: [{ code: seats }]
-          metadata: { currentPage: 2, totalCount: 3 }
+    expect:
+      ~exact:
+        collection: [{ code: seats }]
+        metadata: { currentPage: 2, totalCount: 3 }

@@ -27,187 +27,181 @@ given:
 steps:
   - post: plans/pro/entitlements
     body: { entitlements: { seats: { max: 10 }, sso: { domains: a.com } } }
-  - webhooks
+  - webhooks:
+    expect:
+      - { webhook_type: plan.updated }
   - get: subscriptions/sub/entitlements
-    as: plan_only
-  - expect:
-      $webhooks:
-        - { webhook_type: plan.updated }
-      $plan_only:
-        - ~exact:
-            code: seats
-            name: seats
-            description: null
-            privileges:
-              - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
-            overrides: {}
-        - ~exact:
-            code: sso
-            name: sso
-            description: null
-            privileges:
-              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-            overrides: {}
+    expect:
+      - ~exact:
+          code: seats
+          name: seats
+          description: null
+          privileges:
+            - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+          overrides: {}
+      - ~exact:
+          code: sso
+          name: sso
+          description: null
+          privileges:
+            - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+          overrides: {}
 
   - patch: subscriptions/sub/entitlements
     body: { entitlements: { seats: { max: 50 }, storage: { tier: large } } }
     as: overridden
-  - webhooks
-  - expect:
-      $overridden:
-        - ~exact:
-            code: seats
-            name: seats
-            description: null
-            privileges:
-              - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
-            overrides: { max: 50 }
-        - ~exact:
-            code: sso
-            name: sso
-            description: null
-            privileges:
-              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-            overrides: {}
-        - ~exact:
-            code: storage
-            name: storage
-            description: null
-            privileges:
-              - code: tier
-                name: null
-                value_type: select
-                value: large
-                plan_value: null
-                override_value: large
-                config: { select_options: [small, large] }
-            overrides: { tier: large }
-      $webhooks:
-        - ~exact:
-            webhook_type: subscription.updated
-            object_type: subscription
-            organization_id: $organization.id
-            subscription:
-              lago_id: $subscription.lago_id
-              external_id: sub
-              lago_customer_id: $customer.lago_id
-              external_customer_id: customer
+    expect:
+      - ~exact:
+          code: seats
+          name: seats
+          description: null
+          privileges:
+            - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
+          overrides: { max: 50 }
+      - ~exact:
+          code: sso
+          name: sso
+          description: null
+          privileges:
+            - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+          overrides: {}
+      - ~exact:
+          code: storage
+          name: storage
+          description: null
+          privileges:
+            - code: tier
+              name: null
+              value_type: select
+              value: large
+              plan_value: null
+              override_value: large
+              config: { select_options: [small, large] }
+          overrides: { tier: large }
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: subscription.updated
+          object_type: subscription
+          organization_id: $organization.id
+          subscription:
+            lago_id: $subscription.lago_id
+            external_id: sub
+            lago_customer_id: $customer.lago_id
+            external_customer_id: customer
+            billing_entity_code: $customer.billing_entity_code
+            name: $subscription.name
+            plan_code: pro
+            plan_amount_cents: 0
+            plan_amount_currency: USD
+            status: active
+            billing_time: calendar
+            subscription_at: $subscription.subscription_at
+            started_at: $subscription.started_at
+            trial_ended_at: null
+            ending_at: null
+            terminated_at: null
+            canceled_at: null
+            created_at: $subscription.created_at
+            previous_plan_code: null
+            next_plan_code: null
+            downgrade_plan_date: null
+            current_billing_period_started_at: $subscription.current_billing_period_started_at
+            current_billing_period_ending_at: $subscription.current_billing_period_ending_at
+            on_termination_credit_note: null
+            on_termination_invoice: generate
+            progressive_billing_disabled: false
+            consolidate_invoice: true
+            purchase_order_number: null
+            payment_term: $subscription.payment_term
+            cancellation_reason: null
+            activated_at: $subscription.activated_at
+            customer:
+              lago_id: $customer.lago_id
               billing_entity_code: $customer.billing_entity_code
-              name: $subscription.name
-              plan_code: pro
-              plan_amount_cents: 0
-              plan_amount_currency: USD
-              status: active
-              billing_time: calendar
-              subscription_at: $subscription.subscription_at
-              started_at: $subscription.started_at
-              trial_ended_at: null
-              ending_at: null
-              terminated_at: null
-              canceled_at: null
-              created_at: $subscription.created_at
-              previous_plan_code: null
-              next_plan_code: null
-              downgrade_plan_date: null
-              current_billing_period_started_at: $subscription.current_billing_period_started_at
-              current_billing_period_ending_at: $subscription.current_billing_period_ending_at
-              on_termination_credit_note: null
-              on_termination_invoice: generate
-              progressive_billing_disabled: false
-              consolidate_invoice: true
-              purchase_order_number: null
-              payment_term: $subscription.payment_term
-              cancellation_reason: null
-              activated_at: $subscription.activated_at
-              customer:
-                lago_id: $customer.lago_id
-                billing_entity_code: $customer.billing_entity_code
-                external_id: customer
-                account_type: $customer.account_type
-                name: customer
-                firstname: null
-                lastname: null
-                customer_type: null
-                sequential_id: $customer.sequential_id
-                slug: $customer.slug
-                created_at: $customer.created_at
-                updated_at: $customer.updated_at
-                country: null
-                address_line1: null
-                address_line2: null
-                state: null
-                zipcode: null
-                email: null
-                city: null
-                url: null
-                phone: null
-                logo_url: null
-                legal_name: null
-                legal_number: null
-                currency: USD
-                tax_identification_number: null
-                timezone: null
-                applicable_timezone: $customer.applicable_timezone
-                net_payment_term: $customer.net_payment_term
-                payment_term: $customer.payment_term
-                external_salesforce_id: null
-                finalize_zero_amount_invoice: $customer.finalize_zero_amount_invoice
-                billing_configuration: $customer.billing_configuration
-                shipping_address: $customer.shipping_address
-                skip_invoice_custom_sections: false
-                metadata: []
-              entitlements: $overridden
-              payment_method: $subscription.payment_method
-              plan: $subscription.plan
-              activation_rules: []
-              connections:
-                payment: { behavior: inherit, code: null }
-                tax: { behavior: inherit, code: null }
-                accounting: { behavior: inherit, code: null }
-                crm: { behavior: inherit, code: null }
+              external_id: customer
+              account_type: $customer.account_type
+              name: customer
+              firstname: null
+              lastname: null
+              customer_type: null
+              sequential_id: $customer.sequential_id
+              slug: $customer.slug
+              created_at: $customer.created_at
+              updated_at: $customer.updated_at
+              country: null
+              address_line1: null
+              address_line2: null
+              state: null
+              zipcode: null
+              email: null
+              city: null
+              url: null
+              phone: null
+              logo_url: null
+              legal_name: null
+              legal_number: null
+              currency: USD
+              tax_identification_number: null
+              timezone: null
+              applicable_timezone: $customer.applicable_timezone
+              net_payment_term: $customer.net_payment_term
+              payment_term: $customer.payment_term
+              external_salesforce_id: null
+              finalize_zero_amount_invoice: $customer.finalize_zero_amount_invoice
+              billing_configuration: $customer.billing_configuration
+              shipping_address: $customer.shipping_address
+              skip_invoice_custom_sections: false
+              metadata: []
+            entitlements: $overridden
+            payment_method: $subscription.payment_method
+            plan: $subscription.plan
+            activation_rules: []
+            connections:
+              payment: { behavior: inherit, code: null }
+              tax: { behavior: inherit, code: null }
+              accounting: { behavior: inherit, code: null }
+              crm: { behavior: inherit, code: null }
 
   # The same values again change nothing and still send subscription.updated.
   - patch: subscriptions/sub/entitlements
     body: { entitlements: { seats: { max: 50 }, storage: { tier: large } } }
     as: again
-  - webhooks
-  - expect:
-      $again: $overridden
-      $webhooks:
-        - webhook_type: subscription.updated
-          subscription: { external_id: sub, entitlements: $overridden }
+    expect: $overridden
+  - webhooks:
+    expect:
+      - webhook_type: subscription.updated
+        subscription: { external_id: sub, entitlements: $overridden }
 
   - delete: subscriptions/sub/entitlements/sso
     as: without_sso
-  - webhooks
-  - expect:
-      $without_sso:
-        - ~exact:
-            code: seats
-            name: seats
-            description: null
-            privileges:
-              - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
-            overrides: { max: 50 }
-        - ~exact:
-            code: storage
-            name: storage
-            description: null
-            privileges:
-              - code: tier
-                name: null
-                value_type: select
-                value: large
-                plan_value: null
-                override_value: large
-                config: { select_options: [small, large] }
-            overrides: { tier: large }
-      $webhooks:
-        - webhook_type: subscription.updated
-          subscription: { external_id: sub, entitlements: $without_sso }
+    expect:
+      - ~exact:
+          code: seats
+          name: seats
+          description: null
+          privileges:
+            - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
+          overrides: { max: 50 }
+      - ~exact:
+          code: storage
+          name: storage
+          description: null
+          privileges:
+            - code: tier
+              name: null
+              value_type: select
+              value: large
+              plan_value: null
+              override_value: large
+              config: { select_options: [small, large] }
+          overrides: { tier: large }
+  - webhooks:
+    expect:
+      - webhook_type: subscription.updated
+        subscription: { external_id: sub, entitlements: $without_sso }
 
   - delete: subscriptions/sub/entitlements/unknown
     error: { status: 404, code: feature_not_found }
-  - webhooks
-  - expect:
-      $webhooks: []
+  - webhooks:
+    expect: []

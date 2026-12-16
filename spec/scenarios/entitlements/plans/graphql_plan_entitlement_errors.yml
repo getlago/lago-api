@@ -84,18 +84,16 @@ steps:
 
   # Nothing was written or sent.
   - get: plans/pro/entitlements
-    as: rest_list
-  - webhooks
-  - expect:
-      $rest_list:
-        - ~exact:
-            lago_id: { ~format: uuid }
-            plan_code: pro
-            feature_code: seats
-            values:
-              - { privilege_code: tier, value: basic }
-              - { privilege_code: max, value: 10 }
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
-      $webhooks: []
+    expect:
+      - ~exact:
+          lago_id: { ~format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values:
+            - { privilege_code: tier, value: basic }
+            - { privilege_code: max, value: 10 }
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
+  - webhooks:
+    expect: []

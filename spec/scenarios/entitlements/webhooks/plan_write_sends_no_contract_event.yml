@@ -29,35 +29,30 @@ steps:
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan_entitlement.updated }
+    expect:
+      - { webhook_type: plan_entitlement.updated }
   - get: contracts/ctr_inherit/entitlements/seats
-    as: inherited
+    expect:
+      ~exact:
+        lago_contract_id: $inheriting.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
   - get: contracts/ctr_pin/entitlements/seats
     as: pinned
-  - expect:
-      $inherited:
-        ~exact:
-          lago_contract_id: $inheriting.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
-      $pinned:
-        ~exact:
-          lago_contract_id: $pinning.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 50, plan_value: 20, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $pinning.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 50, plan_value: 20, source: contract }]
 
   - delete: plans/pro/entitlements/seats/values/max
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan_entitlement.updated }
+    expect:
+      - { webhook_type: plan_entitlement.updated }
 
   - delete: plans/pro/entitlements/seats
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan_entitlement.deleted }
+    expect:
+      - { webhook_type: plan_entitlement.deleted }

@@ -35,16 +35,15 @@ steps:
   # The removed plan value stays listed with a null value; the removed feature leaves the list.
   - get: contracts/ctr/entitlements
     as: removed
-  - expect:
-      $removed:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values:
-              ~unordered:
-                - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-                - { privilege_code: admins, value: null, plan_value: 2, source: contract }
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            ~unordered:
+              - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+              - { privilege_code: admins, value: null, plan_value: 2, source: contract }
 
   # Setting a removed privilege, or granting a removed feature, brings it back.
   - put: contracts/ctr/entitlements/seats/values/admins
@@ -52,46 +51,42 @@ steps:
   - post: contracts/ctr/entitlements
     body: { entitlement: { feature_code: sso, values: [{ privilege_code: domains, value: b.com }] } }
   - get: contracts/ctr/entitlements
-    as: restored
-  - expect:
-      $restored:
-        ~unordered:
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-                  - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: domains, value: b.com, plan_value: a.com, source: contract }]
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domains, value: b.com, plan_value: a.com, source: contract }]
 
   # The catalog plan never changed through the contract.
   - get: plans/pro/entitlements
-    as: plan_entitlements
-  - expect:
-      $plan_entitlements:
-        ~unordered:
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: seats
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 10 }
-                  - { privilege_code: admins, value: 2 }
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: domains, value: a.com }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: seats
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 10 }
+                - { privilege_code: admins, value: 2 }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: domains, value: a.com }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null

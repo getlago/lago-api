@@ -33,79 +33,73 @@ steps:
           - { privilege_code: enabled, value: false }
           - { privilege_code: tier, value: gold }
     as: granted
-  - expect:
-      $granted:
-        ~exact:
-          lago_id: { ~format: uuid }
-          plan_code: pro
-          feature_code: sso
-          values:
-            ~unordered:
-              - { privilege_code: provider, value: okta }
-              - { privilege_code: users, value: 25 }
-              - { privilege_code: enabled, value: false }
-              - { privilege_code: tier, value: gold }
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        plan_code: pro
+        feature_code: sso
+        values:
+          ~unordered:
+            - { privilege_code: provider, value: okta }
+            - { privilege_code: users, value: 25 }
+            - { privilege_code: enabled, value: false }
+            - { privilege_code: tier, value: gold }
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
 
   - get: plans/pro/entitlements/sso
-    as: shown
+    expect: { ~exact: $granted }
   - get: plans/pro/entitlements
-    as: listed
-  - expect:
-      $shown: { ~exact: $granted }
-      $listed: [{ ~exact: $granted }]
+    expect: [{ ~exact: $granted }]
 
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: sso
-              values:
-                ~unordered:
-                  - { privilege_code: provider, value: okta }
-                  - { privilege_code: users, value: 25 }
-                  - { privilege_code: enabled, value: false }
-                  - { privilege_code: tier, value: gold }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-  - activity_logs: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.created
-          activity_source: api
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: sso
-              values:
-                ~unordered:
-                  - { privilege_code: provider, value: okta }
-                  - { privilege_code: users, value: 25 }
-                  - { privilege_code: enabled, value: false }
-                  - { privilege_code: tier, value: gold }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: sso
             values:
-              - null
-              - ~unordered:
-                  - { privilege_code: provider, value: okta }
-                  - { privilege_code: users, value: 25 }
-                  - { privilege_code: enabled, value: false }
-                  - { privilege_code: tier, value: gold }
+              ~unordered:
+                - { privilege_code: provider, value: okta }
+                - { privilege_code: users, value: 25 }
+                - { privilege_code: enabled, value: false }
+                - { privilege_code: tier, value: gold }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+    expect:
+      - activity_type: plan_entitlement.created
+        activity_source: api
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: sso
+            values:
+              ~unordered:
+                - { privilege_code: provider, value: okta }
+                - { privilege_code: users, value: 25 }
+                - { privilege_code: enabled, value: false }
+                - { privilege_code: tier, value: gold }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          values:
+            - null
+            - ~unordered:
+                - { privilege_code: provider, value: okta }
+                - { privilege_code: users, value: 25 }
+                - { privilege_code: enabled, value: false }
+                - { privilege_code: tier, value: gold }
 
   # The same grant again: refused, nothing written, nothing sent.
   - post: plans/pro/entitlements
@@ -115,10 +109,8 @@ steps:
       code: validation_errors
       details: [{ code: value_already_exist, field: feature_code, meta: {} }]
   - get: plans/pro/entitlements/sso
-    as: after_refusal
+    expect: { ~exact: $granted }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
+    expect: []
   - activity_logs: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $after_refusal: { ~exact: $granted }
-      $webhooks: []
-      $activity_logs: []
+    expect: []

@@ -30,22 +30,19 @@ steps:
     body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
 
   - get: contracts/ctr/entitlements/seats
-    as: seats_entitlement
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
   - get: contracts/ctr/entitlements/storage
-    as: storage_entitlement
-  - expect:
-      $seats_entitlement:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-      $storage_entitlement:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: storage
-          source: contract
-          values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: storage
+        source: contract
+        values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
 
   - graphql: |
       query($contractId: ID!, $featureCode: String!) {
@@ -55,13 +52,11 @@ steps:
       }
     variables: { contractId: $contract.lago_id, featureCode: seats }
     permissions: [contracts:view]
-    as: graphql_seats
-  - expect:
-      $graphql_seats:
-        ~exact:
-          code: seats
-          source: plan
-          privileges: [{ code: max, value: "50", planValue: "10", source: contract }]
+    expect:
+      ~exact:
+        code: seats
+        source: plan
+        privileges: [{ code: max, value: "50", planValue: "10", source: contract }]
 
   # A feature of the organization that neither the plan nor the contract grants.
   - get: contracts/ctr/entitlements/beta
@@ -91,8 +86,6 @@ steps:
     permissions: [contracts:view]
     error: { code: not_found, details: { feature: [not_found] } }
   - get: plans/pro/entitlements/sso
-    as: plan_sso
-  - expect:
-      $plan_sso:
-        feature_code: sso
-        values: [{ privilege_code: domain, value: a.com }]
+    expect:
+      feature_code: sso
+      values: [{ privilege_code: domain, value: a.com }]

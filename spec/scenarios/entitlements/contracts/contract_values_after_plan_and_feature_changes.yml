@@ -37,46 +37,41 @@ steps:
   - post: features/seats/privileges
     body: { privilege: { code: viewers, value_type: integer } }
   - get: contracts/ctr/entitlements/seats
-    as: seats_with_new_privilege
-  - expect:
-      $seats_with_new_privilege:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-              - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+            - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
 
   - put: contracts/ctr/entitlements/seats/values/viewers
     body: { value: 3 }
   - get: contracts/ctr/entitlements/seats
-    as: seats_with_viewers
-  - expect:
-      $seats_with_viewers:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-              - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
-              - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+            - { privilege_code: admins, value: 5, plan_value: 2, source: contract }
+            - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
 
   # A feature the plan does not grant is added to the contract only.
   - post: contracts/ctr/entitlements
     body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
   - get: contracts/ctr/entitlements/storage
     as: storage
-  - expect:
-      $storage:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: storage
-          source: contract
-          values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: storage
+        source: contract
+        values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
 
   # A later plan change reaches the values the contract does not override.
   - put: plans/pro/entitlements/seats/values/max
@@ -84,66 +79,60 @@ steps:
   - put: plans/pro/entitlements/seats/values/admins
     body: { value: 4 }
   - get: contracts/ctr/entitlements/seats
-    as: seats_after_plan_change
-  - expect:
-      $seats_after_plan_change:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 20, plan_value: 20, source: plan }
-              - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
-              - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 20, plan_value: 20, source: plan }
+            - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
+            - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
 
   # Removing a contract-only feature deletes it.
   - delete: contracts/ctr/entitlements/storage
   - get: contracts/ctr/entitlements
-    as: final
-  - expect:
-      $final:
-        ~unordered:
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 20, plan_value: 20, source: plan }
-                  - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
-                  - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 20, plan_value: 20, source: plan }
+                - { privilege_code: admins, value: 5, plan_value: 4, source: contract }
+                - { privilege_code: viewers, value: 3, plan_value: null, source: contract }
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
 
   # The catalog plan holds only its own values: the contract writes never reached it.
   - get: plans/pro/entitlements
-    as: plan_entitlements
-  - expect:
-      $plan_entitlements:
-        ~unordered:
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: seats
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 20 }
-                  - { privilege_code: admins, value: 4 }
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: domains, value: a.com }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: seats
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 20 }
+                - { privilege_code: admins, value: 4 }
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: domains, value: a.com }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
   - get: contracts/ctr/entitlements/storage
     error:
       status: 404

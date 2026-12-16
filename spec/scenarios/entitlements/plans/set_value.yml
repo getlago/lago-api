@@ -34,100 +34,95 @@ steps:
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
     as: changed
-  - expect:
-      $changed:
-        ~exact:
-          lago_id: $granted.lago_id
-          plan_code: pro
-          feature_code: seats
-          values: [{ privilege_code: max, value: 20 }]
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: $granted.lago_id
+        plan_code: pro
+        feature_code: seats
+        values: [{ privilege_code: max, value: 20 }]
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.*] }
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
   - activity_logs: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-      $activity_logs:
-        - activity_type: plan_entitlement.updated
-          activity_source: api
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            values:
-              - [{ privilege_code: max, value: 10 }]
-              - [{ privilege_code: max, value: 20 }]
+    expect:
+      - activity_type: plan_entitlement.updated
+        activity_source: api
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          values:
+            - [{ privilege_code: max, value: 10 }]
+            - [{ privilege_code: max, value: 20 }]
 
   # The same value again, as a string: unchanged, nothing sent.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: "20" }
     as: unchanged
-  - webhooks
-  - activity_logs
-  - expect:
-      $unchanged: { ~exact: $changed }
-      $webhooks: []
-      $activity_logs: []
+    expect: { ~exact: $changed }
+  - webhooks:
+    expect: []
+  - activity_logs:
+    expect: []
 
   # Add a value of another privilege of the same feature with PATCH.
   - patch: plans/pro/entitlements/seats/values/tier
     body: { value: gold }
     as: added
-  - expect:
-      $added:
-        lago_id: $granted.lago_id
-        values:
-          ~unordered:
-            - { privilege_code: max, value: 20 }
-            - { privilege_code: tier, value: gold }
+    expect:
+      lago_id: $granted.lago_id
+      values:
+        ~unordered:
+          - { privilege_code: max, value: 20 }
+          - { privilege_code: tier, value: gold }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - activity_logs: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 20 }
-                  - { privilege_code: tier, value: gold }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-      $activity_logs:
-        - activity_type: plan_entitlement.updated
-          activity_object_changes:
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
             values:
-              - [{ privilege_code: max, value: 20 }]
-              - ~unordered:
-                  - { privilege_code: max, value: 20 }
-                  - { privilege_code: tier, value: gold }
+              ~unordered:
+                - { privilege_code: max, value: 20 }
+                - { privilege_code: tier, value: gold }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+    expect:
+      - activity_type: plan_entitlement.updated
+        activity_object_changes:
+          values:
+            - [{ privilege_code: max, value: 20 }]
+            - ~unordered:
+                - { privilege_code: max, value: 20 }
+                - { privilege_code: tier, value: gold }
 
   # Refused values: nothing changes.
   - put: plans/pro/entitlements/seats/values/max
@@ -169,10 +164,8 @@ steps:
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
   - get: plans/pro/entitlements
-    as: listed
-  - webhooks
-  - activity_logs
-  - expect:
-      $listed: [{ ~exact: $added }]
-      $webhooks: []
-      $activity_logs: []
+    expect: [{ ~exact: $added }]
+  - webhooks:
+    expect: []
+  - activity_logs:
+    expect: []

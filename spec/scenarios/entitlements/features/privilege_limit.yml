@@ -64,15 +64,13 @@ steps:
     error: { code: unprocessable_entity, details: { base: [too_many_privileges] } }
 
   - webhooks: { types: [feature.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # 50 is the limit, not over it.
   - post: features
     body: { feature: { code: big, privileges: $fifty } }
     as: big
-  - expect:
-      $big: { code: big }
+    expect: { code: big }
 
   - post: features/big/privileges
     body: { privilege: { code: p51 } }
@@ -91,8 +89,7 @@ steps:
 
   - get: features/big/privileges/p01
     as: p01
-  - expect:
-      $p01: { code: p01, name: First }
+    expect: { code: p01, name: First }
   - get: features/big/privileges/p51
     error: { status: 404, code: resource_not_found, details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }] }
 
@@ -101,16 +98,14 @@ steps:
   - post: features/big/privileges
     body: { privilege: { code: p51 } }
     as: p51
-  - expect:
-      $p51: { code: p51, feature_code: big, value_type: string }
+    expect: { code: p51, feature_code: big, value_type: string }
 
   # Only the writes that passed sent a webhook. Their bodies list 50 privileges each and are
   # compared on their type only: the feature.* payload is checked whole in create_feature.yml
   # and privileges.yml.
   - webhooks: { types: [feature.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.created, feature: { code: big } }
-        - { webhook_type: feature.updated, feature: { code: big } }
-        - { webhook_type: feature.updated, feature: { code: big } }
-        - { webhook_type: feature.updated, feature: { code: big } }
+    expect:
+      - { webhook_type: feature.created, feature: { code: big } }
+      - { webhook_type: feature.updated, feature: { code: big } }
+      - { webhook_type: feature.updated, feature: { code: big } }
+      - { webhook_type: feature.updated, feature: { code: big } }

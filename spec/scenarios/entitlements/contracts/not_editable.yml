@@ -35,35 +35,29 @@ steps:
     body: { value: 50 }
   - put: contracts/drf/entitlements/seats/values/max
     body: { value: 60 }
-    as: draft_pinned
+    expect:
+      ~exact:
+        lago_contract_id: $drafted.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 60, plan_value: 10, source: contract }]
   - post: contracts/pnd/entitlements
     body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
-    as: pending_granted
-  - expect:
-      $draft_pinned:
-        ~exact:
-          lago_contract_id: $drafted.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 60, plan_value: 10, source: contract }]
-      $pending_granted:
-        ~exact:
-          lago_contract_id: $pending.lago_id
-          feature_code: storage
-          source: contract
-          values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $pending.lago_id
+        feature_code: storage
+        source: contract
+        values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
 
   # The active contract is terminated, the draft and the pending ones are canceled.
   - delete: contracts/act
     as: terminated
+    expect: { status: terminated }
   - delete: contracts/drf
-    as: draft_canceled
+    expect: { status: canceled }
   - delete: contracts/pnd
-    as: pending_canceled
-  - expect:
-      $terminated: { status: terminated }
-      $draft_canceled: { status: canceled }
-      $pending_canceled: { status: canceled }
+    expect: { status: canceled }
   - webhooks
 
   # Every write is refused on the terminated contract.
@@ -121,25 +115,21 @@ steps:
       details: [{ code: contract_not_editable, field: base, meta: {} }]
 
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # Reads still work and show the values the contract ended with.
   - get: contracts/act/entitlements/seats
-    as: terminated_seats
+    expect:
+      ~exact:
+        lago_contract_id: $active.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
   - get: contracts/pnd/entitlements
-    as: canceled_list
-  - expect:
-      $terminated_seats:
-        ~exact:
-          lago_contract_id: $active.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-      $canceled_list:
-        - lago_contract_id: $pending.lago_id
-          feature_code: storage
-          source: contract
-        - lago_contract_id: $pending.lago_id
-          feature_code: seats
-          source: plan
+    expect:
+      - lago_contract_id: $pending.lago_id
+        feature_code: storage
+        source: contract
+      - lago_contract_id: $pending.lago_id
+        feature_code: seats
+        source: plan

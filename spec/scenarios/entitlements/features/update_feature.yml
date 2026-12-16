@@ -40,16 +40,15 @@ steps:
   - patch: features/seats
     body: { feature: { description: Seat limits } }
     as: updated
-  - expect:
-      $updated:
-        ~exact:
-          lago_id: $seats_v2.lago_id
-          code: seats
-          name: Seats
-          description: Seat limits
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: $seats_v2.lago_id
+        code: seats
+        name: Seats
+        description: Seat limits
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - get: features/seats
     params: { expands: [privileges] }
     as: feature
@@ -58,40 +57,35 @@ steps:
         ~unordered:
           - { code: max, value_type: integer, select_options: null, deleted_at: null }
           - { code: tier, value_type: select, select_options: [small, large], deleted_at: null }
-  - webhooks
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Seats
-              description: Seat limits
-              created_at: { ~format: timestamp }
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, config: {} }
-                  - { code: tier, name: null, value_type: select, config: { select_options: [small, large] } }
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Seats
+            description: Seat limits
+            created_at: { ~format: timestamp }
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, config: {} }
+                - { code: tier, name: null, value_type: select, config: { select_options: [small, large] } }
 
   # The same body again changes nothing and still sends feature.updated.
   - put: features/seats
     body: { feature: { description: Seat limits } }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { name: Seats, description: Seat limits } }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { name: Seats, description: Seat limits } }
 
   - put: /api/v1/features/seats
     body: { feature: { name: Seat count } }
-    as: v1_updated
-  - expect:
-      $v1_updated: { name: Seat count, description: Seat limits }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { name: Seat count, description: Seat limits } }
+    expect: { name: Seat count, description: Seat limits }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { name: Seat count, description: Seat limits } }
 
   # GraphQL replaces the whole feature: every privilege is sent, so none is discarded.
   - graphql: |
@@ -105,40 +99,35 @@ steps:
         description: Seats of the account
         privileges: [{ code: max }, { code: tier }]
     permissions: [features:update]
-    as: gql_updated
-  - expect:
-      $gql_updated:
-        ~exact:
-          name: Seats
-          description: Seats of the account
-          privileges: { ~unordered: [{ code: max }, { code: tier }] }
-  - webhooks
-  - expect:
-      $webhooks:
-        - { webhook_type: feature.updated, feature: { name: Seats, description: Seats of the account } }
+    expect:
+      ~exact:
+        name: Seats
+        description: Seats of the account
+        privileges: { ~unordered: [{ code: max }, { code: tier }] }
+  - webhooks:
+    expect:
+      - { webhook_type: feature.updated, feature: { name: Seats, description: Seats of the account } }
 
   # Neither the plan nor the contract changed.
   - get: plans/pro/entitlements/seats
     as: plan_entitlement
-  - expect:
-      $plan_entitlement:
-        ~exact:
-          lago_id: { ~format: uuid }
-          plan_code: pro
-          feature_code: seats
-          values: { ~unordered: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }] }
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        plan_code: pro
+        feature_code: seats
+        values: { ~unordered: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }] }
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - get: contracts/ctr/entitlements/seats
     as: contract_entitlement
-  - expect:
-      $contract_entitlement:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
-              - { privilege_code: tier, value: small, plan_value: small, source: plan }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+            - { privilege_code: tier, value: small, plan_value: small, source: plan }

@@ -39,36 +39,31 @@ steps:
       input: { itemType: catalog_plan, id: $catalog_plan.lago_id }
     organization: $sandbox
     permissions: [copy_to_production:create]
-    as: copied
-  - expect:
-      $copied: { ~exact: { id: { ~format: uuid }, itemType: catalog_plan, code: pro, name: Pro } }
+    expect: { ~exact: { id: { ~format: uuid }, itemType: catalog_plan, code: pro, name: Pro } }
 
   # Production holds the plan with the same entitlements and values.
   - get: plans/pro/entitlements
-    as: production_list
-  - expect:
-      $production_list:
-        ~unordered:
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 10 }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
-          - ~exact:
-              lago_id: { ~format: uuid }
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: enabled, value: true }]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 10 }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+        - ~exact:
+            lago_id: { ~format: uuid }
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: enabled, value: true }]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
 
   # No entitlement event in production for a copy.
   - webhooks: { types: [plan_entitlement.*] }
+    expect: []
   - activity_logs: { types: [plan_entitlement.*] }
-  - expect:
-      $webhooks: []
-      $activity_logs: []
+    expect: []

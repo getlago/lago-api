@@ -38,84 +38,73 @@ steps:
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 10 }
     as: pinned
-  - expect:
-      $pinned:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: $pinned
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: $pinned
   - activity_logs: { types: [contract_entitlement.*] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          activity_object: { ~exact: $pinned }
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        activity_object: { ~exact: $pinned }
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
 
   # The same value again changes nothing.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 10 }
   - webhooks: { types: [contract_entitlement.*] }
+    expect: []
   - activity_logs: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: []
-      $activity_logs: []
+    expect: []
 
   # The plan value moves, the pinned value stays.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - get: contracts/ctr/entitlements/seats
-    as: after_plan_change
-  - expect:
-      $after_plan_change:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   # PATCH sets a value as PUT does.
   - patch: contracts/ctr/entitlements/seats/values/max
     body: { value: 12 }
     as: patched
-  - expect:
-      $patched:
-        values: [{ privilege_code: max, value: 12, plan_value: 20, source: contract }]
+    expect:
+      values: [{ privilege_code: max, value: 12, plan_value: 20, source: contract }]
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: [{ webhook_type: contract_entitlement.updated, contract_entitlement: $patched }]
+    expect: [{ webhook_type: contract_entitlement.updated, contract_entitlement: $patched }]
 
   # A privilege without plan value gets a contract value.
   - put: contracts/ctr/entitlements/seats/values/admins
     body: { value: 3 }
-    as: admins_added
-  - expect:
-      $admins_added:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            - { privilege_code: admins, value: 3, plan_value: null, source: contract }
-            - { privilege_code: max, value: 12, plan_value: 20, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          - { privilege_code: admins, value: 3, plan_value: null, source: contract }
+          - { privilege_code: max, value: 12, plan_value: 20, source: contract }
   - webhooks
 
   # A null value cannot remove a value that the plan does not give.
@@ -130,23 +119,21 @@ steps:
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: null }
     as: max_removed
-  - expect:
-      $max_removed:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            - { privilege_code: admins, value: 3, plan_value: null, source: contract }
-            - { privilege_code: max, value: null, plan_value: 20, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          - { privilege_code: admins, value: 3, plan_value: null, source: contract }
+          - { privilege_code: max, value: null, plan_value: 20, source: contract }
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: $max_removed
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: $max_removed
 
   # A second removal finds nothing to remove.
   - put: contracts/ctr/entitlements/seats/values/max
@@ -184,5 +171,4 @@ steps:
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []

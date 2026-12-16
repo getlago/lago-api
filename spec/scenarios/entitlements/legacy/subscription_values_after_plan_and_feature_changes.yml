@@ -39,160 +39,148 @@ steps:
           - { code: admins, value_type: integer }
           - { code: viewers, value_type: integer }
   - get: subscriptions/sub/entitlements
-    as: with_new_privilege
-  - expect:
-      $with_new_privilege:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
-              overrides: { admins: 5 }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-              overrides: {}
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
+            overrides: { admins: 5 }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
 
   - patch: subscriptions/sub/entitlements
     body: { entitlements: { seats: { viewers: 3 } } }
   - get: subscriptions/sub/entitlements
-    as: with_viewers
-  - expect:
-      $with_viewers:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
-                  - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
-              overrides: { admins: 5, viewers: 3 }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-              overrides: {}
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
+                - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
+            overrides: { admins: 5, viewers: 3 }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
 
   # A feature the plan does not grant is added to the subscription only.
   - patch: subscriptions/sub/entitlements
     body: { entitlements: { storage: { tier: large } } }
   - get: subscriptions/sub/entitlements
-    as: with_storage
-  - expect:
-      $with_storage:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
-                  - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
-              overrides: { admins: 5, viewers: 3 }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-              overrides: {}
-          - ~exact:
-              code: storage
-              name: storage
-              description: null
-              privileges:
-                - { code: tier, name: null, value_type: select, value: large, plan_value: null, override_value: large, config: { select_options: [small, large] } }
-              overrides: { tier: large }
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 10, plan_value: 10, override_value: null, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 5, plan_value: 2, override_value: 5, config: {} }
+                - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
+            overrides: { admins: 5, viewers: 3 }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
+        - ~exact:
+            code: storage
+            name: storage
+            description: null
+            privileges:
+              - { code: tier, name: null, value_type: select, value: large, plan_value: null, override_value: large, config: { select_options: [small, large] } }
+            overrides: { tier: large }
 
   # A later plan change reaches the values the subscription does not override.
   - patch: plans/pro/entitlements
     body: { entitlements: { seats: { max: 20, admins: 4 } } }
   - get: subscriptions/sub/entitlements
-    as: after_plan_change
-  - expect:
-      $after_plan_change:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
-                  - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
-              overrides: { admins: 5, viewers: 3 }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-              overrides: {}
-          - ~exact:
-              code: storage
-              name: storage
-              description: null
-              privileges:
-                - { code: tier, name: null, value_type: select, value: large, plan_value: null, override_value: large, config: { select_options: [small, large] } }
-              overrides: { tier: large }
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
+                - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
+            overrides: { admins: 5, viewers: 3 }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
+        - ~exact:
+            code: storage
+            name: storage
+            description: null
+            privileges:
+              - { code: tier, name: null, value_type: select, value: large, plan_value: null, override_value: large, config: { select_options: [small, large] } }
+            overrides: { tier: large }
 
   # Removing a subscription-only feature deletes it.
   - delete: subscriptions/sub/entitlements/storage
   - get: subscriptions/sub/entitlements
-    as: final
-  - expect:
-      $final:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
-                  - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
-              overrides: { admins: 5, viewers: 3 }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-              overrides: {}
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 20, plan_value: 20, override_value: null, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 5, plan_value: 4, override_value: 5, config: {} }
+                - { code: viewers, name: null, value_type: integer, value: 3, plan_value: null, override_value: 3, config: {} }
+            overrides: { admins: 5, viewers: 3 }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
 
   # The plan holds only its own values: the subscription writes never reached it.
   - get: plans/pro/entitlements
-    as: plan_entitlements
-  - expect:
-      $plan_entitlements:
-        ~unordered:
-          - ~exact:
-              code: seats
-              name: seats
-              description: null
-              privileges:
-                ~unordered:
-                  - { code: max, name: null, value_type: integer, value: 20, config: {} }
-                  - { code: admins, name: null, value_type: integer, value: 4, config: {} }
-          - ~exact:
-              code: sso
-              name: sso
-              description: null
-              privileges:
-                - { code: domains, name: null, value_type: string, value: a.com, config: {} }
+    expect:
+      ~unordered:
+        - ~exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              ~unordered:
+                - { code: max, name: null, value_type: integer, value: 20, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 4, config: {} }
+        - ~exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, config: {} }

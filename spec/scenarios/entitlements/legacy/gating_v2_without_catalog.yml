@@ -21,10 +21,9 @@ steps:
     as: feature_before
   - get: /api/v1/plans/pro/entitlements
     as: plan_entitlements_before
-  - expect:
-      $plan_entitlements_before:
-        - code: seats
-          privileges: [{ code: max, value_type: integer, value: 10 }]
+    expect:
+      - code: seats
+        privileges: [{ code: max, value_type: integer, value: 10 }]
   - webhooks
 
   # Features
@@ -103,12 +102,9 @@ steps:
 
   # Nothing was written
   - get: /api/v1/features/seats
-    as: feature_after
+    expect: { ~exact: $feature_before }
   - get: /api/v1/plans/pro/entitlements
-    as: plan_entitlements_after
-  - webhooks
-  - expect:
-      $feature_after: { ~exact: $feature_before }
-      $plan_entitlements_after:
-        - ~exact: $plan_entitlements_before.0
-      $webhooks: []
+    expect:
+      - ~exact: $plan_entitlements_before.0
+  - webhooks:
+    expect: []

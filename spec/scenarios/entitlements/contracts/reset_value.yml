@@ -32,34 +32,31 @@ steps:
   # A pinned value: the plan value applies again.
   - delete: contracts/ctr/entitlements/seats/values/max
     as: seats_reset
-  - expect:
-      $seats_reset:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: $seats_reset
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: $seats_reset
   - activity_logs: { types: [contract_entitlement.*] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          resource_type: Contract
-          resource_id: $contract.lago_id
-          activity_object: { ~exact: $seats_reset }
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        resource_type: Contract
+        resource_id: $contract.lago_id
+        activity_object: { ~exact: $seats_reset }
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
 
   # A second reset finds nothing to drop.
   - delete: contracts/ctr/entitlements/seats/values/max
@@ -71,30 +68,26 @@ steps:
   # A removed plan value comes back.
   - delete: contracts/ctr/entitlements/sso/values/domain
     as: sso_reset
-  - expect:
-      $sso_reset:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: sso
-          source: plan
-          values: [{ privilege_code: domain, value: a.com, plan_value: a.com, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: sso
+        source: plan
+        values: [{ privilege_code: domain, value: a.com, plan_value: a.com, source: plan }]
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: $sso_reset
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: $sso_reset
 
   # After the reset the contract follows the plan again.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - get: contracts/ctr/entitlements/seats
-    as: seats_after_plan_change
-  - expect:
-      $seats_after_plan_change:
-        values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
+    expect:
+      values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
 
   # Unknown codes.
   - delete: contracts/ctr/entitlements/seats/values/unknown
@@ -109,5 +102,4 @@ steps:
       details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
 
   - webhooks: { types: [contract_entitlement.*] }
-  - expect:
-      $webhooks: []
+    expect: []

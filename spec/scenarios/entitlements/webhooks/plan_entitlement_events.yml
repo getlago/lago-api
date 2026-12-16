@@ -20,88 +20,83 @@ steps:
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
     as: granted
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 10 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 10 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   - delete: plans/pro/entitlements/seats/values/max
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: []
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: []
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   - patch: plans/pro/entitlements/seats/values/max
     body: { value: 30 }
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 30 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 30 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # The values are discarded with the entitlement: the body carries the ones it held before.
   - delete: plans/pro/entitlements/seats
   - webhooks: { types: [plan_entitlement.*, plan.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.deleted
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 30 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.deleted
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 30 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }

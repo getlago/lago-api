@@ -40,32 +40,28 @@ steps:
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: null }
     as: written
-  - expect:
-      $written:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            - { privilege_code: tier, value: large, plan_value: null, source: contract }
-            - { privilege_code: sso, value: true, plan_value: true, source: plan }
-            - { privilege_code: max, value: null, plan_value: 10, source: contract }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          - { privilege_code: tier, value: large, plan_value: null, source: contract }
+          - { privilege_code: sso, value: true, plan_value: true, source: plan }
+          - { privilege_code: max, value: null, plan_value: 10, source: contract }
 
   - get: contracts/ctr/entitlements/seats
-    as: shown
+    expect: { ~exact: $written }
   - get: contracts/ctr/entitlements
-    as: listed
+    expect: [{ ~exact: $written }]
   - webhooks: { types: [contract_entitlement.*] }
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: { ~exact: $written }
   - activity_logs: { types: [contract_entitlement.*] }
-  - expect:
-      $shown: { ~exact: $written }
-      $listed: [{ ~exact: $written }]
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: { ~exact: $written }
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_object: { ~exact: $written }
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_object: { ~exact: $written }

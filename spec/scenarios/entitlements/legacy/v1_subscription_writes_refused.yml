@@ -51,6 +51,21 @@ steps:
 
   - get: subscriptions/sub/entitlements
     as: entitlements
+    expect:
+      - ~exact:
+          code: seats
+          name: seats
+          description: null
+          privileges:
+            - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
+          overrides: { max: 50 }
+      - ~exact:
+          code: sso
+          name: sso
+          description: null
+          privileges:
+            - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+          overrides: {}
   - graphql: |
       query($subscriptionId: ID!) {
         subscriptionEntitlements(subscriptionId: $subscriptionId) {
@@ -58,27 +73,10 @@ steps:
         }
       }
     variables: { subscriptionId: $subscription.lago_id }
-    as: graphql_entitlements
-  - webhooks
-  - expect:
-      $entitlements:
-        - ~exact:
-            code: seats
-            name: seats
-            description: null
-            privileges:
-              - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
-            overrides: { max: 50 }
-        - ~exact:
-            code: sso
-            name: sso
-            description: null
-            privileges:
-              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
-            overrides: {}
-      $graphql_entitlements:
-        ~exact:
-          collection:
-            - { code: seats, privileges: [{ code: max, value: "50" }] }
-            - { code: sso, privileges: [{ code: domains, value: a.com }] }
-      $webhooks: []
+    expect:
+      ~exact:
+        collection:
+          - { code: seats, privileges: [{ code: max, value: "50" }] }
+          - { code: sso, privileges: [{ code: domains, value: a.com }] }
+  - webhooks:
+    expect: []

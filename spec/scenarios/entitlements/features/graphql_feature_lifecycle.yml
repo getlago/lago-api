@@ -34,64 +34,60 @@ steps:
           - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
     permissions: [features:create]
     as: created
-  - expect:
-      $created:
+    expect:
+      code: seats
+      name: Seats
+      description: Seat limits
+      privilegesCount: 2
+      privileges:
+        ~unordered:
+          - { code: max, name: Max, valueType: integer, config: { selectOptions: null } }
+          - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
+  - get: features/seats
+    params: { expands: [privileges] }
+    expect:
+      ~exact:
+        lago_id: $created.id
         code: seats
         name: Seats
         description: Seat limits
-        privilegesCount: 2
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
         privileges:
-          ~unordered:
-            - { code: max, name: Max, valueType: integer, config: { selectOptions: null } }
-            - { code: tier, name: Tier, valueType: select, config: { selectOptions: [basic, gold] } }
-  - get: features/seats
-    params: { expands: [privileges] }
-    as: fetched
-  - expect:
-      $fetched:
-        ~exact:
-          lago_id: $created.id
-          code: seats
-          name: Seats
-          description: Seat limits
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
-          privileges:
-            - lago_id: { ~format: uuid }
-              feature_code: seats
-              code: tier
-              name: Tier
-              value_type: select
-              select_options: [basic, gold]
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
-            - lago_id: { ~format: uuid }
-              feature_code: seats
-              code: max
-              name: Max
-              value_type: integer
-              select_options: null
-              created_at: { ~format: timestamp_usec }
-              updated_at: { ~format: timestamp_usec }
-              deleted_at: null
+          - lago_id: { ~format: uuid }
+            feature_code: seats
+            code: tier
+            name: Tier
+            value_type: select
+            select_options: [basic, gold]
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+          - lago_id: { ~format: uuid }
+            feature_code: seats
+            code: max
+            name: Max
+            value_type: integer
+            select_options: null
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
   - webhooks: { types: [feature.*] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.created
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Seats
-              description: Seat limits
-              privileges:
-                ~unordered:
-                  - { code: max, name: Max, value_type: integer, config: {} }
-                  - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
-              created_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: feature.created
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Seats
+            description: Seat limits
+            privileges:
+              ~unordered:
+                - { code: max, name: Max, value_type: integer, config: {} }
+                - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
+            created_at: { ~format: timestamp }
 
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: gold }] } }
@@ -106,30 +102,28 @@ steps:
       }
     variables: { code: seats }
     permissions: [features:view]
-    as: graphql_feature
+    expect:
+      ~exact:
+        code: seats
+        name: Team seats
+        description: Seat limits
+        privilegesCount: 2
+        privileges: { ~unordered: [{ code: max }, { code: tier }] }
   - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
-  - expect:
-      $graphql_feature:
-        ~exact:
-          code: seats
-          name: Team seats
-          description: Seat limits
-          privilegesCount: 2
-          privileges: { ~unordered: [{ code: max }, { code: tier }] }
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Team seats
-              description: Seat limits
-              privileges:
-                ~unordered:
-                  - { code: max, name: Max, value_type: integer, config: {} }
-                  - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
-              created_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Team seats
+            description: Seat limits
+            privileges:
+              ~unordered:
+                - { code: max, name: Max, value_type: integer, config: {} }
+                - { code: tier, name: Tier, value_type: select, config: { select_options: [basic, gold] } }
+            created_at: { ~format: timestamp }
 
   # updateFeature replaces the privileges: tier is left out, so the plan loses its tier value.
   - graphql: |
@@ -144,31 +138,29 @@ steps:
         privileges: [{ code: max, name: Max, valueType: integer }]
     permissions: [features:update]
     as: updated
+    expect: { ~exact: { code: seats, name: Team seats, privilegesCount: 1, privileges: [{ code: max }] } }
   - get: plans/pro/entitlements/seats
-    as: plan_seats
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        plan_code: pro
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }]
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
-  - expect:
-      $updated: { ~exact: { code: seats, name: Team seats, privilegesCount: 1, privileges: [{ code: max }] } }
-      $plan_seats:
-        ~exact:
-          lago_id: { ~format: uuid }
-          plan_code: pro
-          feature_code: seats
-          values: [{ privilege_code: max, value: 10 }]
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature:
-              code: seats
-              name: Team seats
-              description: Seat limits
-              privileges: [{ code: max, name: Max, value_type: integer, config: {} }]
-              created_at: { ~format: timestamp }
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature:
+            code: seats
+            name: Team seats
+            description: Seat limits
+            privileges: [{ code: max, name: Max, value_type: integer, config: {} }]
+            created_at: { ~format: timestamp }
 
   # The same search through both APIs: sso matches neither its code, name nor description.
   - graphql: |
@@ -177,21 +169,18 @@ steps:
       }
     variables: { searchTerm: seat }
     permissions: [features:view]
-    as: graphql_search
+    expect: { ~exact: { collection: [{ id: $created.id, code: seats }], metadata: { totalCount: 1 } } }
   - get: features
     params: { search_term: seat }
-    as: rest_search
-  - expect:
-      $graphql_search: { ~exact: { collection: [{ id: $created.id, code: seats }], metadata: { totalCount: 1 } } }
-      $rest_search:
-        - ~exact:
-            lago_id: $created.id
-            code: seats
-            name: Team seats
-            description: Seat limits
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
+    expect:
+      - ~exact:
+          lago_id: $created.id
+          code: seats
+          name: Team seats
+          description: Seat limits
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
 
   # destroyFeature removes the feature and its plan entitlement, with feature.deleted only.
   - graphql: |
@@ -201,19 +190,16 @@ steps:
     variables:
       input: { id: $created.id }
     permissions: [features:delete]
-    as: destroyed
+    # The body of feature.deleted is left out here: it renders the privileges after they are discarded.
+    expect: { ~exact: { id: $created.id, code: seats } }
   - webhooks: { types: [feature.*, plan_entitlement.*, plan.updated] }
+    expect:
+      - webhook_type: feature.deleted
+        object_type: feature
+        organization_id: $organization.id
+        feature: { code: seats, name: Team seats, description: Seat limits }
   - get: plans/pro/entitlements
-    as: plan_list
-  - expect:
-      $destroyed: { ~exact: { id: $created.id, code: seats } }
-      # The body of feature.deleted is left out here: it renders the privileges after they are discarded.
-      $webhooks:
-        - webhook_type: feature.deleted
-          object_type: feature
-          organization_id: $organization.id
-          feature: { code: seats, name: Team seats, description: Seat limits }
-      $plan_list: []
+    expect: []
   - get: features/seats
     error:
       status: 404

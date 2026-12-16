@@ -25,116 +25,110 @@ steps:
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
     as: seats_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.created
-          activity_source: api
-          activity_id: { ~format: uuid }
-          api_key_id: { ~format: uuid }
-          user_id: null
-          organization_id: $organization.id
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          external_customer_id: null
-          external_subscription_id: null
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 10 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            ~exact:
-              values: [null, [{ privilege_code: max, value: 10 }]]
+    expect:
+      - activity_type: plan_entitlement.created
+        activity_source: api
+        activity_id: { ~format: uuid }
+        api_key_id: { ~format: uuid }
+        user_id: null
+        organization_id: $organization.id
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        external_customer_id: null
+        external_subscription_id: null
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 10 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          ~exact:
+            values: [null, [{ privilege_code: max, value: 10 }]]
 
   # Value update: plan_entitlement.updated with the value before and after.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.updated
-          activity_source: api
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            ~exact:
-              values:
-                - [{ privilege_code: max, value: 10 }]
-                - [{ privilege_code: max, value: 20 }]
+    expect:
+      - activity_type: plan_entitlement.updated
+        activity_source: api
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          ~exact:
+            values:
+              - [{ privilege_code: max, value: 10 }]
+              - [{ privilege_code: max, value: 20 }]
 
   # The same value again changes nothing: no log.
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs: []
+    expect: []
 
   # Value removal: plan_entitlement.updated, the entitlement left without values.
   - delete: plans/pro/entitlements/seats/values/max
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.updated
-          activity_source: api
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          activity_object:
-            ~exact:
-              lago_id: $seats_entitlement.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: []
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
-          activity_object_changes:
-            ~exact:
-              values: [[{ privilege_code: max, value: 20 }], []]
+    expect:
+      - activity_type: plan_entitlement.updated
+        activity_source: api
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        activity_object:
+          ~exact:
+            lago_id: $seats_entitlement.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: []
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
+        activity_object_changes:
+          ~exact:
+            values: [[{ privilege_code: max, value: 20 }], []]
 
   # Feature removal: plan_entitlement.deleted, logged with the values it had.
   - post: plans/pro/entitlements
     body: { entitlement: { feature_code: sso, values: [{ privilege_code: provider, value: okta }] } }
     as: sso_entitlement
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.created
-          resource_id: $catalog_plan.lago_id
-          activity_object_changes:
-            ~exact:
-              values: [null, [{ privilege_code: provider, value: okta }]]
+    expect:
+      - activity_type: plan_entitlement.created
+        resource_id: $catalog_plan.lago_id
+        activity_object_changes:
+          ~exact:
+            values: [null, [{ privilege_code: provider, value: okta }]]
   - delete: plans/pro/entitlements/sso
   - activity_logs: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $activity_logs:
-        - activity_type: plan_entitlement.deleted
-          activity_source: api
-          organization_id: $organization.id
-          resource_type: CatalogPlan
-          resource_id: $catalog_plan.lago_id
-          external_customer_id: null
-          activity_object:
-            ~exact:
-              lago_id: $sso_entitlement.lago_id
-              plan_code: pro
-              feature_code: sso
-              values: [{ privilege_code: provider, value: okta }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: { ~format: timestamp }
-          activity_object_changes:
-            ~exact:
-              values: [[{ privilege_code: provider, value: okta }], null]
+    expect:
+      - activity_type: plan_entitlement.deleted
+        activity_source: api
+        organization_id: $organization.id
+        resource_type: CatalogPlan
+        resource_id: $catalog_plan.lago_id
+        external_customer_id: null
+        activity_object:
+          ~exact:
+            lago_id: $sso_entitlement.lago_id
+            plan_code: pro
+            feature_code: sso
+            values: [{ privilege_code: provider, value: okta }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: { ~format: timestamp }
+        activity_object_changes:
+          ~exact:
+            values: [[{ privilege_code: provider, value: okta }], null]

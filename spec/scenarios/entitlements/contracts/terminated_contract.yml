@@ -26,8 +26,7 @@ steps:
   - travel: "@now+10d"
   - delete: contracts/ctr
     as: terminated
-  - expect:
-      $terminated: { status: terminated, terminated_at: { ~format: timestamp_usec } }
+    expect: { status: terminated, terminated_at: { ~format: timestamp_usec } }
   - webhooks
 
   - put: contracts/ctr/entitlements/seats/values/admins
@@ -59,34 +58,32 @@ steps:
       code: validation_errors
       details: [{ code: contract_not_editable, field: base, meta: {} }]
   - webhooks: { types: [contract_entitlement.*, contract.*] }
+    expect: []
   - get: contracts/ctr/entitlements
     as: entitlements
-  - expect:
-      $webhooks: []
-      $entitlements:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values:
-              ~unordered:
-                - { ~exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
-                - { ~exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
-
-  # The read still follows the catalog plan after the end, and sends nothing for the contract.
-  - put: plans/pro/entitlements/seats/values/admins
-    body: { value: 4 }
-  - webhooks: { types: [contract_entitlement.*, contract.*] }
-  - get: contracts/ctr/entitlements/seats
-    as: seats
-  - expect:
-      $webhooks: []
-      $seats:
-        ~exact:
+    expect:
+      - ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
             ~unordered:
               - { ~exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
-              - { ~exact: { privilege_code: admins, value: 4, plan_value: 4, source: plan } }
+              - { ~exact: { privilege_code: admins, value: 2, plan_value: 2, source: plan } }
+
+  # The read still follows the catalog plan after the end, and sends nothing for the contract.
+  - put: plans/pro/entitlements/seats/values/admins
+    body: { value: 4 }
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+    expect: []
+  - get: contracts/ctr/entitlements/seats
+    as: seats
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { ~exact: { privilege_code: max, value: 50, plan_value: 10, source: contract } }
+            - { ~exact: { privilege_code: admins, value: 4, plan_value: 4, source: plan } }

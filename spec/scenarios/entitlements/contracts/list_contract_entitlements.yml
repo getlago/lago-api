@@ -44,41 +44,37 @@ steps:
   - get: contracts/ctr/entitlements
     raw: true
     as: list
-  - expect:
-      $list:
-        ~exact:
-          contract_entitlements:
-            - lago_contract_id: $contract.lago_id
-              feature_code: storage
-              source: contract
-              values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
-            - lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-            - lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
-          meta: { next_cursor: null, prev_cursor: null }
+    expect:
+      ~exact:
+        contract_entitlements:
+          - lago_contract_id: $contract.lago_id
+            feature_code: storage
+            source: contract
+            values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
+          - lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+          - lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+        meta: { next_cursor: null, prev_cursor: null }
 
   # Two per page: the second page holds the oldest granting row.
   - get: contracts/ctr/entitlements
     params: { limit: 2 }
     raw: true
     as: first_page
-  - expect:
-      $first_page:
-        contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
-        meta: { next_cursor: { ~not: null }, prev_cursor: null }
+    expect:
+      contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
+      meta: { next_cursor: { ~not: null }, prev_cursor: null }
   - get: contracts/ctr/entitlements
     params: { limit: 2, after: $first_page.meta.next_cursor }
     raw: true
-    as: second_page
-  - expect:
-      $second_page:
-        contract_entitlements: [{ feature_code: seats }]
-        meta: { next_cursor: null, prev_cursor: { ~not: null } }
+    expect:
+      contract_entitlements: [{ feature_code: seats }]
+      meta: { next_cursor: null, prev_cursor: { ~not: null } }
 
   # GraphQL lists the same features, in the same order, with string values.
   - graphql: |
@@ -89,17 +85,15 @@ steps:
       }
     variables: { contractId: $contract.lago_id }
     permissions: [contracts:view]
-    as: graphql_list
-  - expect:
-      $graphql_list:
-        ~exact:
-          collection:
-            - code: storage
-              source: contract
-              privileges: [{ code: tier, value: large, planValue: null, source: contract }]
-            - code: sso
-              source: plan
-              privileges: [{ code: enabled, value: "true", planValue: "true", source: plan }]
-            - code: seats
-              source: plan
-              privileges: [{ code: max, value: "50", planValue: "10", source: contract }]
+    expect:
+      ~exact:
+        collection:
+          - code: storage
+            source: contract
+            privileges: [{ code: tier, value: large, planValue: null, source: contract }]
+          - code: sso
+            source: plan
+            privileges: [{ code: enabled, value: "true", planValue: "true", source: plan }]
+          - code: seats
+            source: plan
+            privileges: [{ code: max, value: "50", planValue: "10", source: contract }]

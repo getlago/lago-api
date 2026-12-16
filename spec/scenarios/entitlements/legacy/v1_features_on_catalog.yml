@@ -24,21 +24,20 @@ steps:
         description: Seat limits
         privileges: [{ code: max, name: Maximum, value_type: integer }]
     as: created
-  - webhooks
-  - expect:
-      $created:
-        ~exact:
-          code: seats
-          name: Seats
-          description: Seat limits
-          privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
-          created_at: { ~format: timestamp }
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.created
-            object_type: feature
-            organization_id: $organization.id
-            feature: $created
+    expect:
+      ~exact:
+        code: seats
+        name: Seats
+        description: Seat limits
+        privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
+        created_at: { ~format: timestamp }
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.created
+          object_type: feature
+          organization_id: $organization.id
+          feature: $created
 
   - post: /api/v2/plans/pro/entitlements
     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
@@ -48,61 +47,57 @@ steps:
   - put: features/seats
     body: { feature: { name: Seats v2, privileges: [{ code: admins, value_type: integer }] } }
     as: updated
-  - webhooks
-  - expect:
-      $updated:
-        ~exact:
-          code: seats
-          name: Seats v2
-          description: Seat limits
-          privileges:
-            ~unordered:
-              - { code: max, name: Maximum, value_type: integer, config: {} }
-              - { code: admins, name: null, value_type: integer, config: {} }
-          created_at: $created.created_at
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature: $updated
+    expect:
+      ~exact:
+        code: seats
+        name: Seats v2
+        description: Seat limits
+        privileges:
+          ~unordered:
+            - { code: max, name: Maximum, value_type: integer, config: {} }
+            - { code: admins, name: null, value_type: integer, config: {} }
+        created_at: $created.created_at
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature: $updated
 
   - delete: features/seats/privileges/max
     as: without_max
-  - webhooks
+    expect:
+      ~exact:
+        code: seats
+        name: Seats v2
+        description: Seat limits
+        privileges: [{ code: admins, name: null, value_type: integer, config: {} }]
+        created_at: $created.created_at
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.updated
+          object_type: feature
+          organization_id: $organization.id
+          feature: $without_max
   - get: features/seats
-    as: fetched
-  - expect:
-      $without_max:
-        ~exact:
-          code: seats
-          name: Seats v2
-          description: Seat limits
-          privileges: [{ code: admins, name: null, value_type: integer, config: {} }]
-          created_at: $created.created_at
-      $fetched: $without_max
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.updated
-            object_type: feature
-            organization_id: $organization.id
-            feature: $without_max
+    expect: $without_max
 
   # The deleted feature is answered without its privileges, discarded with it.
   - delete: features/seats
     as: deleted
-  - webhooks
-  - expect:
-      $deleted:
-        ~exact:
-          code: seats
-          name: Seats v2
-          description: Seat limits
-          privileges: []
-          created_at: $created.created_at
-      $webhooks:
-        - ~exact:
-            webhook_type: feature.deleted
-            object_type: feature
-            organization_id: $organization.id
-            feature: $deleted
+    expect:
+      ~exact:
+        code: seats
+        name: Seats v2
+        description: Seat limits
+        privileges: []
+        created_at: $created.created_at
+  - webhooks:
+    expect:
+      - ~exact:
+          webhook_type: feature.deleted
+          object_type: feature
+          organization_id: $organization.id
+          feature: $deleted

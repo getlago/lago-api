@@ -39,31 +39,28 @@ steps:
   - delete: contracts/ctr/entitlements/sso
 
   - get: contracts/ctr/entitlements
-    as: rest_list
-  - get: contracts/ctr/entitlements/seats
-    as: rest_seats
-  - expect:
-      $rest_list:
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: api
-            source: contract
-            values: [{ privilege_code: calls, value: 100, plan_value: null, source: contract }]
-        - ~exact:
-            lago_contract_id: $contract.lago_id
-            feature_code: seats
-            source: plan
-            values:
-              - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
-              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
-      $rest_seats:
-        ~exact:
+    expect:
+      - ~exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: api
+          source: contract
+          values: [{ privilege_code: calls, value: 100, plan_value: null, source: contract }]
+      - ~exact:
           lago_contract_id: $contract.lago_id
           feature_code: seats
           source: plan
           values:
             - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
             - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+  - get: contracts/ctr/entitlements/seats
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          - { privilege_code: tier, value: gold, plan_value: gold, source: plan }
+          - { privilege_code: max, value: 50, plan_value: 10, source: contract }
 
   - graphql: |
       query($contractId: ID!) {
@@ -80,7 +77,23 @@ steps:
       }
     variables: { contractId: $contract.lago_id }
     permissions: [contracts:view]
-    as: graphql_list
+    expect:
+      ~exact:
+        collection:
+          - code: api
+            name: API
+            description: null
+            source: contract
+            privileges:
+              - { code: calls, name: null, valueType: integer, config: { selectOptions: null }, value: "100", planValue: null, source: contract }
+          - code: seats
+            name: Seats
+            description: null
+            source: plan
+            privileges:
+              - { code: tier, name: null, valueType: select, config: { selectOptions: [basic, gold] }, value: gold, planValue: gold, source: plan }
+              - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "50", planValue: "10", source: contract }
+        metadata: { totalCount: 2 }
   - graphql: |
       query($contractId: ID!, $featureCode: String!) {
         contractEntitlement(contractId: $contractId, featureCode: $featureCode) {
@@ -91,32 +104,13 @@ steps:
       }
     variables: { contractId: $contract.lago_id, featureCode: seats }
     permissions: [contracts:view]
-    as: graphql_seats
-  - expect:
-      $graphql_list:
-        ~exact:
-          collection:
-            - code: api
-              name: API
-              description: null
-              source: contract
-              privileges:
-                - { code: calls, name: null, valueType: integer, config: { selectOptions: null }, value: "100", planValue: null, source: contract }
-            - code: seats
-              name: Seats
-              description: null
-              source: plan
-              privileges:
-                - { code: tier, name: null, valueType: select, config: { selectOptions: [basic, gold] }, value: gold, planValue: gold, source: plan }
-                - { code: max, name: Max, valueType: integer, config: { selectOptions: null }, value: "50", planValue: "10", source: contract }
-          metadata: { totalCount: 2 }
-      $graphql_seats:
-        ~exact:
-          code: seats
-          source: plan
-          privileges:
-            - { code: tier, value: gold, planValue: gold, source: plan }
-            - { code: max, value: "50", planValue: "10", source: contract }
+    expect:
+      ~exact:
+        code: seats
+        source: plan
+        privileges:
+          - { code: tier, value: gold, planValue: gold, source: plan }
+          - { code: max, value: "50", planValue: "10", source: contract }
 
   # A plan feature removed from the contract is not found on either side.
   - get: contracts/ctr/entitlements/sso

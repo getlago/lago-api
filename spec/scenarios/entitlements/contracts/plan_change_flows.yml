@@ -33,55 +33,48 @@ steps:
   - put: plans/pro/entitlements/seats/values/max
     body: { value: 20 }
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $granted.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $granted.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   - get: contracts/inherits/entitlements
-    as: inherits_list
+    expect:
+      - ~exact:
+          lago_contract_id: $inherits.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
   - get: contracts/pinned/entitlements
-    as: pinned_list
+    expect:
+      - ~exact:
+          lago_contract_id: $pinned.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
   - get: contracts/removed/entitlements
-    as: removed_list
-  - expect:
-      $inherits_list:
-        - ~exact:
-            lago_contract_id: $inherits.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
-      $pinned_list:
-        - ~exact:
-            lago_contract_id: $pinned.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
-      $removed_list:
-        - ~exact:
-            lago_contract_id: $removed.lago_id
-            feature_code: seats
-            source: plan
-            values: [{ privilege_code: max, value: null, plan_value: 20, source: contract }]
+    expect:
+      - ~exact:
+          lago_contract_id: $removed.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: null, plan_value: 20, source: contract }]
 
   # Resetting the pin lets the plan value apply again.
   - delete: contracts/pinned/entitlements/seats/values/max
   - get: contracts/pinned/entitlements/seats
-    as: pinned_seats
-  - expect:
-      $pinned_seats:
-        ~exact:
-          lago_contract_id: $pinned.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
+    expect:
+      ~exact:
+        lago_contract_id: $pinned.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]

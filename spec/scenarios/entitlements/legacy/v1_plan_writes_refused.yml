@@ -31,21 +31,8 @@ steps:
 
   - get: plans/pro/entitlements
     as: entitlements
-  - get: plans/pro/entitlements/seats
-    as: seats_entitlement
-  - webhooks
-  - expect:
-      $entitlements:
-        - ~exact:
-            code: seats
-            name: seats
-            description: null
-            privileges:
-              ~unordered:
-                - { code: max, name: null, value_type: integer, value: 10, config: {} }
-                - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-      $seats_entitlement:
-        ~exact:
+    expect:
+      - ~exact:
           code: seats
           name: seats
           description: null
@@ -53,4 +40,15 @@ steps:
             ~unordered:
               - { code: max, name: null, value_type: integer, value: 10, config: {} }
               - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-      $webhooks: []
+  - get: plans/pro/entitlements/seats
+    expect:
+      ~exact:
+        code: seats
+        name: seats
+        description: null
+        privileges:
+          ~unordered:
+            - { code: max, name: null, value_type: integer, value: 10, config: {} }
+            - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+  - webhooks:
+    expect: []

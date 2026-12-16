@@ -28,54 +28,49 @@ steps:
 
   # The contract starts with the catalog plan entitlements.
   - get: contracts/ctr/entitlements
-    as: initial
-  - expect:
-      $initial:
-        ~unordered:
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-                  - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
 
   # Override one privilege: the other keeps the plan value.
   - put: contracts/ctr/entitlements/seats/values/max
     body: { value: 50 }
   - get: contracts/ctr/entitlements/seats
-    as: overridden
-  - expect:
-      $overridden:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
-              - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+            - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
   # Reset the override: the plan value applies again.
   - delete: contracts/ctr/entitlements/seats/values/max
   - get: contracts/ctr/entitlements/seats
     as: reset
-  - expect:
-      $reset:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values:
-            ~unordered:
-              - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-              - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values:
+          ~unordered:
+            - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+            - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
 
   # An invalid privilege value is refused and changes nothing.
   - put: contracts/ctr/entitlements/seats/values/max
@@ -85,20 +80,18 @@ steps:
       code: validation_errors
       details: [{ code: value_is_invalid, field: value, meta: {} }]
   - get: contracts/ctr/entitlements
-    as: after_invalid
-  - expect:
-      $after_invalid:
-        ~unordered:
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: seats
-              source: plan
-              values:
-                ~unordered:
-                  - { privilege_code: max, value: 10, plan_value: 10, source: plan }
-                  - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
-          - ~exact:
-              lago_contract_id: $contract.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values:
+              ~unordered:
+                - { privilege_code: max, value: 10, plan_value: 10, source: plan }
+                - { privilege_code: admins, value: 2, plan_value: 2, source: plan }
+        - ~exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domains, value: a.com, plan_value: a.com, source: plan }]

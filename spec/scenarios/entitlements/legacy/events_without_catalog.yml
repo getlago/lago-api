@@ -16,27 +16,23 @@ steps:
   - post: plans/basic/entitlements
     body: { entitlements: { seats: { max: 10 } } }
   - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan.updated, object_type: plan }
+    expect:
+      - { webhook_type: plan.updated, object_type: plan }
 
   - patch: plans/basic/entitlements
     body: { entitlements: { seats: { max: 20 } } }
   - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan.updated, object_type: plan }
+    expect:
+      - { webhook_type: plan.updated, object_type: plan }
 
   # The same values again still send plan.updated, as before entitlement events existed.
   - patch: plans/basic/entitlements
     body: { entitlements: { seats: { max: 20 } } }
   - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan.updated, object_type: plan }
+    expect:
+      - { webhook_type: plan.updated, object_type: plan }
 
   - delete: plans/basic/entitlements/seats
   - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
-  - expect:
-      $webhooks:
-        - { webhook_type: plan.updated, object_type: plan }
+    expect:
+      - { webhook_type: plan.updated, object_type: plan }

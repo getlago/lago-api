@@ -41,54 +41,47 @@ steps:
 
   - delete: /api/v2/features/seats
   - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, plan.updated, contract.updated] }
-  - expect:
-      $webhooks: []
+    expect: []
 
   - get: plans/pro/entitlements
-    as: plan_entitlements
+    expect:
+      - ~exact:
+          lago_id: $sso_grant.lago_id
+          plan_code: pro
+          feature_code: sso
+          values: [{ privilege_code: enabled, value: true }]
+          created_at: { ~format: timestamp_usec }
+          updated_at: { ~format: timestamp_usec }
+          deleted_at: null
   - get: contracts/pinned/entitlements
-    as: pinned_list
+    expect:
+      - ~exact:
+          lago_contract_id: $pinned.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
   - get: contracts/removed/entitlements
-    as: removed_list
+    expect:
+      - ~exact:
+          lago_contract_id: $removed.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
   - get: contracts/granted/entitlements
-    as: granted_list
+    expect:
+      ~unordered:
+        - ~exact:
+            lago_contract_id: $granted.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+        - ~exact:
+            lago_contract_id: $granted.lago_id
+            feature_code: audit
+            source: contract
+            values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
   - get: contracts/other/entitlements
-    as: other_list
-  - expect:
-      $other_list: []
-      $plan_entitlements:
-        - ~exact:
-            lago_id: $sso_grant.lago_id
-            plan_code: pro
-            feature_code: sso
-            values: [{ privilege_code: enabled, value: true }]
-            created_at: { ~format: timestamp_usec }
-            updated_at: { ~format: timestamp_usec }
-            deleted_at: null
-      $pinned_list:
-        - ~exact:
-            lago_contract_id: $pinned.lago_id
-            feature_code: sso
-            source: plan
-            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-      $removed_list:
-        - ~exact:
-            lago_contract_id: $removed.lago_id
-            feature_code: sso
-            source: plan
-            values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-      $granted_list:
-        ~unordered:
-          - ~exact:
-              lago_contract_id: $granted.lago_id
-              feature_code: sso
-              source: plan
-              values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
-          - ~exact:
-              lago_contract_id: $granted.lago_id
-              feature_code: audit
-              source: contract
-              values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
+    expect: []
 
   - get: plans/pro/entitlements/seats
     error:

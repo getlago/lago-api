@@ -31,46 +31,42 @@ steps:
         catalogPlanId: $catalog_plan.lago_id
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "10" }, { privilegeCode: tier, value: basic }] }
     permissions: [plans:update]
-    as: granted
-  - expect:
-      $granted:
-        ~exact:
-          code: seats
-          name: Seats
-          privileges:
-            - { code: tier, valueType: select, value: basic }
-            - { code: max, valueType: integer, value: "10" }
+    expect:
+      ~exact:
+        code: seats
+        name: Seats
+        privileges:
+          - { code: tier, valueType: select, value: basic }
+          - { code: max, valueType: integer, value: "10" }
   - get: plans/pro/entitlements/seats
     as: fetched
-  - expect:
-      $fetched:
-        ~exact:
-          lago_id: { ~format: uuid }
-          plan_code: pro
-          feature_code: seats
-          values:
-            - { privilege_code: tier, value: basic }
-            - { privilege_code: max, value: 10 }
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        plan_code: pro
+        feature_code: seats
+        values:
+          - { privilege_code: tier, value: basic }
+          - { privilege_code: max, value: 10 }
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.created
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $fetched.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                - { privilege_code: tier, value: basic }
-                - { privilege_code: max, value: 10 }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.created
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $fetched.lago_id
+            plan_code: pro
+            feature_code: seats
+            values:
+              - { privilege_code: tier, value: basic }
+              - { privilege_code: max, value: 10 }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # Replace through GraphQL: tier is left out, so its value is dropped.
   - graphql: |
@@ -83,38 +79,35 @@ steps:
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
     permissions: [plans:update]
     as: replaced
-  - expect:
-      $replaced:
-        ~exact:
-          code: seats
-          privileges: [{ code: max, value: "20" }]
+    expect:
+      ~exact:
+        code: seats
+        privileges: [{ code: max, value: "20" }]
   - get: plans/pro/entitlements/seats
     as: fetched
-  - expect:
-      $fetched:
-        ~exact:
-          lago_id: { ~format: uuid }
-          plan_code: pro
-          feature_code: seats
-          values: [{ privilege_code: max, value: 20 }]
-          created_at: { ~format: timestamp_usec }
-          updated_at: { ~format: timestamp_usec }
-          deleted_at: null
+    expect:
+      ~exact:
+        lago_id: { ~format: uuid }
+        plan_code: pro
+        feature_code: seats
+        values: [{ privilege_code: max, value: 20 }]
+        created_at: { ~format: timestamp_usec }
+        updated_at: { ~format: timestamp_usec }
+        deleted_at: null
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $fetched.lago_id
-              plan_code: pro
-              feature_code: seats
-              values: [{ privilege_code: max, value: 20 }]
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $fetched.lago_id
+            plan_code: pro
+            feature_code: seats
+            values: [{ privilege_code: max, value: 20 }]
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null
 
   # The same call again changes nothing and sends nothing.
   - graphql: |
@@ -127,10 +120,9 @@ steps:
         entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "20" }] }
     permissions: [plans:update]
     as: replaced
+    expect: { ~exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $replaced: { ~exact: { code: seats, privileges: [{ code: max, value: "20" }] } }
-      $webhooks: []
+    expect: []
 
   # A REST value write, read through GraphQL, with the same webhook.
   - put: plans/pro/entitlements/seats/values/tier
@@ -141,28 +133,26 @@ steps:
       }
     variables: { catalogPlanId: $catalog_plan.lago_id }
     permissions: [plans:view]
-    as: graphql_list
+    expect:
+      ~exact:
+        collection:
+          - code: seats
+            privileges:
+              - { code: tier, value: gold }
+              - { code: max, value: "20" }
   - webhooks: { types: [plan_entitlement.*, plan.updated] }
-  - expect:
-      $graphql_list:
-        ~exact:
-          collection:
-            - code: seats
-              privileges:
-                - { code: tier, value: gold }
-                - { code: max, value: "20" }
-      $webhooks:
-        - ~exact:
-            webhook_type: plan_entitlement.updated
-            object_type: plan_entitlement
-            organization_id: $organization.id
-            plan_entitlement:
-              lago_id: $fetched.lago_id
-              plan_code: pro
-              feature_code: seats
-              values:
-                - { privilege_code: tier, value: gold }
-                - { privilege_code: max, value: 20 }
-              created_at: { ~format: timestamp }
-              updated_at: { ~format: timestamp }
-              deleted_at: null
+    expect:
+      - ~exact:
+          webhook_type: plan_entitlement.updated
+          object_type: plan_entitlement
+          organization_id: $organization.id
+          plan_entitlement:
+            lago_id: $fetched.lago_id
+            plan_code: pro
+            feature_code: seats
+            values:
+              - { privilege_code: tier, value: gold }
+              - { privilege_code: max, value: 20 }
+            created_at: { ~format: timestamp }
+            updated_at: { ~format: timestamp }
+            deleted_at: null

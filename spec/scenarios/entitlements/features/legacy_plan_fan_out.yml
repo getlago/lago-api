@@ -35,84 +35,80 @@ steps:
 
   - put: features/seats
     body: { feature: { description: Seat limits } }
-  - webhooks
-  - expect:
-      $webhooks:
-        ~unordered:
-          - webhook_type: plan.updated
-            object_type: plan
-            plan:
-              code: legacy
-              entitlements:
-                ~unordered:
-                  - ~exact:
-                      code: seats
-                      name: Seats
-                      description: Seat limits
-                      privileges:
-                        ~unordered:
-                          - { code: max, name: null, value_type: integer, value: 10, config: {} }
-                          - { code: admins, name: null, value_type: integer, value: 2, config: {} }
-                  - ~exact:
-                      code: sso
-                      name: SSO
-                      description: null
-                      privileges: [{ code: domains, name: null, value_type: string, value: acme.com, config: {} }]
-          - webhook_type: feature.updated
-            feature: { code: seats, description: Seat limits }
+  - webhooks:
+    expect:
+      ~unordered:
+        - webhook_type: plan.updated
+          object_type: plan
+          plan:
+            code: legacy
+            entitlements:
+              ~unordered:
+                - ~exact:
+                    code: seats
+                    name: Seats
+                    description: Seat limits
+                    privileges:
+                      ~unordered:
+                        - { code: max, name: null, value_type: integer, value: 10, config: {} }
+                        - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+                - ~exact:
+                    code: sso
+                    name: SSO
+                    description: null
+                    privileges: [{ code: domains, name: null, value_type: string, value: acme.com, config: {} }]
+        - webhook_type: feature.updated
+          feature: { code: seats, description: Seat limits }
 
   # The same update again changes nothing and still sends both.
   - put: features/seats
     body: { feature: { description: Seat limits } }
-  - webhooks
-  - expect:
-      $webhooks:
-        ~unordered:
-          - { webhook_type: plan.updated, plan: { code: legacy } }
-          - { webhook_type: feature.updated, feature: { code: seats } }
+  - webhooks:
+    expect:
+      ~unordered:
+        - { webhook_type: plan.updated, plan: { code: legacy } }
+        - { webhook_type: feature.updated, feature: { code: seats } }
 
   - delete: features/seats/privileges/admins
   - get: plans/legacy/entitlements
     as: entitlements
-  - webhooks
-  - expect:
-      $entitlements:
-        ~unordered:
-          - { code: seats, privileges: [{ code: max, value: 10 }] }
-          - { code: sso }
-      $webhooks:
-        ~unordered:
-          - webhook_type: plan.updated
-            object_type: plan
-            plan:
-              code: legacy
-              entitlements:
-                ~unordered:
-                  - { code: seats, privileges: [{ code: max, name: null, value_type: integer, value: 10, config: {} }] }
-                  - { code: sso }
-          - webhook_type: feature.updated
-            feature: { code: seats, privileges: [{ code: max, name: null, value_type: integer, config: {} }] }
+    expect:
+      ~unordered:
+        - { code: seats, privileges: [{ code: max, value: 10 }] }
+        - { code: sso }
+  - webhooks:
+    expect:
+      ~unordered:
+        - webhook_type: plan.updated
+          object_type: plan
+          plan:
+            code: legacy
+            entitlements:
+              ~unordered:
+                - { code: seats, privileges: [{ code: max, name: null, value_type: integer, value: 10, config: {} }] }
+                - { code: sso }
+        - webhook_type: feature.updated
+          feature: { code: seats, privileges: [{ code: max, name: null, value_type: integer, config: {} }] }
 
   - delete: features/sso
   - get: plans/legacy/entitlements
     as: entitlements
-  - webhooks
-  - expect:
-      $entitlements: [{ code: seats }]
-      $webhooks:
-        ~unordered:
-          - webhook_type: plan.updated
-            object_type: plan
-            plan:
-              code: legacy
-              entitlements: [{ code: seats }]
-          - ~exact:
-              webhook_type: feature.deleted
-              object_type: feature
-              organization_id: $organization.id
-              feature:
-                code: sso
-                name: SSO
-                description: null
-                created_at: { ~format: timestamp }
-                privileges: []
+    expect: [{ code: seats }]
+  - webhooks:
+    expect:
+      ~unordered:
+        - webhook_type: plan.updated
+          object_type: plan
+          plan:
+            code: legacy
+            entitlements: [{ code: seats }]
+        - ~exact:
+            webhook_type: feature.deleted
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: sso
+              name: SSO
+              description: null
+              created_at: { ~format: timestamp }
+              privileges: []
