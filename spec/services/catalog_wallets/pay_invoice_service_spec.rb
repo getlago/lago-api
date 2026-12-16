@@ -196,6 +196,18 @@ describe CatalogWallets::PayInvoiceService do
     let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR", total_amount_cents: 0) }
     let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: credit, tax_application:) }
 
+    it "locks credit notes before the wallet for the same customer" do
+      scopes = []
+      allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **args, &block|
+        scopes << args[:scope] if args[:customer_id] == customer.id
+        original.call(**args, &block)
+      end
+
+      result
+
+      expect(scopes.first(2)).to eq(%i[credit_note catalog_wallet])
+    end
+
     it "pays only the fees before tax even when the invoice has no total" do
       expect(result.prepaid_credit_amount_cents).to eq(120 + 30)
       expect(invoice).to have_attributes(prepaid_credit_before_tax_amount_cents: 120 + 30,
