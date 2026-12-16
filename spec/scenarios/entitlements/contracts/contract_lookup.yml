@@ -1,0 +1,111 @@
+# Contract entitlement routes find the contract by its external_id, among all
+# its contracts, live or not. Once a terminated contract and a new one share the
+# external_id, the routes need `contract_code`: without it they answer 422
+# `value_is_mandatory` on `contract_code`, a blank one 422 `value_is_invalid`,
+# an unknown one 404 `contract`. With it, reads and writes reach that contract
+# only. Api::V2::ContractLookup#find_contract decides it.
+kind: flow
+description: picks the contract of an external_id shared by a terminated and a new contract
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+  first: { type: contract, external_id: ctr, code: c1 }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+
+  # The first contract ends, and a new one takes its external_id.
+  - delete: contracts/ctr
+    as: terminated
+  - expect:
+      $terminated: { lago_id: $first.lago_id, status: terminated }
+  - post: contracts
+    body:
+      contract:
+        external_id: ctr
+        code: c2
+        external_customer_id: $customer.external_id
+        plan_code: pro
+        started_at: "@now"
+    as: second
+  - expect:
+      $second: { code: c2, status: active }
+
+  # Without contract_code, the external_id is ambiguous on every route.
+  - get: contracts/ctr/entitlements
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: contract_code, meta: {} }]
+  - get: contracts/ctr/entitlements/seats
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: contract_code, meta: {} }]
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 70 }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: contract_code, meta: {} }]
+
+  - get: contracts/ctr/entitlements
+    params: { contract_code: "" }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_invalid, field: contract_code, meta: {} }]
+  - get: contracts/ctr/entitlements
+    params: { contract_code: c3 }
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: contract } }]
+
+  # Each contract keeps its own values.
+  - get: contracts/ctr/entitlements/seats
+    params: { contract_code: c1 }
+    as: first_seats
+  - get: contracts/ctr/entitlements/seats
+    params: { contract_code: c2 }
+    as: second_seats
+  - expect:
+      $first_seats:
+        exact:
+          lago_contract_id: $first.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+      $second_seats:
+        exact:
+          lago_contract_id: $second.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+
+  # A write with contract_code reaches the new contract only.
+  # PUT takes no query string in the format: contract_code goes in the body,
+  # which Rails merges into the params the lookup reads.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 70, contract_code: c2 }
+    as: second_pinned
+  - expect:
+      $second_pinned:
+        lago_contract_id: $second.lago_id
+        values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
+  - get: contracts/ctr/entitlements
+    params: { contract_code: c1 }
+    as: first_list
+  - expect:
+      $first_list:
+        - lago_contract_id: $first.lago_id
+          feature_code: seats
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]

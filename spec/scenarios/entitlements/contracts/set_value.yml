@@ -1,0 +1,188 @@
+# Sets one value of a contract entitlement with PUT or PATCH. A value is pinned:
+# it stays when the plan value changes later, even when it equals the plan
+# value at the time. Sending the pinned value again changes nothing and sends
+# nothing. A value for a privilege without plan value is added to the contract.
+# A null value removes the plan value from the contract; it needs a plan value,
+# and a second removal answers 404 `privilege`. Each change sends one
+# contract_entitlement.updated webhook and activity log.
+# Entitlement::ContractEntitlementValueUpdateService#call pins through
+# Entitlement::ContractEntitlementUpdateService#call and removes through
+# Entitlement::ContractFeaturePrivilegeRemoveService#call (require_plan_value).
+kind: flow
+description: pins, adds and removes single contract values, and refuses invalid ones
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  storage:
+    type: feature
+    privileges: [{ code: tier, value_type: select, config: { select_options: [small, large] } }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: small }] } }
+  # The newer privilege lists first in the values.
+  - travel: "@now+1m"
+  - post: features/seats/privileges
+    body: { privilege: { code: admins, value_type: integer } }
+  - webhooks
+
+  # Pinning the plan value: one event, and the value no longer follows the plan.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 10 }
+    as: pinned
+  - expect:
+      $pinned:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $pinned
+  - activity_logs: { types: [contract_entitlement.*] }
+  - expect:
+      $activity_logs:
+        - activity_type: contract_entitlement.updated
+          activity_source: api
+          resource_type: Contract
+          resource_id: $contract.lago_id
+          activity_object: { exact: $pinned }
+          activity_object_changes:
+            exact:
+              values:
+                - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+                - [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
+
+  # The same value again changes nothing.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 10 }
+  - webhooks: { types: [contract_entitlement.*] }
+  - activity_logs: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []
+      $activity_logs: []
+
+  # The plan value moves, the pinned value stays.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - get: contracts/ctr/entitlements/seats
+    as: after_plan_change
+  - expect:
+      $after_plan_change:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []
+
+  # PATCH sets a value as PUT does.
+  - patch: contracts/ctr/entitlements/seats/values/max
+    body: { value: 12 }
+    as: patched
+  - expect:
+      $patched:
+        values: [{ privilege_code: max, value: 12, plan_value: 20, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: [{ webhook_type: contract_entitlement.updated, contract_entitlement: $patched }]
+
+  # A privilege without plan value gets a contract value.
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: 3 }
+    as: admins_added
+  - expect:
+      $admins_added:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            - { privilege_code: admins, value: 3, plan_value: null, source: contract }
+            - { privilege_code: max, value: 12, plan_value: 20, source: contract }
+  - webhooks
+
+  # A null value cannot remove a value that the plan does not give.
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: value, meta: {} }]
+
+  # A null value removes the plan value from the contract.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: null }
+    as: max_removed
+  - expect:
+      $max_removed:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            - { privilege_code: admins, value: 3, plan_value: null, source: contract }
+            - { privilege_code: max, value: null, plan_value: 20, source: contract }
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $max_removed
+
+  # A second removal finds nothing to remove.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: null }
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }]
+
+  # Invalid values are refused on `value`.
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: many }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_invalid, field: value, meta: {} }]
+  - put: contracts/ctr/entitlements/storage/values/tier
+    body: { value: medium }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_not_in_select_options, field: value, meta: { allowed_values: [small, large] } }]
+  - put: contracts/ctr/entitlements/storage/values/tier
+    body: {}
+    error:
+      status: 400
+      code: missing_parameter
+      details: [{ code: missing, field: value, meta: {} }]
+  # A feature that does not apply to the contract.
+  - put: contracts/ctr/entitlements/unknown/values/max
+    body: { value: 1 }
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []

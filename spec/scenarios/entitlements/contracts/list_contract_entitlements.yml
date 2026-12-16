@@ -1,0 +1,105 @@
+# The effective entitlements of a contract: the catalog plan features, minus the
+# ones the contract removed, plus the ones only the contract grants. The list
+# pages on the row that grants each feature, newest first, so a pinned value
+# does not move its plan feature. GraphQL lists the same features in the same
+# order. Entitlement::ContractEntitlementsQuery#call picks the granting rows,
+# Entitlement::SubscriptionEntitlementQuery orders them, and
+# V2::ContractEntitlementSerializer renders each one.
+kind: flow
+description: lists the plan and contract entitlements of a contract, newest granting row first
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  reports: { type: feature, privileges: [{ code: limit, value_type: integer }] }
+  storage:
+    type: feature
+    privileges: [{ code: tier, value_type: select, config: { select_options: [small, large] } }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  # The travel steps give each granting row its own creation time.
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - travel: "@now+1m"
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - travel: "@now+1m"
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: reports, values: [{ privilege_code: limit, value: 5 }] } }
+  - travel: "@now+1m"
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
+  # A pinned value keeps the plan row as the granting row of seats.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  # A removed plan feature leaves the list.
+  - delete: contracts/ctr/entitlements/reports
+
+  - get: contracts/ctr/entitlements
+    raw: true
+    as: list
+  - expect:
+      $list:
+        exact:
+          contract_entitlements:
+            - lago_contract_id: $contract.lago_id
+              feature_code: storage
+              source: contract
+              values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
+            - lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+            - lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+          meta: { next_cursor: null, prev_cursor: null }
+
+  # Two per page: the second page holds the oldest granting row.
+  - get: contracts/ctr/entitlements
+    params: { limit: 2 }
+    raw: true
+    as: first_page
+  - expect:
+      $first_page:
+        contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
+        meta: { next_cursor: { not: null }, prev_cursor: null }
+  - get: contracts/ctr/entitlements
+    params: { limit: 2, after: $first_page.meta.next_cursor }
+    raw: true
+    as: second_page
+  - expect:
+      $second_page:
+        contract_entitlements: [{ feature_code: seats }]
+        meta: { next_cursor: null, prev_cursor: { not: null } }
+
+  # GraphQL lists the same features, in the same order, with string values.
+  - graphql: |
+      query($contractId: ID!) {
+        contractEntitlements(contractId: $contractId) {
+          collection { code source privileges { code value planValue source } }
+        }
+      }
+    variables: { contractId: $contract.lago_id }
+    permissions: [contracts:view]
+    as: graphql_list
+  - expect:
+      $graphql_list:
+        exact:
+          collection:
+            - code: storage
+              source: contract
+              privileges: [{ code: tier, value: large, planValue: null, source: contract }]
+            - code: sso
+              source: plan
+              privileges: [{ code: enabled, value: "true", planValue: "true", source: plan }]
+            - code: seats
+              source: plan
+              privileges: [{ code: max, value: "50", planValue: "10", source: contract }]

@@ -1,0 +1,145 @@
+# Contract entitlements can be written while the contract is live (draft,
+# pending or active). A terminated or canceled contract refuses every write
+# with 422 `contract_not_editable` on `base`, before it looks up the codes of
+# the path, and sends no event. Its entitlements can still be read.
+# Entitlement::Concerns::OwnerLockConcern#lock_contract! decides it for
+# Entitlement::ContractEntitlementUpdateService,
+# Entitlement::ContractFeaturePrivilegeRemoveService,
+# Entitlement::ContractEntitlementValueResetService and
+# Entitlement::ContractFeatureRemoveService.
+kind: flow
+description: writes entitlements on draft and pending contracts, and refuses them once the contract ended
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  storage: { type: feature, privileges: [{ code: limit, value_type: integer }] }
+  catalog_plan: { code: pro }
+  active: { type: contract, external_id: act, code: act }
+  drafted: { type: contract, external_id: drf, code: drf, status: draft }
+  pending: { type: contract, external_id: pnd, code: pnd, started_at: "@now+10d" }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - expect:
+      $active: { status: active }
+      $drafted: { status: draft }
+      $pending: { status: pending }
+
+  # Live contracts accept writes.
+  - put: contracts/act/entitlements/seats/values/max
+    body: { value: 50 }
+  - put: contracts/drf/entitlements/seats/values/max
+    body: { value: 60 }
+    as: draft_pinned
+  - post: contracts/pnd/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+    as: pending_granted
+  - expect:
+      $draft_pinned:
+        exact:
+          lago_contract_id: $drafted.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 60, plan_value: 10, source: contract }]
+      $pending_granted:
+        exact:
+          lago_contract_id: $pending.lago_id
+          feature_code: storage
+          source: contract
+          values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
+
+  # The active contract is terminated, the draft and the pending ones are canceled.
+  - delete: contracts/act
+    as: terminated
+  - delete: contracts/drf
+    as: draft_canceled
+  - delete: contracts/pnd
+    as: pending_canceled
+  - expect:
+      $terminated: { status: terminated }
+      $draft_canceled: { status: canceled }
+      $pending_canceled: { status: canceled }
+  - webhooks
+
+  # Every write is refused on the terminated contract.
+  - post: contracts/act/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 5 }] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - put: contracts/act/entitlements/seats/values/max
+    body: { value: 70 }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - put: contracts/act/entitlements/seats/values/max
+    body: { value: null }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/act/entitlements/seats/values/max
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/act/entitlements/seats
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  # The contract is refused before the codes are looked up.
+  - delete: contracts/act/entitlements/unknown
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/act/entitlements/seats/values/unknown
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+
+  # And on the canceled ones.
+  - put: contracts/drf/entitlements/seats/values/max
+    body: { value: 70 }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+  - delete: contracts/pnd/entitlements/storage
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_not_editable, field: base, meta: {} }]
+
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []
+
+  # Reads still work and show the values the contract ended with.
+  - get: contracts/act/entitlements/seats
+    as: terminated_seats
+  - get: contracts/pnd/entitlements
+    as: canceled_list
+  - expect:
+      $terminated_seats:
+        exact:
+          lago_contract_id: $active.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+      $canceled_list:
+        - lago_contract_id: $pending.lago_id
+          feature_code: storage
+          source: contract
+        - lago_contract_id: $pending.lago_id
+          feature_code: seats
+          source: plan
