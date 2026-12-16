@@ -453,6 +453,20 @@ RSpec.describe Charges::UpdateService do
             expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
           end
 
+          context "when only the code changes" do
+            let(:params) { super().merge(code: "new_code") }
+
+            it "cascades the new code" do
+              subject
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.with(
+                params: hash_including("code" => "new_code"),
+                old_parent_attrs: hash_including("id" => charge.id),
+                old_parent_applied_pricing_unit_attrs: anything
+              )
+            end
+          end
+
           context "when only the conversion rate changes" do
             let(:params) { super().merge(applied_pricing_unit: {conversion_rate: 2.5}) }
 

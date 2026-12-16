@@ -435,6 +435,24 @@ RSpec.describe FixedCharges::UpdateService do
 
             expect(FixedCharges::UpdateChildrenJob).not_to have_been_enqueued
           end
+
+          {
+            "code" => "new_code",
+            "properties" => {"amount" => "200"}
+          }.each do |attribute, value|
+            context "when only the #{attribute} changes" do
+              let(:params) { super().merge(attribute.to_sym => value) }
+
+              it "cascades the new #{attribute}" do
+                result
+
+                expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued.with(
+                  params: hash_including(attribute => value),
+                  old_parent_attrs: hash_including("id" => fixed_charge.id)
+                )
+              end
+            end
+          end
         end
       end
 

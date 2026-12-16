@@ -1113,6 +1113,40 @@ RSpec.describe Plans::UpdateService do
             end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
           end
 
+          context "when another charge changes and a third one is added" do
+            let(:changed_charge) { create(:standard_charge, plan:, billable_metric: sum_billable_metric, properties: {amount: "10"}) }
+            let(:update_args) do
+              {
+                charges: [
+                  charge_args,
+                  {
+                    id: changed_charge.id,
+                    billable_metric_id: sum_billable_metric.id,
+                    charge_model: "standard",
+                    properties: {amount: "20"}
+                  },
+                  {
+                    billable_metric_id: sum_billable_metric.id,
+                    charge_model: "standard",
+                    properties: {amount: "30"}
+                  }
+                ]
+              }
+            end
+
+            it "cascades only the changed charge and the new one" do
+              plans_service.call
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.once
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.with(
+                params: hash_including("properties" => {"amount" => "20"}),
+                old_parent_attrs: hash_including("id" => changed_charge.id),
+                old_parent_applied_pricing_unit_attrs: nil
+              )
+              expect(Charges::CreateChildrenJob).to have_been_enqueued.once
+            end
+          end
+
           context "when only the invoice display name and the taxes change" do
             let(:charge_args) { super().merge(invoice_display_name: "Renamed charge", tax_codes: [tax1.code]) }
 
@@ -2140,6 +2174,33 @@ RSpec.describe Plans::UpdateService do
               expect do
                 plans_service.call
               end.not_to have_enqueued_job(FixedCharges::CascadePlanUpdateJob)
+            end
+
+            context "when only the price changes" do
+              let(:fixed_charges_args) { [super().first.merge(properties: {amount: "200"})] }
+
+              it "schedules job to update fixed_charges of children plans" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(FixedCharges::CascadePlanUpdateJob).exactly(1).times
+              end
+            end
+
+            context "when another fixed charge is added" do
+              let(:fixed_charges_args) do
+                super() + [{add_on_id: add_on.id, charge_model: "standard", units: 3, properties: {amount: "50"}}]
+              end
+
+              it "sends only the new fixed charge to the children plans" do
+                plans_service.call
+
+                expect(FixedCharges::CascadePlanUpdateJob).to have_been_enqueued.once
+                expect(FixedCharges::CascadePlanUpdateJob).to have_been_enqueued.with(
+                  plan:,
+                  cascade_fixed_charges_payload: contain_exactly(hash_including(action: :create, units: 3)),
+                  timestamp: anything
+                )
+              end
             end
 
             context "when the units change" do
