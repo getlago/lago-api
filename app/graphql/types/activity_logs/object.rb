@@ -6,7 +6,7 @@ module Types
       graphql_name "ActivityLog"
       description "Base activity log"
 
-      # Wallet templates, contract wallets and the credit allocations of both have no GraphQL type yet, so the union cannot resolve them.
+      # Wallet templates, contract wallets and the credit allocations of both are not members of the resource union, so it cannot resolve them.
       RESOURCE_TYPES_WITHOUT_OBJECT = %w[PlanWallet CatalogWallet CatalogWalletCreditAllocation PlanWalletCreditAllocation].freeze
 
       field :activity_id, ID, null: false
