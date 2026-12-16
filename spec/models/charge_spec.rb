@@ -801,6 +801,128 @@ RSpec.describe Charge do
     end
   end
 
+  describe "#outdated_children?" do
+    subject { charge.outdated_children?(cascade_params) }
+
+    let(:organization) { create(:organization) }
+    let(:billable_metric) { create(:billable_metric, organization:) }
+    let(:plan) { create(:plan, organization:) }
+    let(:child_plan) { create(:plan, organization:, parent: plan) }
+    let(:group_keys) { {} }
+    let(:child_properties) { {amount: "20"}.merge(group_keys) }
+    let(:child_attributes) { {} }
+    let(:subscription_status) { :active }
+    let(:cascade_params) { {code: "storage", charge_model: "standard"} }
+    let(:charge) do
+      create(:standard_charge, plan:, organization:, billable_metric:, code: "storage", properties: {amount: "10"}.merge(group_keys))
+    end
+
+    before do
+      create(:subscription, plan: child_plan, status: subscription_status)
+      create(
+        :standard_charge,
+        plan: child_plan,
+        organization:,
+        billable_metric:,
+        parent: charge,
+        code: "storage",
+        properties: child_properties,
+        **child_attributes
+      )
+    end
+
+    context "when only the price of the child differs" do
+      it { is_expected.to be(false) }
+    end
+
+    context "when the code of the child differs" do
+      let(:child_attributes) { {code: "old_storage"} }
+
+      it { is_expected.to be(true) }
+
+      context "when the cascade does not send a code" do
+        let(:cascade_params) { {charge_model: "standard"} }
+
+        it { is_expected.to be(false) }
+      end
+
+      context "when the subscription of the child is terminated" do
+        let(:subscription_status) { :terminated }
+
+        it { is_expected.to be(false) }
+      end
+
+      context "when the subscription of the child is pending" do
+        let(:subscription_status) { :pending }
+
+        it { is_expected.to be(true) }
+      end
+    end
+
+    context "when the charge has pricing group keys" do
+      let(:group_keys) { {pricing_group_keys: ["region"]} }
+
+      it { is_expected.to be(false) }
+
+      context "when the child has other keys" do
+        let(:child_properties) { {amount: "20", pricing_group_keys: ["cloud"]} }
+
+        it { is_expected.to be(true) }
+      end
+
+      context "when the child has none" do
+        let(:child_properties) { {amount: "20"} }
+
+        it { is_expected.to be(true) }
+      end
+
+      context "when the child has the same keys under the legacy name" do
+        let(:child_properties) { {amount: "20", grouped_by: ["region"]} }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context "when the charge no longer has the group keys of the child" do
+      let(:child_properties) { {amount: "20", pricing_group_keys: ["region"]} }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the child has empty pricing group keys" do
+      let(:child_properties) { {amount: "20", pricing_group_keys: []} }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the charge has presentation group keys" do
+      let(:group_keys) { {presentation_group_keys: [{value: "region", options: {display_in_invoice: true}}]} }
+
+      it { is_expected.to be(false) }
+
+      context "when the child has none" do
+        let(:child_properties) { {amount: "20"} }
+
+        it { is_expected.to be(true) }
+      end
+    end
+
+    context "when accepts_target_wallet of the child differs" do
+      let(:organization) { create(:organization, premium_integrations: ["events_targeting_wallets"]) }
+      let(:child_attributes) { {accepts_target_wallet: true} }
+
+      around { |example| lago_premium!(&example) }
+
+      it { is_expected.to be(false) }
+
+      context "when the cascade sends it" do
+        let(:cascade_params) { super().merge(accepts_target_wallet: false) }
+
+        it { is_expected.to be(true) }
+      end
+    end
+  end
+
   describe "#included_in_next_subscription?" do
     subject { charge.included_in_next_subscription?(subscription) }
 

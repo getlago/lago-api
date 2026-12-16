@@ -447,10 +447,33 @@ RSpec.describe Charges::UpdateService do
             }
           end
 
+          let(:child_charge) do
+            create(
+              :standard_charge,
+              plan: child_plan,
+              organization:,
+              billable_metric: sum_billable_metric,
+              parent: charge,
+              code: child_code,
+              properties: {amount: "300"}
+            )
+          end
+          let(:child_code) { charge.code }
+
           it "does not trigger cascade update" do
             subject
 
             expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
+          end
+
+          context "when a child missed an earlier code change" do
+            let(:child_code) { "old_code" }
+
+            it "triggers cascade update" do
+              subject
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.once
+            end
           end
 
           context "when only the code changes" do

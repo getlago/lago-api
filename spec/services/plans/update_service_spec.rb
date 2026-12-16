@@ -1113,6 +1113,41 @@ RSpec.describe Plans::UpdateService do
             end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
           end
 
+          context "when the group keys were changed earlier without a cascade" do
+            let(:existing_charge) do
+              create(
+                :standard_charge,
+                plan:,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", pricing_group_keys: ["region"]}
+              )
+            end
+            let(:charge_args) { super().merge(properties: {amount: "300", pricing_group_keys: ["region"]}) }
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "250", pricing_group_keys: ["cloud"]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "brings them to the child and keeps its own price" do
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) { plans_service.call }
+
+              expect(child_charge.reload.properties).to eq("amount" => "250", "pricing_group_keys" => ["region"])
+            end
+
+            it "does not enqueue the job again once the child has them" do
+              child_charge.update!(properties: {amount: "250", pricing_group_keys: ["region"]})
+
+              expect { plans_service.call }.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
           context "when another charge changes and a third one is added" do
             let(:changed_charge) { create(:standard_charge, plan:, billable_metric: sum_billable_metric, properties: {amount: "10"}) }
             let(:update_args) do
@@ -2174,6 +2209,21 @@ RSpec.describe Plans::UpdateService do
               expect do
                 plans_service.call
               end.not_to have_enqueued_job(FixedCharges::CascadePlanUpdateJob)
+            end
+
+            context "when a child missed an earlier code change" do
+              let(:fixed_charges_args) { [super().first.merge(code: fixed_charge_to_update.code)] }
+
+              before do
+                create(:subscription, plan: child_plan)
+                create(:fixed_charge, plan: child_plan, add_on:, parent: fixed_charge_to_update, code: "old_code")
+              end
+
+              it "schedules job to update fixed_charges of children plans" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(FixedCharges::CascadePlanUpdateJob).exactly(1).times
+              end
             end
 
             context "when only the price changes" do

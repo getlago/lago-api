@@ -430,10 +430,25 @@ RSpec.describe FixedCharges::UpdateService do
             }
           end
 
+          let(:child_fixed_charge) do
+            create(:fixed_charge, plan: child_plan, organization:, add_on:, parent: fixed_charge, code: child_code)
+          end
+          let(:child_code) { fixed_charge.code }
+
           it "does not trigger cascade update" do
             result
 
             expect(FixedCharges::UpdateChildrenJob).not_to have_been_enqueued
+          end
+
+          context "when a child missed an earlier code change" do
+            let(:child_code) { "old_code" }
+
+            it "triggers cascade update" do
+              result
+
+              expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued.once
+            end
           end
 
           {

@@ -58,6 +58,17 @@ class FixedCharge < ApplicationRecord
     attributes.slice(*CASCADED_ATTRIBUTES) != old_attrs.slice(*CASCADED_ATTRIBUTES)
   end
 
+  # A cascade writes the code to every live child, customized or not.
+  def outdated_children?(cascade_params)
+    return false if cascade_params[:code].blank?
+
+    children.where(charge_model:)
+      .where.not(code: cascade_params[:code])
+      .joins(plan: :subscriptions)
+      .where(subscriptions: {status: %w[active pending]})
+      .exists?
+  end
+
   def effective_units_for(subscription)
     return units unless subscription
 

@@ -10,9 +10,11 @@ module Charges
       return unless cascade_updates
       return unless charge.children.exists?
 
-      if charge.cascaded_attributes_changed?(old_parent_attrs, old_applied_pricing_unit_attrs)
+      cascade_params = build_cascade_params
+
+      if charge.cascaded_attributes_changed?(old_parent_attrs, old_applied_pricing_unit_attrs) || charge.outdated_children?(cascade_params)
         Charges::UpdateChildrenJob.perform_later(
-          params: build_cascade_params.deep_stringify_keys,
+          params: cascade_params.deep_stringify_keys,
           old_parent_attrs:,
           old_parent_applied_pricing_unit_attrs: old_applied_pricing_unit_attrs
         )

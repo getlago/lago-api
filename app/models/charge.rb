@@ -24,6 +24,14 @@ class Charge < ApplicationRecord
 
   CASCADED_ATTRIBUTES = %w[code charge_model properties accepts_target_wallet].freeze
 
+  PRICING_GROUP_KEYS_SQL = <<~SQL.squish
+    COALESCE(
+      NULLIF(charges.properties->'pricing_group_keys', '[]'::jsonb),
+      NULLIF(charges.properties->'grouped_by', '[]'::jsonb)
+    )
+  SQL
+  PRESENTATION_GROUP_KEYS_SQL = "NULLIF(charges.properties->'presentation_group_keys', '[]'::jsonb)"
+
   self.discard_column = :deleted_at
 
   attribute :regroup_paid_fees, :integer
@@ -104,6 +112,27 @@ class Charge < ApplicationRecord
   def cascaded_attributes_changed?(old_attrs, old_applied_pricing_unit_attrs)
     attributes.slice(*CASCADED_ATTRIBUTES) != old_attrs.slice(*CASCADED_ATTRIBUTES) ||
       applied_pricing_unit&.conversion_rate != old_applied_pricing_unit_attrs&.dig("conversion_rate")
+  end
+
+  # A cascade writes the group keys, the code and the target wallet to every live child, customized or not. A child can
+  # miss them when an earlier change was saved without a cascade, and the next cascade is then expected to bring them.
+  def outdated_children?(cascade_params)
+    live_children = children.where(charge_model:)
+      .joins(plan: :subscriptions)
+      .where(subscriptions: {status: %w[active pending]})
+
+    outdated = live_children.where("#{PRICING_GROUP_KEYS_SQL} IS DISTINCT FROM ?::jsonb", pricing_group_keys.presence&.to_json)
+      .or(live_children.where("#{PRESENTATION_GROUP_KEYS_SQL} IS DISTINCT FROM ?::jsonb", presentation_group_keys&.to_json))
+
+    if cascade_params[:code].present?
+      outdated = outdated.or(live_children.where.not(code: cascade_params[:code]))
+    end
+
+    if !cascade_params[:accepts_target_wallet].nil? && organization.events_targeting_wallets_enabled?
+      outdated = outdated.or(live_children.where.not(accepts_target_wallet:))
+    end
+
+    outdated.exists?
   end
 
   def target_key

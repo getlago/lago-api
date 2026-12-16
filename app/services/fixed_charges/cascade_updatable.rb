@@ -10,9 +10,11 @@ module FixedCharges
       return unless cascade_updates
       return unless fixed_charge.children.exists?
 
-      if fixed_charge.cascaded_attributes_changed?(old_parent_attrs)
+      cascade_params = build_cascade_params
+
+      if fixed_charge.cascaded_attributes_changed?(old_parent_attrs) || fixed_charge.outdated_children?(cascade_params)
         FixedCharges::UpdateChildrenJob.perform_later(
-          params: build_cascade_params.deep_stringify_keys,
+          params: cascade_params.deep_stringify_keys,
           old_parent_attrs:
         )
       end

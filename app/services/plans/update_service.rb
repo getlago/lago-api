@@ -158,7 +158,7 @@ module Plans
       before_filters = capture_filters(charge) if payload_charge.key?(:filters)
 
       after_commit do
-        if charge.cascaded_attributes_changed?(old_parent_attrs, old_parent_applied_pricing_unit_attrs)
+        if charge.cascaded_attributes_changed?(old_parent_attrs, old_parent_applied_pricing_unit_attrs) || charge.outdated_children?(payload_charge)
           Charges::UpdateChildrenJob.perform_later(
             params: payload_charge.except(:filters).deep_stringify_keys,
             old_parent_attrs:,
@@ -266,7 +266,7 @@ module Plans
           old_parent_attrs = fixed_charge.attributes.deep_dup
           FixedCharges::UpdateService.call!(fixed_charge:, params: payload_fixed_charge, timestamp:, trigger_billing: false)
 
-          if fixed_charge.cascaded_attributes_changed?(old_parent_attrs)
+          if cascade_needed? && (fixed_charge.cascaded_attributes_changed?(old_parent_attrs) || fixed_charge.outdated_children?(payload_fixed_charge))
             cascade_fixed_charges_payload << payload_fixed_charge.merge(old_parent_attrs:, action: :update)
           end
 
