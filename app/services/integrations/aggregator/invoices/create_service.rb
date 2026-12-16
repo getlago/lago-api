@@ -30,7 +30,7 @@ module Integrations
         def call
           return result unless integration
           return result unless integration.sync_invoices
-          return result unless invoice.finalized?
+          return result if !invoice.finalized? && !(invoice.voided? && provider == "quickbooks")
           return result if invoice.product_catalog?
           return result if payload.integration_invoice
           return sync_to_quickbooks if provider == "quickbooks"
@@ -114,6 +114,8 @@ module Integrations
         # An invoice already holding the number is looked up first: the one marked with the Lago note is linked,
         # any other is a conflict. Otherwise quickbooks-create-invoice creates the invoice with its tax in one call.
         def sync_to_quickbooks
+          return link_voided_quickbooks_invoice if invoice.voided?
+
           body = payload.body
           check_quickbooks_auto_apply_credit!
 
@@ -131,6 +133,21 @@ module Integrations
 
           create_integration_resource
           queue_quickbooks_payments
+          # NOTE: The invoice was voided while it was being created, so the void found nothing to void.
+          Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if Invoice.voided.exists?(id: invoice.id)
+
+          result
+        end
+
+        # A create retried after the Lago invoice was voided: an earlier attempt may have created the QuickBooks invoice
+        # without recording the link. That invoice is linked and voided. None is created.
+        def link_voided_quickbooks_invoice
+          existing = find_quickbooks_invoice
+          return result if result.failure? || !existing
+
+          result.external_id = existing["Id"].to_s
+          create_integration_resource
+          Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:)
 
           result
         end

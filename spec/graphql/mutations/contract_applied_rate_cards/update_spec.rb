@@ -14,12 +14,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
   end
 
   let(:required_permission) { "contracts:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:contract) { create(:contract, :pending, organization:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5) }
   let(:input) { {id: contract_rate_card.id, units: 20, billingScope: "segment"} }
-
   let(:mutation) do
     <<~GQL
       mutation($input: UpdateContractAppliedRateCardInput!) {
@@ -33,6 +30,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -53,6 +53,36 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
     it "removes the units" do
       expect(execution["data"]["updateContractAppliedRateCard"]["units"]).to be_nil
       expect(contract_rate_card.reload.terms).to be_empty
+    end
+  end
+
+  context "with a plan-derived card" do
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:contract) { create(:contract, :pending, organization:, catalog_plan:) }
+    let(:plan_rate_card) { create(:plan_rate_card, organization:, catalog_plan:, billing_scope: "segment", units: 5) }
+    let(:contract_rate_card) do
+      plan_rate_card
+      Contracts::MaterializeRateCardsService.call!(contract:).contract_rate_cards.sole
+    end
+    let(:input) { super().merge(billingScope: "cycle") }
+
+    it "overrides the inherited scope without changing the plan" do
+      response = execution["data"]["updateContractAppliedRateCard"]
+
+      expect(response["billingScope"]).to eq("cycle")
+      expect(contract_rate_card.reload.billing_scope).to eq("cycle")
+      expect(plan_rate_card.reload.billing_scope).to eq("segment")
+    end
+
+    context "when the scope is null" do
+      let(:input) { super().merge(billingScope: nil) }
+
+      it "keeps the inherited scope" do
+        response = execution["data"]["updateContractAppliedRateCard"]
+
+        expect(response["billingScope"]).to eq("segment")
+        expect(contract_rate_card.reload.billing_scope).to eq("segment")
+      end
     end
   end
 

@@ -25,13 +25,66 @@ module Integrations
         *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
         *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
       ].uniq.freeze
+      # NOTE: The same for a Nango write, which can also fail while its body is sent or its response read
+      WRITE_ERRORS = [
+        *LOOKUP_ERRORS,
+        Net::WriteTimeout,
+        Errno::EPIPE,
+        IOError,
+        Net::HTTPBadResponse
+      ].uniq.freeze
+
+      # The integrations that authorize through Nango, by Organization::INTEGRATIONS name.
+      NANGO_INTEGRATION_TYPES = {
+        "anrok" => "Integrations::AnrokIntegration",
+        "avalara" => "Integrations::AvalaraIntegration",
+        "hubspot" => "Integrations::HubspotIntegration",
+        "netsuite" => "Integrations::NetsuiteIntegration",
+        "quickbooks" => "Integrations::QuickbooksIntegration",
+        "xero" => "Integrations::XeroIntegration"
+      }.freeze
+
+      # The Nango provider config key of an integration type. sandbox only applies to QuickBooks.
+      def self.provider_config_key(integration_type, sandbox: false)
+        case integration_type
+        when "Integrations::NetsuiteIntegration"
+          "netsuite-tba"
+        when "Integrations::XeroIntegration"
+          "xero"
+        when "Integrations::AnrokIntegration"
+          "anrok"
+        when "Integrations::AvalaraIntegration"
+          Rails.env.production? ? "avalara" : "avalara-sandbox"
+        when "Integrations::HubspotIntegration"
+          "hubspot"
+        when "Integrations::QuickbooksIntegration"
+          sandbox ? "quickbooks-sandbox" : "quickbooks"
+        end
+      end
+
+      def self.nango_secret_key
+        ENV["NANGO_SECRET_KEY"]
+      end
 
       def self.retryable_errors
         [
           BadGatewayError, RequestLimitError, OutOfMemoryError,
           TaskInProgressError, TaskExpiredError, OrchestratorFailureError,
-          ServerContentionError, TimeoutError
+          ServerContentionError, TimeoutError, ServerError
         ]
+      end
+
+      # The customer.tax_provider_error webhook options. The integration is nil when the customer's
+      # tax link was removed.
+      def self.tax_error_webhook_options(integration:, code:, message:)
+        {
+          provider: integration&.provider_key,
+          provider_code: integration&.code,
+          provider_error: {
+            message:,
+            error_code: code
+          }
+        }
       end
 
       def initialize(integration:, options: {})
@@ -96,20 +149,9 @@ module Integrations
       # The Nango provider config key, which can differ from Integrations::BaseIntegration#provider_key
       # (netsuite-tba for NetSuite, quickbooks-sandbox for a sandbox QuickBooks integration).
       def provider_key
-        case integration.type
-        when "Integrations::NetsuiteIntegration"
-          "netsuite-tba"
-        when "Integrations::XeroIntegration"
-          "xero"
-        when "Integrations::AnrokIntegration"
-          "anrok"
-        when "Integrations::AvalaraIntegration"
-          Rails.env.production? ? "avalara" : "avalara-sandbox"
-        when "Integrations::HubspotIntegration"
-          "hubspot"
-        when "Integrations::QuickbooksIntegration"
-          integration.sandbox? ? "quickbooks-sandbox" : "quickbooks"
-        end
+        sandbox = integration.is_a?(::Integrations::QuickbooksIntegration) && integration.sandbox?
+
+        Integrations::Aggregator::BaseService.provider_config_key(integration.type, sandbox:)
       end
 
       def throttle!(*providers)
@@ -162,6 +204,12 @@ module Integrations
 
       def http_client
         LagoHttpClient::Client.new(endpoint_url, retries_on: [OpenSSL::SSL::SSLError])
+      end
+
+      # For Nango calls made inside a GraphQL request: short timeouts, and max_retries: 0 turns off
+      # Net::HTTP's own retry of an idempotent GET after a read timeout.
+      def request_http_client
+        LagoHttpClient::Client.new(endpoint_url, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0)
       end
 
       def endpoint_url
@@ -227,17 +275,12 @@ module Integrations
         SendWebhookJob.perform_later(
           "customer.tax_provider_error",
           customer,
-          provider:,
-          provider_code: integration.code,
-          provider_error: {
-            message:,
-            error_code: code
-          }
+          **self.class.tax_error_webhook_options(integration:, code:, message:)
         )
       end
 
       def secret_key
-        ENV["NANGO_SECRET_KEY"]
+        Integrations::Aggregator::BaseService.nango_secret_key
       end
 
       def error_webhook_code

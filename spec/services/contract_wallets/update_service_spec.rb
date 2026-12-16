@@ -112,7 +112,7 @@ describe ContractWallets::UpdateService do
   context "when the wallet has paid invoices" do
     let(:inbound) { create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, remaining_credit_amount_cents: 7_000) }
     let(:consumption) { create(:catalog_wallet_consumption, organization:, inbound_transaction: inbound, credit_amount_cents: 3_000) }
-    let(:params) { {priority: 20, applies_to: {include: [{type: "product", code: "api_calls"}]}} }
+    let(:params) { {priority: 20, scope: [{type: "contract", product_code: "api_calls"}]} }
 
     before do
       create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet)
@@ -130,7 +130,7 @@ describe ContractWallets::UpdateService do
 
   context "with taxes, a scope and metadata" do
     let(:params) do
-      {tax_codes: ["vat_20"], applies_to: {include: [{type: "product", code: "api_calls"}]}, metadata: {team: "growth"}}
+      {tax_codes: ["vat_20"], scope: [{type: "contract", product_code: "api_calls"}], metadata: {team: "growth"}}
     end
 
     before do
@@ -151,7 +151,7 @@ describe ContractWallets::UpdateService do
 
     {
       tax_codes: ["vat_20"],
-      applies_to: {include: [{type: "product", code: "api_calls"}]},
+      scope: [{type: "contract", product_code: "api_calls"}],
       metadata: {team: "growth"}
     }.each do |key, value|
       context "when only #{key} is sent" do
@@ -167,7 +167,7 @@ describe ContractWallets::UpdateService do
     end
 
     context "when they are emptied" do
-      let(:params) { {tax_codes: [], applies_to: {include: []}, metadata: nil} }
+      let(:params) { {tax_codes: [], scope: [], metadata: nil} }
 
       it "removes them" do
         expect(result).to be_success
@@ -188,14 +188,108 @@ describe ContractWallets::UpdateService do
       end
     end
 
+    context "when the scope is null" do
+      let(:params) { {scope: nil} }
+
+      it "leaves the selectors as they were" do
+        expect(result).to be_success
+        expect(contract_wallet.reload.selectors.map(&:selector_type)).to eq(["fee_type"])
+      end
+    end
+
     context "when a selector is refused" do
-      let(:params) { {priority: 20, tax_codes: [], applies_to: {include: [{type: "product", code: "unknown"}]}} }
+      let(:params) { {priority: 20, tax_codes: [], scope: [{type: "contract", product_code: "unknown"}]} }
 
       it "fails on that entry and changes nothing" do
         expect(result).not_to be_success
-        expect(result.error.messages).to eq({"applies_to.include[0].code": ["product_not_found"]})
+        expect(result.error.messages).to eq({"scope[0].product_code": ["product_not_found"]})
         expect(contract_wallet.reload).to have_attributes(priority: 10, updated_at: be < 1.hour.ago)
         expect(contract_wallet.taxes.count).to eq(1)
+      end
+    end
+  end
+
+  describe "wallet refresh" do
+    context "when the priority changes" do
+      let(:params) { {priority: 20} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when tax codes are sent with it" do
+        let(:params) { {priority: 20, tax_codes: ["vat_20"]} }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(contract_wallet.reload.priority).to eq(20)
+        end
+      end
+    end
+
+    context "when the scope is sent" do
+      let(:params) { {scope: [{type: "contract", product_code: "api_calls"}]} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when it is the stored scope" do
+        before { CatalogWalletSelectors::ReplaceService.call!(wallet: contract_wallet, scope: params[:scope]) }
+
+        it "flags nothing" do
+          expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when only with_product_filters changes on the stored scope" do
+        let(:params) { {scope: [{type: "contract", product_code: "api_calls", with_product_filters: true}]} }
+
+        before { CatalogWalletSelectors::ReplaceService.call!(wallet: contract_wallet, scope: [{type: "contract", product_code: "api_calls"}]) }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+    end
+
+    context "when the scope is null" do
+      let(:params) { {scope: nil} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when only the name changes" do
+      let(:params) { {name: "Credits"} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the priority is sent unchanged" do
+      let(:params) { {priority: 10} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
       end
     end
   end
@@ -237,7 +331,7 @@ describe ContractWallets::UpdateService do
       ["a metadata value that is not a string", {metadata: {seats: 5}}, {metadata: ["value_is_invalid"]}],
       ["tax codes that are not a list", {tax_codes: "vat_20"}, {tax_codes: ["value_is_invalid"]}],
       ["a top-up maximum below the minimum", {top_up_min_amount_cents: 1000, top_up_max_amount_cents: 999}, {top_up_max_amount_cents: ["value_is_out_of_range"]}, {top_up_max_amount_cents: {min: 1000}}],
-      ["an excluded scope", {applies_to: {exclude: []}}, {"applies_to.exclude": ["not_supported"]}]
+      ["a scope that is not a list", {scope: {}}, {scope: ["value_is_invalid"]}]
     ].each do |description, overrides, messages, meta|
       context "with #{description}" do
         let(:params) { {name: "Credits"}.merge(overrides) }
@@ -258,6 +352,42 @@ describe ContractWallets::UpdateService do
         expect(result).not_to be_success
         expect(result.error.resource).to eq("tax")
         expect(contract_wallet.reload.priority).to eq(10)
+      end
+    end
+  end
+
+  context "when the activity log is sent", :capture_kafka_messages, transaction: false do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:params) { {name: "Credits"} }
+    let(:logged_changes) { JSON.parse(kafka_messages.sole.fetch(:payload)).fetch("activity_object_changes") }
+
+    before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
+
+    it "carries the changed fields only" do
+      expect(result).to be_success
+      expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+    end
+
+    context "when another request changed the wallet after it was loaded" do
+      before do
+        contract_wallet
+        CatalogWallet.find(contract_wallet.id).update!(priority: 20)
+      end
+
+      it "leaves out the change of the other request" do
+        expect(result).to be_success
+        expect(contract_wallet.reload.priority).to eq(20)
+        expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+      end
+    end
+
+    context "when the update is refused" do
+      let(:params) { {priority: 51} }
+
+      it "sends nothing" do
+        expect(result).not_to be_success
+        expect(kafka_messages).to be_empty
       end
     end
   end

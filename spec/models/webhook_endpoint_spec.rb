@@ -11,6 +11,32 @@ RSpec.describe WebhookEndpoint do
 
   it { is_expected.to validate_presence_of(:webhook_url) }
 
+  describe "Scopes" do
+    describe ".listening_to" do
+      subject(:endpoints) { organization.webhook_endpoints.listening_to("subscription.termination_alert") }
+
+      let(:organization) { create(:organization, webhook_url: nil) }
+      let(:all_types_endpoint) { create(:webhook_endpoint, organization:, event_types: nil) }
+      let(:matching_endpoint) do
+        create(:webhook_endpoint, organization:, event_types: ["invoice.created", "subscription.termination_alert"])
+      end
+      let(:other_types_endpoint) { create(:webhook_endpoint, organization:, event_types: ["invoice.created"]) }
+      let(:empty_types_endpoint) { create(:webhook_endpoint, organization:, event_types: []) }
+
+      before do
+        all_types_endpoint
+        matching_endpoint
+        other_types_endpoint
+        empty_types_endpoint
+      end
+
+      it "returns the endpoints with no type filter or with the type" do
+        expect(empty_types_endpoint.reload.event_types).to eq([])
+        expect(endpoints).to match_array([all_types_endpoint, matching_endpoint])
+      end
+    end
+  end
+
   describe "validations" do
     subject(:webhook_endpoint) { build(:webhook_endpoint) }
 

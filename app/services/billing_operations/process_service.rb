@@ -14,6 +14,7 @@ module BillingOperations
       result.invoices = []
       result.has_more_operations = false
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
+        settle_due_grants if customer.organization.catalog_wallets_enabled?
         operations = due_operations.to_a
         made_progress = false
         operations.group_by { [invoice_kind(it), invoice_group_key(it)] }.each_value do |batch|
@@ -29,7 +30,8 @@ module BillingOperations
         result.invoices.each(&:reload)
         result.has_more_operations = made_progress && processable_operations.exists?
       end
-      raise @first_error if @first_error
+      failure = @first_error || @settle_error
+      raise failure if failure
 
       result
     rescue BaseService::FailedResult => error
@@ -39,6 +41,20 @@ module BillingOperations
     private
 
     attr_reader :customer, :timestamp
+
+    def settle_due_grants
+      due_catalog_wallets.each do |catalog_wallet|
+        settle_result = CatalogWallets::SettleDueGrantsService.call(catalog_wallet:, timestamp:)
+        @settle_error ||= settle_result.error if settle_result.failure?
+      end
+    end
+
+    def due_catalog_wallets
+      due_wallet_ids = CatalogWalletCreditAllocation.due_for_grant(timestamp)
+        .where(organization_id: customer.organization_id).select(:catalog_wallet_id)
+
+      customer.catalog_wallets.where(organization_id: customer.organization_id, id: due_wallet_ids).order(:id)
+    end
 
     def due_operations
       operations = processable_operations.earliest_per_contract_rate_card
@@ -114,6 +130,8 @@ module BillingOperations
         end
         complete_operations(operations)
       end
+      # The run keeps each invoice until it ends, while its fees are only needed by its own batch.
+      invoice&.association(:fees)&.reset
       invoice
     end
 
@@ -125,7 +143,7 @@ module BillingOperations
           :organization,
           :terms,
           {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
-          {rate_card: [:rates, {product: :billable_metric}]},
+          {rate_card: [:rates, {product: :billable_metric}, {product_filter: {values: :billable_metric_filter}}]},
           {rate_phases: :rate_override},
           {contract: :customer}
         ]}
@@ -163,9 +181,9 @@ module BillingOperations
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
         outputs = BillingOperations::ComputeInvoiceService.call!(
-          invoice:, billing_segments: segments, context:
+          invoice:, segments_by_operation:, context:
         ).outputs
-        raise EmptyInvoice if context == :finalize && invoice.fees.reload.empty?
+        raise EmptyInvoice if context == :finalize && !invoice.fees.exists?
 
         Invoices::ApplyInvoiceCustomSectionsService.call!(
           invoice:, resources: segments.map(&:contract).uniq.map do |resource|
@@ -175,6 +193,8 @@ module BillingOperations
         if context == :draft
           invoice.update!(status: :draft)
           notify_draft_created(invoice)
+        else
+          Invoices::FlagContractWalletsForRefreshService.call(invoice:)
         end
       end
       billed_segments = if context == :draft
@@ -199,7 +219,7 @@ module BillingOperations
           purchase_order_number: contract.purchase_order_number
         ).invoice
         items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
-        contexts = segments.map { Billing::Context.from(contract: it.contract) }
+        contexts = segments.map { Billing::Context.for_contract_rate_card(it.contract_rate_card) }
         fee_result = ::Fees::AdvanceChargesService.call!(
           invoice:, billing_contexts: contexts, metered_items: items,
           billing_at: operations.first.billing_at
@@ -231,6 +251,8 @@ module BillingOperations
     # The clock moves to the obligation after this one, in the same transaction as the billing.
     def complete_operations(operations)
       operations.each do |operation|
+        # Validating the invoice link reads the customer, which would otherwise load once per operation.
+        operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
         operation.contract_rate_card.update!(next_billing_at: next_planned_operation(operation)&.billing_at)
       end
@@ -277,6 +299,7 @@ module BillingOperations
 
     def notify_draft_created(invoice)
       customer.flag_wallets_for_refresh
+      Invoices::FlagContractWalletsForRefreshService.call(invoice:)
       SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
       return if invoice.tax_pending?

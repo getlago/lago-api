@@ -322,6 +322,42 @@ RSpec.describe Api::V1::InvoicesController do
         expect(metadata.first[:key]).to eq("Hello")
         expect(metadata.first[:value]).to eq("Hi")
       end
+
+      context "when the database refuses a key that a concurrent update has just added" do
+        let(:invoice) { create(:invoice, customer:, organization:, payment_status: :pending) }
+        let(:invoice_metadata) { create(:invoice_metadata, invoice:, key: "test", value: "1") }
+        let(:update_params) do
+          {
+            payment_status: "succeeded",
+            metadata: [
+              {id: invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        end
+
+        before do
+          # The concurrent request committed between the uniqueness check and the insert:
+          # only the unique index can refuse the key.
+          uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+            .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+          allow(uniqueness_validator).to receive(:validate_each)
+        end
+
+        it "returns a validation error on key without updating the invoice" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            status: 422,
+            error: "Unprocessable Entity",
+            code: "validation_errors",
+            error_details: {key: ["value_already_exist"]}
+          )
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice.metadata.pluck(:key, :value)).to eq([["test", "1"]])
+        end
+      end
     end
   end
 
@@ -840,6 +876,20 @@ RSpec.describe Api::V1::InvoicesController do
         # Request with unknown param should return cached count (2), not fresh count (3)
         get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, unknown_param: "value")
         expect(json[:meta][:total_count]).to eq(2)
+      end
+    end
+
+    context "with a customer filter after the organization's count is cached", cache: :memory do
+      before do
+        create_list(:invoice, 2, customer: create(:customer, organization:), organization:)
+        create(:invoice, customer:, organization:)
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1)
+      end
+
+      it "counts the customer's invoices apart" do
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, external_customer_id: customer.external_id)
+
+        expect(json[:meta][:total_count]).to eq(1)
       end
     end
   end

@@ -3,21 +3,29 @@
 module Api
   module V2
     module Plans
-      # Lists, shows, replaces, merges and removes the entitlements of a catalog plan, and removes one of their privilege
-      # values, with the v1 body, and the v2 response and errors.
+      # Lists, shows, grants and removes the entitlements of a catalog plan, and sets or removes one of their
+      # privilege values, with the v2 body, response and errors.
       class EntitlementsController < Api::V2::BaseController
-        include Api::EntitlementsErrors
-
         serializable_with ::V2::PlanEntitlementSerializer, root: :plan_entitlement, expand_on: []
 
+        cursor_paginated_index(::Entitlement::Entitlement)
+
         # Before the lookup, like the cursor of the paginated lists.
-        before_action :reject_pagination!, only: %i[index show create update destroy destroy_privilege]
+        before_action :reject_pagination!, except: :index
         before_action :find_catalog_plan
 
-        # Bounded by the entitlement limit of a catalog plan: returned whole, without pagination.
-        # The join drops the entitlements of a discarded feature, as v1 does.
         def index
-          render_plan_entitlements(catalog_plan.entitlements.joins(:feature).includes(:catalog_plan, :feature, values: :privilege).newest_first)
+          result = ::Entitlement::PlanEntitlementsQuery.call(
+            organization: current_organization,
+            pagination: cursor,
+            filters: {catalog_plan_id: catalog_plan.id}
+          )
+
+          if result.success?
+            render_plan_entitlements(result.entitlements)
+          else
+            render_error_response(result)
+          end
         end
 
         def show
@@ -44,12 +52,21 @@ module Api
           end
         end
 
-        # Removes one privilege value and renders the entitlement with the values it keeps.
-        def destroy_privilege
-          entitlement = find_entitlement
-          return not_found_error(resource: "feature") unless entitlement
+        # The feature, the privileges and the values are checked by the service under the plan lock.
+        def create
+          entitlement = params[:entitlement]
+          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlement)) unless entitlement.is_a?(ActionController::Parameters)
 
-          result = ::Entitlement::PlanEntitlementPrivilegeDestroyService.call(entitlement:, privilege_code: params[:privilege_code])
+          # permit drops a values that is not a list of objects, and a single object would fail on map.
+          values = entitlement[:values]
+          values_list = values.nil? || (values.is_a?(Array) && values.all?(ActionController::Parameters))
+          return validation_errors(errors: {values: ["value_is_invalid"]}) unless values_list
+
+          result = ::Entitlement::PlanEntitlementGrantService.call(
+            plan: catalog_plan,
+            feature_code: create_params[:feature_code],
+            values: create_params[:values].presence&.map(&:to_h)
+          )
 
           if result.success?
             render_plan_entitlement(result.entitlement)
@@ -58,43 +75,57 @@ module Api
           end
         end
 
-        # Replaces: discards the features and values left out of the body.
-        def create
-          update_entitlements(partial: false)
+        # The feature, the privilege and the value are checked by the service under the plan lock.
+        # `key?` keeps an explicit null, which the service refuses as value_is_mandatory.
+        def update_value
+          return missing_parameter_error(ActionController::ParameterMissing.new(:value)) unless params.key?(:value)
+
+          result = ::Entitlement::PlanEntitlementValueUpdateService.call(
+            plan: catalog_plan,
+            feature_code: params[:feature_code],
+            privilege_code: params[:privilege_code],
+            value: params[:value]
+          )
+
+          if result.success?
+            render_plan_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
         end
 
-        # Merges: keeps the features and values left out of the body.
-        def update
-          update_entitlements(partial: true)
+        def destroy_value
+          entitlement = find_entitlement(params[:feature_code])
+          return not_found_error(resource: "feature") unless entitlement
+
+          result = ::Entitlement::PlanEntitlementPrivilegeDestroyService.call(
+            entitlement:,
+            privilege_code: params[:privilege_code],
+            missing_value_resource: "entitlement_value"
+          )
+
+          if result.success?
+            render_plan_entitlement(result.entitlement)
+          else
+            render_error_response(result)
+          end
         end
 
         private
 
         attr_reader :catalog_plan
 
-        def update_entitlements(partial:)
-          permitted = params.slice(:entitlements).permit(entitlements: {})
-          # An empty map is valid, and a replace with it discards every entitlement. A missing or non-map value is a 400.
-          return missing_parameter_error(ActionController::ParameterMissing.new(:entitlements)) unless permitted.key?(:entitlements)
-
-          result = ::Entitlement::PlanEntitlementsUpdateService.call(
-            organization: current_organization,
-            plan: catalog_plan,
-            entitlements_params: permitted[:entitlements].to_h,
-            partial:
-          )
-
-          if result.success?
-            render_plan_entitlements(result.entitlements)
-          else
-            render_entitlements_error(result)
-          end
+        # Not params.expect, which raises on a root holding only a blank values. permit keeps an explicit null value,
+        # which the service refuses as value_is_mandatory.
+        def create_params
+          @create_params ||= params[:entitlement].permit(:feature_code, values: %i[privilege_code value])
         end
 
-        # A partial unique index allows one kept entitlement per feature and catalog plan.
-        def find_entitlement
+        # A partial unique index allows one kept entitlement per feature and catalog plan. The join leaves out a
+        # discarded feature.
+        def find_entitlement(feature_code = params[:code])
           catalog_plan.entitlements
-            .for_feature_code(params[:code])
+            .for_feature_code(feature_code)
             .preload(:catalog_plan, :feature, values: :privilege)
             .first
         end

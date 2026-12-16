@@ -9,6 +9,17 @@ RSpec.describe PlanRateCard do
 
   it { expect(described_class).to be_soft_deletable }
 
+  describe "enums" do
+    it do
+      expect(plan_rate_card).to define_enum_for(:billing_scope)
+        .backed_by_column_of_type(:enum)
+        .with_values(cycle: "cycle", segment: "segment")
+        .with_default(:cycle)
+        .with_prefix
+        .validating
+    end
+  end
+
   describe "associations" do
     it do
       expect(plan_rate_card).to belong_to(:organization)
@@ -20,6 +31,26 @@ RSpec.describe PlanRateCard do
   end
 
   describe "validations" do
+    describe "billing_scope validation" do
+      subject(:plan_rate_card) { build(:plan_rate_card, billing_scope:) }
+
+      let(:billing_scope) { "invalid" }
+
+      it "rejects an unknown scope without raising on assignment" do
+        expect(plan_rate_card).not_to be_valid
+        expect(plan_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+      end
+
+      context "when the scope is nil" do
+        let(:billing_scope) { nil }
+
+        it "requires a scope" do
+          expect(plan_rate_card).not_to be_valid
+          expect(plan_rate_card.errors.of_kind?(:billing_scope, :inclusion)).to be(true)
+        end
+      end
+    end
+
     describe "uniqueness of (catalog_plan, rate_card)" do
       it "rejects a duplicate catalog_plan / rate_card pair" do
         existing = create(:plan_rate_card)
@@ -54,6 +85,43 @@ RSpec.describe PlanRateCard do
 
         expect(build(:plan_rate_card, units: 0)).to be_valid
         expect(build(:plan_rate_card, units: nil)).to be_valid
+      end
+    end
+  end
+
+  describe "Scopes" do
+    describe ".priced" do
+      let(:organization) { create(:organization) }
+
+      it "takes the cards whose rate card has a rate" do
+        priced = create(:plan_rate_card, organization:, rate_card: create(:rate_card_rate, organization:).rate_card)
+        create(:plan_rate_card, organization:)
+
+        expect(described_class.priced).to contain_exactly(priced)
+      end
+    end
+
+    describe ".for_slice" do
+      let(:organization) { create(:organization) }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_card) { create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, product:)) }
+      let(:filter_card) do
+        create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, product:, product_filter:))
+      end
+
+      before do
+        product_card
+        filter_card
+        create(:plan_rate_card, organization:)
+      end
+
+      it "takes the cards whose rate card prices the product alone" do
+        expect(described_class.for_slice(product.id, nil)).to eq([product_card])
+      end
+
+      it "takes the cards whose rate card prices the product filter" do
+        expect(described_class.for_slice(product.id, product_filter.id)).to eq([filter_card])
       end
     end
   end

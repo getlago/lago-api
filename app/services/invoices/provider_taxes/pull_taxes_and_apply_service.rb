@@ -14,19 +14,33 @@ module Invoices
       def call
         return result.not_found_failure!(resource: "invoice") unless invoice
         return result.not_found_failure!(resource: "integration_customer") unless customer.tax_customer
-        return result unless invoice.pending? || invoice.draft? || invoice.subscription_gated?
+        return result unless invoice.pending? || invoice.draft? || invoice.gated?
         return result unless invoice.tax_pending?
 
         invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
         # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-        taxes_result = if invoice.draft? || invoice.subscription_gated? || invoice.regenerated_advance_charges?
+        taxes_result = if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
           Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
         end
 
         unless taxes_result.success?
-          create_error_detail(taxes_result.error)
+          if invoice.credit_purchase?
+            Invoices::CloseCreditPurchaseService.call!(
+              invoice:,
+              error_code: taxes_result.error.code,
+              error_message: taxes_result.error.error_message,
+              notify_customer: true
+            )
+            return result
+          end
+
+          Invoices::ProviderTaxes::RecordTaxErrorService.call!(
+            invoice:,
+            code: taxes_result.error.code,
+            message: taxes_result.error.error_message
+          )
           invoice.tax_status = "failed"
           invoice.status = "failed" unless invoice.draft?
           invoice.save!
@@ -36,6 +50,7 @@ module Invoices
         end
 
         provider_taxes = taxes_result.fees
+        settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
 
         ActiveRecord::Base.transaction do
           invoice.reload
@@ -61,15 +76,22 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
-          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService.call!(invoice:) unless invoice.draft?
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
+          # would skip the finalized invoice's webhook, documents and payment below.
+          RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+          if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+            customer.flag_wallets_for_refresh
+            Invoices::FlagContractWalletsForRefreshService.call(invoice:)
+          end
           invoice.reload
 
           result.invoice = invoice
         end
 
-        if invoice.subscription_gated?
-          Invoices::Payments::CreateService.call_async(invoice:)
+        if invoice.gated?
+          # A purchase that settles at finalization requests its payment once finalized.
+          Invoices::Payments::CreateService.call_async(invoice:) unless settles_at_finalization
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")
@@ -119,18 +141,16 @@ module Invoices
       end
 
       def should_create_credit_note_credit?
-        return false if invoice.draft?
-
-        !invoice.one_off?
+        !invoice.draft? && invoice.applies_customer_credits?
       end
 
       # A regenerated advance_charges invoice does not use the wallets of the customer.
       def should_create_applied_prepaid_credit?
-        return false if invoice.draft?
-        return false if invoice.one_off?
-        return false if invoice.regenerated_advance_charges?
-
-        invoice.total_amount_cents&.positive?
+        if invoice.draft? || !invoice.applies_customer_credits? || invoice.regenerated_advance_charges?
+          false
+        else
+          invoice.total_amount_cents&.positive?
+        end
       end
 
       def create_credit_note_credit
@@ -141,28 +161,12 @@ module Invoices
       end
 
       def create_applied_prepaid_credit
-        prepaid_credit_result = Credits::AppliedPrepaidCreditsService.call!(invoice:)
+        prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
         invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
       end
 
       def customer
         @customer ||= invoice.customer
-      end
-
-      def create_error_detail(error)
-        error_result = ErrorDetails::CreateService.call(
-          owner: invoice,
-          organization: invoice.organization,
-          params: {
-            error_code: :tax_error,
-            details: {
-              tax_error: error.code
-            }.tap do |details|
-              details[:tax_error_message] = error.error_message if error.error_message.present?
-            end
-          }
-        )
-        error_result.raise_if_error!
       end
     end
   end

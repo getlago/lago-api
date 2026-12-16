@@ -165,6 +165,38 @@ RSpec.describe Payment do
             end
           end
         end
+
+        context "when invoice is a credit purchase" do
+          let(:invoice_type) { :credit_purchase }
+
+          context "when payment type is manual" do
+            let(:payment_type) { "manual" }
+
+            context "when amount cents does not equal invoice total amount cents" do
+              it "adds an error" do
+                expect(errors.where(:amount_cents, :invalid_amount)).to be_present
+              end
+            end
+
+            context "when amount cents equals invoice total amount cents" do
+              let(:amount_cents) { payable.total_amount_cents }
+
+              it "does not add an error" do
+                expect(errors.where(:amount_cents, :invalid_amount)).not_to be_present
+              end
+            end
+          end
+
+          context "when payment type is provider" do
+            let(:payment_type) { "provider" }
+
+            context "when amount cents does not equal invoice total amount cents" do
+              it "does not add an error" do
+                expect(errors.where(:amount_cents, :invalid_amount)).not_to be_present
+              end
+            end
+          end
+        end
       end
 
       context "when payable is a payment request" do

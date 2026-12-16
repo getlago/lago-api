@@ -54,6 +54,8 @@ module Invoices
           flag_lifetime_usage_for_refresh unless product_catalog_invoice
           invoice.customer.flag_wallets_for_refresh
         end
+        # Whatever the total: the same total can be split differently between the contract's wallets.
+        Invoices::FlagContractWalletsForRefreshService.call(invoice:) if product_catalog_invoice
 
         preserve_subscription_fee_creation_date unless product_catalog_invoice
 
@@ -92,12 +94,12 @@ module Invoices
     end
 
     def refresh_product_catalog_fees!
-      segments = billing_segments
+      segments_by_operation = resolve_segments_by_operation
       reset_product_catalog_invoice_values!
 
       BillingOperations::ComputeInvoiceService.call!(
         invoice:,
-        billing_segments: segments,
+        segments_by_operation:,
         context: billing_segment_context
       )
     end
@@ -145,7 +147,7 @@ module Invoices
       end
     end
 
-    def billing_segments
+    def resolve_segments_by_operation
       operations = invoice.billing_operations
         .order(:target_cycle_started_at, :billing_at, :id)
         .includes(segments: [:rate_card_rate, :rate_override], contract_rate_card: [
@@ -159,7 +161,7 @@ module Invoices
       result.not_allowed_failure!(code: "missing_billing_operations").raise_if_error! if operations.empty?
 
       pricing_units = pricing_units_by_code(operations.map(&:contract_rate_card))
-      operations.flat_map do |operation|
+      operations.index_with do |operation|
         BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments
       end
     end

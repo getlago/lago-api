@@ -274,6 +274,8 @@ module Types
     field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
     field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
+    field :create_nango_connect_session, mutation: Mutations::Integrations::Nango::CreateConnectSession
+
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
 
@@ -296,6 +298,9 @@ module Types
     field :destroy_api_key, mutation: Mutations::ApiKeys::Destroy
     field :rotate_api_key, mutation: Mutations::ApiKeys::Rotate
     field :update_api_key, mutation: Mutations::ApiKeys::Update
+
+    field :create_scim_token, mutation: Mutations::ScimTokens::Create
+    field :revoke_scim_token, mutation: Mutations::ScimTokens::Revoke
 
     field :create_pricing_unit, mutation: Mutations::PricingUnits::Create
     field :update_pricing_unit, mutation: Mutations::PricingUnits::Update

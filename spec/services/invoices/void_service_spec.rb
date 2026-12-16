@@ -79,6 +79,22 @@ RSpec.describe Invoices::VoidService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice:)
         end
 
+        context "when the invoice is in QuickBooks" do
+          before do
+            create(:integration_resource, integration: create(:quickbooks_integration), syncable: invoice, resource_type: :invoice)
+          end
+
+          it "enqueues the QuickBooks void" do
+            expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+          end
+        end
+
+        it "enqueues no QuickBooks void for an invoice in another accounting integration" do
+          create(:integration_resource, integration: create(:xero_integration), syncable: invoice, resource_type: :invoice)
+
+          expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
         it "marks the invoice's payment overdue as false" do
           expect { void_service.call }.to change(invoice, :payment_overdue).from(true).to(false)
         end

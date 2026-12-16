@@ -88,6 +88,12 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       expect(Invoices::TransitionToFinalStatusService).to have_received(:call).with(invoice:)
     end
 
+    it "enqueues no contract snapshot cleanup for a subscription invoice" do
+      described_class.call(invoice:)
+
+      expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).not_to have_been_enqueued
+    end
+
     context "with a non-recurring invoice" do
       let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
 
@@ -191,9 +197,22 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
         end
 
         it "deletes the recurring snapshots of the contract only" do
-          described_class.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
 
           expect(ContractRecurringAggregationSnapshot.pluck(:contract_id)).to eq([other_contract.id])
+        end
+
+        context "when the cleanup fails" do
+          before do
+            allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
+          end
+
+          it "finalizes the invoice and leaves the cleanup to a job enqueued after the commit" do
+            expect { described_class.call(invoice:) }
+              .to have_enqueued_job_after_commit(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).with(invoice)
+            expect(invoice.reload).to be_finalized
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
+          end
         end
 
         context "with another draft of the contract" do
@@ -205,7 +224,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
           end
 
           it "keeps them for that draft" do
-            described_class.call!(invoice:)
+            perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
 
             expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
           end

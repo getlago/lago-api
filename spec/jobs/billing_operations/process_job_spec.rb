@@ -192,7 +192,7 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
 
     before do
       allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
-        if args.fetch(:billing_segments).any? { |segment| segment.contract_rate_card_id == failing_card.id }
+        if args.fetch(:segments_by_operation).keys.any? { |operation| operation.contract_rate_card_id == failing_card.id }
           raise BaseService::FailedResult.new(failure, "cannot bill")
         end
 
@@ -246,6 +246,80 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
         expect(failing_operations.map { it.reload.invoice_id }).to eq([nil, nil])
         expect(failing_card.fees).to be_empty
         expect(failing_card.reload.next_billing_at).to eq(Time.utc(2026, 2, 1))
+      end
+    end
+  end
+
+  context "with a due contract wallet credit allocation" do
+    let(:organization) { create(:organization, webhook_url: nil, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:timestamp) { Time.utc(2026, 2, 1) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:credit_allocation) do
+      create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+        next_grant_at: Time.utc(2026, 2, 1))
+    end
+
+    before { credit_allocation }
+
+    context "when the customer's wallet lock is held" do
+      before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
+
+      it "retries the billing run until the grant is settled" do
+        with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+          expect { perform_job }.to have_enqueued_job(described_class).with(customer.id)
+        end
+
+        expect(customer.invoices.count).to eq(0)
+        expect(operations.first.reload.processed_at).to be_nil
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+
+        perform_enqueued_jobs(only: described_class)
+
+        expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+          status: "settled", source_cycle_started_at: Time.utc(2026, 2, 1)
+        )
+        expect(customer.invoices.count).to eq(1)
+        expect(operations.first.reload.processed_at).to eq(timestamp)
+
+        expect { described_class.perform_now(customer.id) }.not_to change {
+          [CatalogWalletTransaction.where(catalog_wallet:).count, customer.invoices.count]
+        }
+      end
+
+      context "with an invoice grace period" do
+        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+
+        it "retries the billing run after its draft invoice until the grant is settled" do
+          with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+            expect { perform_job }.to have_enqueued_job(described_class).with(customer.id)
+          end
+
+          expect(customer.invoices.sole).to be_draft
+          expect(operations.first.reload.processed_at).to eq(timestamp)
+          expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+
+          perform_enqueued_jobs(only: described_class)
+
+          expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+            status: "settled", source_cycle_started_at: Time.utc(2026, 2, 1)
+          )
+          expect(customer.invoices.count).to eq(1)
+        end
+      end
+    end
+
+    context "when the settle fails with a validation error" do
+      before do
+        allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+          .and_return(BaseService::Result.new.single_validation_failure!(field: :base, error_code: "invalid"))
+      end
+
+      it "bills the due operation then fails without a retry" do
+        expect { perform_job }.to raise_error(BaseService::ValidationFailure)
+        expect(enqueued_jobs(only: [described_class])).to be_empty
+        expect(operations.first.reload.processed_at).to eq(timestamp)
+        expect(customer.invoices.count).to eq(1)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
       end
     end
   end

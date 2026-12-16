@@ -5,6 +5,8 @@ module Integrations
     module Taxes
       module Invoices
         class CreateDraftService < BaseService
+          SERVER_ERROR_CODES = [500, 503, 504].freeze
+
           # reuse_tax_rates: the caller only needs an estimate (a wallet ongoing balance), so the
           # rates of an earlier answer may price it without calling the provider. Invoices and
           # previews never pass it, they always get the provider's exact answer.
@@ -38,6 +40,7 @@ module Integrations
             raise Integrations::Aggregator::TaskInProgressError if task_in_progress_error?(e)
             raise Integrations::Aggregator::TaskExpiredError if task_expired_error?(e)
             raise Integrations::Aggregator::OrchestratorFailureError if orchestrator_failure_error?(e)
+            raise Integrations::Aggregator::ServerError, "#{e.error_code}: #{e.error_body}" if server_error?(e)
 
             code = code(e)
             message = message(e)
@@ -50,6 +53,11 @@ module Integrations
           private
 
           attr_reader :reuse_tax_rates, :provider_answered
+
+          # A refused purchase hears of it from Invoices::CloseCreditPurchaseService, once its close commits.
+          def notify_tax_error?
+            super && !invoice.credit_purchase?
+          end
 
           def rates_cache
             return unless reuse_tax_rates && DraftTaxRatesCache.enabled?
@@ -94,6 +102,10 @@ module Integrations
 
           def track_rates(outcome)
             Yabeda.tax_providers.draft_tax_rates_cache_total.increment({provider: integration.provider_key, outcome:})
+          end
+
+          def server_error?(http_error)
+            SERVER_ERROR_CODES.include?(http_error.error_code.to_i)
           end
 
           # NOTE: Throttling happens here, so an answer served from the cache doesn't use up the

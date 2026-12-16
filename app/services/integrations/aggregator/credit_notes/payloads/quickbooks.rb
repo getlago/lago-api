@@ -21,15 +21,15 @@ module Integrations
           end
 
           # The input of the Nango quickbooks-create-refund-receipt action for the refund: money paid back from the
-          # deposit account payments use, with no open credit left on the customer.
+          # refund account, with no open credit left on the customer.
           def refund_receipt_body
             check_credit_note!
-            raise failure("invalid_mapping") unless deposit_account
+            raise failure("refund_account_missing") unless refund_account
 
             sales_document(refund_lines, refund_tax_cents).merge(
               "privateNote" => refund_private_note,
               "requestId" => "#{credit_note.id}-refund",
-              "depositToAccountRef" => {"value" => deposit_account.external_id}
+              "depositToAccountRef" => {"value" => refund_account.external_id}
             )
           end
 
@@ -69,11 +69,15 @@ module Integrations
 
           private
 
+          # QuickBooks caps DocNumber at 21 characters, and a credit note number is its invoice number plus
+          # "-CN001". A longer number is left out, so QuickBooks numbers the document, and the customer memo carries
+          # the Lago number on every document for reconciliation.
           def sales_document(document_lines, tax_cents)
             {
               "customerRef" => {"value" => integration_customer.external_customer_id},
               "txnDate" => txn_date,
-              "docNumber" => credit_note.number,
+              "docNumber" => (credit_note.number unless document_number_too_long?(credit_note.number)),
+              "customerMemo" => {"value" => "Credit note #{credit_note.number}"},
               "currencyRef" => {"value" => credit_note.currency},
               "line" => document_lines.map do |line|
                 {
@@ -92,7 +96,7 @@ module Integrations
                 "txnTaxCodeRef" => {"value" => tax_mapping.external_id},
                 "totalTax" => money(tax_cents)
               }
-            }
+            }.compact
           end
 
           # The refund receipt gets the refund's share of the tax and of every line, the credit memo the rest, so
@@ -126,15 +130,19 @@ module Integrations
             end
           end
 
-          def deposit_account
-            @deposit_account ||= lookup_collection_mapping(:account, with_fallback_item: false)
+          # The refund account mapping, or the payment deposit account when none is mapped, so an integration that
+          # only maps the deposit account keeps syncing refunds. A billing entity's mappings come before the
+          # organization's, as each billing entity can bank elsewhere. The fallback item is an Item, never an account.
+          def refund_account
+            @refund_account ||= integration.integration_collection_mappings
+              .select { |mapping| (mapping.refund_account? || mapping.account?) && [billing_entity&.id, nil].include?(mapping.billing_entity_id) }
+              .min_by { |mapping| [mapping.billing_entity_id ? 0 : 1, mapping.refund_account? ? 0 : 1] }
           end
 
-          # Refuses the credit note before anything is sent, in the order of the invoice payload: currency, number,
-          # mappings, tax code, then amounts.
+          # Refuses the credit note before anything is sent, in the order of the invoice payload: currency, mappings,
+          # tax code, then amounts.
           def check_credit_note!
             raise failure("unsupported_currency") unless supported_currency?(currency)
-            raise failure("document_number_too_long") if document_number_too_long?(credit_note.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error

@@ -207,6 +207,60 @@ RSpec.describe RealtimeUsage do
     end
   end
 
+  describe ".billing_segment_unsupported_reason" do
+    subject(:reason) { described_class.billing_segment_unsupported_reason(metered_item) }
+
+    let(:organization) { create(:organization) }
+    let(:billable_metric) { create(:sum_billable_metric, organization:) }
+    let(:product) { create(:product, :metered, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+    let(:rate_model) { "standard" }
+    let(:rate_card_rate) { build(:rate_card_rate, organization:, rate_card:, rate_model:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:) }
+    let(:billing_segment) { build(:billing_segment, organization:, contract_rate_card:, rate_card_rate:) }
+    let(:metered_item) { Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:) }
+
+    it "serves an arrears card on a supported model and metric" do
+      expect(reason).to be_nil
+      expect(described_class.supported_billing_segment?(metered_item)).to be(true)
+    end
+
+    context "with a percentage rate" do
+      let(:rate_model) { "percentage" }
+
+      it { expect(reason).to eq("unsupported_charge_model") }
+    end
+
+    context "with an aggregation the buckets cannot recompose" do
+      let(:billable_metric) { create(:unique_count_billable_metric, organization:) }
+
+      it { expect(reason).to eq("unsupported_aggregation_type") }
+    end
+
+    context "with a card billed in advance" do
+      let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
+
+      it { expect(reason).to eq("pay_in_advance") }
+    end
+
+    context "with a prorated card" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+      let(:rate_card) { create(:rate_card, organization:, product:, proration: true) }
+
+      it { expect(reason).to eq("prorated") }
+    end
+
+    context "with a recurring metric" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+
+      it "reads events even with recurring sums on, as the product buckets hold no snapshot" do
+        organization.enable_feature_flag!(:realtime_usage_recurring_sum)
+
+        expect(reason).to eq("recurring_metric")
+      end
+    end
+  end
+
   describe ".supported_charge?" do
     subject(:supported) { described_class.supported_charge?(charge) }
 

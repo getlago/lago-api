@@ -131,9 +131,10 @@ module Invoices
       end
 
       # Delay the first auto-payment for orgs using hosted checkout so it can't race a manual checkout
-      # and double-charge; skip flows that pay synchronously (gated subs, auto wallet top-ups).
+      # and double-charge; skip flows that pay synchronously (gated subs, auto wallet top-ups, credit purchases).
       def defer_for_checkout_organization?
         return false unless invoice.payment_attempts.zero?
+        return false if invoice.credit_purchase?
         return false if (invoice.credit? || invoice.one_off?) && skip_credit_invoice_delay?
         return false if invoice.subscription? && invoice.subscription_payment_gated?
         return false if non_manual_wallet_topup?
@@ -258,7 +259,7 @@ module Invoices
       end
 
       def payment_reference
-        if invoice.subscription_gated?
+        if invoice.gated?
           "#{invoice.billing_entity.name} - Invoice #{invoice.id}"
         else
           "#{invoice.billing_entity.name} - Invoice #{invoice.number}"

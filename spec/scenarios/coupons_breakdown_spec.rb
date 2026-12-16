@@ -337,6 +337,127 @@ describe "Coupons breakdown Spec", :premium do
   #
   # Customer's "paid" = sum of invoice totals; "refund" = sum of credit notes issued.
   # Net cash-out = paid - refund.
+  context "when a plan limited coupon targets the subscription fee only" do
+    it "discounts the subscription fee and leaves the charges untouched" do
+      create_metric({name: "Storage", code: "storage", aggregation_type: "sum_agg", field_name: "gb"})
+      bm = organization.billable_metrics.find_by(code: "storage")
+
+      travel_to(DateTime.new(2023, 1, 1)) do
+        create_or_update_customer({external_id: "cust-1"})
+
+        create_plan(
+          {
+            name: "Premium",
+            code: "premium_plan",
+            interval: "monthly",
+            amount_cents: 5_000,
+            amount_currency: "EUR",
+            pay_in_advance: false,
+            charges: [
+              {billable_metric_id: bm.id, charge_model: "standard", properties: {amount: "1"}}
+            ]
+          }
+        )
+
+        create_coupon(
+          {
+            name: "3 months free of charge",
+            code: "welcome_offer",
+            coupon_type: "percentage",
+            percentage_rate: "100",
+            frequency: "recurring",
+            frequency_duration: 3,
+            expiration: "no_expiration",
+            applies_to: {
+              plan_codes: ["premium_plan"],
+              fee_types: ["subscription"]
+            }
+          }
+        )
+        apply_coupon({external_customer_id: "cust-1", coupon_code: "welcome_offer"})
+
+        create_subscription({external_customer_id: "cust-1", external_id: "sub-1", plan_code: "premium_plan"})
+      end
+
+      subscription = organization.subscriptions.find_by(external_id: "sub-1")
+      travel_to(DateTime.new(2023, 1, 15)) { ingest_event(subscription, bm, 80) }
+
+      travel_to(DateTime.new(2023, 2, 1)) { perform_billing }
+
+      customer = organization.customers.find_by(external_id: "cust-1")
+      invoice = customer.invoices.sole
+
+      expect(invoice.fees.subscription.sole).to have_attributes(
+        amount_cents: 5_000,
+        precise_coupons_amount_cents: 5_000.0
+      )
+      expect(invoice.fees.charge.sole).to have_attributes(
+        amount_cents: 8_000, # 80 units x 1 EUR
+        precise_coupons_amount_cents: 0.0
+      )
+      expect(invoice.coupons_amount_cents).to eq(5_000)
+      expect(invoice.total_amount_cents).to eq(8_000)
+      expect(customer.applied_coupons.active.sole.frequency_duration_remaining).to eq(2)
+    end
+
+    context "with a pay in advance charge billed between subscription invoices" do
+      it "keeps the periods for the subscription invoices" do
+        create_metric({name: "Seats", code: "seats", aggregation_type: "sum_agg", field_name: "seats"})
+        bm = organization.billable_metrics.find_by(code: "seats")
+
+        travel_to(DateTime.new(2023, 1, 1)) do
+          create_or_update_customer({external_id: "cust-1"})
+
+          create_plan(
+            {
+              name: "Premium",
+              code: "premium_plan",
+              interval: "monthly",
+              amount_cents: 5_000,
+              amount_currency: "EUR",
+              pay_in_advance: false,
+              charges: [
+                {billable_metric_id: bm.id, charge_model: "standard", pay_in_advance: true, invoiceable: true, properties: {amount: "1"}}
+              ]
+            }
+          )
+
+          create_coupon(
+            {
+              name: "3 months free of charge",
+              code: "welcome_offer",
+              coupon_type: "percentage",
+              percentage_rate: "100",
+              frequency: "recurring",
+              frequency_duration: 3,
+              expiration: "no_expiration",
+              applies_to: {
+                plan_codes: ["premium_plan"],
+                fee_types: ["subscription"]
+              }
+            }
+          )
+          apply_coupon({external_customer_id: "cust-1", coupon_code: "welcome_offer"})
+
+          create_subscription({external_customer_id: "cust-1", external_id: "sub-1", plan_code: "premium_plan"})
+        end
+
+        subscription = organization.subscriptions.find_by(external_id: "sub-1")
+        # three pay in advance charge invoices in January, none with a subscription fee
+        [10, 15, 20].each { |day| travel_to(DateTime.new(2023, 1, day)) { ingest_event(subscription, bm, 5) } }
+
+        travel_to(DateTime.new(2023, 2, 1)) { perform_billing }
+
+        customer = organization.customers.find_by(external_id: "cust-1")
+        subscription_invoice = customer.invoices.joins(:fees).merge(Fee.subscription).sole
+
+        expect(customer.invoices.count).to eq(4)
+        expect(subscription_invoice.coupons_amount_cents).to eq(5_000) # 100% of the first month's subscription fee
+        expect(customer.applied_coupons.sole.frequency_duration_remaining).to eq(2)
+      end
+    end
+  end
+
   context "with progressive billing and coupons", transaction: false do
     let(:start_time) { DateTime.new(2025, 1, 1) }
     let(:bm) do

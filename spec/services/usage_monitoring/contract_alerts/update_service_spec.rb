@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   subject(:result) { described_class.call(alert:, params:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:) }
 
   let(:contract) { create(:contract, organization:, customer:) }
@@ -288,19 +288,6 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
 
       it "does not track the contract" do
         expect(result).to be_failure
-        expect(UsageMonitoring::ContractActivity.count).to eq(0)
-      end
-    end
-
-    context "without the contract_alerts flag" do
-      let(:other_organization) { create(:organization, feature_flags: %w[product_catalog]) }
-      let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
-      let(:alert) do
-        create(:contract_alert, organization: other_organization, contract_external_id: contract.external_id, name: "Spend", thresholds: nil)
-      end
-
-      it "does not track the contract" do
-        expect(result).to be_success
         expect(UsageMonitoring::ContractActivity.count).to eq(0)
       end
     end

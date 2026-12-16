@@ -3,9 +3,22 @@
 class CatalogWalletCreditAllocation < ApplicationRecord
   include CreditAllocationRule
 
+  # The grant clock moves on every recompute: versioned, it would push edits out of PaperTrail's version limit.
+  self.paper_trail_options = paper_trail_options.merge(ignore: %w[next_grant_at])
+
   belongs_to :catalog_wallet, -> { with_discarded }
 
   has_many :transactions, class_name: "CatalogWalletTransaction", foreign_key: :credit_allocation_id, inverse_of: :credit_allocation
+
+  scope :due_for_grant, ->(timestamp) { billing_cycle.where(next_grant_at: ..timestamp) }
+
+  scope :with_granted_billing_cycles, -> {
+    grants = CatalogWalletTransaction.counted_grants
+      .where(CatalogWalletTransaction.arel_table[:credit_allocation_id].eq(arel_table[:id]))
+      .select(Arel.star.count)
+
+    select(arel_table[Arel.star], Arel::Nodes::Grouping.new(grants.arel).as("granted_billing_cycles"))
+  }
 
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
 end
@@ -21,6 +34,7 @@ end
 #  credit_amount_cents                 :bigint           not null
 #  deleted_at                          :datetime
 #  invoice_requires_successful_payment :boolean
+#  next_grant_at                       :datetime
 #  priority                            :integer          default(50), not null
 #  purchase_amount_cents               :bigint
 #  threshold_amount_cents              :bigint
@@ -34,6 +48,7 @@ end
 #
 # Indexes
 #
+#  index_catalog_wallet_credit_allocations_on_next_grant_at     (next_grant_at) WHERE (deleted_at IS NULL)
 #  index_catalog_wallet_credit_allocations_on_organization_id   (organization_id)
 #  index_catalog_wallet_credit_allocations_on_wallet_and_code   (catalog_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
 #  index_catalog_wallet_credit_allocations_one_ongoing_balance  (catalog_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::catalog_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))

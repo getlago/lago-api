@@ -92,6 +92,10 @@ class BillableMetric < ApplicationRecord
     AGGREGATION_TYPES_PAYABLE_IN_ADVANCE.include?(aggregation_type.to_sym)
   end
 
+  def recurring_balance?
+    recurring? && (sum_agg? || unique_count_agg? || weighted_sum_agg?)
+  end
+
   # Ingestion accepts any property value, so a pay-in-advance sum skips a value that is not a
   # number, as the in-arrears aggregation does.
   def pay_in_advance_value_valid?(properties)
@@ -105,6 +109,11 @@ class BillableMetric < ApplicationRecord
     charges
       .where("EXISTS (SELECT 1 FROM plans WHERE plans.id = charges.plan_id AND plans.deleted_at IS NULL)")
       .exists?
+  end
+
+  # A discarded product still counts, so deleting the product never unlocks the metric's fields.
+  def attached_to_product?
+    Product.with_discarded.where(organization_id:, billable_metric_id: id).exists?
   end
 
   private

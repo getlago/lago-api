@@ -49,6 +49,7 @@ RSpec.describe Mutations::Integrations::Quickbooks::Create, :premium do
   end
 
   before do
+    stub_nango_connections
     organization.update!(premium_integrations: ["quickbooks"])
     stub_request(:get, connection_url).to_return(status: response_status, body: response_body)
   end
@@ -169,7 +170,15 @@ RSpec.describe Mutations::Integrations::Quickbooks::Create, :premium do
   end
 
   context "when the realm id is used in another organization" do
-    before { create(:quickbooks_integration, organization: create(:organization), code:, settings: {realm_id:}) }
+    before do
+      create(
+        :quickbooks_integration,
+        organization: create(:organization),
+        code:,
+        settings: {realm_id:},
+        secrets: {connection_id: "quickbooks-other-connection"}.to_json
+      )
+    end
 
     it "creates the integration" do
       expect { result }.to change(Integrations::QuickbooksIntegration, :count).by(1)
