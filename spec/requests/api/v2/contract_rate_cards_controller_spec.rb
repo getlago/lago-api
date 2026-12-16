@@ -389,10 +389,12 @@ RSpec.describe Api::V2::ContractRateCardsController do
     end
 
     context "when a contract credit allocation names the rate card's product" do
-      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
 
-      before { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: rate_card.product) }
+      before do
+        organization.enable_feature_flag!(:catalog_wallets)
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: rate_card.product)
+      end
 
       it "refuses the removal and keeps the applied rate card" do
         subject
