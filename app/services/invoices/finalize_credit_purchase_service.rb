@@ -19,12 +19,14 @@ module Invoices
 
       ActiveRecord::Base.transaction do
         with_credit_purchase_lock(invoice, wallet_transaction) do
-          next unless finalizable?(wallet_transaction)
-
-          # The purchase keeps the dates its taxes were computed with: no re-dating at payment.
-          Invoices::FinalizeService.call!(invoice:)
-          CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
-          enqueue_finalization_effects
+          if finalizable?(wallet_transaction)
+            # The purchase keeps the dates its taxes were computed with: no re-dating at payment.
+            Invoices::FinalizeService.call!(invoice:)
+            CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+            enqueue_finalization_effects
+          elsif invoice.finalized? && invoice.payment_succeeded?
+            CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+          end
         end
       end
 
