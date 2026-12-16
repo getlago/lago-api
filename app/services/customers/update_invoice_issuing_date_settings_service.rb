@@ -20,8 +20,11 @@ module Customers
 
       ActiveRecord::Base.transaction do
         if customer.changed? && customer.save!
-          customer.invoices.draft.preload(:billing_entity, :billing_operations).find_each do |invoice|
-            update_draft_dates(invoice)
+          customer.invoices.draft.preload(:billing_entity).find_in_batches do |drafts|
+            contracts, subscriptions = drafts.partition(&:contract?)
+            ActiveRecord::Associations::Preloader.new(records: contracts, associations: :billing_operations).call
+            ActiveRecord::Associations::Preloader.new(records: subscriptions, associations: :invoice_subscriptions).call
+            drafts.each { |invoice| update_draft_dates(invoice) }
           end
 
           customer.invoices.ready_to_be_finalized.find_each do |invoice|
@@ -59,6 +62,7 @@ module Customers
     end
 
     def update_draft_dates(invoice)
+      invoice.customer = customer
       billing_entity_settings = invoice.issuing_date_billing_entity
       recurring = invoice.recurring?
       previous = Invoices::IssuingDateService.new(customer_settings: previous_issuing_date_settings, billing_entity_settings:, recurring:)

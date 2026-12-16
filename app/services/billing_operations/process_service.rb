@@ -169,9 +169,6 @@ module BillingOperations
     def create_contract_invoice(segments, segments_by_operation)
       contract = segments.first.contract
       operations = segments_by_operation.filter_map { |operation, planned_segments| operation if planned_segments.any? }
-      invoice = nil
-      outputs = {}
-      context = nil
       ActiveRecord::Base.transaction(requires_new: true) do
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, billing_entity: contract.billing_entity || customer.billing_entity,
@@ -194,18 +191,27 @@ module BillingOperations
           invoice.update!(status: :draft)
           notify_draft_created(invoice)
         else
+          billed = operations.select do |operation|
+            segments_by_operation.fetch(operation).any? { |segment| outputs.fetch(segment).any? }
+          end
+          restore_processing_date(invoice, billed) if billed.size < operations.size
+          operations = billed
           Invoices::FlagContractWalletsForRefreshService.call(invoice:)
         end
+        operations.each { |operation| operation.invoice = invoice }
+        invoice
       end
-      billed_segments = if context == :draft
-        segments
-      else
-        outputs.filter_map { |segment, fees| segment if fees.any? }
-      end
-      operations_with_billed_segments(billed_segments, segments_by_operation).each { |operation| operation.invoice = invoice }
-      invoice
     rescue EmptyInvoice
       nil
+    end
+
+    # A renewal without fees cannot anchor another operation's immediate invoice.
+    def restore_processing_date(invoice, billed_operations)
+      issuing_date = invoice.expected_finalization_date
+      return if invoice.issuing_date == issuing_date
+      return if Invoice.recurring_contract?(billed_operations, at: timestamp, timezone: invoice.timezone)
+
+      invoice.update!(issuing_date:, payment_due_date: invoice.snapshotted_payment_term.due_date_for(issuing_date))
     end
 
     def regroup_paid_fees(operations, segments, segments_by_operation)

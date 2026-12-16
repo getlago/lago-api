@@ -538,11 +538,15 @@ class Invoice < ApplicationRecord
   end
 
   def issuing_date_on_finalization
+    today = Time.current.in_time_zone(customer.applicable_timezone).to_date
+    # Immediate billing already applied the period-end adjustment unless finalization was delayed.
+    return issuing_date if contract? && generating? && today <= expected_finalization_date
+
     adjustment = customer.applicable_subscription_invoice_issuing_date_adjustment(billing_entity: issuing_date_billing_entity)
     if adjustment == "keep_anchor" && recurring?
       issuing_date
     else
-      Time.current.in_time_zone(customer.applicable_timezone).to_date
+      today
     end
   end
 

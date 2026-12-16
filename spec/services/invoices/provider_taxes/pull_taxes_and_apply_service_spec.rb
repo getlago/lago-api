@@ -306,6 +306,51 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result.invoice.applied_taxes.count).to eq(2)
         end
 
+        context "when a contract is finalized before the projected date" do
+          let(:invoice) do
+            create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract,
+              tax_status: :pending, issuing_date: Date.new(2026, 12, 10), expected_finalization_date: Date.new(2026, 12, 10),
+              payment_term: {term_type: "net", days: 30}, net_payment_term: 30, payment_due_date: Date.new(2027, 1, 9))
+          end
+
+          around { |example| travel_to(Time.utc(2026, 12, 8, 12)) { example.run } }
+
+          it "sends Anrok the final issue and tax dates" do
+            described_class.call!(invoice:)
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-08", "tax_date" => "2026-12-08")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 8), payment_due_date: Date.new(2027, 1, 7) # Dec 8 + net 30
+            )
+          end
+
+          context "with Avalara" do
+            let(:integration_tax) { create(:avalara_integration, organization:) }
+            let(:integration_customer_tax) { create(:avalara_customer, integration: integration_tax, customer:) }
+
+            it "submits the date saved on the final invoice" do
+              described_class.call!(invoice:)
+
+              expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 8))
+              expect(nango_action_payloads.sole.dig("input", 0, "issuing_date")).to eq(invoice.issuing_date.iso8601)
+            end
+          end
+
+          context "when the provider rejects the invoice" do
+            let(:body) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/error_script_response.json")) }
+
+            before { stub_nango_action(status: 501, body:) }
+
+            it "keeps the original dates" do
+              described_class.call!(invoice:)
+
+              expect(invoice.reload).to have_attributes(
+                status: "failed", issuing_date: Date.new(2026, 12, 10), payment_due_date: Date.new(2027, 1, 9)
+              )
+            end
+          end
+        end
+
         context "with a contract renewal that keeps its anchor" do
           let(:customer) { create(:customer, organization:, billing_entity:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
           let(:invoice) do
@@ -322,6 +367,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           it "keeps the issuing date when the provider responds later" do
             travel_to(Time.utc(2026, 2, 4)) { described_class.call!(invoice:) }
 
+            expect(nango_action_payloads.sole.dig("input", 0, "issuing_date")).to eq("2026-02-01")
             expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 1))
           end
         end

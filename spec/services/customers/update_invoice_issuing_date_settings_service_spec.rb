@@ -88,8 +88,10 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
         end
 
         it "moves both finalization dates but only the termination issue and due dates" do
-          travel_to(billing_at) { described_class.call!(customer:, params:) }
+          queries = travel_to(billing_at) { capture_sql { described_class.call!(customer:, params:) } }
 
+          expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
+          expect(queries.grep(/FROM "invoice_subscriptions"/)).to be_empty
           expect(invoice_to_be_finalized.reload).to have_attributes(
             issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1),
             expected_finalization_date: Date.new(2026, 2, 3)
@@ -200,6 +202,14 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
       before do
         create(:invoice_subscription, invoice: invoice_to_be_finalized, organization:, recurring:)
         create(:invoice_subscription, invoice: invoice_to_not_be_finalized, organization:, recurring:)
+      end
+
+      it "loads subscriptions once and reuses the customer across drafts" do
+        queries = capture_sql { described_class.call!(customer:, params:) }
+
+        expect(queries.grep(/FROM "invoice_subscriptions"/).size).to eq(1)
+        expect(queries.grep(/FROM "billing_operations"/)).to be_empty
+        expect(queries.grep(/SELECT "customers".* FROM "customers"/)).to be_empty
       end
 
       context "with current_period_end + keep_anchor" do

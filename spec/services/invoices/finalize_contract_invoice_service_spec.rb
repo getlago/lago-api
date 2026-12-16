@@ -220,6 +220,24 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
         expect(invoice.payment_due_date).to eq(Date.new(2027, 1, 7)) # 2026-12-08 + net 30 days
       end
 
+      context "when an on-time renewal is retried the next day" do
+        let(:contract) { create(:contract, customer:, organization:) }
+
+        before do
+          create(:billing_operation, organization:, invoice:, customer:, reason: :periodic_continuation,
+            billing_at: Time.utc(2026, 12, 7), processed_at: Time.utc(2026, 12, 7, 12),
+            contract_rate_card: create(:contract_rate_card, organization:, contract:))
+        end
+
+        it "preserves the original issue and due dates" do
+          travel_to(Time.utc(2026, 12, 8, 10)) { result }
+
+          expect(invoice.reload.status).to eq("finalized")
+          expect(invoice.issuing_date).to eq(issuing_date)
+          expect(invoice.payment_due_date).to eq(payment_due_date)
+        end
+      end
+
       context "when the invoice is finalized on time" do
         let(:issuing_date) { Date.new(2026, 12, 1) }
         let(:expected_finalization_date) { Date.new(2026, 12, 1) }

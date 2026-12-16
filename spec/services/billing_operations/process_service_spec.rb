@@ -1462,13 +1462,33 @@ RSpec.describe BillingOperations::ProcessService do
       end
 
       context "without a grace period" do
-        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0) }
+        let(:customer) do
+          create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0,
+            subscription_invoice_issuing_date_anchor: "current_period_end", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+        end
 
-        it "links only the operation that produced a fee" do
+        it "links only the operation that produced a fee and keeps its renewal anchor" do
           invoice = result.invoices.sole
           expect(invoice).to be_finalized
+          expect(invoice.issuing_date).to eq(Date.new(2026, 1, 31))
           expect(invoice.billing_operations.pluck(:id)).to eq([fixed_operation.id])
           expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
+        end
+
+        context "when only a termination produces a fee" do
+          let(:fixed_operation) do
+            create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: fixed_card,
+              action_type: "close_fixed_arrears", reason: :contract_termination, billing_at: cursor, target_cycle_started_at:)
+          end
+
+          it "does not anchor the invoice to the empty renewal" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations).to eq([fixed_operation])
+            expect(invoice).not_to be_recurring
+            expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+            expect(invoice.payment_due_date).to eq(Date.new(2026, 2, 1))
+          end
         end
       end
 

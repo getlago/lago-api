@@ -166,8 +166,9 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
         let(:reason) { :periodic_continuation }
 
         it "preserves the anchor when billed on the same customer-local day" do
-          travel_to(Time.utc(2026, 2, 3, 2)) { described_class.call!(invoice:) }
+          queries = travel_to(Time.utc(2026, 2, 3, 2)) { capture_sql { described_class.call!(invoice:) } }
 
+          expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
           expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 4))
         end
 

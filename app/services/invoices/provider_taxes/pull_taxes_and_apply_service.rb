@@ -22,7 +22,11 @@ module Invoices
         taxes_result = if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
-          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+          # Keep the projection on failure, and save the date sent to the provider on success.
+          contract_issuing_date = invoice.issuing_date_on_finalization if invoice.contract?
+          invoice.with(issuing_date: contract_issuing_date || invoice.issuing_date) do
+            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+          end
         end
 
         unless taxes_result.success?
@@ -59,7 +63,7 @@ module Invoices
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
-            invoice.issuing_date = invoice.issuing_date_on_finalization
+            invoice.issuing_date = contract_issuing_date || invoice.issuing_date_on_finalization
             invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
           end
 
