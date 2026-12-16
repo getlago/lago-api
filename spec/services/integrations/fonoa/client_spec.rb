@@ -18,7 +18,7 @@ RSpec.describe Integrations::Fonoa::Client do
         price_includes_tax: false,
         date: "2026-12-14T00:00:00+01:00",
         description: "lago_invoice:secret_description",
-        items: [{id: "1", unit_price: 49.3, quantity: 1, tax_category_code: "fs_0504020000"}]
+        items: [{id: "1", unit_price: described_class.unit_price(4930, "EUR"), quantity: 1, tax_category_code: "fs_0504020000"}]
       }
     }
   end
@@ -67,18 +67,23 @@ RSpec.describe Integrations::Fonoa::Client do
   before { stub_const("LagoHttpClient::Client::RETRY_BACKOFF_RANGE", 0.0..0.0) }
 
   describe ".unit_price" do
-    it "returns a Float built from integer cents" do
-      expect(described_class.unit_price(4930, "EUR")).to eq(49.3)
-      expect(described_class.unit_price(4930, "EUR")).to be_a(Float)
+    def json_price(amount_cents, currency)
+      {unit_price: described_class.unit_price(amount_cents, currency)}.to_json
+    end
+
+    it "serializes the exact decimal as a JSON number, without a Float" do
+      expect(described_class.unit_price(4930, "EUR")).to be_a(JSON::Fragment)
+      expect(json_price(4930, "EUR")).to eq('{"unit_price":49.3}')
     end
 
     it "uses the subunit of the currency" do
-      expect(described_class.unit_price(4933, "JPY")).to eq(4933.0)
-      expect(described_class.unit_price(12_345, "KWD")).to eq(12.345)
+      expect(json_price(4933, "JPY")).to eq('{"unit_price":4933.0}')
+      expect(json_price(12_345, "KWD")).to eq('{"unit_price":12.345}')
     end
 
-    it "serializes as a JSON number" do
-      expect({unit_price: described_class.unit_price(4930, "EUR")}.to_json).to eq('{"unit_price":49.3}')
+    it "keeps every digit of a large amount" do
+      # 1 234 567 890 123 456 789 cents is past the 15 significant digits a Float keeps.
+      expect(json_price(1_234_567_890_123_456_789, "EUR")).to eq('{"unit_price":12345678901234567.89}')
     end
   end
 
@@ -158,7 +163,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns an unexpected error" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_code).to eq("unexpected_error")
         expect(result.error.error_message).to eq("Fonoa answered HTTP 404")
       end
     end
@@ -168,7 +173,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns an unexpected error" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_code).to eq("unexpected_error")
         expect(result.error.error_message).to eq("Fonoa answered HTTP 202 with a body that is not a JSON object")
       end
     end
@@ -224,7 +229,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns calculation_not_found" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("calculation_not_found")
+        expect(result.error.error_code).to eq("calculation_not_found")
       end
     end
 
@@ -266,7 +271,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns an unexpected error" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_code).to eq("unexpected_error")
         expect(result.error.error_message).to eq("Fonoa answered HTTP 200 with a body that is not a JSON object")
       end
     end
@@ -276,7 +281,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns an unexpected error" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_code).to eq("unexpected_error")
         expect(result.error.error_message).to eq("Fonoa answered HTTP 200 with a body that is not a JSON object")
       end
     end
@@ -295,7 +300,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns an unexpected error" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("unexpected_error")
+        expect(result.error.error_code).to eq("unexpected_error")
       end
     end
 
@@ -310,8 +315,9 @@ RSpec.describe Integrations::Fonoa::Client do
 
         it "returns a validation error with each field and message" do
           expect(result).to be_failure
-          expect(result.error).to be_a(BaseService::ServiceFailure)
-          expect(result.error.code).to eq("validation")
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error.third_party).to eq("Fonoa")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("customer_zip_code: Missing parameter; Transaction.items: too many line items")
         end
       end
@@ -324,7 +330,7 @@ RSpec.describe Integrations::Fonoa::Client do
         end
 
         it "returns the field and the message" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq(
             "Transaction.items: Your calculation request contains too many line items. " \
             "Please contact support if you believe this limit should be increased"
@@ -340,7 +346,7 @@ RSpec.describe Integrations::Fonoa::Client do
         end
 
         it "returns the code and the message" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq(
             "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
             "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
@@ -352,7 +358,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { '{"errors": [{"code": "001", "message": "Missing parameter"}]}' }
 
         it "uses the error code as the field" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("001: Missing parameter")
         end
       end
@@ -361,7 +367,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { '{"message": "Invalid request"}' }
 
         it "uses the message" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("Invalid request")
         end
       end
@@ -370,7 +376,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { '{"errors": ["bad"], "message": "Invalid request"}' }
 
         it "uses the top-level message" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("Invalid request")
         end
       end
@@ -379,7 +385,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { '{"errors": [{"type": "validation"}], "message": "Invalid request"}' }
 
         it "uses the top-level message" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("Invalid request")
         end
       end
@@ -388,7 +394,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { '{"errors": [{"type": "validation"}]}' }
 
         it "falls back to the status" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("Fonoa answered HTTP 400")
         end
       end
@@ -397,7 +403,7 @@ RSpec.describe Integrations::Fonoa::Client do
         let(:body) { "Bad Request" }
 
         it "falls back to the status" do
-          expect(result.error.code).to eq("validation")
+          expect(result.error.error_code).to eq("validation")
           expect(result.error.error_message).to eq("Fonoa answered HTTP 400")
         end
       end
@@ -410,7 +416,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
         it "returns invalid_api_key without retrying" do
           expect(result).to be_failure
-          expect(result.error.code).to eq("invalid_api_key")
+          expect(result.error.error_code).to eq("invalid_api_key")
           expect(result.error.error_message).to eq("Fonoa refused the API key")
           expect(WebMock).to have_requested(:get, calculation_url).once
         end
@@ -423,7 +429,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
       it "returns calculation_not_found" do
         expect(result).to be_failure
-        expect(result.error.code).to eq("calculation_not_found")
+        expect(result.error.error_code).to eq("calculation_not_found")
         expect(result.error.error_message).to eq("Fonoa has no calculation with this id")
       end
     end
@@ -463,7 +469,7 @@ RSpec.describe Integrations::Fonoa::Client do
 
         it "returns an unexpected error" do
           expect(result).to be_failure
-          expect(result.error.code).to eq("unexpected_error")
+          expect(result.error.error_code).to eq("unexpected_error")
           expect(result.error.error_message).to eq("Fonoa answered HTTP #{other_status}")
         end
       end

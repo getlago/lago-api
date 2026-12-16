@@ -4,8 +4,10 @@ require "lago_http_client"
 
 module Integrations
   module Fonoa
-    # Calls the Fonoa tax API directly, without Nango. Soft errors are returned as service failures,
-    # read by the tax services as `error.code` and `error.error_message`; throttling and transient errors are raised.
+    # Calls the Fonoa tax API directly, without Nango. Soft errors are returned as third party failures,
+    # read by the tax services as `error.error_code` and `error.error_message`; throttling and transient errors are raised.
+    # A 400 keeps Fonoa's message, which names the missing or invalid field: it is the only hint a user gets
+    # to fix the customer or the invoice, and it stays in the organization's own invoice error details.
     class Client
       Result = BaseResult[:calculation]
 
@@ -21,9 +23,12 @@ module Integrations
         Errno::EPIPE
       ].uniq.freeze
 
-      # BigDecimal#to_json writes a string, and Fonoa expects a number. Integer cents give the shortest Float, which serializes as the decimal value.
+      THIRD_PARTY = "Fonoa"
+
+      # BigDecimal#to_json writes a string, and Fonoa expects a number: the fragment writes the exact decimal as one.
       def self.unit_price(amount_cents, currency)
-        amount_cents.fdiv(Money::Currency.new(currency).subunit_to_unit)
+        amount = BigDecimal(amount_cents.to_s) / Money::Currency.new(currency).subunit_to_unit
+        JSON::Fragment.new(amount.to_s("F"))
       end
 
       def initialize(integration:)
@@ -94,12 +99,12 @@ module Integrations
       def handle_error(result, status:, body:, method:, path:, calculation_lookup:)
         case status
         when 400
-          result.service_failure!(code: "validation", message: validation_message(body))
+          failure(result, "validation", message: validation_message(body))
         when 401, 403
-          result.service_failure!(code: "invalid_api_key", message: "Fonoa refused the API key")
+          failure(result, "invalid_api_key", message: "Fonoa refused the API key")
         when 404
           if calculation_lookup
-            result.service_failure!(code: "calculation_not_found", message: "Fonoa has no calculation with this id")
+            failure(result, "calculation_not_found", message: "Fonoa has no calculation with this id")
           else
             unexpected_status(result, status)
           end
@@ -133,15 +138,16 @@ module Integrations
         [field, error["message"]].compact_blank.join(": ")
       end
 
+      def failure(result, code, message:)
+        result.third_party_failure!(third_party: THIRD_PARTY, error_code: code, error_message: message)
+      end
+
       def unexpected_status(result, status)
-        result.service_failure!(code: "unexpected_error", message: "Fonoa answered HTTP #{status}")
+        failure(result, "unexpected_error", message: "Fonoa answered HTTP #{status}")
       end
 
       def unexpected_body(result, status)
-        result.service_failure!(
-          code: "unexpected_error",
-          message: "Fonoa answered HTTP #{status} with a body that is not a JSON object"
-        )
+        failure(result, "unexpected_error", message: "Fonoa answered HTTP #{status} with a body that is not a JSON object")
       end
 
       def parse(body)
