@@ -1373,6 +1373,33 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with a connection code" do
+      let(:payment_params) { {connection_code: "gocardless_eu"} }
+
+      it "calls retry service with the connection code" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(Invoices::Payments::RetryService).to have_received(:call)
+          .with(invoice:, payment_method_params: nil, connection_code: "gocardless_eu")
+      end
+
+      context "when the connection code is unknown" do
+        before do
+          allow(Invoices::Payments::RetryService).to receive(:call).and_return(
+            Invoices::Payments::RetryService::Result.new.single_validation_failure!(field: :connection_code, error_code: "connection_not_found")
+          )
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(connection_code: ["connection_not_found"])
+        end
+      end
+    end
+
     context "when invoice does not exist" do
       let(:invoice_id) { SecureRandom.uuid }
 
