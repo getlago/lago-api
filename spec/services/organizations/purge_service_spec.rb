@@ -137,26 +137,57 @@ RSpec.describe Organizations::PurgeService do
     end
   end
 
-  context "when a previous run swept part of the versions", :versioning, cache: :memory do
+  context "when a previous run swept part of the versions", :versioning do
+    subject(:result) { described_class.call(organization:, time_budget:, versions_cursor:) }
+
     let(:swept) { create(:customer_applied_tax, customer:).tap(&:destroy!) }
     let(:left) { create(:customer_applied_tax, customer:).tap(&:destroy!) }
+    # The sweep reads again the chunk below its cursor: one id here, which the cursor puts past the swept versions.
+    let(:versions_cursor) { detached_version_ids(swept).max + 1 }
+    let(:left_version_ids) { detached_version_ids(left) }
 
     before do
-      # The sweep reads again the chunk below its cursor: one id here, which the cursor puts past the swept versions.
       stub_const("#{described_class}::VERSIONS_CHUNK", 1)
       swept
-      Rails.cache.write("organizations/purge/#{organization.id}/versions_cursor", detached_version_ids(swept).max + 1)
-      left
+      versions_cursor
+      left_version_ids
     end
 
-    it "sweeps the versions after the last one it read" do
+    it "sweeps the versions after the last one it read, and returns where it stopped" do
       expect(result.finished).to be(true)
       expect(PaperTrail::Version.where(id: detached_version_ids(swept))).to be_present
-      expect(PaperTrail::Version.where(id: detached_version_ids(left))).to be_empty
+      expect(PaperTrail::Version.where(id: left_version_ids)).to be_empty
+      expect(result.versions_cursor).to be >= left_version_ids.max
     end
 
     def detached_version_ids(applied_tax)
       PaperTrail::Version.where(item_type: "Customer::AppliedTax", item_id: applied_tax.id).ids
+    end
+  end
+
+  context "when other organizations write versions throughout the sweep", :versioning do
+    # Fails rather than hang if the sweep waits for `versions` to stop growing.
+    let(:time_budget) { 5.seconds }
+
+    before do
+      create(:customer_applied_tax, customer:).destroy!
+      other_snapshot = {"organization_id" => create(:organization).id}.to_json
+      # Every statement of the sweep writes a version of another organization, even one that deletes nothing.
+      ActiveRecord::Base.connection.execute(<<~SQL)
+        CREATE FUNCTION purge_spec_busy_versions() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO versions (item_type, item_id, event, object, created_at)
+          VALUES ('Customer::AppliedTax', gen_random_uuid(), 'destroy', '#{other_snapshot}', now());
+          RETURN NULL;
+        END
+        $$;
+        CREATE TRIGGER purge_spec_busy_versions AFTER DELETE ON versions FOR EACH STATEMENT EXECUTE FUNCTION purge_spec_busy_versions();
+      SQL
+    end
+
+    it "finishes once a pass finds no version of the organization" do
+      expect(result.finished).to be(true)
+      expect(PaperTrail::Version.where("object ->> 'organization_id' = ?", organization.id)).to be_empty
     end
   end
 

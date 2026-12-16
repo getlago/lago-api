@@ -4,7 +4,7 @@ module Organizations
   # Deletes every row of an organization from PostgreSQL, in SQL so that soft-deleted rows go too and no callback fires.
   # Each batch commits on its own and costs the same whatever the organization's size, so a run can stop at any time.
   class PurgeService < BaseService
-    Result = BaseResult[:finished, :deleted_counts]
+    Result = BaseResult[:finished, :deleted_counts, :versions_cursor]
 
     LOCK_TIMEOUT = "5s"
     STATEMENT_TIMEOUT = "2min"
@@ -12,9 +12,11 @@ module Organizations
     # The ids of `versions` read per statement by the sweep, and swept again below its end.
     VERSIONS_CHUNK = 50_000
 
-    def initialize(organization:, time_budget:, batch_size: nil)
+    # versions_cursor: where the sweep of `versions` stopped in a previous run, as returned in `result.versions_cursor`.
+    def initialize(organization:, time_budget:, batch_size: nil, versions_cursor: 0)
       @organization = organization
       @time_budget = time_budget
+      @versions_cursor = versions_cursor.to_i
       @batch_size_override = batch_size && Integer(batch_size)
       super
     end
@@ -38,13 +40,14 @@ module Organizations
 
     private
 
-    attr_reader :organization, :time_budget, :batch_size_override, :deadline
+    attr_reader :organization, :time_budget, :batch_size_override, :deadline, :versions_cursor
 
     # Returns whether the organization is gone.
     def purge
       @deadline = monotonic_now + time_budget.to_f
       result.finished = false
       result.deleted_counts = Hash.new(0)
+      result.versions_cursor = versions_cursor
 
       loop do
         plan.tables.each do |table|
@@ -167,25 +170,26 @@ module Organizations
     # A `destroy` version outlives its row, and its snapshot is the only link left to the organization. Returns false
     # once the time budget is spent.
     def purge_detached_versions
-      cursor = Rails.cache.read(versions_cursor_key).to_i
+      cursor = versions_cursor
 
       loop do
+        deleted = 0
         last_id = max_version_id
 
         while cursor < last_id
           return false if out_of_time?
 
           upper = [cursor + VERSIONS_CHUNK, last_id].min
-          sweep_versions(cursor, upper)
-          cursor = upper
-          Rails.cache.write(versions_cursor_key, cursor, expires_in: 30.days)
+          deleted += sweep_versions(cursor, upper)
+          cursor = result.versions_cursor = upper
         end
 
         # Ids are handed out before commit, so a version committed late can land below the cursor.
         return false if out_of_time?
 
-        sweep_versions([cursor - VERSIONS_CHUNK, 0].max, cursor)
-        return true if max_version_id <= cursor
+        deleted += sweep_versions([cursor - VERSIONS_CHUNK, 0].max, cursor)
+        # Other organizations keep writing versions: the sweep ends on a pass that finds none of this one.
+        return true if deleted.zero?
       end
     end
 
@@ -203,6 +207,7 @@ module Organizations
         SQL
       end
       count("versions", deleted)
+      deleted
     end
 
     def max_version_id
@@ -263,10 +268,6 @@ module Organizations
 
     def batch_size(table)
       batch_size_override || plan.batch_size(table)
-    end
-
-    def versions_cursor_key
-      "organizations/purge/#{organization.id}/versions_cursor"
     end
 
     def quoted(table)
