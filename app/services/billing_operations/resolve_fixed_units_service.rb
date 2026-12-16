@@ -38,7 +38,7 @@ module BillingOperations
 
     def arrears_inputs(segment)
       intervals = units_intervals(segment)
-      inputs = {units: intervals.last.units, units_intervals: intervals.map(&:as_json)}
+      inputs = {units: intervals.last.units, units_intervals: intervals}
       return inputs unless obligation.terms.prorated && intervals.many?
 
       duration = elapsed_seconds(segment.started_at, segment.ended_at)

@@ -208,7 +208,7 @@ module Contracts
       end
       obligation.segments.map do |segment|
         BillingSegments::BuildService.call!(
-          contract_rate_card: card, **obligation.pricing_inputs_for(segment).merge(quantities.fetch(segment, {})), pricing_units_by_code: @pricing_units_by_code
+          contract_rate_card: card, **obligation.pricing_inputs_for(segment), units: quantities.dig(segment, :units), pricing_units_by_code: @pricing_units_by_code
         ).billing_segment
       end
     end

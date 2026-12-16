@@ -15,8 +15,10 @@ module BillingOperations
       return result if operation.units_change? && !contract_rate_card.needs_reconciliation?
 
       inputs = fixed_units_inputs
-      obligation.segments.each_with_index do |segment, position|
+      segments = operation.units_change? ? inputs.keys : obligation.segments
+      segments.each_with_index do |segment, position|
         attributes = {proration_ratio: obligation.proration_ratio_for(segment)}.merge(inputs.fetch(segment, {}))
+        attributes[:units_intervals] = attributes[:units_intervals].map(&:as_json) if attributes[:units_intervals]
         operation.segments.create!(organization: contract_rate_card.organization, position:,
           started_at: segment.started_at, ended_at: segment.ended_at, rate_card_rate: segment.rate,
           rate_override: obligation.cycle.phase.rate_override, **attributes)
