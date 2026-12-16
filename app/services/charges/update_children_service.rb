@@ -4,8 +4,6 @@ module Charges
   class UpdateChildrenService < BaseService
     Result = BaseResult[:charge]
 
-    LOCK_TIMEOUT_SECONDS = 5
-
     def initialize(charge:, params:, old_parent_attrs:, old_parent_applied_pricing_unit_attrs:, child_ids:)
       @charge = charge
       @params = params
@@ -39,28 +37,19 @@ module Charges
 
     attr_reader :charge, :params, :old_parent, :child_ids
 
-    # Locked per child rather than per parent: the batches of one cascade hold disjoint children and run
-    # in parallel, while two cascades of the same parent still never update the same child concurrently.
+    # Batches of one cascade hold disjoint children, so they never wait for each other. The row lock re-reads the
+    # child: another cascade or a subscription override may have changed it since the batch was loaded.
     def update_child(child_charge)
-      Charge.transaction do
-        Charge.with_advisory_lock!(
-          "cascade_update_charge_#{child_charge.id}",
-          transaction: true,
-          timeout_seconds: LOCK_TIMEOUT_SECONDS
-        ) do
-          # Another cascade may have updated the child while this one waited for the lock.
-          child_charge.reload
-
-          Charges::UpdateService.call!(
-            charge: child_charge,
-            params:,
-            cascade_options: {
-              cascade: true,
-              equal_properties: old_parent.equal_properties?(child_charge),
-              equal_applied_pricing_unit_rate: old_parent.equal_applied_pricing_unit_rate?(child_charge)
-            }
-          )
-        end
+      child_charge.with_lock("FOR NO KEY UPDATE") do
+        Charges::UpdateService.call!(
+          charge: child_charge,
+          params:,
+          cascade_options: {
+            cascade: true,
+            equal_properties: old_parent.equal_properties?(child_charge),
+            equal_applied_pricing_unit_rate: old_parent.equal_applied_pricing_unit_rate?(child_charge)
+          }
+        )
       end
     end
   end

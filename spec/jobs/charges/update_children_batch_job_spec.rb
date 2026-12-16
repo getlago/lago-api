@@ -27,4 +27,20 @@ RSpec.describe Charges::UpdateChildrenBatchJob do
 
     expect(Charges::UpdateChildrenService).to have_received(:call!)
   end
+
+  describe "retry_on" do
+    [ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked].each do |error_class|
+      context "when a #{error_class} error is raised" do
+        before { allow(Charges::UpdateChildrenService).to receive(:call!).and_raise(error_class) }
+
+        it "retries 25 times, then raises" do
+          assert_performed_jobs(25, only: [described_class]) do
+            expect do
+              described_class.perform_later(child_ids:, params:, old_parent_attrs:, old_parent_applied_pricing_unit_attrs:)
+            end.to raise_error(error_class)
+          end
+        end
+      end
+    end
+  end
 end
