@@ -11,6 +11,6 @@ RSpec.describe Customers::RetryViesCheckJob do
 
     described_class.perform_now(customer.id)
 
-    expect(Customers::ViesCheckService).to have_received(:call).with(customer:)
+    expect(Customers::ViesCheckService).to have_received(:call).with(customer:, tax_identification_number: nil)
   end
 end
