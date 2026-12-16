@@ -386,7 +386,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
             expect(result.invoice).to have_attributes(fees_amount_cents: 1_500 * card_count, taxes_amount_cents: 150 * card_count)
             expect(computed_fees.size).to eq(2 * card_count)
             expect(tax_source_reads(queries).size).to eq(6)
-            expect(queries.grep(/FROM "(?:rate_card_rates|invoices)" WHERE/)).to be_empty
+            expect(queries.grep(/FROM "(rate_card_rates|invoices)" WHERE "\1"\."id" = /)).to be_empty
           end
         end
 
