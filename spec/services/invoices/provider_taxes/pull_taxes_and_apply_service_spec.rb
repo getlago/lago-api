@@ -528,6 +528,22 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             v1_wallet
           end
 
+          context "when all contract fees are zero" do
+            let(:fixed_product_fee) { create_contract_fee(fixed_rate, 0) }
+            let(:usage_product_fee) { create_contract_fee(usage_rate, 0) }
+            let(:body) do
+              response = JSON.parse(super())
+              response["succeededInvoices"].sole["fees"] = []
+              response.to_json
+            end
+
+            it "reports a zero line without spending wallet credit" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(status: "finalized", total_amount_cents: 0)
+              expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(hash_including("amount_cents" => 0))
+              expect(wallet.transactions.outbound).to be_empty
+            end
+          end
+
           context "with a second wallet taxed on purchase" do
             let(:credit) { 2_000 }
             let(:before_wallet) do

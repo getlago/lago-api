@@ -18,6 +18,7 @@ module Invoices
       if customer_provider_taxation? && invoice.should_apply_provider_tax?
         if finalizing && invoice.contract? && paid_in_full_before_tax?
           Invoices::ComputeAmountsFromFees.call!(invoice:, provider_taxes: [])
+          invoice.tax_status = :succeeded
           result.invoice = invoice
           return result
         end
