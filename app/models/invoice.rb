@@ -674,8 +674,20 @@ class Invoice < ApplicationRecord
 
   def should_sync_invoice?
     !self_billed && finalized? &&
-      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_invoices } &&
+      accounting_integration&.sync_invoices == true &&
       !product_catalog?
+  end
+
+  def accounting_integration_customer
+    @accounting_integration_customer ||= if accounting_connection
+      accounting_connection.integration_customer
+    else
+      default_accounting_integration_customer
+    end
+  end
+
+  def accounting_integration
+    accounting_integration_customer&.integration
   end
 
   def should_sync_hubspot_invoice?
@@ -761,6 +773,13 @@ class Invoice < ApplicationRecord
     else
       customer.legacy_crm_customer(type)
     end
+  end
+
+  def default_accounting_integration_customer
+    return unless customer
+
+    connections = customer.integration_customers.where(category: InvoiceConnection::CATEGORIES[:accounting]).to_a
+    connections.one? ? connections.first : connections.find(&:is_default?)
   end
 
   def document_url_anchor_date
