@@ -1,0 +1,70 @@
+# Entitlement writes on a catalog plan send no plan.updated, and entitlement writes on a contract send no
+# contract.updated: each write sends only its plan_entitlement.* or contract_entitlement.* event. Every REST v2 write
+# and the two GraphQL catalog plan mutations are covered. Legacy plans keep plan.updated
+# (spec/scenarios/entitlements/legacy/events_without_catalog.yml).
+# Entitlement::PlanEntitlementsUpdateService#call sends plan.updated only `unless catalog_plan?`, as do
+# Entitlement::PlanEntitlementPrivilegeDestroyService#call and Entitlement::PlanEntitlementDestroyService#call; the
+# contract services send contract_entitlement.* only (Entitlement::Concerns::ContractEntitlementEventsConcern).
+kind: flow
+description: sends no plan.updated or contract.updated for entitlement writes
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - delete: plans/pro/entitlements/seats/values/max
+  # Set again, so that the contract writes below have a plan value to pin over and reset to.
+  - patch: plans/pro/entitlements/seats/values/max
+    body: { value: 30 }
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: sso, privileges: [{ privilegeCode: enabled, value: "true" }] }
+    permissions: [plans:update]
+  - graphql: |
+      mutation($input: RemoveCatalogPlanEntitlementInput!) {
+        removeCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input: { catalogPlanId: $catalog_plan.lago_id, featureCode: sso }
+    permissions: [plans:update]
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan_entitlement.created }
+        - { webhook_type: plan_entitlement.updated }
+        - { webhook_type: plan_entitlement.updated }
+        - { webhook_type: plan_entitlement.updated }
+        - { webhook_type: plan_entitlement.created }
+        - { webhook_type: plan_entitlement.deleted }
+
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - delete: contracts/ctr/entitlements/seats/values/max
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - delete: contracts/ctr/entitlements/sso
+  - delete: contracts/ctr/entitlements/seats
+  - webhooks: { types: [contract_entitlement.*, contract.*, plan.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: contract_entitlement.updated }
+        - { webhook_type: contract_entitlement.updated }
+        - { webhook_type: contract_entitlement.created }
+        - { webhook_type: contract_entitlement.deleted }
+        - { webhook_type: contract_entitlement.deleted }

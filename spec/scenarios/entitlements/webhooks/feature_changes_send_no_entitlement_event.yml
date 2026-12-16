@@ -1,0 +1,70 @@
+# A feature granted on a catalog plan, pinned on one contract and only inherited by another. Its name update, the
+# deletion of one of its privileges and its deletion send feature.updated or feature.deleted only: no
+# plan_entitlement.*, contract_entitlement.*, plan.updated or contract.updated. The entitlement fan-out of a feature
+# or privilege delete is left out on purpose (one delete can reach every plan and contract); this scenario checks
+# that nothing is sent, and pins no fan-out.
+# Entitlement::FeatureUpdateService#call, Entitlement::PrivilegeDestroyService#call and
+# Entitlement::FeatureDestroyService#call send feature.* and plan.updated for legacy plans (Feature#plans) only.
+kind: flow
+description: sends only feature events when a feature granted on plans and contracts is renamed or deleted
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  other: customer
+  seats:
+    type: feature
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: min, value_type: integer }
+  catalog_plan: { code: pro }
+  inheriting: { type: contract, external_id: ctr_inherit }
+  pinning: { type: contract, external_id: ctr_pin, external_customer_id: $other.external_id }
+
+steps:
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }, { privilege_code: min, value: 1 }]
+  - put: contracts/ctr_pin/entitlements/seats/values/min
+    body: { value: 5 }
+  - webhooks
+
+  - put: features/seats
+    body: { feature: { name: Seats renamed } }
+  - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, object_type: feature }
+
+  # min held a plan value and a contract pin: both are discarded without an entitlement event.
+  - delete: features/seats/privileges/min
+  - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, object_type: feature }
+  - get: contracts/ctr_pin/entitlements/seats
+    as: pinned
+  - expect:
+      $pinned:
+        exact:
+          lago_contract_id: $pinning.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+
+  - delete: features/seats
+  - webhooks: { types: [feature.*, plan.*, plan_entitlement.*, contract.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.deleted, object_type: feature }
+  - get: contracts/ctr_inherit/entitlements
+    as: inherited
+  - get: plans/pro/entitlements
+    as: plan_entitlements
+  - expect:
+      $inherited: []
+      $plan_entitlements: []

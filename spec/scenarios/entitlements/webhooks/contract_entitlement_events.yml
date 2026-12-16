@@ -1,0 +1,116 @@
+# The contract_entitlement.* webhooks, each body compared whole: the contract entitlement render after the write,
+# or before it for a removal. A pinned value, a removed plan value and a reset send updated; a grant of a feature the
+# plan lacks sends created; the removal of a contract feature or of a plan feature sends deleted. No contract.updated
+# is sent.
+# Entitlement::Concerns::ContractEntitlementEventsConcern#send_contract_entitlement_events sends them, called by
+# Entitlement::ContractEntitlementUpdateService#send_entitlement_events (pin, grant),
+# Entitlement::ContractFeaturePrivilegeRemoveService (null value), Entitlement::ContractEntitlementValueResetService
+# (reset) and Entitlement::ContractFeatureRemoveService (feature removal); V2::ContractEntitlementSerializer renders
+# them.
+kind: flow
+description: sends one contract_entitlement webhook per write on a contract, with the V2 render
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - webhooks
+
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+
+  # A null value removes the plan value for this contract only.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: null }
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: null, plan_value: 10, source: contract }]
+
+  # The reset drops the removal: the plan value applies again.
+  - delete: contracts/ctr/entitlements/seats/values/max
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.created
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: contract
+              values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
+
+  # A removal is sent as the entitlement applied before it.
+  - delete: contracts/ctr/entitlements/sso
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.deleted
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: sso
+              source: contract
+              values: [{ privilege_code: enabled, value: true, plan_value: null, source: contract }]
+
+  - delete: contracts/ctr/entitlements/seats
+  - webhooks: { types: [contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.deleted
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
