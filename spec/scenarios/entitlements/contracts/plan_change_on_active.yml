@@ -1,0 +1,66 @@
+# A plan change on an active contract is refused with contract_locked, because plan_code is not an administrative
+# field. Nothing is written: the contract keeps its plan and its entitlements, and no contract.updated or
+# contract_entitlement.* webhook is sent. Resending the current plan code is not an edit and passes.
+# Contracts::UpdateService#update_contract refuses the change through #locked_field_changed? and
+# Contracts::UpdateService::EDITABLE_WHILE_ACTIVE.
+kind: flow
+description: a plan change on an active contract is refused and changes no entitlement
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+  enterprise: { type: catalog_plan, code: enterprise }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/enterprise/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 100 }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - get: contracts/ctr
+    as: active
+  - expect:
+      $active: { status: active, plan_code: pro }
+  - webhooks
+
+  - put: contracts/ctr
+    body: { contract: { plan_code: enterprise } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: contract_locked, field: contract, meta: {} }]
+  - webhooks: { types: [contract.*, contract_entitlement.*] }
+  - get: contracts/ctr
+    as: after
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $webhooks: []
+      $after: { status: active, plan_code: pro }
+      $entitlements:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+
+  # The current plan code with an administrative field is accepted, and the entitlements stay.
+  - put: contracts/ctr
+    body: { contract: { plan_code: pro, name: Renamed } }
+    as: renamed
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $renamed: { status: active, plan_code: pro, name: Renamed }
+      $entitlements:
+        - exact:
+            lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]

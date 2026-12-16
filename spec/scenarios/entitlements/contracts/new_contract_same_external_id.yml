@@ -1,0 +1,110 @@
+# A new contract created for the external id of a terminated one starts from its catalog plan: the pinned value,
+# the removal and the contract-only feature of the first contract stay on the first contract row, which keeps them
+# in its reads. Writes on the new contract do not reach the old one. With two contracts on one external id, the
+# entitlement routes need contract_code.
+# Entitlement rows belong to Contract#entitlements and Contract#entitlement_removals, keyed by the contract id;
+# Api::V2::ContractLookup#find_contract picks the contract by external id and contract_code.
+kind: flow
+description: a new contract for the external id of a terminated one starts from its plan
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  audit: { type: feature, privileges: [{ code: days, value_type: integer }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: first }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - delete: contracts/ctr/entitlements/sso
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: audit, values: [{ privilege_code: days, value: 30 }] } }
+
+  - travel: "@now+30d"
+  - delete: contracts/ctr
+  - travel: "@now+1d"
+  - post: contracts
+    body:
+      contract:
+        external_id: ctr
+        code: second
+        external_customer_id: $customer.external_id
+        plan_code: pro
+        started_at: "@now"
+    as: second
+  - expect:
+      $second: { external_id: ctr, code: second, status: active, plan_code: pro }
+  - webhooks
+
+  # Two contracts share the external id: the route needs the contract code.
+  - get: contracts/ctr/entitlements
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: contract_code, meta: {} }]
+
+  - get: contracts/ctr/entitlements
+    params: { contract_code: second }
+    as: second_entitlements
+  - get: contracts/ctr/entitlements
+    params: { contract_code: first }
+    as: first_entitlements
+  - expect:
+      $second_entitlements:
+        unordered:
+          - exact:
+              lago_contract_id: $second.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+          - exact:
+              lago_contract_id: $second.lago_id
+              feature_code: sso
+              source: plan
+              values: [{ privilege_code: enabled, value: true, plan_value: true, source: plan }]
+      $first_entitlements:
+        unordered:
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+          - exact:
+              lago_contract_id: $contract.lago_id
+              feature_code: audit
+              source: contract
+              values: [{ privilege_code: days, value: 30, plan_value: null, source: contract }]
+
+  # A write on the new contract stays on it.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 70, contract_code: second }
+  - webhooks: { types: [contract_entitlement.*] }
+  - get: contracts/ctr/entitlements/seats
+    params: { contract_code: first }
+    as: first_seats
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement:
+              lago_contract_id: $second.lago_id
+              feature_code: seats
+              source: plan
+              values: [{ privilege_code: max, value: 70, plan_value: 10, source: contract }]
+      $first_seats:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
