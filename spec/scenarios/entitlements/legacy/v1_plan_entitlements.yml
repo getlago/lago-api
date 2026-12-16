@@ -1,0 +1,214 @@
+# Without the product catalog, the v1 plan entitlement routes keep their phase 0
+# behaviour. POST replaces the entitlements: it drops the features and the
+# privileges its body leaves out. PATCH merges. DELETE of a privilege drops one
+# value, DELETE of a feature drops the entitlement and answers it with the values
+# it had. Each write sends one plan.updated webhook, even when nothing changes,
+# and never a plan_entitlement.* one. A refused write changes nothing and sends
+# nothing. The first plan.updated body is checked in full; the later ones check
+# their entitlements. Entitlement::PlanEntitlementsUpdateService#call,
+# Entitlement::PlanEntitlementPrivilegeDestroyService#destroy_plan_value and
+# Entitlement::PlanEntitlementDestroyService#call decide the values and the
+# events. A legacy plan lists its entitlements and values in no set order.
+kind: flow
+description: replaces, merges and deletes v1 plan entitlements, with one plan.updated webhook per write
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  storage:
+    type: feature
+    privileges: [{ code: tier, value_type: select, config: { select_options: [small, large] } }]
+  plan: { code: pro, name: Pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10, admins: 2 }, sso: { domains: a.com } } }
+    as: created
+  - webhooks
+  - expect:
+      $created:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 10, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+          - exact:
+              code: sso
+              name: sso
+              description: null
+              privileges: [{ code: domains, name: null, value_type: string, value: a.com, config: {} }]
+      $webhooks:
+        - exact:
+            webhook_type: plan.updated
+            object_type: plan
+            organization_id: $organization.id
+            plan:
+              lago_id: $plan.lago_id
+              name: Pro
+              invoice_display_name: null
+              created_at: $plan.created_at
+              code: pro
+              interval: monthly
+              description: null
+              amount_cents: 0
+              amount_currency: USD
+              trial_period: null
+              pay_in_advance: false
+              bill_charges_monthly: null
+              bill_fixed_charges_monthly: null
+              customers_count: 0
+              active_subscriptions_count: 0
+              draft_invoices_count: 0
+              parent_id: null
+              pending_deletion: false
+              charges: []
+              entitlements:
+                unordered:
+                  - code: seats
+                    name: seats
+                    description: null
+                    privileges:
+                      unordered:
+                        - { code: max, name: null, value_type: integer, value: 10, config: {} }
+                        - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+                  - code: sso
+                    name: sso
+                    description: null
+                    privileges: [{ code: domains, name: null, value_type: string, value: a.com, config: {} }]
+              usage_thresholds: []
+              taxes: []
+
+  # POST replaces: sso and the admins value are dropped.
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 20 }, storage: { tier: large } } }
+    as: replaced
+  - webhooks
+  - expect:
+      $replaced:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges: [{ code: max, name: null, value_type: integer, value: 20, config: {} }]
+          - exact:
+              code: storage
+              name: storage
+              description: null
+              privileges:
+                - { code: tier, name: null, value_type: select, value: large, config: { select_options: [small, large] } }
+      $webhooks:
+        - webhook_type: plan.updated
+          plan:
+            code: pro
+            entitlements:
+              unordered:
+                - { code: seats, privileges: [{ code: max, value: 20 }] }
+                - { code: storage, privileges: [{ code: tier, value: large }] }
+
+  # PATCH merges: max and storage are kept.
+  - patch: plans/pro/entitlements
+    body: { entitlements: { seats: { admins: 3 } } }
+    as: merged
+  - webhooks
+  - expect:
+      $merged:
+        unordered:
+          - exact:
+              code: seats
+              name: seats
+              description: null
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, value: 20, config: {} }
+                  - { code: admins, name: null, value_type: integer, value: 3, config: {} }
+          - exact:
+              code: storage
+              name: storage
+              description: null
+              privileges:
+                - { code: tier, name: null, value_type: select, value: large, config: { select_options: [small, large] } }
+      $webhooks:
+        - webhook_type: plan.updated
+          plan:
+            code: pro
+            entitlements:
+              unordered:
+                - { code: seats, privileges: { unordered: [{ code: max, value: 20 }, { code: admins, value: 3 }] } }
+                - { code: storage, privileges: [{ code: tier, value: large }] }
+
+  - delete: plans/pro/entitlements/seats/privileges/max
+    as: without_max
+  - webhooks
+  - expect:
+      $without_max:
+        exact:
+          code: seats
+          name: seats
+          description: null
+          privileges: [{ code: admins, name: null, value_type: integer, value: 3, config: {} }]
+      $webhooks:
+        - webhook_type: plan.updated
+          plan:
+            code: pro
+            entitlements:
+              unordered:
+                - { code: seats, privileges: [{ code: admins, value: 3 }] }
+                - { code: storage, privileges: [{ code: tier, value: large }] }
+
+  # The deleted entitlement is answered with the values it had.
+  - delete: plans/pro/entitlements/storage
+    as: removed
+  - webhooks
+  - expect:
+      $removed:
+        exact:
+          code: storage
+          name: storage
+          description: null
+          privileges:
+            - { code: tier, name: null, value_type: select, value: large, config: { select_options: [small, large] } }
+      $webhooks:
+        - webhook_type: plan.updated
+          plan:
+            code: pro
+            entitlements: [{ code: seats, privileges: [{ code: admins, value: 3 }] }]
+
+  # The same value again changes nothing and still sends plan.updated.
+  - patch: plans/pro/entitlements
+    body: { entitlements: { seats: { admins: 3 } } }
+  - webhooks
+  - expect:
+      $webhooks:
+        - webhook_type: plan.updated
+          plan:
+            code: pro
+            entitlements: [{ code: seats, privileges: [{ code: admins, value: 3 }] }]
+
+  - patch: plans/pro/entitlements
+    body: { entitlements: { unknown: { max: 1 } } }
+    error: { status: 404, code: feature_not_found }
+  - patch: plans/pro/entitlements
+    body: { entitlements: { seats: { unknown: 1 } } }
+    error: { status: 404, code: privilege_not_found }
+  - patch: plans/pro/entitlements
+    body: { entitlements: { seats: { max: many } } }
+    error: { status: 422, code: validation_errors, details: { max_privilege_value: [value_is_invalid] } }
+  - post: plans/pro/entitlements
+    body: { entitlements: { storage: { tier: huge } } }
+    error: { status: 422, code: validation_errors, details: { tier_privilege_value: [value_not_in_select_options] } }
+  - get: plans/pro/entitlements
+    as: entitlements
+  - webhooks
+  - expect:
+      $entitlements:
+        - exact:
+            code: seats
+            name: seats
+            description: null
+            privileges: [{ code: admins, name: null, value_type: integer, value: 3, config: {} }]
+      $webhooks: []
