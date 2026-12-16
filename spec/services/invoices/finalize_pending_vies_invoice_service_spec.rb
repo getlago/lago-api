@@ -264,10 +264,14 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
 
           it "spends at finalization and ignores a second worker holding a stale invoice" do
             stale = Invoice.find(invoice.id)
-            finalize_service.call
+            expect { finalize_service.call }.to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice).once
             expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 2_500,
               prepaid_credit_amount_cents: 0, total_amount_cents: 500)
+            number = invoice.number
+
             expect { described_class.call!(invoice: stale) }.not_to change(CatalogWalletTransaction.outbound, :count)
+            expect(invoice.reload.number).to eq(number)
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice).once
             expect(wallet.transactions.outbound.count).to eq(1)
           end
         end
