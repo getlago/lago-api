@@ -1147,8 +1147,9 @@ RSpec.describe Invoice do
     let(:customer) { create(:customer, organization:) }
     let(:invoice) { create(:invoice, customer:, organization:) }
     let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
-    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
-    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
+    let(:created_at) { Time.zone.now }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:, created_at:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false, created_at:) }
 
     context "without accounting connection" do
       before { create(:hubspot_customer, customer:) }

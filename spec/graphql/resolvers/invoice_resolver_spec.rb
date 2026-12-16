@@ -614,8 +614,9 @@ RSpec.describe Resolvers::InvoiceResolver do
       GQL
     end
     let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
-    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
-    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
+    let(:created_at) { Time.zone.now }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:, created_at:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false, created_at:) }
 
     before do
       create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
